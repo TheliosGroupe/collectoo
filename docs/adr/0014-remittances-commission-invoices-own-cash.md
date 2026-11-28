@@ -13786,5 +13786,159 @@ On the round's final code, each group on a fresh reset (`docs/benchmarks/remitta
   fixture 898 s, the claw-back fixture 285 s.
 - Then `supabase db reset`, the stack left running.
 
+## M2c-7f-2 — CI round (PR #53) (2026-11-28)
+**What failed.** The dispatched run 46182070534 (head `eaedd68`) failed the `scale-closeout` job: 2 passed, 7 errors.
+- All 7 errors are the module fixture `world` of `test_close_out_scale_integration.py`, at its first `_history_run`:
+  `_run` → « Préparer maintenant » (`public.request_remittance_run`, as the ops manager, within the API's 8 s) was
+  cancelled by the statement timeout at `private.create_remittance_run` line 29, 151 s into the world (the boarding
+  65 s, the first collection, then the request).
+- That statement starts a first run's service period: the earliest encaissement of the client's pending lines, each
+  line's the earlier of its posting day (Paris) and its payment's E, the payment read by a correlated sub-select
+  `(select E(p) from ledger_entry e join payment p on p.id = e.payment_id where e.id = q.ledger_entry_id)`.
+- The `scale` job's 50k remittance run makes the same call and stays green (PR #52's runs, main).
+
+**Cause: the sub-select's join clause let the planner read two indexes whole, per pending line.**
+- **The plan.** `p.id = e.payment_id` is strict, so it proves the predicate of the partial index
+  `ledger_entry_payment_idx` (`payment_id is not null`). The entry could then be read through that index with no
+  index condition (a Filter on `e.id`), and the payment through `payment_org_key` with none (a Join Filter; the join is
+  inner-unique, so it stops at the match). Priced at one row each, those whole reads cost no more than the
+  primary-key probes. Reproduced on 3,000 pending lines (boarded, collected and allocated by the real path),
+  EXPLAIN (ANALYZE, BUFFERS): 2.6 s, 13.5 million buffers, each line reading every entry with a payment (2,999
+  removed by the Filter) and half the payments (1,500 removed by the Join Filter).
+- **The states that price them so** (rows read from `pg_stat_xact_user_tables`, 3,000 lines; custom and generic plans
+  alike):
+
+  | `payment`, `ledger_entry`, `remittance_pending` | `ledger_entry` | `payment` |
+  |---|---|---|
+  | never analysed, forgotten, or analysed fresh | 3,000 | 3,000 |
+  | all three analysed while empty | 9,000,000 | 4,501,500 |
+  | `ledger_entry` analysed before any entry had a payment (`payment_id` null in the whole sample) | 9,000,000 | 3,000 |
+  | `payment` analysed while empty | 3,000 | 4,501,500 |
+
+  On the entries' side the decisive figure is `payment_id`'s null fraction: the partial index's own figures at zero,
+  with real column statistics, keep the probe.
+- **The state CI met: autovacuum's analyse of `ledger_entry` between the boarding and the allocations.** The world's
+  first steps were rerun at 50k after a reset, the three tables' statistics sampled every half second. `ledger_entry`
+  was auto-analysed at 108 s, after the boarding: 50,005 rows, all openings, `payment_id` null in the whole sample,
+  `ledger_entry_payment_idx` at 0 rows. It was analysed again at 150 s, during the allocations (29,786 entries with a
+  payment), and the collection ended at 168 s. Locally the re-analyse came before the request; in CI the request ran
+  at 151 s, inside the window. It is a race with autovacuum's one-minute naptime.
+- **At 50k on that state** (the boarding's statistics planted on the local world): the statement is cancelled at 8 s.
+  On 500 of the lines it read 25,000,000 `ledger_entry` rows (50,000 per line) in 6.34 s, so the 50k lines would take
+  about 634 s; 8 s is reached at about 630 lines. All three tables analysed while empty: cancelled at 8 s too.
+- **Why the `scale` job does not meet it.** Its remittance file runs after the allocation and matching files (CI's
+  `ls` order): `ledger_entry` and `payment` already hold their 50k payments and allocations, analysed long before, so
+  the whole reads are priced at their size. Its own plant forgets `remittance_pending`, a safe state here. The
+  close-out world runs first after a reset, so `ledger_entry`'s only analyse can be the boarding's.
+- **The other statements of the two functions.** None has the shape: a correlated sub-select, or a join clause that
+  proves a partial index's predicate. The probes of `remittance_run` are by `remittance_run_pending_uq`,
+  `remittance_run_client_idx` (it gives the previous run's order) and `schedule_key`. The pending lines' `not exists`
+  probe and the reservation's update use `remittance_pending_client_idx`, with each row's foreign-key check of
+  `remittance_run` by its key. `request_remittance_run` reads by keys. Fixed, the command reads 2,015 rows for 400
+  lines in every planted state: `remittance_pending` 801, `remittance_run` 402, `ledger_entry` 400, `payment` 400,
+  and 12 others.
+- The worker's schedule job (`collectoo_worker/jobs/remittances.py`) calls `private.create_remittance_run` too:
+  the same fix covers it.
+- In the database's functions, only `create_remittance_run` joins `ledger_entry e join payment p on p.id =
+  e.payment_id`. The prepare's reads of the same pairs (`private.draft_pending_items`,
+  `private.pending_item_deadlines`) are fenced laterals by primary key with `enable_seqscan off`. On the same planted
+  states they read one entry and one payment per line.
+
+**Fix** (`20261203090000_close_out_fixes.sql`, unmerged, edited in place; the section « A client's first run: its
+service period read by each pending line's keys »):
+- `private.create_remittance_run` is redefined whole from its latest body (`20261112090000_remittance_runs.sql` line
+  802). Only the service-period statement changes. The pending lines are read in a fenced subquery. Each line's entry,
+  then its payment, is read in a fenced lateral by its primary key alone, so no other index has a condition to work
+  with. The date is the same: a line without an entry, an entry without a payment, or a payment not found, counts its
+  posting day.
+- SECURITY DEFINER, `search_path ''` and the grants are restated: revoked from `public`, `anon` and `authenticated`,
+  granted to `service_role`. The catalog after a reset is unchanged: `prosecdef` true, `proconfig`
+  `{search_path=""}`, `proacl` `{postgres=X/postgres,service_role=X/postgres}`. Only `prosrc` changed;
+  `request_remittance_run` is untouched. No public signature changed, so `database.types.ts` is identical.
+- `enable_seqscan off` is not added. The fixed statement reads by key in every planted state without it.
+
+**Tests** (`worker/tests/test_close_out_fixes_reads_integration.py`, `db` job, about 8 s with their fixture):
+- `test_the_first_run_reads_each_pending_line_by_its_keys_whatever_the_statistics`:
+  - the setup: a client with 400 pending lines by the real path (boarded, collected, allocated), beside 5,000
+    allocations of another servicer with their payments, and 1,000 lines of each other key (the servicer's other
+    client in EUR, the client in CHF), planted in the test's rolled-back transaction;
+  - the three tables' statistics planted three ways: analysed while empty; the entries analysed before their
+    payments, as CI met them; forgotten;
+  - custom and generic plans.
+  - The command reads at most `PER_LINE` (8) rows per pending line plus `PER_CALL` (60), that is 3,260. Its run has
+    the 400 lines and the oracle's service period.
+  - **On eaedd68's body** (fresh reset), 4 of the 6 cases fail: 3,283,545 and 3,269,750 rows (analysed while empty,
+    custom and generic), 2,161,615 and 2,161,615 (the entries analysed before their payments). The `ledger_entry` read
+    is 2,160,000, that is 400 × 5,400 entries with a payment. Forgotten: 2,015, passes.
+  - **Fixed:** 2,015 in all 6 cases.
+- `test_the_first_runs_service_period_is_the_same_as_before`: the earlier body and this one side by side, in
+  rolled-back transactions, give the same draft (service period, lines, previous run) for two clients in two
+  currencies. The cases:
+  - the client's 400 collections and a line posted at 23:30 UTC (the next day in Paris), ten days before its payment's
+    booking;
+  - in CHF, a client advance's entry without a payment and a returned payout's line whose entry is not found;
+  - payments whose value date comes before, after or without the booking date;
+  - a pair with nothing pending (no run either way).
+
+  Each date is also the oracle's.
+
+### Mutants (CI round)
+Each applied to the stack over the fix, the new reads test run once.
+
+| Mutant | Result |
+|---|---|
+| eaedd68's statement in the new body | killed: 3,999,175 / 4,015,533 / 2,641,615 / 2,641,615 rows (the stack held three fixtures' lines) |
+| the two laterals without their fences (pulled up into joins) | killed: 3,278,479 / 3,263,292 under « analysed while empty » |
+| a set-based join (`left join (ledger_entry e join payment p on p.id = e.payment_id) on e.id = …`) | killed: cancelled at the API's 8 s under « analysed while empty » |
+| the pending lines' fence removed (the laterals kept) | survives: 2,015 in every case (defensive, as in `draft_pending_items`) |
+
+### Suites (CI round)
+On the second stack alone (project `collectoo-cifix`, ports 553xx); the main stack was in use by 7f-3's build.
+- `supabase test db` after a fresh reset (the fix applied): **Files=55, Tests=3,263, PASS** (656 s); `033` unchanged
+  and passing (no pgTAP file changed). The generated types are identical.
+- Then, on the same database without a reset, the integration step as `ci.yml` runs it: **354 passed, 1 failed, 1
+  skipped** (1,028 s).
+  - The failure: `test_close_out_reads_integration.py::test_the_nights_statements_read_the_servicers_invoices_once_each`.
+    One scan of `commission_invoice` in `private.run_remittance_runs_checks`' statement read all 12,031 invoices
+    (bound 10,061).
+  - This is 7f-1's H1 near tie (« M2c-7f-1 », Left open: two whole-servicer reads priced alike, the kill holding in
+    the aged state only). The nightly does not call `create_remittance_run`, and this round changes no read of
+    `commission_invoice`.
+  - The test passed alone right after (10,001), and again after the new tests and the hardening file in CI's order
+    (10,001).
+  - The whole step again, on a fresh reset after `supabase test db` again (3,263, PASS, 633 s): **355 passed, 1
+    skipped** (1,053 s).
+- Worker: `ruff check .`, `ruff format --check .` and `mypy` (strict, 228 files) are clean.
+- The `scale` job's files, CI's logging settings, each part on a fresh reset: **15 passed**.
+  - The disk is shared with 7f-3's build. CI's single command was stopped when free space fell under 5 GB (3.9 GB;
+    7f-3's own `scale` job was running beside it), after its first three files: allocation, matching and receipts,
+    **3 passed**.
+  - The rest ran in two parts. `test_remittance_scale_integration.py` alone: **1 passed** (247 s). The 50k run was
+    reserved by the command in **0.92 s** (7f-1 round 1: 0.94 s) and prepared in 5.3 s; the request uses the fixed
+    path. The other five files: **11 passed** (325 s), among them the transfer line file's 500 and 501 payouts, each
+    requested by the command.
+- `scale-closeout` exactly as `ci.yml` runs it, on a fresh reset with CI's logging settings, under a watchdog that
+  stops it below 5 GB free:
+  - **8 of 9 passed**: rows 1 to 7 and V3.
+  - The world was built in 1,210 s: ten history runs of 49,987–50,000 lines. The first run's « Préparer maintenant »,
+    its prepare and its approval took 11.5 s (runs 2–10: 11.8–13.4 s); in CI this is where the world failed.
+  - Row 5: the claw-back prepare 7.77 s (≤ 11.66 s), its approval 6.05 s. Row 6: median 43 ms, p99 79 ms, max
+    120 ms. Row 7: 2.98 s (the messages' own 1.08 s), 4.84 s with a lock held. V3: 1.84 s with a death.
+  - **Row 8 did not finish.** The watchdog stopped it in its 5,000-payout fixture at 5,096 MB free: this stack's
+    database held 7.1 GB, and 7f-3's build had started its own volume jobs on the main stack.
+  - Row 8 passed in CI run 46182070534 on `eaedd68`. Its fixture requests each client's one-line run through the same
+    command.
+- Then `supabase db reset`, and the orphaned uploads of this stack's storage deleted (`docs/CLOUD_ENV.md`). The second
+  stack is left running at the fix's schema: `prosrc` md5 `58f2b645…`, the same ACL and settings.
+
+### Left open (CI round, low), with its default
+- **The same shape elsewhere, by another spelling.** The search covered `ledger_entry e join payment p on p.id =
+  e.payment_id`. A join of another pair whose join clause proves a partial index's predicate could do the same under
+  these statistics. No test or probe saw one. Default: fence it by its key when a reads test shows one.
+- **The pending lines' read under real statistics.** With `remittance_pending` analysed while one client's lines were
+  the whole table, the reservation and the service period may read the table sequentially once per call: every
+  servicer's pending lines, linearly, not per line. Default: keep; `remittance_pending` holds only lines not yet
+  remitted.
+
 ## Founder decisions (2026-11-09, all defaults; design §24)
 Twice-monthly runs with a deadline guard (#1); the shorter of the mandate's delay and one calendar month (#2); netting only under a clause (#3); commission on allocations only (#4); the supported grids (#5); credit notes for undone collections (#6); advances, claw-back only by clause, no hold-back (#7); **the servicer bears a return beyond its payment (#8)**; **the commission swept the day payouts are debited, bank fees on the dedicated account the servicer's cost (#9)**; IBAN changes confirmed by a second person (#10); one approver (#11); one yearly invoice series (#12); mainland-France professional clients in EUR (#13); **one dedicated account per currency (#14)**; pain.001 files uploaded by ops, the payee check kept (#15).

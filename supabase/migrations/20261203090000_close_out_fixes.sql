@@ -40,6 +40,10 @@
 -- One function and one index added (no table, no grant change). Review round 1 also redefines
 -- private.ledger_entry_verify (each line's account by its primary key alone) and adds the prepare's two keyed reads of
 -- the earlier charges (private.remittance_earlier_charges, private.remittance_charge_totals).
+--
+-- CI round of PR #53 (the scale-closeout job's first run, past the API's 8 s): private.create_remittance_run redefined
+-- whole from its latest body (20261112090000_remittance_runs.sql line 802) — a first run's service period read by each
+-- pending line's entry and payment by their primary keys alone, whatever the statistics; the same date.
 
 ------------------------------------------------------------------------------------------
 -- A client's open documents: the client's facts once per call
@@ -857,6 +861,90 @@ end;
 $$;
 
 ------------------------------------------------------------------------------------------
+-- A client's first run: its service period read by each pending line's keys (CI round, PR #53)
+------------------------------------------------------------------------------------------
+
+-- private.create_remittance_run, redefined from 20261112090000_remittance_runs.sql (line 802; same signature and
+-- settings, its grants restated below). M2c-7f-2, CI round of PR #53 (ADR-0014 « M2c-7f-2 — CI round (PR #53) »):
+-- the start of a first run's service period, the earliest encaissement of the pending lines (a payment's E, else the
+-- posting day), read each line's payment by a correlated sub-select joining the entry and its payment. Its join clause
+-- (p.id = e.payment_id) proves ledger_entry_payment_idx's predicate (payment_id is not null), so the entry could be
+-- read through that index with no condition, and the payment through payment_org_key with none. Priced at one row
+-- each when the statistics say so — the entries analysed after a boarding (payment_id null in the whole sample), or
+-- a table analysed while empty —, every pending line read every entry with a payment (CI run 46182070534, the
+-- close-out world's first run: past the API's 8 s; 50,000 per line at 50k, about 630 s). Now each line's entry, then
+-- its payment, by its primary key alone (fenced laterals); the same date: a line without an entry, an entry without a
+-- payment, or a payment not found, counts its posting day. Nothing else changes.
+create or replace function private.create_remittance_run(p_organization_id uuid, p_client_organization_id uuid,
+                                                         p_currency char(3), p_trigger text, p_schedule_key text,
+                                                         p_actor uuid)
+returns uuid
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_id uuid;
+  v_n integer;
+  v_prev public.remittance_run;
+  v_k timestamptz;
+  v_from date;
+  v_token uuid := gen_random_uuid();
+begin
+  perform pg_advisory_xact_lock(hashtext('payments:' || p_organization_id::text));
+  if exists (select 1 from public.remittance_run r where r.client_organization_id = p_client_organization_id
+               and r.currency = p_currency and r.status in ('draft', 'approved', 'sent'))
+     or (p_schedule_key is not null and exists (select 1 from public.remittance_run r
+                                                where r.schedule_key = p_schedule_key)) then
+    return null;
+  end if;
+  -- nothing waiting: no run (one probe; review perf#3: the reservation holds the allocation lock)
+  if not exists (select 1 from private.remittance_pending q
+                 where q.organization_id = p_organization_id and q.client_organization_id = p_client_organization_id
+                   and q.currency = p_currency and q.draft_run_id is null) then
+    return null;
+  end if;
+  select * into v_prev from public.remittance_run r
+  where r.client_organization_id = p_client_organization_id and r.currency = p_currency and r.status <> 'cancelled'
+  order by r.created_at desc limit 1;
+  if v_prev.id is null then
+    -- the service period of a first run starts at its earliest encaissement (a payment's E, else the posting day);
+    -- a later run's starts at the previous run's K
+    -- (M2c-7f-2, CI round of PR #53) each line's entry, then its payment, by its primary key alone: fenced
+    -- (offset 0), each lookup has the key and nothing else, so no other index has a condition to work with
+    select min(least((q.posted_at at time zone 'Europe/Paris')::date,
+                     coalesce(private.encaissement_date(p.booking_date, p.value_date), 'infinity'::date)))
+    into v_from
+    from (select x.ledger_entry_id, x.posted_at from private.remittance_pending x
+          where x.organization_id = p_organization_id and x.client_organization_id = p_client_organization_id
+            and x.currency = p_currency and x.draft_run_id is null offset 0) q
+    left join lateral (select y.payment_id from public.ledger_entry y where y.id = q.ledger_entry_id offset 0) e
+      on true
+    left join lateral (select y.booking_date, y.value_date from public.payment y where y.id = e.payment_id
+                       offset 0) p on true;
+  end if;
+  v_k := clock_timestamp();
+  insert into public.remittance_run (organization_id, client_organization_id, currency, number, trigger, schedule_key,
+                                     job, job_token, job_queued_at, known_at, previous_run_id, service_from, service_to,
+                                     created_by)
+  values (p_organization_id, p_client_organization_id, p_currency,
+          'RV-' || to_char(v_k at time zone 'Europe/Paris', 'YYYY') || '-'
+            || lpad(nextval('private.remittance_run_number_seq')::text, 6, '0'),
+          p_trigger, p_schedule_key, 'prepare', v_token, v_k, v_k, v_prev.id,
+          coalesce((v_prev.known_at at time zone 'Europe/Paris')::date, v_from), (v_k at time zone 'Europe/Paris')::date,
+          p_actor)
+  returning id into v_id;
+  update private.remittance_pending q set draft_run_id = v_id
+  where q.organization_id = p_organization_id and q.client_organization_id = p_client_organization_id
+    and q.currency = p_currency and q.draft_run_id is null;
+  get diagnostics v_n = row_count;
+  update public.remittance_run set item_count = v_n where id = v_id;
+  perform pgmq.send('remittances', jsonb_build_object('type', 'prepare', 'run_id', v_id, 'token', v_token));
+  return v_id;
+end;
+$$;
+
+------------------------------------------------------------------------------------------
 -- Privileges (restated for every function redefined here, as their latest migrations left them)
 ------------------------------------------------------------------------------------------
 
@@ -875,3 +963,7 @@ grant execute on function private.remittance_earlier_charges(uuid[]), private.re
 -- (M2c-7f-2) the pooled accounts' key: internal (an index expression; ledger_post_set's lookup)
 revoke execute on function private.ledger_pooled_key(uuid, text, char, uuid, uuid, uuid, text, uuid)
   from public, anon, authenticated, service_role;
+-- (20261112090000) the drafts' creation: the worker's (the schedule, the guards) and the commands' own
+revoke execute on function private.create_remittance_run(uuid, uuid, char, text, text, uuid)
+  from public, anon, authenticated;
+grant execute on function private.create_remittance_run(uuid, uuid, char, text, text, uuid) to service_role;

@@ -3903,3 +3903,29 @@ The final suites on the round's code (each group on a fresh reset):
   7a's checks); row 6 49 / 77 / 106 ms; row 7 1.63 s (wall 4.12 s); row 8 14.2 s; V3 1.93 s. The world 1,214 s, row
   8's fixture 898 s, the claw-back fixture 285 s.
 - Then `supabase db reset`, the stack left running.
+
+### M2c-7f-2, CI round of PR #53 (2026-11-28, same VM, the second stack `collectoo-cifix` alone; 7f-3's build on the main stack beside it)
+
+ADR-0014 « M2c-7f-2 — CI round (PR #53) ». « Préparer maintenant »'s first-run service period
+(`private.create_remittance_run`) was read by a correlated sub-select that, under some statistics, read every entry with a
+payment per pending line. Measured:
+
+| The statement, its state | eaedd68 | the fix |
+|---|---|---|
+| 3,000 pending lines (boarded, collected, allocated), statistics as left, forgotten or fresh | 12–22 ms | 13–16 ms |
+| 3,000 lines, the three tables analysed while empty | 2.10–2.33 s (9,000,000 entries, 4,501,500 payments read) | 14 ms (3,000 and 3,000) |
+| 3,000 lines, the entries analysed before their payments | 1.36 s (9,000,000 entries) | 14 ms |
+| 50,000 lines (the close-out world's first collection), the entries as the boarding's analyse left them | cancelled at 8 s; 500 lines 6.34 s (25,000,000 entries), so about 634 s | 0.29 s |
+| 50,000 lines, statistics as autovacuum left them at the end of the collection | 0.36 s | 0.29 s |
+
+Locally, on the world's first steps after a reset, `ledger_entry` was auto-analysed at 108 s (the openings only) and
+again at 150 s (during the allocations). The collection ended at 168 s. CI's request came at 151 s, inside the window.
+
+The volume files with the fix (CI's logging settings, each part on a fresh reset):
+- `test_remittance_scale_integration.py` alone: the 50k run reserved by the command in **0.92 s** (7f-1 round 1:
+  0.94 s), prepared in 5.3 s. The rest of the `scale` job's files passed in two other parts (3 and 11).
+- `scale-closeout`: rows 1 to 7 and V3 passed (8 of 9). The world was built in 1,210 s, with its ten history runs
+  prepared and approved in 11.5 → 13.1 s (review round 2: 10.7 → 12.6 s); row 5's prepare 7.77 s, its approval 6.05 s;
+  row 6 median 43, p99 79, max 120 ms; row 7 2.98 s (the messages' own 1.08 s). Row 8 was stopped in its fixture by the
+  disk watchdog (5,096 MB free, the volume jobs of 7f-3's build beside it).
+- No other timing moved beyond the VM's run-to-run variance.
