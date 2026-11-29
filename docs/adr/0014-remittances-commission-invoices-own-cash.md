@@ -14347,6 +14347,7 @@ demonstration, the same verdicts) or committed then restored (the db job's tests
 | m17: « Préparer maintenant » visits each reserved line's run twice | survived the first-run test (2,815 rows ≤ 3,260) | **killed**: the runs table 804 scans > 460 |
 
 ### Founder questions (CI round 3)
+*(Question 1 superseded by CI round 4's question 1: the reads on every table, the ceilings at × 2.)*
 1. Row 5's times: (a) **default** — fixed ceilings at the plan's figures × 1.5 (15.9 s, 9.15 s; no runner factor)
    plus the deterministic read bounds per table (rows or a tiny table's scans, index entries, scans; per item and per
    advance), and the relative check at 1.75 × the plain median per item; (b) the times printed, not asserted (the
@@ -14380,7 +14381,8 @@ On the second stack alone (project `collectoo-cifix`, ports 553xx); the main sta
 - The stack's orphaned uploads deleted (`docs/CLOUD_ENV.md`) and the second stack left running.
 
 ### Left open (CI round 3), with its default
-- **CI's 8.65 s sits at 0.95 of the new 9.15 s ceiling.** Default: if CI's next dispatched run keeps the claw-back
+- **CI's 8.65 s sits at 0.95 of the new 9.15 s ceiling.** *(CI round 4: the ceiling 12.2 s, 0.71 of it; every table's
+  reads bounded.)* Default: if CI's next dispatched run keeps the claw-back
   approval above 1.5 × its printed plain median with the same reads as here, it is a cost on CI's runner to diagnose
   (the row prints every table's counts and both medians), not a bound to move.
 - **An index-only regression below 3 × a table's bound** passes the entries' check (m14: 68 × its bound). Default:
@@ -14391,6 +14393,256 @@ On the second stack alone (project `collectoo-cifix`, ports 553xx); the main sta
   (24,968 for 2,270), over its per-advance bound (2,700). Default: keep the tight bound; the db job's credit-note test
   holds that state.
 - **Item 6** (the plain prepares' whole reads of tiny tables and the draft lines' crossover): Default: keep (above).
+
+## M2c-7f-2 — CI round 4 (PR #53) (2026-11-29)
+**Why.** CI round 3's verifier found row 5's reads guard incomplete where it mattered, and its time guard too close
+to CI's measured noise:
+- **F1** the prepare's `ledger_posting` and `ledger_account` were not bounded (a parallel scan splits their rows
+  between workers: no repeatable count), their only guard the loosened time — the commission basis query run 8 times
+  (8.58 million postings, 10.76 s) passed;
+- **F2** the approval's `commission_credit_alloc` bound was 2.26–2.29 × its count (15,600 against about 6,850): each
+  credit note's allocations read twice (11,500 rows), and that plus the key's credits read by `entry_id` (12,500),
+  passed;
+- **F3** `ledger_entry` mixes the items' reads and the advances': `advance_open` probing each reversal twice
+  (59,862 scans ≤ 65,223) passed;
+- **F4** CI's one claw-back approval (8.65 s, before round 2's fix) sat at 0.945 of the 9.15 s ceiling; this VM ran the
+  same reads up to 8.26 s, and `ci.yml` records 25–50 % between runners;
+- **L1** the prepare reads `public.account` by one whole-table scan: its rows grow with other servicers' accounts
+  (100,250 > 59,223 with a second servicer);
+- **L2** the set-off reads test (PR time) bounded three tables: an index-only read of a whole index (m14) was seen only
+  by `scale-closeout` (main and dispatch);
+- **L3** index-entry bounds near binding after about ten rolled-back retries (dead entries): to record.
+
+No SQL changes: `20261203090000_close_out_fixes.sql` is 7dafbe7's — every finding was a bound's, none a read beyond
+its key (the serial plans below read each table by its key, or whole once where the planner prices that cheaper).
+The tests change: `worker/tests/reads_helpers.py`, `test_close_out_scale_integration.py` (row 5),
+`test_close_out_approval_reads_integration.py` (the set-off test).
+
+### `reads_helpers` (F1, F3, L1)
+- Per table, as before (rows, index entries, scans, pages), plus its **sequential scans** and their rows apart, and
+  **each index's** scans, entries and fetches (`pg_stat_get_xact_numscans`, `_tuples_returned`, `_tuples_fetched` by
+  the index: what `pg_stat_xact_user_tables` sums).
+- A bound may allow **`whole`** sequential scans: their rows counted apart (they grow with the stack; the scans may
+  not), the table's index reads still bounded (rows, entries, scans). It may hold **`indexes`** on their own terms (an
+  index's entries at 3 × its bound, its scans): the key only some path reads.
+- The counters are this backend's: a parallel worker's reads are not in them (F1), hence the serial jobs.
+
+### F1: row 5's jobs serial; `ledger_posting` and `ledger_account` bounded
+- `SERIAL` (`set local max_parallel_workers_per_gather = 0`), set by the test on the worker's connection, in the
+  measured job's own transaction (`_drain_remittances` when it collects reads: the claw-back run's prepare, approval
+  and a re-validation). The worker and the history runs keep the planner's parallel plans.
+- **Parallel** (as the worker runs it), seven prepares on one world: `ledger_posting` 946,994 to 1,349,379 rows (one
+  sequential scan, the leader's share of a parallel scan of every posting), `ledger_account` 128,616 to 157,645: no
+  count to bound. **Serial**, twelve prepares: the commission basis reads each allocation entry's postings by its key,
+  **207,918 rows** in 18,514 bitmap probes (4.02 per allocation entry, 3.87 per item), joined to the debtor-receivable
+  accounts read whole by **one sequential scan** (299,860 rows: both servicers' accounts); identical in every run.
+- Bounds (`PREPARE_READS`): `ledger_posting` 4.6 rows per item (247,341; 0.84 of it), entries 3 × that, scans 1.15
+  per item (61,911); `ledger_account` one whole-table scan at most (`whole=1`), its index reads 4.6 per item (the
+  planner may probe it once per posting instead).
+- **Times** (one world, interleaved with plain approvals): the claw-back prepare serial 7.71–9.50 s (15 runs, median
+  8.76 s), parallel 7.71–9.17 s (7 runs, median 8.31 s): **serial +0.45 s at the median (+5.5 %)**. The approval has no
+  parallel plan: serial 5.24–6.26 s (14 runs, median 5.57 s), parallel 5.82–6.40 s (7 runs, median 5.94 s), the same
+  reads. The relative check compares the serial job with the history's plain jobs as the worker runs them: the serial
+  prepare's +5.5 % comes out of its 1.75 × allowance.
+- **Results identical**: every prepare, serial, parallel or mutated, wrote the same 53,748 draft lines (the same hash
+  of their rows) and the same net (9,367,029,701 cents); every approval approved the run.
+- Mutant **py_basis_x8** (the basis query run 8 times): **killed** — `ledger_posting` 1,663,344 rows > 247,341 (scans
+  148,128 > 61,911), `ledger_account` 8 whole-table scans > 1 (11.07 s, within both time bounds); py_basis_x2:
+  killed (415,836 > 247,341; 2 whole scans), 9.93 s.
+
+### F2: the approval's credit allocations at 1.2 × their count
+- The closing credit check reads each allocation three times (the credit note's allocations, the key's credited sums,
+  the invoice's): 6,765 rows for this world's 2,255 allocations (6,900 for round 3's verifier's 2,300), 13,530 entries,
+  2,263 probes.
+- `commission_credit_alloc`: 8 rows per advance (round 3: 15.5) — **8,100, 1.20 × this world's count, 1.17 × the
+  verifier's**; scans 2.6 per advance (2,700).
+- **n2** (each credit note's allocations read twice): **killed**, 11,275 rows > 8,100 (24,805 entries > 24,300).
+  **n3** (n2, and the key's credits read through `entry_id`): **killed**, 12,185 > 8,100 (25,715 > 24,300). Both are
+  also killed at PR time by the db job's credit-note test (320–400 rows against its 300).
+
+### F3: the advances' reversal probes on their own key
+- `ledger_entry` per index, measured: its primary key 57,813 probes in the approval (the items' 53,748, 4.1 per
+  advance), 57,548 in the prepare (3.8 per advance); `ledger_entry_reversed_once_uq` (`reverses_entry_id`) probed only
+  by the advances' paths: **1,000** in the approval (`advance_open`, once per advance), **4,000** in the prepare (four
+  per advance), no row found.
+- That key bounded on its own terms: 1.15 per advance in the approval (1,160), 4.6 in the prepare (4,610), plus 10;
+  the table's bound as before.
+- **m18** (`advance_open` probing the reversal twice): **killed** — approval `ledger_entry_reversed_once_uq` 2,000
+  scans > 1,160; prepare 8,000 > 4,610.
+- The advances' probes of the primary key share it with the items': a regression of those alone below the table's
+  per-item 10 % (5,375 probes) stays inside it (Left open).
+
+### L1: `public.account` read whole by its scans
+- The prepare reads the servicer's accounts by one sequential scan of the table: 100,250 rows with the second
+  servicer's 50,000, 50,250 with one. Now `whole=1`: at most one whole-table scan, its rows apart; the index reads
+  1.1 per item (a production-size planner reads the servicer's accounts by its key: 50,250 rows). 0 index rows, one
+  scan, in every run.
+
+### L2: the set-off test bounds every table, at PR time
+- `test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances` plants PLANTED (10,000) invoices and
+  charges of two other clients beside its advances (the credit-note test's plant, analysed) and bounds every table it
+  reads through `reads_since` (`SET_OFF_READS` per advance, SLACK 60 for the call; a table not named, SLACK): measured
+  `client_advance` 200 rows in 200 probes (bound 310 / 310), `commission_invoice` 0 rows in 200 probes (60 / 310),
+  `client_status_event` 5 probes, `remittance_draft` 1. The three-table sum bound stays beside it.
+- **m14** at PR time: **killed** — `commission_invoice_charge` 10,400 rows > 60, 71,840 and 20,640 entries > 180 (custom
+  and generic plans). Alone on a fresh reset the test passes.
+
+### F4: time the coarse guard, reads the fine one
+- **The reads repeat; the times do not.** On one world, twelve serial runs of each job: every table's rows, entries
+  and scans identical (the approval's `ledger_entry` entries ± 1). The same runs' times: the prepare 7.71–9.50 s
+  (± 10 %), the approval 5.24–6.26 s (± 9 %), the plain approvals beside them 4.60–5.81 s (± 12 %); CI's runners 25–50 %
+  between runs of the same tree (`ci.yml`); CI's one claw-back approval 8.65 s for reads this VM runs in 5–8.3 s.
+- **The reads see what the times cannot.** Every mutant below changes one table's or one key's reads by a known amount
+  (m18: +1,000 probes in a 58,817-probe table; n2: +4,510 rows) and is over its read bound; none is over a time bound
+  that CI's noise cannot trip: py_basis_x8 11.07 s (0.79 of the prepare's 14.01 s), m18 5.99 s, n2 6.43 s, m16 6.42 s,
+  m14 6.01 s (≤ 0.65 of the approval's 9.97 s).
+- **So the ceilings only catch what no read shows** (a CPU cost with the same reads, gross): the plan's figures
+  × **2**, fixed (`CEILING_FACTOR`): the prepare ≤ **21.2 s**, the approval ≤ **12.2 s** — 1.41 × CI's 8.65 s (its
+  25–50 % spread: up to 12.1 s), 2.54 × CI's claw-back prepare (8.34 s). The relative check stays at **1.75 ×** the same
+  job's plain median per item (history runs 8–10, the same runner): here 14.01 s and 9.97 s, binding below the
+  ceilings; CI run 46201274278's claw-back approval, about 1.48 × its plain median per item (CI round 3's estimate),
+  sits at 0.85 of it.
+- Measured margins (the demonstration below): the prepare at most **0.68** of its 14.01 s, the approval at most
+  **0.63** of its 9.97 s.
+
+### L3 (recorded only): dead index entries of rolled-back runs
+In the measurement pass, the reclaim between runs vacuumed the FROZEN tables only (autovacuum on the others):
+`remittance_draft_line`'s entries rose from 107,496 (its rows) to 254,214, 200,466, 214,992 and 284,039 over four more
+rolled-back prepares (bound 371,163: 0.77 at the fifth), `remittance_key_state`'s from 49,953 to 99,953; the first
+approval after the committed prepare met 90,816 draft-line entries for its 53,748 rows (bound 185,733). About ten
+rolled-back retries without a vacuum would reach the entries' bound. CI runs each job once; the repeats below reclaim
+the dead rows before each run. Default: record only.
+
+### The demonstration: one world, twelve runs of each job
+A fresh reset with the job's logging settings; the file's own world (its `world` fixture's body: 50,000 files, ten
+booked history runs), a second servicer's plain 50k run prepared with its approval left pending, the claw-back
+fixture's steps up to « Préparer maintenant » (FROZEN forgotten, their autovacuum off). Each job through the worker's
+own handler, serial (`SERIAL`, as the test), in a transaction rolled back; before each repeat every table's dead rows
+reclaimed (VACUUM, no ANALYZE), `pg_class` restored to the state the first run met and FROZEN forgotten again; the
+claw-back jobs interleaved with the second servicer's plain approval (and, for the times, the parallel runs). Judged
+by the test module's own `_row_5_reads_over` and `_row_5_bounds` (plain medians, history 8–10: prepare 7.45 s,
+approval 5.30 s; bounds 14.01 s and 9.97 s relative, ceilings 21.2 s and 12.2 s).
+
+| Job | As CI meets it | Repeats (serial) | Bound | At most | Reads |
+|---|---|---|---|---|---|
+| prepare | 8.52 s (the first run); the committed prepare 8.68 s | 12: 7.71–9.50 s (median 8.77) | 14.01 s | 0.68 | identical in the 12, every table within its bounds |
+| approval | 6.26 s (the first run after « Valider ») | 12: 5.24–6.21 s (median 5.57) | 9.97 s | 0.63 | identical (`ledger_entry` entries ± 1), within |
+
+Each table's margin (its count, its bounds: work / entries / scans, and its largest share of them):
+
+The prepare (53,748 items, 1,000 advances):
+
+| table | work | entries | scans | whole scans, own key | share |
+|---|---|---|---|---|---|
+| `public.ledger_account` | rows 0 ≤ 247,341 | 2 ≤ 742,023 | 3 ≤ 247,341 | whole scans 1-1 ≤ 1 (rows apart 299,860-299,860) | 1.00 |
+| `public.account` | rows 0 ≤ 59,223 | 0 ≤ 177,669 | 1 ≤ 59,223 | whole scans 1-1 ≤ 1 (rows apart 100,250-100,250) | 1.00 |
+| `public.commission_invoice_charge` | rows 499,519 ≤ 537,580 | 499,519 ≤ 1,612,740 | 1,960 ≤ 537,580 | - | 0.93 |
+| `public.ledger_entry` | rows 57,548 ≤ 65,223 | 57,548 ≤ 195,669 | 61,548 ≤ 69,223 | ledger_entry_reversed_once_uq: scans 4,000-4,000 ≤ 4,610, entries 0-0 ≤ 13,830 | 0.89 |
+| `public.commission_credit_alloc` | scans (tiny, 0 p.) 19,600 ≤ 22,100 | - | 19,600 ≤ 22,100 | - | 0.89 |
+| `public.commission_waiver` | scans (tiny, 0 p.) 19,599 ≤ 22,100 | - | 19,599 ≤ 22,100 | - | 0.89 |
+| `public.client_advance` | rows 12,000 ≤ 13,600 | 12,000 ≤ 40,800 | 8,002 ≤ 9,100 | - | 0.88 |
+| `private.remittance_pending` | rows 107,496 ≤ 123,721 | 107,496 ≤ 371,163 | 2 ≤ 123,721 | - | 0.87 |
+| `private.remittance_draft_line` | rows 107,496 ≤ 123,721 | 107,496 ≤ 371,163 | 53,750 ≤ 61,911 | - | 0.87 |
+| `public.remittance_run` | scans (tiny, 7 p.) 53,753 ≤ 61,911 | - | 53,753 ≤ 61,911 | - | 0.87 |
+| `public.commission_settlement` | rows 2,020 ≤ 2,500 | 2,020 ≤ 7,500 | 4,020 ≤ 4,700 | - | 0.86 |
+| `public.remittance_key_state` | rows 49,953 ≤ 59,223 | 49,953 ≤ 177,669 | 49,953 ≤ 59,223 | - | 0.84 |
+| `public.ledger_posting` | rows 207,918 ≤ 247,341 | 207,920 ≤ 742,023 | 18,516 ≤ 61,911 | - | 0.84 |
+| `public.payment` | rows 51,748 ≤ 61,911 | 51,748 ≤ 185,733 | 51,748 ≤ 61,911 | - | 0.84 |
+| `public.remittance_line` | rows 1,800 ≤ 2,200 | 1,800 ≤ 6,600 | 1,801 ≤ 2,200 | - | 0.82 |
+| `public.remittance_line_repricing` | scans (tiny, 0 p.) 1,800 ≤ 2,200 | - | 1,800 ≤ 2,200 | - | 0.82 |
+| `public.advance_repayment_request_item` | scans (tiny, 0 p.) 1,000 ≤ 1,250 | - | 1,000 ≤ 1,250 | - | 0.80 |
+
+The approval:
+
+| table | work | entries | scans | whole scans, own key | share |
+|---|---|---|---|---|---|
+| `public.ledger_entry` | rows 57,815 ≤ 64,223 | 57,816-57,817 ≤ 192,669 | 58,817 ≤ 65,223 | ledger_entry_reversed_once_uq: scans 1,000-1,000 ≤ 1,160, entries 0-0 ≤ 3,480 | 0.90 |
+| `public.remittance_run` | scans (tiny, 7 p.) 103,710 ≤ 118,346 | - | 103,710 ≤ 118,346 | - | 0.88 |
+| `public.ledger_account` | rows 53,782 ≤ 61,911 | 53,782 ≤ 185,733 | 215,951 ≤ 247,341 | - | 0.87 |
+| `public.ledger_posting` | rows 215,942 ≤ 247,341 | 215,942 ≤ 742,023 | 53,756 ≤ 61,911 | - | 0.87 |
+| `public.client_advance` | rows 4,000 ≤ 4,600 | 4,000 ≤ 13,800 | 4,000 ≤ 4,600 | - | 0.87 |
+| `private.remittance_pending` | rows 107,496 ≤ 123,721 | 107,496 ≤ 371,163 | 2 ≤ 123,721 | - | 0.87 |
+| `private.remittance_draft_line` | rows 53,748 ≤ 61,911 | 53,748 ≤ 185,733 | 1 ≤ 61,911 | - | 0.87 |
+| `public.account` | rows 153,903 ≤ 177,469 | 153,903 ≤ 532,407 | 153,903 ≤ 177,469 | - | 0.87 |
+| `public.mandate` | scans (tiny, 1 p.) 53,554 ≤ 61,911 | - | 53,554 ≤ 61,911 | - | 0.87 |
+| `public.remittance_key_state` | rows 49,953 ≤ 59,223 | 49,953 ≤ 177,669 | 1 ≤ 59,223 | - | 0.84 |
+| `public.commission_invoice` | scans (tiny, 1 p.) 101,931 ≤ 121,346 | - | 101,931 ≤ 121,346 | - | 0.84 |
+| `public.commission_credit_alloc` | rows 6,765 ≤ 8,100 | 13,530 ≤ 24,300 | 2,263 ≤ 2,700 | - | 0.84 |
+| `public.mandate_terms` | scans (tiny, 1 p.) 51,750 ≤ 61,911 | - | 51,750 ≤ 61,911 | - | 0.84 |
+| `public.portfolio` | scans (tiny, 1 p.) 51,748 ≤ 61,911 | - | 51,748 ≤ 61,911 | - | 0.84 |
+| `public.commission_invoice_charge` | rows 2,255 ≤ 2,700 | 2,255 ≤ 8,100 | 2,255 ≤ 2,700 | - | 0.84 |
+| `public.commission_settlement` | rows 3 ≤ 100 | 3 ≤ 300 | 1,003 ≤ 1,250 | - | 0.80 |
+| `public.advance_repayment_request_item` | scans (tiny, 0 p.) 1,000 ≤ 1,250 | - | 1,000 ≤ 1,250 | - | 0.80 |
+| `public.payment` | rows 51,748 ≤ 67,285 | 51,748 ≤ 201,855 | 51,748 ≤ 67,285 | - | 0.77 |
+
+(`whole`: one scan allowed and made, share 1.00 by construction. Tables of fewer than 30 reads at under half their
+bound left out.)
+
+### Mutants (CI round 4)
+Row 5's on the demonstration's world, each in the rolled-back transaction of one job; the db job's on a fresh reset,
+committed then restored (the functions' md5 checked).
+
+| Mutant | Round 3's bounds | This round's |
+|---|---|---|
+| py_basis_x8: the prepare's commission basis query run 8 times | survived (parallel: not bounded; 10.76 s) | **killed**: `ledger_posting` 1,663,344 > 247,341, `ledger_account` 8 whole scans > 1 (11.07 s) |
+| py_basis_x2 | survived | **killed**: 415,836 > 247,341, 2 whole scans > 1 |
+| n2: each credit note's allocations read twice (approval) | survived (11,500 ≤ 15,600) | **killed**: `commission_credit_alloc` 11,275 > 8,100; also by the credit-note test |
+| n3: n2 and the key's credits read by `entry_id` | survived (12,500 ≤ 15,600) | **killed**: 12,185 > 8,100; also by the credit-note test |
+| m18: `advance_open` probes the reversal twice | survived (59,862 ≤ 65,223) | **killed**: the reversal key 2,000 > 1,160 (approval), 8,000 > 4,610 (prepare) |
+| m14: an index-only read of a whole key index (`plan_sets_off_barred`) | killed by row 5 only (main, dispatch) | **killed** by row 5 (52,286 > 2,700; 552,190 entries > 8,100) **and at PR time** by the set-off test (10,400 > 60) |
+| m16: the per-advance helpers twice | killed | **killed**: `client_advance` 5,000 > 4,600, request items 2,000 > 1,250, settlements 2,006 > 1,250, the reversal key 2,000 > 1,160 (prepare: request items 2,000 > 1,250) |
+| m15: `advance_open` six times | killed | **killed**: `client_advance` 9,000 > 4,600, the reversal key 6,000 > 1,160 (prepare: 32,000 > 13,600; 24,000 > 4,610) |
+| m8: the set-off check reads advances by their text | killed | **killed**: row 5 `client_advance` 518,526 > 4,600; the set-off test 20,100 > 1,260 |
+| m1: the earlier closing credit check | killed by the credit-note test | the same (row 5 as left: not over); with the charges analysed while empty 549,935 > 2,700, with the allocations the call's documents probed 2,286 > 100 |
+| n1: the allocations' key filter dropped | killed by the credit-note test | the same (403,400 rows) |
+| m13, m13b: the waiver guard's « charging the key » false / any key | killed by the waiver test | the same |
+| m17: « Préparer maintenant » visits each reserved line's run twice | killed by the first-run test | the same (804 scans > 460) |
+
+Statistics states on row 5's world (generic plans, everything analysed, `remittance_run` or `commission_invoice`
+analysed): within every bound.
+
+### Founder question (CI round 4)
+1. Row 5's guards (supersedes CI round 3's question 1): (a) **default** — the reads bounded on every table (the jobs
+   serial; rows or a tiny table's scans, index entries, scans, a whole-table read by its scans, the advances' own key),
+   plus the fixed ceilings at the plan's figures × 2 (21.2 s, 12.2 s) and the relative check at 1.75 × the same job's
+   plain median per item; (b) the times printed only (the reads alone asserted); (c) the plan's × 1.1 on a dedicated
+   runner of fixed speed (none today).
+
+### Suites (CI round 4)
+On the second stack alone (project `collectoo-cifix`, ports 553xx); the main stack idle.
+- Worker: `ruff check .`, `ruff format --check .` (230 files) and `mypy` (strict, 230 files) are clean.
+- PR-time tests first, on a fresh reset: the two set-off tests alone pass, then the approval reads file and the
+  first-run tests; the db job's mutants (m8, m14, m13, m13b, m1, n1, n2, n3, m17) each applied, killed by its test
+  and restored (the functions' md5 the same as before).
+- `supabase test db` after a fresh reset: **Files=55, Tests=3,263, PASS** (636 s). The generated types are identical.
+- Then, on the same database without a reset, the integration step as `ci.yml` runs it: **366 passed, 1 skipped**
+  (1,143 s).
+- `scale-closeout`'s file on a fresh reset with the job's logging settings, row 8's fixture left out (`-k "not
+  row_8"`), under the 5 GB disk watchdog: **8 passed, 1 deselected** (1,544 s; the world 1,263 s; the watchdog
+  truncated the db container's log once, 593 MB). Row 5, one servicer: the plain runs' medians (history 8–10) prepare
+  7.01 s, approval 5.15 s; **the claw-back prepare 7.28 s, serial** (bound 13.19 s relative, 21.2 s ceiling: 0.55 of
+  it; 1.04 × the plain median) and **its approval 5.38 s** (bound 9.68 s relative, 12.2 s ceiling: 0.56; 1.04 ×);
+  every table within its bounds — the prepare's `ledger_posting` 207,901 rows by their keys (15,952 probes),
+  `ledger_account` one whole scan (149,934 rows, one servicer's), `account` one (50,250); the approval's
+  `commission_credit_alloc` 6,813 rows (2,271 allocations; bound 8,100), the reversal key 1,000 probes (the table
+  57,831 rows / 58,833 scans). Rows 1–4, 6, 7 and V3 as before (`docs/benchmarks/remittances.md` « M2c-7f-2, CI round
+  4 of PR #53 »). Row 8 (its 5,000-payout fixture, untouched) was not run: CI run 46201274278 passed it on `60eb36e`.
+- The demonstration and row 5's mutants (above): one fresh reset with the job's logging settings, the file's world and
+  claw-back fixture driven up to « Préparer maintenant » with a second servicer beside, then 12 prepares and 12
+  approvals serial (and 7 of each parallel) and the mutants on it.
+- No SQL changed: the scale job's 50k remittance file was not rerun.
+- The stack's orphaned uploads deleted before each reset; the second stack stopped at the end, its volumes removed.
+
+### Left open (CI round 4), with its default
+- **The advances' primary-key probes** of `ledger_entry` (3.8–4.1 per advance) share the key with the items' (one each):
+  a regression of those alone below the table's per-item 10 % stays inside its bound. Default: keep — the helpers that
+  make them (`document_open`, `advance_open`) are held by `client_advance`, the settlements, the request items and the
+  reversal key (m15, m16, m18).
+- **The relative check compares a serial job with parallel plain jobs** (+5 % at the median for the prepare). Default:
+  keep; the history runs stay as the worker runs them.
+- **L3** (above): record only.
+- **A whole read of `ledger_posting`** (the parallel plan's choice) now fails row 5 when serial: it reads every
+  posting of the stack. Default: keep; the serial plan reads it by key on this world and on the file's own (Suites).
 
 ## Founder decisions (2026-11-09, all defaults; design §24)
 Twice-monthly runs with a deadline guard (#1); the shorter of the mandate's delay and one calendar month (#2); netting only under a clause (#3); commission on allocations only (#4); the supported grids (#5); credit notes for undone collections (#6); advances, claw-back only by clause, no hold-back (#7); **the servicer bears a return beyond its payment (#8)**; **the commission swept the day payouts are debited, bank fees on the dedicated account the servicer's cost (#9)**; IBAN changes confirmed by a second person (#10); one approver (#11); one yearly invoice series (#12); mainland-France professional clients in EUR (#13); **one dedicated account per currency (#14)**; pain.001 files uploaded by ops, the payee check kept (#15).

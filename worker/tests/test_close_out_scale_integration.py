@@ -43,11 +43,13 @@ it.
   collection of every file and the client's run (the claw-back takes the 1,000 advances back,
   oldest first, on the mandate's money): its prepare and approval jobs timed, « Avances » timed
   before its approval; its settlement at its debit (the funds pass's post_run_settlements) timed.
-  (CI rounds 2 and 3 of PR #53) Each job's reads per table within its own bound (APPROVAL_READS,
+  (CI rounds 2-4 of PR #53) Each job run with parallel query off (SERIAL: its counters then hold
+  every row it reads) and its reads within their bounds, on every table (APPROVAL_READS,
   PREPARE_READS: per item, per advance taken back, per call; reads_helpers: index-only scans
-  counted, a tiny table by its scans), whatever the runner: the deterministic guard. Its times at
-  most the plan's figures x RUNNER_SPREAD (1.5, fixed), and at most RELATIVE (1.75) x the median,
-  per item, of the last PLAIN_RUNS history runs' own jobs, at its items.
+  counted, a tiny table by its scans, a whole-table read by its scans, the advances' own keys on
+  their own terms), whatever the runner: the deterministic guard, the fine one. Its times, the
+  coarse one: at most the plan's figures x CEILING_FACTOR (2, fixed), and at most RELATIVE (1.75)
+  x the median, per item, of the last PLAIN_RUNS history runs' own jobs, at its items.
 - Row 3: before that run's payout is debited, RETURNS_IN_FLIGHT (1,000) of its own lines'
   payments returned (reversed while the run is in flight: nothing to cover yet); at its booking
   the funds pass covers them (`cover_booked_run_reversals`), timed — in the same funds pass.
@@ -76,7 +78,7 @@ import statistics
 import threading
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
@@ -167,13 +169,16 @@ NIGHTLY_INCREASE_S = 2.0  # row 4: the whole nightly, before and after 7a's chec
 # row 5: M2c-4's measures of a plain 50k run (the plan's figures; this VM's, then)
 M2C4_PREPARE_S = 10.6
 M2C4_APPROVAL_S = 6.1
-# (CI round 3 of PR #53; ADR-0014 « M2c-7f-2 — CI round 3 (PR #53) », founder question 1) row 5's
-# ceilings: the plan's figures times RUNNER_SPREAD, the spread ci.yml records for runs of the same
-# tree (25-50 %), fixed: no factor a run computes. The plan's « x 1.1 » is within one VM's noise
-# (the same claw-back approval, the same reads: 6.58-8.26 s on one world, CI round 2's verifier).
-RUNNER_SPREAD = 1.5
-PREPARE_S = M2C4_PREPARE_S * RUNNER_SPREAD  # 15.9 s
-APPROVAL_S = M2C4_APPROVAL_S * RUNNER_SPREAD  # 9.15 s
+# (CI rounds 3 and 4 of PR #53; ADR-0014 « M2c-7f-2 — CI round 4 (PR #53) », founder question 1)
+# row 5's ceilings: the plan's figures times CEILING_FACTOR, fixed: no factor a run computes. A
+# coarse guard: every table's reads are the fine one (APPROVAL_READS, PREPARE_READS), so the
+# ceilings only need to stay above what CI's runners take for the same reads — CI's one claw-back
+# approval took 8.65 s (before round 2's fix), this VM up to 8.26 s for the same reads, and ci.yml
+# records 25-50 % between runs of the same tree: 8.65 x 1.4 = 12.1 s. The plan's « x 1.1 » is
+# within one VM's noise (round 3: x 1.5, 9.15 s, left CI's 8.65 s at 0.95 of it).
+CEILING_FACTOR = 2.0
+PREPARE_S = M2C4_PREPARE_S * CEILING_FACTOR  # 21.2 s
+APPROVAL_S = M2C4_APPROVAL_S * CEILING_FACTOR  # 12.2 s
 # and against the same job's plain runs: at most RELATIVE x the median, per item, of the last
 # PLAIN_RUNS history runs' own jobs (the same world, the same runner), at the claw-back run's
 # items. RELATIVE a sixth above the noise of one job with the same reads (± 20 %: up to 1.2 / 0.8
@@ -205,6 +210,12 @@ class Reads:
     scans_per_item: float | None = None
     scans_per_advance: float | None = None
     per_call: int = PER_CALL
+    # (CI round 4 of PR #53) at most this many sequential scans reading the table whole, their rows
+    # apart (reads_helpers: they grow with the stack, the scans may not)
+    whole: int = 0
+    # (CI round 4 of PR #53) an index on its own terms (its entries at ENTRY_VERSIONS x its bound,
+    # its scans at its scans' bound): a key only the advances' paths read
+    indexes: Mapping[str, Reads] = field(default_factory=dict)
 
     def bound(self, items: int, advances: int) -> int:
         return math.ceil(self.per_item * items + self.per_advance * advances) + self.per_call
@@ -213,6 +224,18 @@ class Reads:
         per_item = self.per_item if self.scans_per_item is None else self.scans_per_item
         per_advance = self.per_advance if self.scans_per_advance is None else self.scans_per_advance
         return math.ceil(per_item * items + per_advance * advances) + self.per_call
+
+    def over(self, reads: TableReads, items: int, advances: int) -> list[tuple[str, int, int]]:
+        """What `reads` counted beyond these bounds (reads_helpers.TableReads.over)."""
+        return reads.over(
+            self.bound(items, advances),
+            self.scans_bound(items, advances),
+            self.whole,
+            {
+                name: (ix.bound(items, advances), ix.scans_bound(items, advances))
+                for name, ix in self.indexes.items()
+            },
+        )
 
 
 # (CI round 3 of PR #53; ADR-0014 « M2c-7f-2 — CI round 3 (PR #53) ») row 5's reads, table by table
@@ -224,7 +247,11 @@ class Reads:
 # below twice it where the advances alone read the table: a per-advance regression of 2 x trips
 # it. A table neither names: PER_CALL. Every bound below the one allowance each table had until
 # this round (approval 5 per item + 15 per advance + PER_CALL = 283,840; prepare 4 per item + 15
-# per advance + PER_CALL, the earlier charges RUNS + 1 per item; rows only).
+# per advance + PER_CALL, the earlier charges RUNS + 1 per item; rows only). (CI round 4 of PR
+# #53; ADR-0014 « M2c-7f-2 — CI round 4 (PR #53) ») every table bounded, the jobs serial (SERIAL):
+# the prepare's ledger_posting and ledger_account too; a whole-table read by its scans (`whole`);
+# the advances' reversal key on its own terms (`indexes`); the approval's credit allocations at
+# 1.2 x their count. The counts identical in twelve repeats of each job on one world.
 APPROVAL_READS: dict[str, Reads] = {
     # per item: its entry's postings (the line guard: four; one probe each entry), their accounts
     # (one row each of four probes), its file's account and its foreign keys (about three), its
@@ -237,7 +264,14 @@ APPROVAL_READS: dict[str, Reads] = {
     "private.remittance_pending": Reads(2.3),
     "public.remittance_run": Reads(2.2),
     "public.commission_invoice": Reads(2.2, 3.0),
-    "public.ledger_entry": Reads(1.1, 5.0, scans_per_advance=6.0),
+    # (CI round 4, F3) its entry by its key (57,813 probes: the items' and 4.1 per advance); each
+    # advance's reversal probed by its own key (advance_open: 1,000, no row) — on its own terms
+    "public.ledger_entry": Reads(
+        1.1,
+        5.0,
+        scans_per_advance=6.0,
+        indexes={"ledger_entry_reversed_once_uq": Reads(per_advance=1.15, per_call=10)},
+    ),
     "private.remittance_draft_line": Reads(1.15),
     "public.payment": Reads(1.25),
     "public.portfolio": Reads(1.15),
@@ -251,20 +285,42 @@ APPROVAL_READS: dict[str, Reads] = {
     "public.client_advance": Reads(per_advance=4.5),
     "public.commission_settlement": Reads(scans_per_advance=1.15),
     "public.advance_repayment_request_item": Reads(per_advance=1.15),
-    "public.commission_credit_alloc": Reads(per_advance=15.5, scans_per_advance=2.6),
+    # (CI round 4, F2) the closing credit check reads each allocation three times (the credit
+    # note's allocations, the key's credited sums, the invoice's): 6,765-6,900 rows for 2,255-2,300
+    # allocations; at most 8 per advance, 1.17-1.20 x them (round 3: 15.5, 2.3 x)
+    "public.commission_credit_alloc": Reads(per_advance=8.0, scans_per_advance=2.6),
     "public.commission_invoice_charge": Reads(per_advance=2.6),
 }
 PREPARE_READS: dict[str, Reads] = {
     # per item: its pending row and its draft line (each read twice), its entry, its payment (two
-    # index entries per row while its allocation's update is fresh), its file (the accounts read
-    # whole once), its key's latest state, its draft line's run (the foreign-key check)
+    # index entries per row while its allocation's update is fresh), its key's latest state, its
+    # draft line's run (the foreign-key check)
     "private.remittance_pending": Reads(2.3),
     "private.remittance_draft_line": Reads(2.3, scans_per_item=1.15),
     "public.payment": Reads(1.15),
-    "public.ledger_entry": Reads(1.1, 6.0, scans_per_advance=10.0),
+    # (CI round 4) its entry by its key (57,548 probes: the items' and 3.8 per advance); the
+    # advances' reversals probed by their own key (four per advance: 4,000, no row) — bounded on
+    # their own terms, where the table's per-item rate hid a 2 x regression of them
+    "public.ledger_entry": Reads(
+        1.1,
+        6.0,
+        scans_per_advance=10.0,
+        indexes={"ledger_entry_reversed_once_uq": Reads(per_advance=4.6, per_call=10)},
+    ),
     "public.remittance_run": Reads(1.15),
-    "public.account": Reads(1.1),
+    # (CI round 4, L1) the files' accounts: one sequential scan of the table (the planner's choice
+    # while the servicer holds most of it: 100,250 rows with a second servicer's 50,000, 50,250
+    # alone) — its rows grow with the stack, its scans may not: at most one, its index reads per
+    # item (at a production size the planner reads the servicer's accounts by its key)
+    "public.account": Reads(1.1, whole=1),
     "public.remittance_key_state": Reads(1.1),
+    # (CI round 4, F1) the commission basis, serial: each allocation entry's postings by its key
+    # (207,918 rows in 18,514 bitmap probes: 4.02 per allocation, 3.87 per item), joined to the
+    # debtor-receivable accounts — read whole by one sequential scan (299,860 rows with the second
+    # servicer), or probed one per posting, as the planner prices them: at most one whole read, its
+    # index reads per posting
+    "public.ledger_posting": Reads(4.6, scans_per_item=1.15),
+    "public.ledger_account": Reads(4.6, whole=1),
     # the earlier charges of the run's keys: one per earlier run (the totals, ADR « M2c-7f-2 review
     # fixes », VC-3)
     "public.commission_invoice_charge": Reads(float(RUNS)),
@@ -280,12 +336,16 @@ PREPARE_READS: dict[str, Reads] = {
     "public.commission_credit_alloc": Reads(per_advance=2.0 * (RUNS + 1)),
     "public.commission_waiver": Reads(per_advance=2.0 * (RUNS + 1)),
 }
-# the prepare's commission basis (each allocation entry's debtor-receivable postings) may run as a
-# parallel scan of ledger_posting joined to every debtor-receivable account (2.6 million postings at
-# 50k: 0.37 s, cheaper than the 51,748 entries' keyed probes, 0.56 s): this session sees its own
-# share of the rows, not the workers' — no count to bound (three runs of the same prepare:
-# 1,021,732, 906,712 and 820,147 ledger_posting rows); bounded by its time
-PREPARE_PARALLEL = ("public.ledger_posting", "public.ledger_account")
+# (CI round 4 of PR #53; ADR-0014 « M2c-7f-2 — CI round 4 (PR #53) ») row 5's measured jobs run
+# with parallel query off, on the worker's connection, in their own transaction (the test sets it;
+# the worker does not): a parallel scan's rows are counted by the workers, not by this backend's
+# counters (reads_helpers), so the prepare's commission basis — a parallel scan of ledger_posting
+# joined to every debtor-receivable account when allowed — read a different share each run
+# (1,021,732, 906,712 and 820,147 ledger_posting rows in round 3; 946,994 to 1,349,379 in seven
+# prepares of round 4) and was bounded by its time alone. Serial, every table's reads repeat
+# (twelve prepares: 207,918 postings by their keys, one whole read of the accounts) and are
+# bounded below; the serial prepare took 0.45 s more at the median (8.76 s against 8.31 s).
+SERIAL = "set local max_parallel_workers_per_gather = 0"
 # row 4: below this many rows, a table's reads are compared within this many rows
 SPREAD_SLACK = 50
 # row 4: the delta pass's remittance_line rows per reversal of the day (its line, the same-run
@@ -321,13 +381,16 @@ def _drain_remittances(
     """The remittances queue drained (one consumer: one client's run at a time); the documents
     jobs taken off unrun (they render PDFs and touch no booking, as the scale-payouts fixture).
     `times`: (message type, seconds) of each message handled; `reads`: (message type, its
-    transaction's reads per table: reads_helpers), read outside the timed part."""
+    transaction's reads per table: reads_helpers), read outside the timed part — the jobs then
+    run with parallel query off (SERIAL: their reads bounded, row 5)."""
     handle = remittances_handler(storage())
 
     def handler(payload: dict[str, Any], conn: psycopg.Connection[Any]) -> None:
         kind = str(payload.get("type"))
         if kind == "documents":
             return
+        if reads is not None:
+            conn.execute(SERIAL)
         before = table_reads(conn) if reads is not None else {}
         started = time.monotonic()
         handle(payload, conn)
@@ -1341,11 +1404,12 @@ def test_row_6_client_payments(clawback: Clawback) -> None:
 
 
 def _row_5_bounds(world: World, items: int) -> dict[str, float]:
-    """Row 5's time bounds (CI round 3 of PR #53). The plain reference: the median, per item, of
-    the last PLAIN_RUNS history runs' prepare and approval jobs (50k-line runs of the same world,
-    measured in the same job); the claw-back run's relative bound RELATIVE times that, at its
-    items. The ceilings: the plan's figures (M2c-4's plain runs, 10.6 s and 6.1 s) times
-    RUNNER_SPREAD, fixed. A job's bound is the lower of the two."""
+    """Row 5's time bounds (CI rounds 3 and 4 of PR #53). The plain reference: the median, per
+    item, of the last PLAIN_RUNS history runs' prepare and approval jobs (50k-line runs of the same
+    world, measured in the same job, parallel query as the worker leaves it); the claw-back run's
+    relative bound RELATIVE times that, at its items. The ceilings: the plan's figures (M2c-4's
+    plain runs, 10.6 s and 6.1 s) times CEILING_FACTOR, fixed. A job's bound is the lower of the
+    two."""
     plain = world.timings["history_jobs"][-PLAIN_RUNS:]
     out: dict[str, float] = {}
     for job, ceiling in (("prepare", PREPARE_S), ("approve", APPROVAL_S)):
@@ -1368,11 +1432,10 @@ def _row_5_reads_over(
     spec = APPROVAL_READS if job == "approve" else PREPARE_READS
     over: dict[str, list[tuple[str, int, int]]] = {}
     for table, r in reads.items():
-        if job == "prepare" and table in PREPARE_PARALLEL:
-            continue
         # a temporary table by its name in any session's pg_temp schema
-        s = spec.get(re.sub(r"^pg_temp_\d+\.", "pg_temp.", table), Reads())
-        found = r.over(s.bound(items, advances), s.scans_bound(items, advances))
+        found = spec.get(re.sub(r"^pg_temp_\d+\.", "pg_temp.", table), Reads()).over(
+            r, items, advances
+        )
         if found:
             over[table] = found
     return over
@@ -1391,12 +1454,13 @@ def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
     """§8.3 row 5 [critic] F10: 50k new collections and 1,000 open advances under the claw-back
     clause, 200 of them payout_overrun on 50k-line runs: its prepare and approval within the plan's
     figures (M2c-4's measures, 10.6 s and 6.1 s), its settlement at the debit < 2 s (1,000
-    settlement rows); « Avances » < 300 ms. (CI rounds 2 and 3 of PR #53; ADR-0014 « M2c-7f-2 —
-    CI round 3 (PR #53) », founder question) the reads first, per table, deterministic whatever
-    the runner (APPROVAL_READS, PREPARE_READS: per item, per advance; a table's rows, a tiny
-    table's scans, the index entries at ENTRY_VERSIONS x that, every scan); then the times: ≤ the
-    plan's figures x RUNNER_SPREAD, fixed, and ≤ RELATIVE x the same job's plain runs' median per
-    item at the claw-back run's items."""
+    settlement rows); « Avances » < 300 ms. (CI rounds 2-4 of PR #53; ADR-0014 « M2c-7f-2 — CI
+    round 4 (PR #53) », founder question 1) the reads first, on every table, deterministic whatever
+    the runner (the jobs serial; APPROVAL_READS, PREPARE_READS: per item, per advance; a table's
+    rows, a tiny table's scans, a whole-table read's scans, the index entries at ENTRY_VERSIONS x
+    that, every scan, the advances' own keys apart); then the times, a coarse guard: ≤ the plan's
+    figures x CEILING_FACTOR, fixed, and ≤ RELATIVE x the same job's plain runs' median per item
+    at the claw-back run's items."""
     prepares = [s for k, s in clawback.times if k == "prepare"]
     approvals = [s for k, s in clawback.times if k == "approve"]
     assert len(prepares) == 1 and len(approvals) >= 1, clawback.times

@@ -4051,3 +4051,58 @@ fixture 267 s.
 
 The db job on a fresh reset: `supabase test db` Files=55, Tests=3,263, PASS (659 s), then the integration step as
 `ci.yml` runs it, 366 passed, 1 skipped (1,167 s).
+
+### M2c-7f-2, CI round 4 of PR #53 (2026-11-29, same VM, the second stack `collectoo-cifix` alone; the main stack idle)
+
+ADR-0014 « M2c-7f-2 — CI round 4 (PR #53) ». No SQL change: row 5's bounds and the set-off reads test. Row 5's
+measured jobs run serial (`max_parallel_workers_per_gather = 0`, set by the test on the worker's connection): every
+table's reads are this backend's and repeat, so every table is bounded — the prepare's `ledger_posting` and
+`ledger_account` too; a whole-table read by its scans; the advances' reversal key on its own terms. Its times ≤ the
+plan's figures × 2 (21.2 s, 12.2 s) and ≤ 1.75 × the same job's plain median per item.
+
+**Serial and parallel, one world** (the claw-back jobs through the worker's handler, each rolled back, interleaved
+with a second servicer's plain approval; the plain medians, history 8–10: prepare 7.45 s, approval 5.30 s):
+
+| Job | Serial | Parallel (as the worker runs it) | Serial's reads |
+|---|---|---|---|
+| The claw-back prepare | 15 runs, 7.71–9.50 s (median 8.76) | 7 runs, 7.71–9.17 s (median 8.31): +0.45 s serial (+5.5 %) | identical in every run: `ledger_posting` 207,918 rows (18,514 probes), `ledger_account` one sequential scan (299,860 rows); in parallel the leader's share, 946,994–1,349,379 and 128,616–157,645 |
+| The claw-back approval | 14 runs, 5.24–6.26 s (median 5.57) | 7 runs, 5.82–6.40 s (median 5.94): no parallel plan | identical (the same counts serial and parallel) |
+| The plain approval beside them | 35 runs, 4.60–5.81 s | — | — |
+
+Every prepare wrote the same 53,748 draft lines (the same hash) and net; every approval approved the run.
+
+**The demonstration** (twelve serial repeats of each job on that world, every table's dead rows reclaimed and
+`pg_class` restored before each; judged by the test module's own bounds):
+
+| Job | « As CI meets it » | 12 repeats | Bound | At most | Reads |
+|---|---|---|---|---|---|
+| prepare | 8.52 s; committed 8.68 s | 7.71–9.50 s (median 8.77) | 14.01 s (relative; ceiling 21.2 s) | 0.68 | identical; nearest its bound `commission_invoice_charge` 0.93, `ledger_entry` and the reversal key 0.89 |
+| approval | 6.26 s | 5.24–6.21 s (median 5.57) | 9.97 s (relative; ceiling 12.2 s) | 0.63 | identical; nearest `ledger_entry` 0.90 (its reversal key 1,000 of 1,160) |
+
+Each round-3 survivor over its bounds: the basis query 8 times (`ledger_posting` 1,663,344 > 247,341; 8 whole scans of
+`ledger_account` > 1; 11.07 s), twice (415,836; 9.93 s); each credit note's allocations read twice (11,275 > 8,100;
+6.43 s), and by `entry_id` (12,185; 5.56 s); the reversal probed twice (2,000 > 1,160 in the approval, 8,000 > 4,610
+in the prepare; 5.99 s and 8.23 s). The earlier mutants as before (ADR « Mutants (CI round 4) »); m14 now also at PR
+time (the set-off test: `commission_invoice_charge` 10,400 rows > 60).
+
+`scale-closeout`'s file with this round's code, on a fresh reset with the job's logging settings, row 8's fixture left
+out (`pytest -m integration -s tests/test_close_out_scale_integration.py -k "not row_8" --durations=0`), under the 5 GB
+disk watchdog: **8 passed, 1 deselected** in 1,544 s.
+
+| Row 5 | This run | Bound |
+|---|---|---|
+| The plain runs (history 8–10): prepare / approval jobs | 7.59, 6.99, 7.01 s / 5.15, 5.15, 4.97 s (medians 7.01 / 5.15 s) | — |
+| The claw-back prepare (53,748 items), serial | **7.28 s** (1.04 × the plain median per item) | ≤ 13.19 s relative (1.75 ×, per item), ≤ 21.2 s ceiling |
+| The claw-back approval, serial | **5.38 s** (1.04 ×) | ≤ 9.68 s relative, ≤ 12.2 s ceiling |
+| Its prepare's reads | `commission_invoice_charge` 499,480 rows; `ledger_posting` 207,901 rows in 15,952 probes; `ledger_account` one sequential scan (149,934 rows); `remittance_pending`, `remittance_draft_line` 107,496; `payment` 51,748 rows (107,138 entries); `ledger_entry` 57,548 rows in 61,548 scans; `remittance_run` 53,753 scans (7 pages); `account` one sequential scan (50,250 rows); `client_advance` 12,000 rows in 8,002 scans; `commission_credit_alloc`, `commission_waiver` 19,611 / 19,610 probes | per table (ADR « CI round 4 », the prepare's table) |
+| Its approval's reads | `ledger_posting` 215,924; `account` 153,915; `remittance_pending` 107,496; `remittance_run` 103,706 scans (7 pages); `commission_invoice` 101,931 scans; `ledger_entry` 57,831 rows in 58,833 scans; `ledger_account` 53,781 rows in 215,933 scans; `commission_credit_alloc` 6,813 rows (13,626 entries, 2,279 probes); `client_advance` 4,000; `commission_invoice_charge` 2,271; `commission_settlement` 1,003 probes | per table (the approval's table) |
+
+The history's ten prepare jobs 6.50–7.59 s and approval jobs 4.73–5.55 s; « prepared and approved » 12.0–14.0 s. The
+other rows: row 1 the debit chunk 3.8 / 4.4 s, the cover statement 0.59 / 0.87 s; row 4 the delta pass 0.074 / 0.081 s,
+the full pass 0.82 s (10 booked runs), the whole nightly 14.77 s (15.92 s without 7a's checks); row 6 median 50, p99
+77, max 98 ms; row 3 `cover_booked_run_reversals` 0.52 s, `post_run_settlements` 0.05 s (1,000 settlement rows); row 7
+2.96 s (5.01 s with a lock held); V3 2.00 s with a death; « Avances » 101 / 113 ms; the world 1,263 s, the claw-back
+fixture 265 s.
+
+The db job on a fresh reset: `supabase test db` Files=55, Tests=3,263, PASS (636 s), then the integration step as
+`ci.yml` runs it, 366 passed, 1 skipped (1,143 s).

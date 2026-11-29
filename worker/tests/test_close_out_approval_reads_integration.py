@@ -27,7 +27,10 @@ reads each document's kind and client by its key, the bars and openings once per
 
 - `test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances`: a client with ADVANCES advances, their
   settles: the client-level helpers called a bounded number of times (track_functions: deterministic), the rows read
-  a few per advance. On the earlier body: 2 x ADVANCES + 3 calls.
+  a few per advance. On the earlier body: 2 x ADVANCES + 3 calls. (CI round 4 of PR #53) Every table it reads within
+  its own bound (reads_helpers: rows or a tiny table's scans, index entries, scans; SET_OFF_READS per advance, SLACK
+  for the call), beside PLANTED invoices and charges of two other clients: an index-only read of a whole index (m14,
+  until now seen only by the volume job on main) fails it at PR time.
 - `test_the_set_off_check_is_the_same_as_before`: the earlier body and this one side by side (rolled back), for
   clients with no event, a liquidation, a proceeding opened before or after their documents, one in the future; the
   documents an invoice, a credit note, an advance (born before or after the opening) or none; settles of each kind,
@@ -46,6 +49,7 @@ probe) was held by no test: its « or false » mutant passed them all.
 from __future__ import annotations
 
 import json
+import math
 import re
 import uuid
 from datetime import date, timedelta
@@ -90,6 +94,13 @@ ADVANCES = 200
 CLIENT_CALLS = 6  # the client-level helpers' calls in one set-off check, whatever its documents
 CLIENT_HELPERS = ("client_set_off_barred", "client_opening_date")
 PER_ADVANCE = 6  # rows read per advance settle (its advance, its invoice probe)
+# (CI round 4 of PR #53) every table the set-off check reads: (its work, its scans) per advance settle, SLACK beside —
+# each document probed by its key, once (measured: 200 advances, 200 rows in 200 probes; their invoice probes 200, no
+# row; the client's events 5 probes); a table not named, SLACK
+SET_OFF_READS: dict[str, tuple[float, float]] = {
+    "public.client_advance": (1.25, 1.25),
+    "public.commission_invoice": (0.0, 1.25),
+}
 BORN = date(2026, 6, 1)  # the first planted advance's birth (its entry's effective date)
 
 
@@ -254,6 +265,18 @@ def _plant_documents(
     return ids
 
 
+def _set_off_over(reads: dict[str, TableReads]) -> dict[str, list[tuple[str, int, int]]]:
+    """(CI round 4 of PR #53) every table the set-off check read beyond its bound (reads_helpers.TableReads.over: its
+    rows, or a tiny table's scans; its index entries; its scans): SET_OFF_READS per advance, SLACK for the call."""
+    over = {}
+    for table, r in reads.items():
+        work, scans = SET_OFF_READS.get(table, (0.0, 0.0))
+        found = r.over(math.ceil(work * ADVANCES) + SLACK, math.ceil(scans * ADVANCES) + SLACK)
+        if found:
+            over[table] = found
+    return over
+
+
 def _calls(conn: psycopg.Connection[Any]) -> dict[str, int]:
     rows = conn.execute(
         """select funcname, sum(calls)::bigint from pg_stat_xact_user_functions
@@ -272,6 +295,9 @@ def test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances(
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         ids = _plant_documents(conn, org, client, ADVANCES)
         settles = [{"kind": "advance", "ref": a, "amount": "10000"} for a in ids]
+        # (CI round 4 of PR #53) PLANTED invoices and charges of two other clients beside (the credit-note test's plant,
+        # analysed): a read of a whole table or index of theirs is seen whatever the stack holds (m14)
+        _plant_charges(conn, "planted")
         if plans == "generic":
             conn.execute("set local plan_cache_mode = force_generic_plan")
         conn.execute("set local track_functions = 'all'")
@@ -285,18 +311,25 @@ def test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances(
         )
         conn.execute("reset role")
         calls = {f: n - before_calls.get(f, 0) for f, n in _calls(conn).items()}
-        reads = _rows(
-            conn,
-            before,
-            ("public.client_advance", "public.commission_invoice", "public.client_status_event"),
-        )
+        every = reads_since(conn, before)
+        reads = {
+            t: every[t].read if t in every else 0
+            for t in (
+                "public.client_advance",
+                "public.commission_invoice",
+                "public.client_status_event",
+            )
+        }
     client_calls = sum(calls.get(f, 0) for f in CLIENT_HELPERS)
+    over = _set_off_over(every)
     print(
-        f"\nthe set-off check of {ADVANCES} advances ({plans} plans): calls {calls}, rows read {reads}"
+        f"\nthe set-off check of {ADVANCES} advances ({plans} plans): calls {calls}, rows read {reads}; every table"
+        f" {every}"
     )
     assert changed is False, changed
     assert client_calls <= CLIENT_CALLS, calls
     assert sum(reads.values()) <= PER_ADVANCE * ADVANCES + SLACK, reads
+    assert over == {}, over
 
 
 def _earlier_body() -> str:
