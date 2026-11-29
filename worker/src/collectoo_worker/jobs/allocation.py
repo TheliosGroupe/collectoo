@@ -11,14 +11,17 @@ lifted or an ops decision. One transaction (the queue's, exactly once):
    or this run sees it), then the payments FOR UPDATE SKIP LOCKED (a payment an ops command holds is
    left to that command; the run is queued again a little later). When the chunk is full the job
    queues its continuation (`after`: where it ended) in the same transaction;
-3. load the files: status, currency, regime, servicing start, blocking holds, allocation policies,
-   each receivable's postings summed per date, and the credit-note proposals of files with a credit;
+3. stamp the read (private.allocation_begin: M2c-7f-3, MB-1), then load the files: status,
+   currency, regime, servicing start, blocking holds, the client's mandate's end, allocation
+   policies, each receivable's postings summed per date, and the credit-note proposals of files
+   with a credit;
 4. gate each payment (`gate`: closed file, other currency, hold, before the servicing start, credit
    note to apply; every gate ops released is passed), then plan it with the pure waterfall
    (`payments.allocation`), in order, on in-memory balances: a later payment of the same file sees
    what an earlier one took, as the ledger will;
-5. COPY the plans and call `private.post_allocations`, which re-checks them and posts set-based (one
-   `allocation` entry per payment and file, the client notification, the payment's state).
+5. COPY the plans and call `private.post_allocations`, which re-checks them (an end of a
+   client's mandate known after the stamp included) and posts set-based (one `allocation` entry
+   per payment and file, the client notification, the payment's state).
 
 No model, no LLM: amounts come from the ledger and the waterfall only (CLAUDE.md).
 """
@@ -225,6 +228,10 @@ def run_allocate(conn: Conn, payload: dict[str, Any]) -> dict[str, Any]:
         )
     if not targets:
         return {"payments": 0}
+    # (M2c-7f-3, MB-1) the working tables, and the stamp of this read of the files: the post refuses
+    # an end of a client's mandate known after it (one this read could not see: an old « Tutelle ou
+    # curatelle » row qualified meanwhile), so it is taken before the files are read
+    conn.execute("select private.allocation_begin()")
     files = load_files(conn, org, {t.account_id for t in targets})
     policies = load_policies(conn, org)
     loaded = time.monotonic()
@@ -407,7 +414,8 @@ def load_policies(conn: Conn, org: str) -> list[PolicyRow]:
 
 
 def post(conn: Conn, org: str, plans: Sequence[Plan], trigger: str) -> dict[str, Any]:
-    conn.execute("select private.allocation_begin()")
+    """COPY the plans into the working tables private.allocation_begin made (run_allocate calls it
+    before reading the files: its stamp), then post them."""
     with (
         conn.cursor() as cur,
         cur.copy(

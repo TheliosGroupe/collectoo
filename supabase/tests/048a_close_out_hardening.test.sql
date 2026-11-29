@@ -3334,9 +3334,9 @@ select is(pg_temp.iso('h14_dead', true), pg_temp.iso('h14_dead'), 'H14: the same
 -- (review round 1, MB-1) Durand (a7): an old « Tutelle ou curatelle » row (recorded two days ago, effective d − 2, before
 -- 7d-1: still to qualify, it ends nothing), then the payment matched, the gate's read and the job's targets: the gate
 -- and the backstop agree that the row ends nothing — the post allocates. (The row qualified as a tutelle between the
--- gate's read and the post is not refused: ADR-0014 « M2c-7f-1 review fixes », round 1, MB-1, left open — the
--- comparison the review proposed refuses 046c's fixtures, which post in one transaction payments matched at its start
--- after a qualification stamped later.)
+-- gate's read and the post: ADR-0014 « M2c-7f-1 review fixes », round 1, MB-1, left open then — the comparison the
+-- review proposed refuses 046c's fixtures, which post in one transaction payments matched at its start after a
+-- qualification stamped later; refused since M2c-7f-3 by the job's stamp: 048b.)
 create or replace function pg_temp.h14q_never() returns jsonb language plpgsql as $$
 declare d date := private.paris_today(); v text; gate text;
 begin

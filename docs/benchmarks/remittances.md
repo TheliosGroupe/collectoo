@@ -4106,3 +4106,63 @@ fixture 265 s.
 
 The db job on a fresh reset: `supabase test db` Files=55, Tests=3,263, PASS (636 s), then the integration step as
 `ci.yml` runs it, 366 passed, 1 skipped (1,143 s).
+
+### M2c-7f-3: the carried items (2026-11-28 and 29, same VM, this slice alone on the main stack, each run right after `supabase db reset`, the volume jobs with CI's logging settings)
+
+Migration `20261204090000_close_out_carried.sql` and the allocation job's stamp (ADR-0014 « M2c-7f-3 »). Rows read
+(`pg_stat_xact_*`: sequential reads and the index entries returned) under 7f-1's no-statistics plant
+(`_flight_plant`, rebuilt keys), each call warmed once; 7f-3 / the body before (applied beside it in the same
+transaction):
+
+| Read | flight | flight, booked history and payouts in flight |
+|---|---|---|
+| « Virements » (`transfer_overview`) | 6 / 561 | 12,710 / 18,265 |
+| « Générer le fichier » (`generate_transfer_file`) | 9 / 564 | 15,016 / 20,571 |
+| « Télécharger » (`transfer_file_download`; at the share, above it) | 24, 27 / 577 | 2,525, 2,528 / 8,078 |
+| « Comptabiliser comme approvisionnement » (`link_debit`, own_credit; the file's order) | 14 / 291 | 14 / 2,791 |
+
+The nightly (`run_payment_checks`; its transfer checks `run_transfer_checks`), `bank_transfer` rows:
+
+| State | the servicer's transfers (in flight) | nightly | transfer checks | 2,000 foreign transfers more | 5 currencies owing more | before 7f-3, the last state |
+|---|---|---|---|---|---|---|
+| flight | 558 (558) | 2,913 | 2,323 | +2,000 / +0 | +150 | 46,475 / 13,097 |
+| booked history | 5,558 (558) | 7,913 | 2,323 | +2,000 / +0 | +150 | 56,475 / 18,097 |
+| big | 10,558 (5,558) | 37,913 | 27,323 | +2,000 / +0 | +150 | 156,475 / 53,097 |
+
+The nightly's runs in flight, 10,000 other servicers' runs in flight unseen by the analyse, generic plans: 30
+`remittance_run` rows for the servicer's 6 (`pending_item_deadlines` 18, `inflight_overdue_lines` 6, the checks'
+insert 6); no BitmapAnd with `remittance_run_pending_uq`. 7f-1 H1's forgotten statistics: the nightly 200
+`bank_transfer` rows (bound 540; 18,160 with the bound index and the strict key spelling).
+
+The pooled accounts' race (two sessions released together onto one new 5120 account): 20 rounds, each posted both
+entries on one account; on the old conflict clause one round of 6, then one of 20, raised `unique_violation`.
+
+The night's reads of the servicer's invoices (item 6; 7c-1's plant, the servicer's 10,001 invoices and 2,000 other
+servicers' after the analyse; auto_explain, each scan's rows): at the default page cost every scan within 10,001 (11
+whole-servicer scans, at most 12 by design); planned at `random_page_cost` 1.1, I18's client list read **12,014** rows
+on the old body (every invoice stored; PR #53's CI order once read 12,031 at the default cost) and **10,001** fenced.
+The planner's two plans of that list (the servicer's key by bitmap / `commission_invoice_client_idx` whole in its
+order): 3,498 / 5,167 on 7c-1's plant; 4,390 / 4,585 with the servicer's invoices issued client by client.
+
+The final suites on the slice's code (each group on a fresh reset; the second stack ran another session's suites
+during most of them, so the times run slower than the VM alone: this slice's first run of the same suites, before item
+6, gave the 50k allocation 54.8 s and the db job's integration step 1,078 s):
+- `supabase test db` **3,269 passed** in 618 s (56 files; `033` unchanged); the types unchanged; the db job's
+  integration step **360 passed, 1 skipped** in 1,359 s: the db job's steps about 2,010 s (33.5 min) locally; the
+  `machine` job's step (after a reset, seed 7) **4 passed** in 221 s.
+- `make eval` green (mapping 1.000, reconciliation 96.0 %, 0 wrong); the worker's lint, types and unit tests (1,312 passed, 7 xfailed) green; no web change, no E2E.
+- `scale` **15 passed** in 1,466 s: the 50k run allocated in 70.1 s, its posts 10.5–12.7 s per 10,000 (the earlier
+  run 54.8 s, 8.2–8.7 s; 7f-2 round 2 61.6 s, 8.8–9.9 s), prepared in 7.4 s; receipts 13.4 ms each; the nightly over
+  50,000 payments 3.4 s; the 5,000-refund file generated in 3.45 s, its nightly 0.48 s; the cancellation file's nightly
+  0.94 s reading 55,748 `bank_transfer` rows (as before).
+- `scale-payouts` **6 passed** in 1,307 s and, after the container restart, 1,254 s: « Générer le fichier » for 5,000
+  payouts (+50 cancelled) **3.84 / 3.52 s** (the earlier run 2.79 s; 7f-2 round 2 2.83 s), its first download 4.66 /
+  3.72 s, « Virements » 1.92 / 1.49 s; the batch line's funds pass 17.2 / 15.9 s; the 2,000 held chained runs' nightly
+  12.69 / 14.53 s.
+- `scale-closeout` **9 passed** in 2,366 s (7f-2 round 2: 2,444 s; the VM alone, the second stack stopped): the
+  history's ten prepares and approvals 11.2 → 14.4 s (7f-2: 10.7 → 12.6 s), each run collected in 80.8–95.2 s (the
+  first 121.5 s) and booked in 0.8–1.2 s; row 1 3.9 / 4.2 s and 0.56 / 0.58 s; row 4's whole nightly 2.12 / 14.45 s
+  (2.13 / 15.62 s without 7a's checks; 7f-2: 2.03 / 14.22 s); **row 5's prepare 7.73 s** (bound 11.66 s; 7f-2:
+  8.38 s), its approval 5.61 s; row 6 49 / 80 / 166 ms; row 7 1.13 s (wall 3.64 s); row 8 15.2 s (7f-2: 14.2 s); V3
+  1.86 s. The world 1,235 s, row 8's fixture 825 s, the claw-back fixture 260 s.
+- Then `supabase db reset`, the stack left running.

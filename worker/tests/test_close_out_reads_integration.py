@@ -40,6 +40,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -728,15 +729,17 @@ OTHER_INVOICES = 2_000
 BY_DESIGN = 12
 
 
-def test_the_nights_statements_read_the_servicers_invoices_once_each(
-    owing: dict[str, Any],  # noqa: F811 - the shared fixture
-) -> None:
-    """7c-1's plant (the servicer's own invoices for two other clients: 10,000, n_distinct 2): its night read them
-    18 times, 180,012 rows (docs/benchmarks/remittances.md, 7c-1). Attributed scan by scan (auto_explain, nested
-    statements, actual rows): each scan reads them at most once — a sub-check that sums or lists the servicer's
-    invoices reads each once, by design (BY_DESIGN of them, in one statement), and every per-row read is a keyed read
-    of its own document (private.document_open and the like: one row each), never the servicer's invoices once per
-    row of another read."""
+# (M2c-7f-3, item 6) the page cost of a random read as SSD storage is priced (the setting commonly recommended for it):
+# there, the night's client list of I18 (« settlement_ledger ») priced commission_invoice_client_idx read whole in its
+# order below the servicer's key (the near tie 7f-1 left open, « M2c-7f-1 », Left open: the db job's order once tipped
+# it at the default cost; at 1.1 it tips on a fresh database too, chosen at 4,937; at 1.5 the keyed plan, at 5,853)
+SSD_PAGE_COST = 1.1
+
+
+def _nights_invoice_scans(owing: dict[str, Any], page_cost: float | None) -> None:  # noqa: F811 - the shared fixture
+    """The servicer's invoices read by the night's statements under 7c-1's plant, each scan attributed (auto_explain,
+    nested statements, actual rows) and bounded: at most the servicer's invoices + PER_CALL each, at most BY_DESIGN
+    such scans; `page_cost`, when given, the random page cost the night is planned at."""
     tenant = owing["tenant"]
     org = str(tenant["servicer"])
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
@@ -761,6 +764,8 @@ def test_the_nights_statements_read_the_servicers_invoices_once_each(
             (org,),
         ).fetchone() or (0, 0)
         assert stored >= invoices + OTHER_INVOICES, (stored, invoices)
+        if page_cost is not None:
+            conn.execute(f"set local random_page_cost = {page_cost}")
         conn.execute("set role postgres")
         plans = _plans(conn, "select private.run_payment_checks(%s)", org)
         conn.execute("reset role")
@@ -784,6 +789,29 @@ def test_the_nights_statements_read_the_servicers_invoices_once_each(
     for body, alias, read, loops in scans:
         assert read <= invoices + PER_CALL, (alias, read, loops, body)
     assert len(scans) <= BY_DESIGN, scans
+
+
+def test_the_nights_statements_read_the_servicers_invoices_once_each(
+    owing: dict[str, Any],  # noqa: F811 - the shared fixture
+) -> None:
+    """7c-1's plant (the servicer's own invoices for two other clients: 10,000, n_distinct 2): its night read them
+    18 times, 180,012 rows (docs/benchmarks/remittances.md, 7c-1). Attributed scan by scan (auto_explain, nested
+    statements, actual rows): each scan reads them at most once — a sub-check that sums or lists the servicer's
+    invoices reads each once, by design (BY_DESIGN of them, in one statement), and every per-row read is a keyed read
+    of its own document (private.document_open and the like: one row each), never the servicer's invoices once per
+    row of another read."""
+    _nights_invoice_scans(owing, None)
+
+
+def test_the_nights_client_list_reads_the_servicers_invoices_by_key_at_ssd_page_costs(
+    owing: dict[str, Any],  # noqa: F811 - the shared fixture
+) -> None:
+    """(M2c-7f-3, item 6) The same night planned at SSD_PAGE_COST, the near tie planted: I18's list of the servicer's
+    clients (« select distinct client_organization_id … where organization_id = … ») is fenced by the servicer's key
+    (any index of it, never commission_invoice_client_idx read whole in its order), so every scan stays within the
+    same bound. The body before 7f-3 read every servicer's invoices there (12,014 rows, all stored, against 10,061;
+    CI's order once did at the default cost, 12,031: PR #53)."""
+    _nights_invoice_scans(owing, SSD_PAGE_COST)
 
 
 # H8 (the audit of status-filtered updates beside a key array) --------------------------------------------------------
@@ -1309,6 +1337,11 @@ def _flight_plant(
     # keyed by chance (43 rows for top_up_overview in the module's order, 1,702 on a fresh database); rebuilt, it is
     # the plant's size whatever ran before, as the db job's was its rows' (107 pages)
     conn.execute("reindex index public.bank_transfer_org_idx")
+    # (M2c-7f-3) and the servicers' text key's index, rebuilt the same way: the earlier tests' rolled-back plants of the
+    # same servicer (a fixture's: 7e-1's top-up servicer, `topped`) leave their dead entries under its keys, which a
+    # bitmap read of it returns again at each call (none killed); the bound then depended on what ran before (5,000
+    # dead payouts of the big plant read twice by the next nightly's transfer checks)
+    conn.execute("reindex index public.bank_transfer_servicer_flight_key_idx")
     conn.execute("delete from pg_statistic where starelid = 'public.bank_transfer'::regclass")
     for relation, (tuples, pages) in DB_JOB_RELATIONS.items():
         conn.execute(
@@ -1344,11 +1377,11 @@ def test_the_servicers_flight_is_read_by_its_key_without_statistics(history: int
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         _flight_plant(conn, tenant, own, history=history)
         owed = int(one(conn, "select private.servicer_owed_minor(%s, 'EUR')", (org,)))
-        transfers = int(
-            one(
-                conn, "select count(*) from public.bank_transfer where organization_id = %s", (org,)
-            )
-        )
+        transfers, in_flight = conn.execute(
+            """select count(*), count(*) filter (where status in ('ordered', 'in_file'))
+               from public.bank_transfer where organization_id = %s""",
+            (org,),
+        ).fetchone() or (0, 0)
 
         def call(name: str, sql: str, *params: Any) -> Any:
             before = _file_rows(conn)
@@ -1389,6 +1422,16 @@ def test_the_servicers_flight_is_read_by_its_key_without_statistics(history: int
     # the whole nightly: CC-1's bound (a few reads per transfer of the servicer, never every servicer's in flight)
     nightly = measured["run_payment_checks (whole)"].get("bank_transfer", 0)
     assert nightly <= PER_ROW * transfers + PER_CALL, (nightly, transfers, measured)
+    # (M2c-7f-3, item 3) and its booked past read once only, by I20 (transfer_booked_once: every transfer of the
+    # servicer, by design): a few reads per transfer in flight beside it (before 7f-3, transfer_already_debited's
+    # « ordered, or in a file replacing another » read every transfer of the servicer again: 14,143 rows with the
+    # history against 12,275)
+    assert nightly <= transfers + PER_ROW * in_flight + PER_CALL, (
+        nightly,
+        transfers,
+        in_flight,
+        measured,
+    )
 
 
 # CI round, PR #52, round 2 -------------------------------------------------------------------------------------------
@@ -1756,3 +1799,585 @@ def test_no_partial_index_of_the_transfers_is_read_without_its_key() -> None:
                 taken[condition] = index
     assert len(rows) >= 12, rows
     assert not unbound and not taken, (unbound, taken)
+
+
+# M2c-7f-3 (plan docs/design/m2c-7f-plan.md §9, items 2 to 4; ADR-0014 « M2c-7f-3 ») ------------------------------------
+# the bodies 7f-3 replaces: each function's latest definition in the migrations before 7f-3's, read from the files and
+# applied in a test's rolled-back transaction beside the new one (the same calls, their results compared)
+MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase/migrations"
+CARRIED = "20261204090000_close_out_carried.sql"
+
+
+def _body_before(name: str, before: str = CARRIED) -> str:
+    """`name`'s latest `create [or replace] function` among the migration files before `before`, whole."""
+    for path in sorted(MIGRATIONS.glob("*.sql"), reverse=True):
+        if path.name >= before:
+            continue
+        text = path.read_text()
+        starts = [
+            text.rfind(f"create or replace function {name}("),
+            text.rfind(f"create function {name}("),
+        ]
+        start = max(starts)
+        if start >= 0:
+            body = text[start : text.index("\n$$;", start) + len("\n$$;")]
+            return body.replace(
+                f"create function {name}(", f"create or replace function {name}(", 1
+            )
+    raise LookupError(name)
+
+
+def _outcome(conn: psycopg.Connection[Any], sql: str, params: tuple[Any, ...]) -> Any:
+    """`sql`'s value, or its refusal (SQLSTATE, message and detail), in a savepoint."""
+    try:
+        with conn.transaction():
+            return one(conn, sql, params)
+    except psycopg.Error as exc:
+        return {
+            "error": exc.sqlstate,
+            "message": exc.diag.message_primary,
+            "detail": exc.diag.message_detail,
+        }
+
+
+# the « big » plant's in-flight transfers in a file that each per-call read may take once (the cash position's), the
+# share the sweep checks leave (a credit on the servicer's 4679 sets it: SUPERSEDING_ROOM, as round 2's test)
+CARRIED_ROOM = SUPERSEDING_ROOM
+
+
+def _share_credit(conn: psycopg.Connection[Any], org: str, room: int) -> None:
+    """A credit on the servicer's 4679 (EUR; no trigger) such that its share less its sweeps in flight is `room`."""
+    share = -int(
+        one(
+            conn,
+            """select coalesce(sum(lp.amount_minor), 0) from public.ledger_account la
+               join public.ledger_posting lp on lp.ledger_account_id = la.id
+               where la.organization_id = %s and la.book = 'due_to_servicer' and la.currency = 'EUR'""",
+            (org,),
+        )
+    )
+    due = one(
+        conn,
+        "select id from public.ledger_account where organization_id = %s and book = 'due_to_servicer' and currency = 'EUR'",
+        (org,),
+    )
+    credit = room + _flight_sum(conn, org, "sweep") - share
+    _raw(
+        conn,
+        "public.ledger_posting",
+        f"""insert into public.ledger_posting (entry_id, line_no, ledger_account_id, amount_minor, currency, effective_date)
+           values (gen_random_uuid(), 1, '{due}', {-credit}, 'EUR', current_date)""",  # noqa: S608
+    )
+
+
+def _superseding_file(  # noqa: PLR0913, PLR0917 - the plant's keys
+    conn: psycopg.Connection[Any],
+    tenant: dict[str, Any],
+    own: str,
+    model: str,
+    amount: int,
+    file_id: str,
+) -> None:
+    """_superseding_sweep's file under fixed keys (its id `file_id`; its sweep's and its number derived from it)."""
+    sweep = str(uuid.uuid5(uuid.NAMESPACE_URL, f"sweep-{file_id}"))
+    number = f"TF-2099-{uuid.UUID(file_id).int % 10**9:09d}"
+    org, bank = str(tenant["servicer"]), str(tenant["bank"])
+    _raw(
+        conn,
+        "public.transfer_file",
+        f"""insert into public.transfer_file
+           select (jsonb_populate_record(null::public.transfer_file, to_jsonb(f)
+                    || jsonb_build_object('id', '{file_id}', 'debtor_bank_account_id', '{bank}',
+                         'number', '{number}', 'msg_id', '{number}', 'status', 'generated',
+                         'storage_path', f.storage_path || '-{file_id}',
+                         'nb_of_txs', 1, 'ctrl_sum_minor', {amount}, 'download_count', 0,
+                         'first_downloaded_at', null, 'first_downloaded_by', null))).*
+           from public.transfer_file f where f.id = '{model}'""",  # noqa: S608 - the tests' own constants
+    )
+    _raw(
+        conn,
+        "public.bank_transfer",
+        f"""insert into public.bank_transfer (id, organization_id, kind, debtor_bank_account_id,
+             creditor_bank_account_id, currency, amount_minor, payee_name, payee_iban, end_to_end_id,
+             requested_execution_date, status, transfer_file_id)
+           values ('{sweep}', '{org}', 'sweep', '{bank}', '{own}', 'EUR', {amount}, 'Plant', '{tenant["iban"]}',
+                   'SWP' || upper(substr(md5('{sweep}'), 1, 12)), current_date, 'in_file', '{file_id}')""",  # noqa: S608
+    )
+    _raw(
+        conn,
+        "public.transfer_file_item",
+        f"""insert into public.transfer_file_item (file_id, seq, transfer_id, organization_id, pmt_inf_id,
+             execution_date) values ('{file_id}', 1, '{sweep}', '{org}', '{number}-1', current_date)""",  # noqa: S608
+    )
+
+
+@pytest.mark.parametrize(
+    "big", (False, True), ids=("flight", "flight, booked history and payouts in flight")
+)
+def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
+    topped: dict[str, Any],  # noqa: F811 - the shared fixture
+    big: bool,
+) -> None:
+    """(M2c-7f-3, item 2; CI round 2's verifier, ADR-0014 « M2c-7f-1 — CI round (PR #52) ») Under round 1's state
+    (_flight_plant: no bank_transfer statistics, the flight index bloated, every plan generic), and again (`big`)
+    beside the servicer's booked past and a run's payouts in flight, on 7e-1's top-up servicer: the reads that summed
+    or looked up the servicer's sweeps or top-ups in flight by `organization_id` and constants — each a read of its
+    whole set in flight by bank_transfer_org_idx — read their own key's rows per call:
+    - « Virements » (public.transfer_overview): its sweep preview's sum by private.servicer_flight_minor;
+    - « Générer le fichier » (public.generate_transfer_file): the same sum, also with the share left positive;
+    - « Télécharger » (public.transfer_file_download): a generated file's sweep weighed against the share less the
+      other sweeps in flight, at the threshold and one above it;
+    - « Comptabiliser comme approvisionnement » (public.link_debit, own_credit): the top-up its credit's TOP id names,
+      by that id.
+    Each call's result equals the old body's (applied beside it in the same transaction); its rows of bank_transfer
+    are at most PER_CALL, plus PER_ROW per transfer it lists or locks, plus the account's transfers in a file (the cash
+    position reads each once)."""
+    tenant, own = topped["tenant"], topped["own"]
+    org, user, bank = str(tenant["servicer"]), str(tenant["staff"]), str(tenant["bank"])
+    measured: dict[str, dict[str, int]] = {}
+    before_7f3: dict[str, dict[str, int]] = {}
+    differ: dict[str, Any] = {}
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        _flight_plant(
+            conn,
+            tenant,
+            own,
+            history=FLIGHT_HISTORY if big else 0,
+            payouts=FLIGHT_PAYOUTS if big else 0,
+        )
+        in_file = _in_file(conn, bank)
+        ordered = int(
+            one(
+                conn,
+                """select count(*) from public.bank_transfer where debtor_bank_account_id = %s and status = 'ordered'
+                     and kind in ('payout', 'refund')""",
+                (bank,),
+            )
+        )
+
+        def call(name: str, function: str, sql: str, *params: Any, setup: Any = None) -> Any:
+            """The call with the new body, untimed (its plans made, the dead index entries it meets marked: a first
+            reader of the plant reads them, a later one does not), then measured, then with the old body (measured,
+            its result compared)."""
+            values = []
+            for arm in ("warm", "new", "old"):
+                with conn.transaction(force_rollback=True):
+                    if arm == "old":
+                        conn.execute(_body_before(function))
+                    if setup is not None:
+                        setup()
+                    before = _file_rows(conn)
+                    _as(conn, user)
+                    value = _outcome(conn, sql, params)
+                    conn.execute("reset role")
+                    if arm != "warm":
+                        (before_7f3 if arm == "old" else measured)[name] = _delta(
+                            before, _file_rows(conn)
+                        )
+                        values.append(value)
+            if values[0] != values[1]:
+                differ[name] = values
+            return values[0]
+
+        overview = call(
+            "transfer_overview", "public.transfer_overview", "select public.transfer_overview()"
+        )
+        made = call(
+            "generate_transfer_file",
+            "public.generate_transfer_file",
+            "select public.generate_transfer_file(%s, %s)",
+            str(uuid.uuid4()),
+            bank,
+        )
+        shared = call(
+            "generate_transfer_file (share left)",
+            "public.generate_transfer_file",
+            "select public.generate_transfer_file(%s, %s)",
+            str(uuid.uuid4()),
+            bank,
+            setup=lambda: _share_credit(conn, org, CARRIED_ROOM),
+        )
+        downloads = {}
+        for amount in (CARRIED_ROOM, CARRIED_ROOM + 1):
+            fixed = str(uuid.uuid4())  # the planted file's id: the same in both calls
+
+            def planted(amount: int = amount, fixed: str = fixed) -> None:
+                _share_credit(conn, org, CARRIED_ROOM)
+                _superseding_file(conn, tenant, own, topped["file"], amount, fixed)
+
+            downloads[amount] = call(
+                f"transfer_file_download ({amount})",
+                "public.transfer_file_download",
+                "select public.transfer_file_download(%s, %s)",
+                fixed,
+                topped["sha"],
+                setup=planted,
+            )
+        linked = call(
+            "link_debit (own_credit)",
+            "public.link_debit",
+            "select public.link_debit(%s, %s, 'own_credit', null, null, null, %s)",
+            str(uuid.uuid4()),
+            topped["line1"],
+            "Approvisionnement (test)",
+        )
+    print(
+        f"\n7e-1's top-up servicer under round 1's plant{' with its booked past and payouts in flight' if big else ''}"
+        f" ({ordered} ordered and {in_file} in a file on its dedicated account) — rows read, 7f-3 / before:\n  "
+        + "\n  ".join(f"{n}: {r} / {before_7f3.get(n)}" for n, r in measured.items())
+    )
+    # the same results as the old bodies'
+    assert not differ, differ
+    # the share left positive: the sweep proposed is what the share leaves once the other sweeps in flight are counted
+    if isinstance(shared, dict) and "sweep_minor" in shared:
+        assert int(shared["sweep_minor"]) + int(shared["sweep_left_minor"]) == CARRIED_ROOM, shared
+    # the file's sweep at the share: served; one above it: blocked, the share named
+    blocked = {
+        amount: [b for b in (d.get("blocked") or []) if b.get("reason") == "sweep_exceeds_share"]
+        for amount, d in downloads.items()
+    }
+    assert blocked[CARRIED_ROOM] == [], downloads
+    assert [b["share_minor"] for b in blocked[CARRIED_ROOM + 1]] == [str(CARRIED_ROOM)], downloads
+    assert overview["accounts"], overview
+    assert linked is not None and made is not None
+    bounds = {
+        "transfer_overview": PER_CALL + PER_ROW * ordered + in_file,
+        "generate_transfer_file": PER_CALL + PER_ROW * ordered,
+        "generate_transfer_file (share left)": PER_CALL + PER_ROW * (ordered + 1),
+        **{f"transfer_file_download ({a})": PER_CALL + PER_ROW + in_file for a in downloads},
+        "link_debit (own_credit)": PER_CALL + PER_ROW,
+    }
+    over = {
+        name: (measured[name].get("bank_transfer", 0), bound)
+        for name, bound in bounds.items()
+        if measured[name].get("bank_transfer", 0) > bound
+    }
+    assert not over, (over, measured)
+
+
+# (link_debit) bank_transfer priced as analysed nearly empty (its pages as they are): a non-partial index's entries are
+# then priced as the table's, its pages per entry many — the end-to-end ids' unique index among them —, where
+# bank_transfer_org_idx (partial since 7f-3) keeps its own figure: a read naming the servicer and the status beside the
+# end-to-end id prices the servicer's index the cheaper (generic plans: 8.43 against 12.55 at the plant's figures)
+TABLE_SEEN_NEARLY_EMPTY = 10
+
+
+@pytest.mark.parametrize(
+    "big", (False, True), ids=("flight", "flight, booked history and payouts in flight")
+)
+def test_the_keyed_lookups_hold_with_the_transfers_priced_nearly_empty(
+    topped: dict[str, Any],  # noqa: F811 - the shared fixture
+    big: bool,
+) -> None:
+    """(M2c-7f-3, item 2) Two reads whose old form a planner could serve from another index, by chance of the db job's
+    order (one of this slice's runs did, the next did not), here in a state that prices them so whatever ran before:
+    _flight_plant, again beside the servicer's booked past and payouts in flight, with bank_transfer priced as analysed
+    nearly empty (TABLE_SEEN_NEARLY_EMPTY). Each call's rows of bank_transfer are bounded, its result the old body's:
+    - « Comptabiliser comme approvisionnement » (public.link_debit, own_credit) finds the top-up its credit's TOP id
+      names by that end-to-end id alone (bank_transfer_end_to_end_id_key, unique), the servicer, the kind and the status
+      checked on the row: at most PER_CALL plus its one booking. The body before 7f-3 named the end-to-end id beside
+      the servicer and constants, and the planner took bank_transfer_org_idx by the servicer and the status, the
+      servicer's whole set in flight (290 rows; 2,790 beside the payouts in flight);
+    - « Virements » (public.transfer_overview) reads each account's ordered payouts and refunds by the account's key, a
+      probe per account: at most PER_CALL, plus PER_ROW per ordered transfer, plus the account's transfers in a file."""
+    tenant, own = topped["tenant"], topped["own"]
+    user, bank = str(tenant["staff"]), str(tenant["bank"])
+    measured: dict[str, dict[str, int]] = {}
+    values: dict[str, Any] = {}
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        _flight_plant(
+            conn,
+            tenant,
+            own,
+            history=FLIGHT_HISTORY if big else 0,
+            payouts=FLIGHT_PAYOUTS if big else 0,
+        )
+        conn.execute(
+            "update pg_class set reltuples = %s where oid = 'public.bank_transfer'::regclass",
+            (TABLE_SEEN_NEARLY_EMPTY,),
+        )
+        in_file = _in_file(conn, bank)
+        ordered = int(
+            one(
+                conn,
+                """select count(*) from public.bank_transfer where debtor_bank_account_id = %s and status = 'ordered'
+                     and kind in ('payout', 'refund')""",
+                (bank,),
+            )
+        )
+        key = str(uuid.uuid4())
+        calls = (
+            (
+                "link_debit (own_credit)",
+                "public.link_debit",
+                "select public.link_debit(%s, %s, 'own_credit', null, null, null, %s)",
+                (key, topped["line1"], "Approvisionnement (test)"),
+                PER_CALL + PER_ROW,
+            ),
+            (
+                "transfer_overview",
+                "public.transfer_overview",
+                "select public.transfer_overview()",
+                (),
+                PER_CALL + PER_ROW * ordered + in_file,
+            ),
+        )
+        for name, function, sql, params, _bound in calls:
+            for arm in ("warm", "7f-3", "before 7f-3"):
+                with conn.transaction(force_rollback=True):
+                    if arm == "before 7f-3":
+                        conn.execute(_body_before(function))
+                    before = _file_rows(conn)
+                    _as(conn, user)
+                    values[f"{name}, {arm}"] = _outcome(conn, sql, params)
+                    conn.execute("reset role")
+                    measured[f"{name}, {arm}"] = _delta(before, _file_rows(conn))
+    print(
+        f"\nunder round 1's plant{' (big)' if big else ''}, bank_transfer priced nearly empty — rows read:\n  "
+        + "\n  ".join(f"{n}: {r}" for n, r in measured.items() if not n.endswith("warm"))
+    )
+    for name, _function, _sql, _params, bound in calls:
+        assert values[f"{name}, 7f-3"] == values[f"{name}, before 7f-3"], (name, values)
+        read = measured[f"{name}, 7f-3"].get("bank_transfer", 0)
+        assert read <= bound, (name, read, bound, measured)
+    assert values["link_debit (own_credit), 7f-3"]["kind"] == "own_credit", values
+
+
+# the servicer's transfers in a file in a currency none of its accounts has (a transfer's currency is its paying
+# account's: bank_transfer_debtor_fk), of every kind, planted without their keys: no check of the nightly needs them,
+# so a keyed nightly reads none; a read of the servicer's whole set in flight (bank_transfer_org_idx by the servicer and
+# the status, the kind or the currency on the row) reads each
+FOREIGN_FLIGHT = 2_000
+FOREIGN_CURRENCY = "GBP"
+# other currencies of the servicer's 4679 accounts, each owing the dedicated account (servicer_shortfall: an alert
+# per currency, its details' two sums each)
+OWING_CURRENCIES = ("CHF", "USD", "SEK", "NOK", "DKK")
+
+
+def _foreign_flight(conn: psycopg.Connection[Any], tenant: dict[str, Any], n: int) -> None:
+    org, iban = str(tenant["servicer"]), str(tenant["iban"])
+    _raw(
+        conn,
+        "public.bank_transfer",
+        f"""insert into public.bank_transfer (organization_id, kind, debtor_bank_account_id, creditor_bank_account_id,
+             client_organization_id, currency, amount_minor, payee_name, payee_iban, end_to_end_id,
+             requested_execution_date, status, transfer_file_id)
+           select '{org}'::uuid, z.kind, gen_random_uuid(),
+                  case when z.kind in ('sweep', 'top_up') then gen_random_uuid() end,
+                  case when z.kind = 'payout' then gen_random_uuid() end, '{FOREIGN_CURRENCY}', 100, 'Plant',
+                  '{iban}', case z.kind when 'payout' then 'RMT' when 'refund' then 'RFD' when 'sweep' then 'SWP'
+                                        else 'TOP' end || upper(substr(md5('f7f3-' || g), 1, 12)),
+                  current_date, 'in_file', gen_random_uuid()
+           from generate_series(1, {n}) g,
+                lateral (select (array['payout', 'refund', 'sweep', 'top_up'])[1 + g % 4] as kind) z""",  # noqa: S608
+    )
+
+
+def _owing(conn: psycopg.Connection[Any], org: str, currencies: tuple[str, ...]) -> None:
+    """A 4679 account of the servicer in each currency, owing 100 (no trigger)."""
+    for currency in currencies:
+        _raw(
+            conn,
+            "public.ledger_account",
+            f"""insert into public.ledger_account (id, organization_id, book, currency)
+               values (md5('owing-{org}-{currency}')::uuid, '{org}', 'due_to_servicer', '{currency}')""",  # noqa: S608
+        )
+        _raw(
+            conn,
+            "public.ledger_posting",
+            f"""insert into public.ledger_posting (entry_id, line_no, ledger_account_id, amount_minor, currency,
+                 effective_date)
+               values (gen_random_uuid(), 1, md5('owing-{org}-{currency}')::uuid, 100, '{currency}',
+                       current_date)""",  # noqa: S608
+        )
+
+
+def _night_results(conn: psycopg.Connection[Any], run: str) -> list[tuple[Any, ...]]:
+    return [
+        tuple(r)
+        for r in conn.execute(
+            """select code, severity, subject_type, subject_id::text, currency, amount_minor, count, oldest_days,
+                      details::text
+               from public.payment_check_result where run_id = %s order by 1, 4, 5, 9""",
+            (run,),
+        ).fetchall()
+    ]
+
+
+@pytest.mark.parametrize(
+    ("history", "payouts"),
+    ((0, 0), (FLIGHT_HISTORY, 0), (FLIGHT_HISTORY, FLIGHT_PAYOUTS)),
+    ids=("flight", "flight and booked history", "flight, booked history and payouts in flight"),
+)
+def test_the_nightly_reads_only_the_transfers_it_checks_without_statistics(
+    topped: dict[str, Any],  # noqa: F811 - the shared fixture
+    history: int,
+    payouts: int,
+) -> None:
+    """(M2c-7f-3, items 2 and 3) Under _flight_plant (no bank_transfer statistics, every plan generic), on 7e-1's
+    top-up servicer: the nightly (private.run_payment_checks) and its transfer checks (private.run_transfer_checks)
+    read the transfers they check by their keys —
+    - FOREIGN_FLIGHT of the servicer's transfers in a file in a currency none of its accounts has: no check needs
+      them, so the transfer checks read at most PER_CALL more rows beside them, and the nightly only I20's one read of
+      each (before 7f-3: the shortfall's details' two sums, the sweeps' and the payouts' and refunds' fences, the
+      top-ups pending and transfer_already_debited's ordered branch each read the servicer's whole set in flight by
+      bank_transfer_org_idx: 15,500 rows more for the 2,000);
+    - each 4679 currency owing (servicer_shortfall's alert, its details' two sums): at most PER_CALL a currency;
+    - the whole nightly: I20's one read of each transfer of the servicer (transfer_booked_once, by design), plus
+      PER_ROW per transfer in flight, plus PER_CALL — never the booked past again (item 3: transfer_already_debited's
+      « ordered, or in a file replacing another » read the servicer's every transfer: 10,635 rows on the big plant).
+    Every result equals the old bodies' (applied beside them in the same transaction)."""
+    tenant, own = topped["tenant"], topped["own"]
+    org = str(tenant["servicer"])
+    measured: dict[str, dict[str, int]] = {}
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        _flight_plant(conn, tenant, own, history=history, payouts=payouts)
+        check = one(
+            conn,
+            "insert into public.payment_check_run (organization_id) values (%s) returning id",
+            (org,),
+        )
+
+        def night(name: str, old: bool = False) -> list[tuple[Any, ...]]:
+            """The nightly and the transfer checks alone, each warmed first (untimed), then measured; with `old`, the
+            bodies before 7f-3. The nightly's results."""
+            results: list[tuple[Any, ...]] = []
+            with conn.transaction(force_rollback=True):
+                if old:
+                    for function in ("private.run_payment_checks", "private.run_transfer_checks"):
+                        conn.execute(_body_before(function))
+                conn.execute("set local role postgres")  # the nightly job's role
+                for arm in ("warm", "measured"):
+                    with conn.transaction(force_rollback=True):
+                        before = _file_rows(conn)
+                        run = one(conn, "select private.run_payment_checks(%s)", (org,))["run_id"]
+                        if arm == "measured":
+                            measured[f"{name} nightly"] = _delta(before, _file_rows(conn))
+                            results = _night_results(conn, run)
+                    with conn.transaction(force_rollback=True):
+                        before = _file_rows(conn)
+                        conn.execute(
+                            "select private.run_transfer_checks(%s, %s, %s)",
+                            (check, org, paris_today()),
+                        )
+                        if arm == "measured":
+                            measured[f"{name} transfer checks"] = _delta(before, _file_rows(conn))
+                conn.execute("reset role")
+            return results
+
+        base = night("base")
+        transfers, in_flight = conn.execute(
+            """select count(*), count(*) filter (where status in ('ordered', 'in_file'))
+               from public.bank_transfer where organization_id = %s""",
+            (org,),
+        ).fetchone() or (0, 0)
+        _foreign_flight(conn, tenant, FOREIGN_FLIGHT)
+        foreign = night("foreign")
+        _owing(conn, org, OWING_CURRENCIES)
+        owing = night("owing")
+        owing_old = night("owing (before 7f-3)", old=True)
+    print(
+        f"\nthe nightly under round 1's plant, {transfers} transfers of the servicer ({in_flight} in flight; history"
+        f" {history}, payouts {payouts}); then {FOREIGN_FLIGHT} of its transfers in a file in {FOREIGN_CURRENCY}; then"
+        f" {len(OWING_CURRENCIES)} more 4679 currencies owing — rows read:\n  "
+        + "\n  ".join(f"{n}: {r}" for n, r in measured.items())
+    )
+
+    def read(name: str) -> int:
+        return measured[name].get("bank_transfer", 0)
+
+    # the same alerts as the old bodies', in the last state (the foreign transfers and the currencies planted)
+    assert owing == owing_old, (owing, owing_old)
+    shortfalls = [r for r in owing if r[0] == "servicer_shortfall"]
+    assert {r[4] for r in shortfalls} >= set(OWING_CURRENCIES), shortfalls
+    assert base and foreign
+    # a transfer no check needs is never read, but once by I20 (transfer_booked_once: every transfer of the servicer,
+    # by design)
+    assert read("foreign nightly") - read("base nightly") <= FOREIGN_FLIGHT + PER_CALL, measured
+    assert read("foreign transfer checks") - read("base transfer checks") <= PER_CALL, measured
+    # each 4679 currency's shortfall reads its own key's sweeps and top-ups
+    assert read("owing nightly") - read("foreign nightly") <= PER_CALL * len(OWING_CURRENCIES), (
+        measured
+    )
+    # (item 3) the whole nightly: I20's one read of each transfer, PER_ROW per transfer in flight, PER_CALL
+    assert read("base nightly") <= transfers + PER_ROW * in_flight + PER_CALL, (
+        transfers,
+        in_flight,
+        measured,
+    )
+    assert read("base transfer checks") <= PER_ROW * in_flight + PER_CALL, (in_flight, measured)
+
+
+# (item 4) the statements of the nightly that read the servicer's runs in flight (organization_id and status in
+# ('approved', 'sent')): run_remittance_runs_checks' pending-items and deadline checks, inflight_overdue_lines
+RUNS_WATCHED = ("public.remittance_run",)
+
+
+def _runs_rows(conn: psycopg.Connection[Any]) -> int:
+    return int(
+        one(
+            conn,
+            """select coalesce(pg_stat_get_xact_tuples_returned('public.remittance_run'::regclass), 0)
+                      + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid)) from pg_index i
+                                  where i.indrelid = 'public.remittance_run'::regclass), 0)""",
+        )
+    )
+
+
+def test_the_nightly_reads_the_servicers_runs_in_flight_by_its_key_beside_every_servicers(
+    lot: dict[str, Any],  # noqa: F811 - the shared fixture
+) -> None:
+    """(M2c-7f-3, item 4; ADR-0014 « M2c-7f-1 review fixes », round 1, Left open) The kinds test's plans showed three
+    statements of the nightly reading the servicer's runs in flight by a BitmapAnd of remittance_run_org_idx (keyed)
+    with the whole of remittance_run_pending_uq (46 entries in the db job's order). In a state with many servicers'
+    runs in flight — CURRENT_RUNS of other servicers approved or sent, each its own client, inserted after the analyse
+    (the partial index priced as small) — and every plan generic: the whole nightly reads remittance_run by the
+    servicer's key, at most PER_RUN_READ rows per run of the servicer plus PER_CALL, never the other servicers' runs
+    in flight. The plans' reads of remittance_run, statement by statement, are printed (auto_explain), with each
+    BitmapAnd of the pending runs' index."""
+    org = str(lot["org"])
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        conn.execute("analyze public.remittance_run")
+        _raw(
+            conn,
+            "public.remittance_run",
+            f"""insert into public.remittance_run (id, organization_id, client_organization_id, currency, number,
+                 status, trigger, known_at, approved_at)
+               select gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'EUR',
+                      'RV-2099-' || lpad(g::text, 6, '0'), case when g % 2 = 0 then 'approved' else 'sent' end,
+                      'manual', now(), now()
+               from generate_series(1, {CURRENT_RUNS}) g""",  # noqa: S608 - the tests' own constants
+        )
+        runs, in_flight = conn.execute(
+            """select count(*), count(*) filter (where status in ('approved', 'sent'))
+               from public.remittance_run where organization_id = %s""",
+            (org,),
+        ).fetchone() or (0, 0)
+        conn.execute("set local plan_cache_mode = force_generic_plan")
+        conn.execute("set role postgres")  # the nightly job's role
+        with conn.transaction(force_rollback=True):  # untimed: the plans made
+            conn.execute("select private.run_payment_checks(%s)", (org,))
+        with conn.transaction(force_rollback=True):
+            before = _runs_rows(conn)
+            conn.execute("select private.run_payment_checks(%s)", (org,))
+            read = _runs_rows(conn) - before
+        conn.execute("reset role")
+        with conn.transaction(force_rollback=True):
+            conn.execute("set local role postgres")
+            plans = _plans(conn, "select private.run_payment_checks(%s)", org)
+    statements = []
+    for plan in plans:
+        nodes = _reads_of(plan, "remittance_run")
+        rows = sum(n for _a, n, _l in nodes)
+        anded = plan.count("BitmapAnd") and "remittance_run_pending_uq" in plan
+        if rows or anded:
+            body = " ".join(plan.split("Query Text:", 1)[-1].split())[:110]
+            statements.append((rows, bool(anded), body))
+    statements.sort(reverse=True)
+    print(
+        f"\n{CURRENT_RUNS} other servicers' runs in flight unseen by the analyse; the servicer's {runs} runs"
+        f" ({in_flight} in flight); generic plans: the nightly read {read} remittance_run rows. Its statements reading"
+        f" them (rows from the plans, BitmapAnd with remittance_run_pending_uq):\n  "
+        + "\n  ".join(f"{r} {'AND ' if a else ''}{b}" for r, a, b in statements[:25])
+    )
+    assert read <= PER_RUN_READ * runs + PER_CALL, (read, runs, statements[:10])
