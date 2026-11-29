@@ -16,7 +16,8 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: process.env.CI ? "github" : "list",
-  use: { baseURL: `http://127.0.0.1:${port}`, trace: "off" },
+  // A failed test keeps its screenshot beside its page snapshot (test-results/; uploaded by CI on failure).
+  use: { baseURL: `http://127.0.0.1:${port}`, trace: "off", screenshot: "only-on-failure" },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: SWITCH_ON },
     { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: SWITCH_ON },

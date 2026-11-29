@@ -31,7 +31,13 @@ the index: what pg_stat_xact_user_tables sums).
 - (CI round 4) `indexes`: a bound may hold one index on its own terms (its entries at
   ENTRY_VERSIONS x its bound, its scans): the key only some path reads — row 5's advances'
   reversal probe (ledger_entry_reversed_once_uq), where the table's bound, per item, would hide a
-  2 x regression of the advances' few probes."""
+  2 x regression of the advances' few probes.
+- (row 5 tightened, M2c-7f-3, N1) `whole_keyed`: once a table allowed `whole` scans was read whole
+  (at least one sequential scan), what its indexes gave beside — their rows, entries and scans —
+  is held at that constant, per call: the whole read already holds every row the job wants, so a
+  key probe per item beside it (row 5's prepare: public.account, public.ledger_account; about
+  50,000 probes within their per-item bounds) is a regression. Not read whole (the planner
+  probing the keys instead), the table's per-item bounds hold as before."""
 
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -108,12 +114,14 @@ class TableReads:
         scans_bound: int,
         whole: int = 0,
         indexes: Mapping[str, tuple[int, int]] | None = None,
+        whole_keyed: int | None = None,
     ) -> list[tuple[str, int, int]]:
         """Its counts beyond a bound (its work), ENTRY_VERSIONS x that bound (its entries, unless it
         is tiny) and a scans' bound: (what was counted, it, its bound). `whole`: at most that many
         sequential scans, their rows counted apart (not in its work, nor its entries). `indexes`:
         per index named, (its bound, its scans' bound): its entries at ENTRY_VERSIONS x the first,
-        its scans at the second."""
+        its scans at the second. `whole_keyed` (with `whole`): once it was read whole, its index
+        rows, entries and scans at most that, each."""
         apart = self.seq_rows if whole else 0
         work = self.scans if self.tiny else self.rows - apart
         checks = [("scans" if self.tiny else "rows", work, bound)]
@@ -122,6 +130,14 @@ class TableReads:
         checks.append(("all scans", self.scans, scans_bound))
         if whole:
             checks.append(("whole-table scans", self.seq_scans, whole))
+            if whole_keyed is not None and self.seq_scans:
+                checks.append(("index rows beside the whole read", self.rows - apart, whole_keyed))
+                checks.append(
+                    ("index entries beside the whole read", self.entries - apart, whole_keyed)
+                )
+                checks.append(
+                    ("index scans beside the whole read", self.scans - self.seq_scans, whole_keyed)
+                )
         for name, (b, sb) in (indexes or {}).items():
             ix = self.index(name)
             checks.append((f"{name} entries", ix.entries, ENTRY_VERSIONS * b))
