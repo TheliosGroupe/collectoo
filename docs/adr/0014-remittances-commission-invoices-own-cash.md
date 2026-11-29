@@ -15207,7 +15207,8 @@ No SQL, no worker source: `worker/tests/reads_helpers.py` (`whole_keyed`) and `t
 - **Now** (`TableReads.over(..., whole_keyed=)`; `Reads.whole_keyed`, `WHOLE_KEYED` = 20): once a table allowed
   `whole` scans was read whole, its index rows, entries and scans at most 20 each, per call (ten plannings of the
   basis). Not read whole — generic plans: the accounts by `account_tenant_key` (293 probes, 49,949 entries), the
-  postings' accounts by their key (207,896 probes) — its per-item bounds hold as before.
+  postings' accounts by their key (207,896 probes) — its per-item bounds hold as before (round 2: the account's
+  scans at 0.01 per item; an empty probe per item beside its key's reads passed its rows' rate).
 - **N1m**, one key probe per item beside the whole read (the item's file's receivable account by
   `ledger_account_account_idx`; the item's account by its key): **killed** — `ledger_account` 51,750 index scans
   beside the whole read > 20 (51,748 rows, 51,750 entries), `account` 51,748 > 20; round 4's bounds let both pass
@@ -15217,11 +15218,13 @@ No SQL, no worker source: `worker/tests/reads_helpers.py` (`whole_keyed`) and `t
 - **Measured**, per index (`pg_stat_get_xact_numscans`): the prepare's primary key **57,548** probes = 53,748 (each
   item's entry, one each) + 2,000 (each advance's born-on entry, twice: `advance_born_on`) + 1,800 (each reversal's
   entry: the day's 1,000 and 800 more); the approval's **57,853** = 53,748 (each line's entry, the foreign-key check) +
-  4,105 (each credited allocation's entry, 2,295 here, and 1,810 for the reversals; round 4's worlds 57,813 and
+  4,105 (each credited allocation's entry, 2,295 here, and 1,810: round 2 found them the 1,800 lines undoing an
+  earlier one, the foreign-key check of their original entry, and 10 per call; round 4's worlds 57,813 and
   57,830; the file's own run below, 2,326 allocations, about 57,884). One per item exactly; identical in every run
   and statistics state of one world.
 - **Now** `ledger_entry_pkey: Reads(1.0, 4.6)` in both jobs (`indexes`): its scans ≤ items + 4.6 × advances + 100 =
-  **58,448** (its entries 3 × that); the table's own bounds and the reversal key's as before.
+  **58,448** (its entries 3 × that); the table's own bounds and the reversal key's as before. (Round 2: the
+  approval's by the rows it writes naming an entry, `entry_refs` + 100, and the table's other indexes at 20.)
 - **N2m**, the advances' primary-key probes doubled in `advance_open` (one more probe of the advance's entry per call:
   the prepare calls it four times per advance, +4,000; four more per call: the approval's +4,000): **killed** —
   prepare 61,548 > 58,448, approval 61,853 > 58,448 (and +1,000 in the approval: 58,853); round 4's bounds let the
@@ -15339,10 +15342,174 @@ On the second stack alone (`collectoo-cifix`, ports 553xx); the main stack ran 7
 - **The per-advance rates hold 2 × and 1.5 ×, not less**: the primary key's 4.6 per advance (1.11–1.21 × the
   advances' 3.8–4.14) and the invoice's 2.5 (1.25 ×) let a regression of a fifth of the advances' probes pass.
   Default: keep; the advances' helpers are also held by `client_advance`, the settlements, the request items and the
-  reversal key (m15, m16, m18).
+  reversal key (m15, m16, m18). (Round 2: the approval's primary key now follows its entry references, + 100: more
+  than 100 probes over trip there; the prepare's keeps 4.6.)
 - **`WHOLE_KEYED` counts the planner's own probes** (2 per planning of the basis): more plannings of it (a loop over
   chunks of the basis) pass up to ten. Default: keep; a chunked basis would read `ledger_account` whole once per
   chunk, over `whole=1`.
+
+## M2c-7f-3 — row 5 tightened, round 2 (2026-11-29)
+**Why.** The verifier of « row 5 tightened (N1-N3) » confirmed N1-N3 and found three survivors, all older than that
+block, each a per-item or per-advance probe hidden by a rate set for something else:
+- **S1** (medium) the prepare's earlier charges of the reversed files read twice (`va_earlier_charges_x2`: +1,779
+  probes of `commission_invoice_charge_key_idx`, +17,790 rows; × 3 too) stayed inside the table's RUNS per item
+  (537,580 rows and scans);
+- **S2** (medium) one empty probe per item beside a bulk index read: `remittance_pending` (both jobs, 2 scans), the
+  approval's `remittance_draft_line` and `remittance_key_state` (1 scan each) had their scans bounded at their rows'
+  per-item rate (123,721, 61,911, 59,223), so +53,748 scans passed;
+- **S3** (low) a probe of `ledger_entry` per `advance_open` call through another key (`vn2_other_key`, +1,000 in the
+  approval, +4,000 in the prepare) passed: N2 held the primary key only;
+- **S4** (info) the approval's `ledger_entry_pkey` bound (4.6 per advance) depended on the world's credited allocations
+  (2,255-2,326 on eight worlds; over above 2,890).
+
+No SQL, no worker source, `reads_helpers` unchanged: `test_close_out_scale_integration.py` only — `Reads` takes rates
+per a count of the run (`per_count`, `scans_per_count`), a scans' constant (`scans_per_call`) and a bound on the indexes
+it does not name (`other_indexes`); the claw-back fixture reads `ROW_5_COUNTS` from the run's draft right after its
+approval (`_row_5_counts`, with `invoice_refs`, which `_row_5_reads_over` now takes among its `counts`).
+
+### What the counts are made of
+Measured on one world (below: 53,748 items, 1,000 advances, 49,951 files, a second servicer's 10,000 files beside),
+serial, by index (`pg_stat_get_xact_numscans`), and for the approval the rows it wrote naming a ledger entry (each
+foreign key's column, counted on the rows its transaction inserted):
+- **The prepare's `commission_invoice_charge`**: 499,509 rows = every earlier charge of the run's files, each once
+  (`earlier_charges`, counted from the draft: 499,509): the 1,774 reversed files' 17,739 charges whole by
+  `commission_invoice_charge_key_idx` — **one probe per reversed file, exactly** (`reversed_files`: 1,774 here, as
+  its probes; 1,777-1,784 probes on four earlier worlds), RUNS charges each (each history run charged each file once)
+  — and the 48,177 others' 481,770 through the client's ten invoices by the primary key, whose scans are the descents
+  of the files' array (PostgreSQL 17 counts each descent: 140 here, 181-338 on the earlier worlds). The verifier's
+  1,779 has the same makeup (its 17,790 entries, RUNS × 1,779; its 499,500 rows, RUNS × 49,950 files). Identical in
+  all 21 runs and every statistics state.
+- **The bulk reads**: `remittance_pending` by `remittance_pending_run_idx` (2 scans: the count and the read, both
+  jobs), the approval's draft lines (1) and keys' states (1, `remittance_key_state_pkey`'s prefix): the same in every
+  run and statistics state. The prepare's `account` read whole (1 scan) or, under generic plans, by its key with the
+  files' array (27 here; 31, 283, 293, 300 on four earlier worlds). Every other table's scans follow the items (at least
+  0.31 per item: `ledger_posting`'s 16,459 bitmap probes) or the advances: for each, its largest scans over every run
+  and state plus 53,748 exceed its bound.
+- **`ledger_entry`'s other keys**: the approval's `ledger_entry_idempotency_uq` 4 scans (2-4 entries); the prepare
+  none. Nothing else.
+- **The approval's `ledger_entry_pkey`**: 57,869 probes = its foreign-key checks — `remittance_line.ledger_entry_id`
+  53,748, `remittance_line.original_entry_id` 1,800 (its lines undoing an earlier one), `commission_credit_alloc.entry_id`
+  2,311, `commission_invoice.ledger_entry_id` 2 — and 8 more per call. From the draft (`entry_refs`): 53,748 + 1,800 +
+  2,311 = 57,859; probes = `entry_refs` + 10, as on every earlier world (57,813 to 57,884: items + 1,800 + their
+  2,255-2,326 allocations + 10). N2's « 1,810 for the reversals » was those 1,800 lines and these 10.
+
+### Now
+| Job | Table / index | 1a4949d | Now |
+|---|---|---|---|
+| prepare | `commission_invoice_charge` rows (entries 3 ×) | RUNS per item + 100 = 537,580 | `earlier_charges` + 100 = **499,609** |
+| prepare | `commission_invoice_charge` scans | 537,580 | `ARRAY_SCANS` (0.01) per item + `reversed_files` + 100 = **2,412** |
+| prepare | `commission_invoice_charge_key_idx` scans; entries | the table's | `reversed_files` + 10 = **1,784**; 3 × (RUNS × `reversed_files` + 10) = 53,250 |
+| both | `remittance_pending` scans | 2.3 per item: 123,721 | `BULK_SCANS` = **10** |
+| approval | `remittance_draft_line` scans | 1.15 per item: 61,911 | **10** |
+| approval | `remittance_key_state` scans | 1.1 per item: 59,223 | **10** |
+| prepare | `account` scans | 1.1 per item: 59,223 | `ARRAY_SCANS` per item + 100 = **638** (its whole read and `whole_keyed` as before) |
+| both | `ledger_entry`: scans and entries through the indexes not named | the table's (65,223; 69,223) | `OTHER_KEYS` = **20** each (`other_indexes`) |
+| approval | `ledger_entry_pkey` scans (entries 3 ×) | items + 4.6 per advance + 100 = 58,448 | `entry_refs` + 100 = **57,959** |
+
+Every other bound as 1a4949d left it (the prepare's `ledger_entry_pkey` keeps items + 4.6 per advance: its count does
+not vary between worlds). Each new bound is below the one it replaces on this world and on the earlier ones (the
+counts it follows at most the old rates: `earlier_charges` ≤ RUNS × items; `entry_refs` + 100 ≤ 58,448 up to 2,800
+allocations).
+
+### Mutants (round 2)
+On the world below, each in the rolled-back transaction of one job (the `x_` probes after the job, inside the measured
+window), judged by 1a4949d's bounds and by this round's:
+
+| Mutant | 1a4949d | Now |
+|---|---|---|
+| **S1** `va_earlier_charges_x2` (prepare) | within | **killed**: rows 517,248 > 499,609; key 3,548 > 1,784; scans 3,688 > 2,412 |
+| `va_earlier_charges_x3` | within | **killed**: 534,987; 5,322; 5,462 |
+| an empty probe per item of `commission_invoice_charge` by its primary key; by its key | within | **killed**: 55,662 scans > 2,412 (and 55,522 > 1,784) |
+| **S2** an empty probe per item of `remittance_pending` (prepare; approval) | within | **killed**: 53,750 > 10 |
+| of the approval's `remittance_draft_line`; `remittance_key_state` | within | **killed**: 53,749 > 10 each |
+| of `account`, under generic plans (prepare) | within (53,775 ≤ 59,223) | **killed**: 53,775 > 638 |
+| **S3** `vn2_other_key` (prepare; approval) | within | **killed**: 4,000 > 20; 1,004 > 20 |
+| an empty probe per advance of `ledger_entry` by `ledger_entry_client_payment_source_idx` | within | **killed**: 1,000 > 20; 1,004 > 20 |
+| each of S1-S3 under generic plans and with every table analysed | within | **killed**, by the same counts |
+| **S4** N2m `advance_open` +1 primary-key probe (approval) | killed: 58,869 > 58,448 | **killed**: 58,869 > 57,959 |
+
+The N1-N3 block's table and the verifier's report, again on this world, each by the same bounds as there (the
+counts here): N1m `ledger_account` and `account` and each distinct account (51,748-51,750 and 49,951 > 20, and now the
+account's scans > 638 too); the empty probes of `account` and `ledger_account` beside the whole read (53,748, 53,750 >
+20); N2m +1 and +4 per call (prepare 61,548 and 73,548 > 58,448; approval 58,869 and 61,869 > 57,959);
+`advance_born_on` twice (59,548 > 58,448); N3m and each half, and the verifier's `vn3_other_key` (103,931, 102,931 >
+102,496); py_basis_x8, py_basis_x2; n2, n3 (11,555 and 12,577 > 8,100); m18 (8,000 > 4,610; 2,000 > 1,160); m14
+(52,342 > 2,700); m16, m15, m8 (518,526 > 4,600); `va_live_request_x2` (2,000 > 1,250); a probe per item of
+`portfolio` (53,749 > 100; 105,496 > 61,911): **killed**, as before. m1, n1, m13, m13b, m17: within row 5, as before
+(their killers are the db job's reads tests, unchanged: `reads_helpers` did not change).
+
+### The demonstration: one world, 21 runs of each job
+A fresh reset with `scale-closeout`'s logging settings; the verifier's driver, the N1-N3 block's with a smaller second
+servicer (the file's own world, a second servicer's plain run of 10,000 files prepared with its approval pending, the claw-back fixture's steps up to « Préparer
+maintenant », FROZEN forgotten and their autovacuum off). Each job through the worker's own handler, serial, rolled
+back; before each repeat every table's dead rows reclaimed, `pg_class` restored, FROZEN forgotten again; interleaved
+with the second servicer's plain approval. Plain medians (history 8-10): prepare 7.65 s, approval 5.25 s; bounds 14.39 s
+and 9.88 s relative (ceilings 21.2 s and 12.2 s).
+
+| Job | Repeats (serial) | 8 retries without a vacuum, 1 after | Bound | At most |
+|---|---|---|---|---|
+| prepare | 11: 7.56-8.77 s (median 7.96); the committed prepare 8.50 s | 7.36-8.27 s; 8.13 s | 14.39 s | 0.61 |
+| approval | 11: 5.28-6.05 s (median 5.60); 6 more under every table analysed and 1 plain, 5.25-6.58 s | 5.45-6.92 s; 5.48-5.74 s | 9.88 s | 0.70 |
+| the plain approval beside them | 23: 1.01-1.62 s | — | — | — |
+
+**Results identical**: every prepare (repeats, mutants, statistics states, retries, the committed one) wrote the same
+53,748 draft lines (the same hash of their rows) and the same net (9,392,086,747 cents); every approval approved the
+run with its 1,002 settles (the same kinds and amounts), its invoice and its credit note (the same TTC) and its 1,000
+advances taken. The counts the same in every run and statistics state (69 approvals, 68 prepares).
+
+Each new bound's smallest margin (the repeats, the retries and the statistics states):
+
+| Bound | Job | Count | Bound | Margin | Share |
+|---|---|---|---|---|---|
+| `commission_invoice_charge` rows | prepare | 499,509 | 499,609 | 100 | 0.9998 |
+| `commission_invoice_charge` scans | prepare | 1,914 | 2,412 | 498 | 0.79 |
+| `commission_invoice_charge_key_idx` scans; entries | prepare | 1,774; 17,739 | 1,784; 53,250 | 10; 35,511 | 0.994; 0.33 |
+| `remittance_pending` scans | both | 2 | 10 | 8 | 0.2 |
+| `remittance_draft_line`, `remittance_key_state` scans | approval | 1 | 10 | 9 | 0.1 |
+| `account` scans | prepare | 27 (generic plans; 1 read whole) | 638 | 611 | 0.04 |
+| `ledger_entry`, the indexes not named: scans; entries | approval; prepare | 4; 4 — 0; 0 | 20 | 16 — 20 | 0.2 — 0 |
+| `ledger_entry_pkey` scans; entries | approval | 57,869 | 57,959; 173,877 | 90; 116,008 | 0.998; 0.33 |
+
+### Suites
+On the main stack alone (`collectoo`, ports 543xx).
+- Worker: `ruff check .`, `ruff format --check .` (231 files) and `mypy` (strict, 231 files) are clean.
+- `scale-closeout`'s file on a fresh reset with the job's logging settings, row 8's fixture left out (`pytest -m
+  integration -s tests/test_close_out_scale_integration.py -k "not row_8" --durations=0`), under the disk watchdog:
+  **8 passed, 1 deselected** (1,479 s; the world 1,211 s, the claw-back fixture 253 s). Row 5, one servicer: the plain
+  medians (history 8-10) prepare 6.79 s, approval 4.73 s; **the claw-back prepare 6.80 s, serial** (bound 12.77 s
+  relative: 0.53; 1.00 × the plain median per item) and **its approval 4.92 s** (bound 8.90 s: 0.55; 1.04 ×); its
+  counts 1,773 reversed files, 499,490 earlier charges, 57,844 entry references (2,296 credited allocations), 99,896
+  invoice references; `commission_invoice_charge` 499,490 rows (bound 499,590) in 2,045 scans (bound 2,411);
+  `ledger_entry` 57,548 rows in 61,548 scans (prepare) and 57,856 in 58,858 (approval); `remittance_pending` 2 scans,
+  the approval's draft lines and keys' states 1 each. Rows 1-4, 6, 7 and V3 within their bounds (row 6 median 46 ms,
+  max 97 ms; row 7 2.66 s; V3 1.89 s with a death; « Avances » 99 / 101 ms). Row 8 (its 5,000-payout fixture,
+  untouched) was not run.
+- The db job's reads tests (`test_close_out_approval_reads_integration.py`, `test_close_out_fixes_reads_integration.py`)
+  not rerun: `reads_helpers` did not change and neither imports this module.
+- The main stack left running for the verifier, at the `scale-closeout` run's world. No SQL changed: the scale job's
+  and the db job's other files were not rerun.
+
+### Left open (round 2), with its default
+- **The counted bounds are exact**: `commission_invoice_charge`'s rows at their count + 100, its key's probes + 10,
+  the approval's primary key + 100 (90 here: 2 documents' entries and 8 other probes per call). A plan reading a few
+  more rows of the earlier charges (each of the client's invoices' charges whole instead of the files': about 18,000
+  more here) trips them. Default: keep; the counts are PostgreSQL's own probes and checks, the same in every run and
+  statistics state of each world measured, and they move with the world.
+- **A key read whole besides the reversed files** — a refused key (a charge or a waiver below 0) or the engine's
+  `ChargesNeeded` (the run priced again with every key whole) — probes `commission_invoice_charge_key_idx` beyond
+  `reversed_files` (by one per refused file; by every file): over its bound. Default: keep; the world has neither, and
+  either is a cost the row should show.
+- **A probe per advance on a table bounded per item** (`ledger_posting`, the approval's `account`, `mandate`,
+  `payment`, `remittance_run`...: 10-25 % above their items) still passes, as round 4 left them. Default: keep; the
+  advances' paths are held by their own tables and keys (N1-N3's « Left open »).
+- **An index's entries at `ENTRY_VERSIONS` × its bound**: `va_earlier_charges_x3`'s key entries (53,217) stay inside
+  53,250; its rows and scans trip. Default: keep (the module's rule for an index's entries).
+- **(pre-existing) one approval of eleven under every table analysed** (`analyse_all`) read `ledger_account` 4,533,995
+  rows: `private.ledger_posting_client_payable`'s per-posting read of the account took `ledger_account_pooled_key_uq`
+  (215,907 probes, 21 entries each) instead of `ledger_account_client_payable_idx`, on one ANALYZE sample (6.62 s; the
+  other ten, and every run in the state the job meets, did not). Over the existing per-item bound (61,911),
+  as a plan regression should be. Which table's sample makes it was not isolated. Default: record; keying that read
+  is SQL, not this round's.
 
 ## Founder decisions (2026-11-09, all defaults; design §24)
 Twice-monthly runs with a deadline guard (#1); the shorter of the mandate's delay and one calendar month (#2); netting only under a clause (#3); commission on allocations only (#4); the supported grids (#5); credit notes for undone collections (#6); advances, claw-back only by clause, no hold-back (#7); **the servicer bears a return beyond its payment (#8)**; **the commission swept the day payouts are debited, bank fees on the dedicated account the servicer's cost (#9)**; IBAN changes confirmed by a second person (#10); one approver (#11); one yearly invoice series (#12); mainland-France professional clients in EUR (#13); **one dedicated account per currency (#14)**; pain.001 files uploaded by ops, the payee check kept (#15).

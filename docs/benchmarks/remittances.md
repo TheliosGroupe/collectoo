@@ -4283,3 +4283,30 @@ approval 5.71 s** (bound 9.98 s; 1.08 ×); 99,896 invoice references, `commissio
 `ledger_entry` 61,548 scans (prepare), 58,888 (approval, 2,326 credited allocations); `ledger_account` and `account`
 one whole scan each, 2 and 0 probes beside. The other rows within their bounds (row 6 median 45 ms; row 7 2.87 s; V3
 2.07 s).
+
+### M2c-7f-3: row 5 tightened, round 2 (2026-11-29, same VM, the main stack `collectoo` alone)
+
+ADR-0014 « M2c-7f-3 — row 5 tightened, round 2 ». No SQL change: the verifier's three survivors killed by bounds on
+what makes each read — the prepare's `commission_invoice_charge` by the run's earlier charges (rows) and reversed
+files (its key's probes), the bulk reads' scans per call, `ledger_entry`'s other keys per call, the approval's
+`ledger_entry_pkey` by the rows it writes naming an entry. One world (a fresh reset with `scale-closeout`'s logging
+settings, a second servicer's 10,000 files beside), each job serial and rolled back, interleaved with the second
+servicer's plain approval (the plain medians, history 8–10: prepare 7.65 s, approval 5.25 s):
+
+| Job | Runs | Seconds | Bound | The new bounds (the same count in every run and statistics state) |
+|---|---|---|---|---|
+| The claw-back prepare (53,748 items, 1,000 advances) | 11 + 8 without a vacuum + 1 | 7.56–8.77 s (median 7.96); 7.36–8.27 s | 14.39 s | `commission_invoice_charge` 499,509 rows ≤ its 499,509 earlier charges + 100; `commission_invoice_charge_key_idx` 1,774 probes ≤ 1,774 reversed files + 10; `remittance_pending` 2 scans ≤ 10 |
+| The claw-back approval | 11 + 8 without a vacuum + 2 | 5.28–6.05 s (median 5.60); 5.45–6.92 s | 9.88 s | `ledger_entry_pkey` 57,869 ≤ its 57,859 entry references + 100; the other keys 4 ≤ 20; the bulk reads 1–2 scans ≤ 10 |
+| The plain approval beside them | 23 | 1.01–1.62 s | — | — |
+
+Each survivor over a new bound and within 1a4949d's: the reversed files' charges read twice (517,248 rows > 499,609;
+3,548 probes > 1,784) and three times; an empty probe per item beside a bulk read (53,749–53,750 scans > 10); a probe
+per advance through another key of `ledger_entry` (4,000 and 1,004 > 20). Every prepare wrote the same 53,748 draft
+lines and net; every approval approved the run with the same settlements and documents.
+
+`scale-closeout`'s file with this round's code, on a fresh reset with the job's logging settings, row 8's fixture left
+out (`-k "not row_8" --durations=0`), under the disk watchdog: **8 passed, 1 deselected** in 1,479 s (the world
+1,211 s). Row 5: the plain medians 6.79 s / 4.73 s; **the claw-back prepare 6.80 s** (bound 12.77 s; 1.00 ×), **its
+approval 4.92 s** (bound 8.90 s; 1.04 ×); 1,773 reversed files, 499,490 earlier charges (`commission_invoice_charge`
+499,490 rows in 2,045 scans), 57,844 entry references (`ledger_entry` 58,858 scans in the approval). The other rows
+within their bounds (row 6 median 46 ms; row 7 2.66 s; V3 1.89 s).

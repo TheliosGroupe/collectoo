@@ -49,7 +49,10 @@ it.
   counted, a tiny table by its scans, a whole-table read by its scans, the advances' own keys on
   their own terms; M2c-7f-3, row 5 tightened: a table read whole, its index reads per call;
   ledger_entry's primary key per item and per advance; commission_invoice by the rows the
-  approval writes naming an invoice), whatever the runner: the deterministic guard, the fine
+  approval writes naming an invoice; round 2: a table read for the run by one or two scans, its
+  scans per call; commission_invoice_charge by the run's reversed files and earlier charges;
+  ledger_entry's other keys per call, the approval's primary key by the rows it writes naming an
+  entry: ROW_5_COUNTS), whatever the runner: the deterministic guard, the fine
   one. Its times, the coarse one: at most the plan's figures x CEILING_FACTOR (2, fixed), and at
   most RELATIVE (1.75) x the median, per item, of the last PLAIN_RUNS history runs' own jobs, at
   its items.
@@ -204,6 +207,23 @@ PER_CALL = 100
 # look at its key's two ends while it plans the commission basis; public.account none), so a key
 # probe per item beside the whole read (about 50,000) trips
 WHOLE_KEYED = 20
+# (row 5 tightened, round 2; ADR-0014 « M2c-7f-3 — row 5 tightened, round 2 ») a table a job reads
+# for the whole run by one or two index scans, its rows per item (the run's pending rows by their
+# run, its draft lines, its keys' states): its scans at most this, per call (measured: 1 or 2 in
+# every statistics state), so one more probe per item beside the bulk read (53,748, finding
+# nothing) trips, where the scans' bound at the rows' per-item rate (59,223 to 123,721) hid it
+BULK_SCANS = 10
+# (round 2) a table bounded index by index (ledger_entry): what the indexes its bound does not name
+# give, their scans and their entries, at most this each, per call (measured:
+# ledger_entry_idempotency_uq, 4 scans and 2-4 entries in the approval; none in the prepare), so a
+# probe per advance through another key (1,000 to 4,000) trips
+OTHER_KEYS = 20
+# (round 2) a key probed with an array of the run's files (= any(...)): PostgreSQL 17 counts each
+# descent of the index as a scan, so its scans follow how the files lie in the index, not their
+# number — at most this per item (measured on five worlds: commission_invoice_charge_pkey 140-338
+# in the prepare's totals, account_tenant_key 27-300 under generic plans; 0.0063 per item at most),
+# so a probe per item, or per advance, beside the array's trips
+ARRAY_SCANS = 0.01
 
 
 @dataclass(frozen=True)
@@ -234,36 +254,78 @@ class Reads:
     # per call — its per-item rate held exactly by what makes it
     per_ref: float | None = None
     ref_per_advance: float = 0.0
+    # (row 5 tightened, round 2) rates per a count the claw-back fixture reads from the run
+    # (`counts`, ROW_5_COUNTS: the files it reverses a line of, the earlier charges of its files,
+    # the rows its approval writes naming a ledger entry), added to the work's bound and, unless
+    # `scans_per_count` is given, to the scans'
+    per_count: Mapping[str, float] = field(default_factory=dict)
+    scans_per_count: Mapping[str, float] | None = None
+    # (round 2) the scans' constant, if not per_call (BULK_SCANS: a table read for the run by one
+    # or two index scans)
+    scans_per_call: int | None = None
+    # (round 2) with `indexes`: the scans and the entries through the indexes they do not name,
+    # all together, at most this each (OTHER_KEYS)
+    other_indexes: int | None = None
 
-    def bound(self, items: int, advances: int) -> int:
-        return math.ceil(self.per_item * items + self.per_advance * advances) + self.per_call
+    @staticmethod
+    def _counted(rates: Mapping[str, float], counts: Mapping[str, int] | None) -> float:
+        assert counts is not None or not rates, rates
+        return sum(rate * (counts or {})[name] for name, rate in rates.items())
 
-    def scans_bound(self, items: int, advances: int) -> int:
+    def bound(self, items: int, advances: int, counts: Mapping[str, int] | None = None) -> int:
+        return (
+            math.ceil(
+                self.per_item * items
+                + self.per_advance * advances
+                + self._counted(self.per_count, counts)
+            )
+            + self.per_call
+        )
+
+    def scans_bound(
+        self, items: int, advances: int, counts: Mapping[str, int] | None = None
+    ) -> int:
         per_item = self.per_item if self.scans_per_item is None else self.scans_per_item
         per_advance = self.per_advance if self.scans_per_advance is None else self.scans_per_advance
-        return math.ceil(per_item * items + per_advance * advances) + self.per_call
+        per_count = self.per_count if self.scans_per_count is None else self.scans_per_count
+        per_call = self.per_call if self.scans_per_call is None else self.scans_per_call
+        return (
+            math.ceil(per_item * items + per_advance * advances + self._counted(per_count, counts))
+            + per_call
+        )
 
     def refs_bound(self, refs: int, advances: int) -> int:
         assert self.per_ref is not None
         return math.ceil(self.per_ref * refs + self.ref_per_advance * advances) + self.per_call
 
     def over(
-        self, reads: TableReads, items: int, advances: int, refs: int = 0
+        self, reads: TableReads, items: int, advances: int, counts: Mapping[str, int] | None = None
     ) -> list[tuple[str, int, int]]:
-        """What `reads` counted beyond these bounds (reads_helpers.TableReads.over; `refs`: the
-        rows the job writes naming the table, for `per_ref`)."""
+        """What `reads` counted beyond these bounds (reads_helpers.TableReads.over; `counts`: the
+        run's counts, for `per_count`, and its `invoice_refs`, the rows the job writes naming the
+        table, for `per_ref`)."""
         found = reads.over(
-            self.bound(items, advances),
-            self.scans_bound(items, advances),
+            self.bound(items, advances, counts),
+            self.scans_bound(items, advances, counts),
             self.whole,
             {
-                name: (ix.bound(items, advances), ix.scans_bound(items, advances))
+                name: (ix.bound(items, advances, counts), ix.scans_bound(items, advances, counts))
                 for name, ix in self.indexes.items()
             },
             self.whole_keyed if self.whole else None,
         )
-        if self.per_ref is not None and reads.work > (b := self.refs_bound(refs, advances)):
-            found.append(("visits beyond its references", reads.work, b))
+        if self.per_ref is not None:
+            assert counts is not None and "invoice_refs" in counts, counts
+            if reads.work > (b := self.refs_bound(counts["invoice_refs"], advances)):
+                found.append(("visits beyond its references", reads.work, b))
+        if self.other_indexes is not None:
+            others = [ix for name, ix in reads.indexes.items() if name not in self.indexes]
+            for what, n in (
+                ("scans through the indexes not named", sum(ix.scans for ix in others)),
+                ("entries through the indexes not named", sum(ix.entries for ix in others)),
+            ):
+                if n > self.other_indexes:
+                    found.append((what, n, self.other_indexes))
         return found
 
 
@@ -290,7 +352,9 @@ APPROVAL_READS: dict[str, Reads] = {
     "public.ledger_posting": Reads(4.6, scans_per_item=1.15),
     "public.ledger_account": Reads(1.15, scans_per_item=4.6),
     "public.account": Reads(3.3),
-    "private.remittance_pending": Reads(2.3),
+    # (row 5 tightened, round 2) its rows per item, read for the run by its key (the count and the
+    # delete: 2 scans in every statistics state): its scans at most BULK_SCANS
+    "private.remittance_pending": Reads(2.3, scans_per_item=0.0, scans_per_call=BULK_SCANS),
     "public.remittance_run": Reads(2.2),
     # (row 5 tightened, N3) its visits: one per row the approval writes naming an invoice (the
     # deferred foreign-key checks of its invoiced lines and repricings and of its invoices' charges,
@@ -305,22 +369,31 @@ APPROVAL_READS: dict[str, Reads] = {
     # (row 5 tightened, N2) the primary key's probes at their own rates: one per item (its line's
     # entry, the foreign-key check: 53,748), the advances' (their credited allocations' entries and
     # their reversals': 4,065-4,136 for 1,000 on four worlds) at 4.6 — a 2 x regression of the
-    # advances' trips (+1,000 too), where the table's per-item 10 % (5,375) hid it
+    # advances' trips (+1,000 too), where the table's per-item 10 % (5,375) hid it; (row 5
+    # tightened, round 2) the primary key by what makes its probes, the foreign-key checks of the
+    # rows the approval writes naming an entry (`entry_refs`, counted from the draft: its 53,748
+    # lines, its 1,800 lines undoing an earlier one and its credited allocations, 2,311 here and
+    # 2,255-2,326 on eight worlds, the count that varied) and 10 more per call (its two documents'
+    # entries, 8 other probes): 4.6 per advance left a world of more than 2,890 credited allocations
+    # over; every other index of the table at most OTHER_KEYS (idempotency_uq's 4 probes)
     "public.ledger_entry": Reads(
         1.1,
         5.0,
         scans_per_advance=6.0,
         indexes={
             "ledger_entry_reversed_once_uq": Reads(per_advance=1.15, per_call=10),
-            "ledger_entry_pkey": Reads(1.0, 4.6),
+            "ledger_entry_pkey": Reads(per_count={"entry_refs": 1.0}),
         },
+        other_indexes=OTHER_KEYS,
     ),
-    "private.remittance_draft_line": Reads(1.15),
+    # (row 5 tightened, round 2) the draft's lines and the keys' states, read for the run by one
+    # index scan each (in every statistics state): their scans at most BULK_SCANS
+    "private.remittance_draft_line": Reads(1.15, scans_per_item=0.0, scans_per_call=BULK_SCANS),
     "public.payment": Reads(1.25),
     "public.portfolio": Reads(1.15),
     "public.mandate": Reads(1.15),
     "public.mandate_terms": Reads(1.15),
-    "public.remittance_key_state": Reads(1.1),
+    "public.remittance_key_state": Reads(1.1, scans_per_item=0.0, scans_per_call=BULK_SCANS),
     # per advance taken back: its document and set-off checks (four rows of client_advance), its
     # open part (its settlements and its reversal probed), its live repayment request probed; its
     # reversals' commission credited back (about 2.3 allocations per advance: each one's charge,
@@ -337,8 +410,9 @@ APPROVAL_READS: dict[str, Reads] = {
 PREPARE_READS: dict[str, Reads] = {
     # per item: its pending row and its draft line (each read twice), its entry, its payment (two
     # index entries per row while its allocation's update is fresh), its key's latest state, its
-    # draft line's run (the foreign-key check)
-    "private.remittance_pending": Reads(2.3),
+    # draft line's run (the foreign-key check); (row 5 tightened, round 2) the pending rows read for
+    # the run by its key (2 scans in every statistics state): their scans at most BULK_SCANS
+    "private.remittance_pending": Reads(2.3, scans_per_item=0.0, scans_per_call=BULK_SCANS),
     "private.remittance_draft_line": Reads(2.3, scans_per_item=1.15),
     "public.payment": Reads(1.15),
     # (CI round 4) its entry by its key (57,548 probes: the items' and 3.8 per advance); the
@@ -346,7 +420,8 @@ PREPARE_READS: dict[str, Reads] = {
     # their own terms, where the table's per-item rate hid a 2 x regression of them
     # (row 5 tightened, N2) the primary key's probes at their own rates: one per item (its entry,
     # 53,748), the advances' (each born-on entry twice, each reversal's: 3,800 for 1,000) at 4.6 —
-    # their 2 x trips, and their born-on probes doubled alone (+2,000)
+    # their 2 x trips, and their born-on probes doubled alone (+2,000); (row 5 tightened, round 2)
+    # every other index of the table at most OTHER_KEYS (none read)
     "public.ledger_entry": Reads(
         1.1,
         6.0,
@@ -355,14 +430,17 @@ PREPARE_READS: dict[str, Reads] = {
             "ledger_entry_reversed_once_uq": Reads(per_advance=4.6, per_call=10),
             "ledger_entry_pkey": Reads(1.0, 4.6),
         },
+        other_indexes=OTHER_KEYS,
     ),
     "public.remittance_run": Reads(1.15),
     # (CI round 4, L1) the files' accounts: one sequential scan of the table (the planner's choice
     # while the servicer holds most of it: 100,250 rows with a second servicer's 50,000, 50,250
     # alone) — its rows grow with the stack, its scans may not: at most one, its index reads per
     # item (at a production size the planner reads the servicer's accounts by its key); (row 5
-    # tightened, N1) once read whole, its index reads at most WHOLE_KEYED (none measured)
-    "public.account": Reads(1.1, whole=1),
+    # tightened, N1) once read whole, its index reads at most WHOLE_KEYED (none measured); (round 2)
+    # its scans at ARRAY_SCANS: one when read whole, the files' array's descents of its key when not
+    # (27-300 under generic plans), never one per item
+    "public.account": Reads(1.1, whole=1, scans_per_item=ARRAY_SCANS),
     "public.remittance_key_state": Reads(1.1),
     # (CI round 4, F1) the commission basis, serial: each allocation entry's postings by its key
     # (207,918 rows in 18,514 bitmap probes: 4.02 per allocation, 3.87 per item), joined to the
@@ -373,8 +451,25 @@ PREPARE_READS: dict[str, Reads] = {
     "public.ledger_posting": Reads(4.6, scans_per_item=1.15),
     "public.ledger_account": Reads(4.6, whole=1),
     # the earlier charges of the run's keys: one per earlier run (the totals, ADR « M2c-7f-2 review
-    # fixes », VC-3)
-    "public.commission_invoice_charge": Reads(float(RUNS)),
+    # fixes », VC-3); (row 5 tightened, round 2) its rows: each earlier charge of the run's files
+    # once, exactly (`earlier_charges`: 499,509 here; RUNS per item, 537,580, until then); the
+    # reversed files' whole, one probe of commission_invoice_charge_key_idx each, exactly
+    # (`reversed_files`: 1,774-1,784 on five worlds, RUNS charges each), so their charges read twice
+    # trip (+1,774 probes, +17,739 rows), where RUNS per item hid it; the others' through the
+    # client's invoices, by the files' array's descents of the primary key (140-338): the table's
+    # scans at ARRAY_SCANS beside the reversed files'
+    "public.commission_invoice_charge": Reads(
+        per_count={"earlier_charges": 1.0},
+        scans_per_item=ARRAY_SCANS,
+        scans_per_count={"reversed_files": 1.0},
+        indexes={
+            "commission_invoice_charge_key_idx": Reads(
+                per_count={"reversed_files": float(RUNS)},
+                scans_per_count={"reversed_files": 1.0},
+                per_call=10,
+            )
+        },
+    ),
     # per advance: its covers, settlements and attributions (12 rows of client_advance in 8 probes,
     # 2 settlements in 4); its live repayment request probed; the reversals' lines and repricings
     # (1.8 per advance: the day's 1,000 and 800 more), and their keys' earlier charges' credits and
@@ -1288,6 +1383,7 @@ class Clawback:
     reads: list[tuple[str, dict[str, TableReads]]] = field(default_factory=list)  # its jobs' reads
     items: int = 0  # its items (lines)
     invoice_refs: int = 0  # what its approval wrote naming an invoice (_invoice_refs)
+    counts: dict[str, int] = field(default_factory=dict)  # (round 2) _row_5_counts, its references
 
 
 # (row 5 tightened, M2c-7f-3, N3) the rows a run's approval writes naming an invoice, from its draft
@@ -1308,6 +1404,61 @@ select (select count(*) from private.remittance_draft_line l where l.run_id = %s
 def _invoice_refs(run: str) -> int:
     with psycopg.connect(DB) as conn:
         return int(one(conn, INVOICE_REFS, (run, run, run)))
+
+
+# (row 5 tightened, round 2; ADR-0014 « M2c-7f-3 — row 5 tightened, round 2 ») what some of row 5's
+# reads follow, counted from the run's draft (the prepare's; kept after the approval), each by its
+# name (Reads.per_count). The run's files: its lines' and its repriced lines' (jobs/remittances.py,
+# `accounts`); those it reverses a line of (`reversed_files`).
+ROW_5_COUNTS = {
+    # the files the run reverses a line of: the prepare reads each one's earlier charges whole, one
+    # probe of commission_invoice_charge_key_idx each (private.remittance_earlier_charges)
+    "reversed_files": """
+        select count(*) from (
+          select l.account_id from private.remittance_draft_line l
+          where l.run_id = %(run)s and l.account_id is not null
+            and l.kind in ('allocation_reversal', 'forward_reversal')
+          union
+          select r.account_id from private.remittance_draft_repricing q
+          join public.remittance_line r on r.run_id = q.line_run_id and r.line_no = q.line_no
+          where q.run_id = %(run)s and r.account_id is not null
+            and r.kind in ('allocation_reversal', 'forward_reversal')) f""",
+    # the earlier charges of the run's files (the other runs' invoices'): what the prepare reads of
+    # commission_invoice_charge, each once — the reversed files' whole by their key, the others'
+    # through the client's invoices (private.remittance_charge_totals)
+    "earlier_charges": """
+        select count(*) from public.commission_invoice_charge c
+        where c.account_id in (
+            select l.account_id from private.remittance_draft_line l where l.run_id = %(run)s
+            union
+            select r.account_id from private.remittance_draft_repricing q
+            join public.remittance_line r on r.run_id = q.line_run_id and r.line_no = q.line_no
+            where q.run_id = %(run)s)
+          and not exists (select 1 from public.commission_invoice i
+                          where i.id = c.invoice_id and i.run_id = %(run)s)""",
+    # the rows the approval writes naming a ledger entry, each one foreign-key check by
+    # ledger_entry_pkey: its lines (their entry), its lines undoing an earlier one (the entry they
+    # undo) and its credit notes' allocations (the line each credits)
+    "entry_refs": """
+        select (select count(*) from private.remittance_draft_line l where l.run_id = %(run)s)
+               + (select count(*) from private.remittance_draft_line l
+                  where l.run_id = %(run)s and l.original_entry_id is not null)
+               + (select count(*) from private.remittance_draft d
+                  cross join jsonb_array_elements(coalesce(d.documents, '[]')) x
+                  cross join jsonb_array_elements(coalesce(x -> 'allocations', '[]')) a
+                  where d.run_id = %(run)s and x ->> 'kind' = 'credit_note'
+                    and a ->> 'entry_id' is not null)""",
+}
+
+
+def _row_5_counts(run: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    with psycopg.connect(DB) as conn:
+        for name, sql in ROW_5_COUNTS.items():
+            row = conn.execute(sql, {"run": run}).fetchone()
+            assert row is not None
+            out[name] = int(row[0])
+    return out
 
 
 @pytest.fixture(scope="module")
@@ -1392,7 +1543,8 @@ def clawback(world: World) -> Clawback:
     approved = run_row(run)
     assert approved["status"] == "approved", approved["last_failure"]
     taken = sum(1 for s in approved["settlement_plan"]["settles"] if s.get("kind") == "advance")
-    invoice_refs = _invoice_refs(run)
+    # (row 5 tightened, N3 and round 2) what its reads follow, from its draft, before row 3
+    counts = {**_row_5_counts(run), "invoice_refs": _invoice_refs(run)}
     # row 3: RETURNS_IN_FLIGHT of the run's own lines' payments returned while it is in flight (its
     # file downloaded, its debit not yet on a statement), then its payout booked
     flight: dict[str, str] = {}
@@ -1457,7 +1609,8 @@ def clawback(world: World) -> Clawback:
         settlements,
         job_reads,
         _lines(run),
-        invoice_refs,
+        counts["invoice_refs"],
+        counts,
     )
 
 
@@ -1497,19 +1650,24 @@ def _row_5_bounds(world: World, items: int) -> dict[str, float]:
 
 
 def _row_5_reads_over(
-    job: str, reads: dict[str, TableReads], items: int, advances: int, refs: int = 0
+    job: str,
+    reads: dict[str, TableReads],
+    items: int,
+    advances: int,
+    counts: Mapping[str, int] | None = None,
 ) -> dict[str, list[tuple[str, int, int]]]:
     """The tables a row 5 job (`prepare` or `approve`) read beyond their bounds (APPROVAL_READS,
     PREPARE_READS; a table neither names, PER_CALL): per table, (what was counted, it, its
     bound) — its work (`rows`, or a tiny table's `scans`), its `index entries` (ENTRY_VERSIONS x
-    the work's bound) and its `all scans` (reads_helpers.TableReads.over); `refs`: the rows the
-    job writes naming an invoice (_invoice_refs; the approval's)."""
+    the work's bound) and its `all scans` (reads_helpers.TableReads.over); `counts`: the run's
+    (_row_5_counts, ROW_5_COUNTS; and `invoice_refs`, the rows the approval writes naming an
+    invoice: _invoice_refs)."""
     spec = APPROVAL_READS if job == "approve" else PREPARE_READS
     over: dict[str, list[tuple[str, int, int]]] = {}
     for table, r in reads.items():
         # a temporary table by its name in any session's pg_temp schema
         found = spec.get(re.sub(r"^pg_temp_\d+\.", "pg_temp.", table), Reads()).over(
-            r, items, advances, refs
+            r, items, advances, counts
         )
         if found:
             over[table] = found
@@ -1531,9 +1689,10 @@ def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
     figures (M2c-4's measures, 10.6 s and 6.1 s), its settlement at the debit < 2 s (1,000
     settlement rows); « Avances » < 300 ms. (CI rounds 2-4 of PR #53; ADR-0014 « M2c-7f-2 — CI
     round 4 (PR #53) », founder question 1) the reads first, on every table, deterministic whatever
-    the runner (the jobs serial; APPROVAL_READS, PREPARE_READS: per item, per advance; a table's
-    rows, a tiny table's scans, a whole-table read's scans, the index entries at ENTRY_VERSIONS x
-    that, every scan, the advances' own keys apart); then the times, a coarse guard: ≤ the plan's
+    the runner (the jobs serial; APPROVAL_READS, PREPARE_READS: per item, per advance, per what the
+    run's draft counts (ROW_5_COUNTS); a table's rows, a tiny table's scans, a whole-table read's
+    scans, the index entries at ENTRY_VERSIONS x that, every scan, the advances' own keys apart);
+    then the times, a coarse guard: ≤ the plan's
     figures x CEILING_FACTOR, fixed, and ≤ RELATIVE x the same job's plain runs' median per item
     at the claw-back run's items."""
     prepares = [s for k, s in clawback.times if k == "prepare"]
@@ -1544,7 +1703,8 @@ def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
     approve_reads = [r for k, r in clawback.reads if k == "approve"][-1]
     print(
         f"\nrow 5: {clawback.items} items, {clawback.taken} advances taken back,"
-        f" {clawback.invoice_refs} invoice references approved; the plain runs"
+        f" {clawback.invoice_refs} invoice references approved, its counts {clawback.counts};"
+        f" the plain runs"
         f" (last {PLAIN_RUNS}): prepare {b['prepare_plain']:.2f}s, approval"
         f" {b['approve_plain']:.2f}s; the claw-back prepare {prepares[0]:.2f}s (relative bound"
         f" {b['prepare_relative']:.2f}s, ceiling {b['prepare_ceiling']:.2f}s;"
@@ -1557,9 +1717,11 @@ def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
     )
     # the reads first: a plan regression is one whatever the runner
     over = {
-        "prepare": _row_5_reads_over("prepare", prepare_reads, clawback.items, clawback.taken),
+        "prepare": _row_5_reads_over(
+            "prepare", prepare_reads, clawback.items, clawback.taken, clawback.counts
+        ),
         "approve": _row_5_reads_over(
-            "approve", approve_reads, clawback.items, clawback.taken, clawback.invoice_refs
+            "approve", approve_reads, clawback.items, clawback.taken, clawback.counts
         ),
     }
     assert over == {"prepare": {}, "approve": {}}, over
