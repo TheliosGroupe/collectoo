@@ -6,6 +6,10 @@
 --             of the client's mandate known after that stamp (private.client_event_known's known_at: an old
 --             « Tutelle ou curatelle » row from its qualification as a tutelle) — before, an old row qualified between
 --             the gate's read and the post kept its own recording and the payment received after it was allocated.
+--             Review round 1 (MB1-WINDOW-NO-BACKSTOP): an end stamped before the job's stamp but committed after its
+--             read was in neither check; public.record_client_status_event and public.qualify_protection_event take the
+--             servicer's client_events: lock before they stamp, held to their commit, and the worker's stamp is
+--             private.allocation_stamp (new), which passes that lock shared: it waits for such a command's commit.
 --   2         five reads of the servicer's sweeps or top-ups in flight by `organization_id` and constants — each a read
 --             of the servicer's whole set in flight by bank_transfer_org_idx under the reads tests' no-statistics plant
 --             (CI round 2's verifier) — by the servicer's text key (private.servicer_flight_minor, private.servicer_flight):
@@ -31,8 +35,11 @@
 --   6         private.run_remittance_runs_checks' list of the servicer's clients (I18) by its key alone in a fence: the
 --             « distinct » could be served by commission_invoice_client_idx read whole in its order, every servicer's
 --             invoices (the near tie 7f-1 left open; CI's order took it once, PR #53).
+--   review round 1 (found by the db job's runs) private.bank_booking_post_rows' update of the runs booked by their
+--             keys alone: its status filter spelt so that it proves nothing of remittance_run_pending_uq's predicate.
 -- Every redefinition is copied whole from its latest definition (named above it), SECURITY DEFINER, its SET clauses,
--- search_path '' and its grants restated. No public signature changes (database.types.ts unchanged). The
+-- search_path '' and its grants restated. No public signature changes (database.types.ts unchanged): the one new
+-- function, private.allocation_stamp, is internal (the worker's). The
 -- cancellation-after-download switch is not written.
 
 
@@ -42,10 +49,12 @@
 
 -- private.allocation_begin, redefined from 20261126090000_client_events.sql (line 1244; same signature and settings —
 -- not SECURITY DEFINER, search_path '' —, its grants restated below). M2c-7f-3 (MB-1): it also stamps the allocation
--- job's gate read, pg_temp._alloc_gate (read_at: clock_timestamp()). The worker calls it before it reads its files
--- (collectoo_worker.jobs.allocation.run_allocate, then load_files); the SQL fixtures call it before writing their plans.
--- An end of the client's mandate known after the stamp is one the job could not have read (post_allocations refuses
--- it). Nothing else changes.
+-- job's gate read, pg_temp._alloc_gate (read_at: clock_timestamp()). The SQL fixtures call it before writing their
+-- plans (one session: that stamp is theirs). The worker calls it, then private.allocation_stamp (review round 1: the
+-- stamp taken again behind the servicer's client events, so that an end stamped before it is committed before the
+-- job's read), then reads its files (collectoo_worker.jobs.allocation.run_allocate, then load_files). An end of the
+-- client's mandate known after the stamp is one the job could not have read (post_allocations refuses it). Nothing
+-- else changes.
 
 create or replace function private.allocation_begin()
 returns void
@@ -84,16 +93,62 @@ end;
 $$;
 
 
+-- (M2c-7f-3 review round 1, MB1-WINDOW-NO-BACKSTOP) private.allocation_stamp: the allocation job's stamp of its gate
+-- read, taken behind the servicer's client events (new). A stamp alone left a window: a command that stamps an end of a
+-- client's mandate (« Enregistrer un événement »: the event's recorded_at; « Préciser : tutelle ou curatelle »: its
+-- qualification row's) does so at its insert, before its commit; stamped before the job's stamp and committed after
+-- the job's read of its files, the end was in neither the read (uncommitted) nor the backstop's « known after the
+-- stamp ». Those two commands now take the servicer's client_events: lock exclusively before they stamp, held to their
+-- commit; this function takes the same lock shared, stamps, and lets it go at once (the lock is taken in a
+-- subtransaction rolled back on purpose: « if a lock is acquired after establishing a savepoint, the lock is released
+-- immediately if the savepoint is rolled back to », PostgreSQL's explicit locking). So the stamp waits for every such
+-- command in flight to commit (the read after it, a statement of its own, sees their ends: the gate holds the
+-- payments), and a command that takes the lock after it stamps later (the backstop refuses its end). The job holds
+-- nothing of it afterwards: the commands never wait for an allocation chunk (their 2 s lock_timeout), and nothing waits
+-- on the job through it (no deadlock: the job, holding the payments: lock, waits only for a command's commit; the
+-- commands, under the payout_accounts: and client_events: locks, never take the payments: lock or a payment's or a
+-- file's row). It waits 10 s at most (a command left open: the job's transaction fails, and the queue runs it again).
+-- The stamp replaces private.allocation_begin's (a single session's: the SQL fixtures). The worker calls it after
+-- private.allocation_begin, before load_files (collectoo_worker.jobs.allocation.run_allocate).
+create function private.allocation_stamp(p_organization_id uuid)
+returns timestamptz
+language plpgsql
+set search_path = ''
+set lock_timeout = '10s'
+as $$
+declare
+  v_at timestamptz;
+begin
+  if p_organization_id is null or to_regclass('pg_temp._alloc_gate') is null then
+    raise exception 'allocation: the job''s working tables first (private.allocation_begin)' using errcode = 'LG006';
+  end if;
+  begin
+    perform pg_advisory_xact_lock_shared(hashtext('client_events:' || p_organization_id::text));
+    v_at := clock_timestamp();
+    -- the subtransaction rolled back on purpose: the shared lock goes with it (the stamp is kept in v_at)
+    raise exception 'allocation stamp taken' using errcode = 'LGS01';
+  exception when sqlstate 'LGS01' then
+    null;
+  end;
+  delete from pg_temp._alloc_gate;
+  insert into pg_temp._alloc_gate (read_at) values (v_at);
+  return v_at;
+end;
+$$;
+
+
 -- private.post_allocations, redefined from 20261202090000_close_out_hardening.sql (line 2885; same signature and
 -- settings, SECURITY DEFINER, search_path '' and its grants restated below). M2c-7f-3 (MB-1; ADR-0014 « M2c-7f-1 review
 -- fixes », round 1, Left open): _alloc_end carries when the servicer knew each end (private.client_event_known's
 -- known_at: an event's recording, or an old « Tutelle ou curatelle » row's qualification as a tutelle), and the
--- backstop also refuses an end known after the job's stamp (pg_temp._alloc_gate, private.allocation_begin): an old row
--- qualified between the gate's read and the post is now caught — before, its own recording, older than the payment's
--- match, let the payment through (C. civ. 2003). An end known before the stamp stays the gate's (the job's own read,
--- after the stamp, holds the payment): 046c's fixtures post such payments by the job's SQL in one transaction, matched
--- at its start after a qualification stamped later, and the 7f-1 form (known_at against the match) refused them. No
--- stamp read (none written): every end known is after it. Nothing else changes.
+-- backstop also refuses an end known after the job's stamp (pg_temp._alloc_gate: private.allocation_stamp in the
+-- worker, private.allocation_begin in the SQL fixtures): an old row qualified between the gate's read and the post is
+-- now caught — before, its own recording, older than the payment's match, let the payment through (C. civ. 2003). An
+-- end known before the stamp is the gate's: the stamp waited for its command's commit (review round 1: the commands
+-- that stamp an end hold the servicer's client_events: lock to their commit, private.allocation_stamp passes it), so
+-- the job's own read, after the stamp, saw it and held the payment. 046c's fixtures post such payments by the job's SQL
+-- in one transaction, matched at its start after a qualification stamped later, and the 7f-1 form (known_at against the
+-- match) refused them. No stamp read (none written): every end known is after it. Nothing else changes.
 
 create or replace function private.post_allocations(p_organization_id uuid, p_trigger text, p_engine_version text)
 returns jsonb
@@ -108,7 +163,7 @@ declare
   v_interest text[];
   v_principal text[];
   v_summary jsonb;
-  v_gate timestamptz;   -- (M2c-7f-3, MB-1) the job's gate read (private.allocation_begin)
+  v_gate timestamptz;   -- (M2c-7f-3, MB-1) the job's gate read (private.allocation_stamp, private.allocation_begin)
 begin
   if p_engine_version is null or p_engine_version !~ '^[a-z0-9.-]{1,40}$' then
     raise exception 'allocation: engine version required' using errcode = 'LG006';
@@ -188,7 +243,9 @@ begin
          -- an end recorded after the payment's match: one the gate could not have read when it let the payment through
          -- (an end recorded before the match holds the payment at the match, and again at the job's own read);
          -- (M2c-7f-3, MB-1) or known after the job's stamp — an old « Tutelle ou curatelle » row qualified as a tutelle
-         -- between the job's gate read and this post: its recording is older than the match, its knowledge is not
+         -- between the job's gate read and this post: its recording is older than the match, its knowledge is not (an
+         -- end known before the stamp was committed before the job's read, which held the payment: the stamp waited for
+         -- its command, private.allocation_stamp)
          or exists (select 1 from pg_temp._alloc_end x
                     where x.client_id = t.client_organization_id and x.ended_on <= t.booking_date
                       and (x.recorded_at > coalesce(t.matched_at, '-infinity'::timestamptz)
@@ -388,6 +445,229 @@ begin
   return v_summary;
 end;
 $$;
+
+
+------------------------------------------------------------------------------------------
+-- 1 (MB-1), review round 1: the commands that stamp an end, under the client events' lock
+------------------------------------------------------------------------------------------
+
+-- public.record_client_status_event (« Enregistrer un événement »), redefined from 20261126090000_client_events.sql
+-- (line 706; same signature and settings — SECURITY DEFINER, search_path '', enable_seqscan off, lock_timeout 2s —,
+-- its grants restated below). M2c-7f-3 review round 1 (MB1-WINDOW-NO-BACKSTOP): after the payout_accounts: lock it
+-- takes the servicer's client_events: lock, before the event is stamped (private.allocation_stamp). Nothing else
+-- changes.
+create or replace function public.record_client_status_event(p_idempotency_key text, p_client_organization_id uuid,
+                                                             p_kind text, p_effective_date date,
+                                                             p_evidence_document_id uuid, p_note text,
+                                                             p_payout_account_id uuid default null,
+                                                             p_publication_date date default null,
+                                                             p_representative jsonb default null,
+                                                             p_refers_to uuid default null,
+                                                             p_declared jsonb default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+set enable_seqscan = off
+set lock_timeout = '2s'
+as $$
+declare
+  c public.organization;
+  v_note text := nullif(btrim(coalesce(p_note, '')), '');
+  v_request jsonb := jsonb_build_object('client_organization_id', p_client_organization_id, 'kind', p_kind,
+                                        'effective_date', p_effective_date,
+                                        'evidence_document_id', p_evidence_document_id,
+                                        'note', nullif(btrim(coalesce(p_note, '')), ''),
+                                        'payout_account_id', p_payout_account_id,
+                                        'publication_date', p_publication_date,
+                                        'representative', p_representative, 'refers_to', p_refers_to,
+                                        'declared', p_declared);
+  v_result jsonb;
+  v_id uuid;
+  v_rep jsonb;
+  v_rep_id uuid;
+  v_items jsonb;
+begin
+  select * into c from public.organization where id = p_client_organization_id;
+  if c.id is null or c.servicer_organization_id is null
+     or not private.has_role(c.servicer_organization_id, array['admin']) then
+    raise exception 'not allowed' using errcode = 'insufficient_privilege';
+  end if;
+  v_result := private.command_replay('record_client_status_event', p_idempotency_key, v_request);
+  if v_result is not null then
+    return v_result;
+  end if;
+  if p_kind is null or p_kind not in ('proceeding_opened', 'liquidation', 'death', 'guardianship', 'mandate_ended',
+                                     'curatorship', 'claims_declared', 'seizure', 'seizure_released') then
+    raise exception 'client event: invalid kind' using errcode = 'check_violation';
+  end if;
+  if p_effective_date is null or p_effective_date > private.paris_today() then
+    raise exception 'client event: the date cannot be in the future' using errcode = 'check_violation';
+  end if;
+  if p_evidence_document_id is null
+     or not private.client_document_of(p_evidence_document_id, c.id, 'client_status_evidence') then
+    raise exception 'client event: the evidence is required' using errcode = 'check_violation';
+  end if;
+  if length(v_note) > 2000 then
+    raise exception 'client event: the note is too long' using errcode = 'check_violation';
+  end if;
+  -- (M2c-7d-1, plan §6.2.1) the BODACC publication of a judgment (R622-24: the declarations' two months run from it)
+  if p_publication_date is not null
+     and (p_kind not in ('proceeding_opened', 'liquidation') or p_publication_date < p_effective_date
+          or p_publication_date > private.paris_today()) then
+    raise exception 'client event refused: bad_publication_date' using errcode = 'check_violation';
+  end if;
+  -- ([check 2] gap 6) only a release names another event: the seizure it lifts
+  if p_refers_to is not null and p_kind <> 'seizure_released' then
+    raise exception 'client event refused: refers_to_not_allowed' using errcode = 'check_violation';
+  end if;
+  if p_kind = 'seizure_released' and p_refers_to is null then
+    raise exception 'client event refused: release_without_seizure' using errcode = 'check_violation';
+  end if;
+  -- ([critic] L8, [check 2]) a declaration names its documents and amounts; nothing else does
+  if (p_kind = 'claims_declared') <> (p_declared is not null) then
+    raise exception 'client event refused: not_declarable' using errcode = 'check_violation';
+  end if;
+  if p_kind = 'claims_declared' and not exists (
+       select 1 from public.client_status_event e
+       where e.client_organization_id = c.id and e.kind in ('proceeding_opened', 'liquidation')
+         and e.effective_date <= p_effective_date) then
+    raise exception 'client event refused: claims_declared_without_proceeding' using errcode = 'check_violation';
+  end if;
+  if p_kind = 'claims_declared' then
+    v_items := private.declared_items(c.id, p_declared);
+    if v_items is null then
+      raise exception 'client event refused: not_declarable' using errcode = 'check_violation';
+    end if;
+  end if;
+  -- ([check 1] gap 3) who acts for the client, given with the event (its first row in the side table)
+  if p_representative is not null then
+    if p_kind not in ('death', 'guardianship', 'curatorship', 'liquidation', 'proceeding_opened') then
+      raise exception 'client event refused: not_an_event_with_representative' using errcode = 'check_violation';
+    end if;
+    v_rep := private.representative_clean(p_representative);
+    if v_rep is null then
+      raise exception 'client event refused: bad_representative' using errcode = 'check_violation';
+    end if;
+    if not private.representative_fits(p_kind, v_rep ->> 'role') then
+      raise exception 'client event refused: role_mismatch' using errcode = 'check_violation';
+    end if;
+  end if;
+  -- the lock the payout-account decisions take: a client's confirmation or refusal in flight sees the event, or
+  -- finishes before it is recorded (private.payout_court_appointed)
+  perform pg_advisory_xact_lock(hashtext('payout_accounts:' || c.servicer_organization_id::text));
+  -- (M2c-7f-3 review round 1, MB1-WINDOW-NO-BACKSTOP) the client events' lock, before the event is stamped and held to
+  -- the commit: an allocation job's stamp (private.allocation_stamp) waits for this command to commit, or is taken
+  -- before it starts (an event stamped after the job's stamp: the backstop's)
+  perform pg_advisory_xact_lock(hashtext('client_events:' || c.servicer_organization_id::text));
+  -- ([check 2] gap 6) under that lock: the seizure named is the client's, effective on or before the release, and not
+  -- released yet (client_status_event_release_uq is the backstop: its unique_violation is the same refusal)
+  if p_kind = 'seizure_released' and not exists (
+       select 1 from public.client_status_event s
+       where s.id = p_refers_to and s.kind = 'seizure' and s.client_organization_id = c.id
+         and s.organization_id = c.servicer_organization_id and s.effective_date <= p_effective_date
+         and not exists (select 1 from public.client_status_event r
+                         where r.refers_to_event_id = s.id and r.kind = 'seizure_released')) then
+    raise exception 'client event refused: release_without_seizure' using errcode = 'check_violation';
+  end if;
+  -- (review round 1, CC-2) stamped now that it holds the lock, not at its transaction's start: a confirmation that took
+  -- the lock first (and so never saw this event) is before it, and does not count as confirmed after it
+  begin
+    insert into public.client_status_event (organization_id, client_organization_id, kind, effective_date,
+                                            evidence_document_id, payout_account_id, note, recorded_by,
+                                            publication_date, refers_to_event_id, recorded_at)
+    values (c.servicer_organization_id, c.id, p_kind, p_effective_date, p_evidence_document_id, p_payout_account_id,
+            v_note, auth.uid(), p_publication_date, p_refers_to, clock_timestamp())
+    returning id into v_id;
+  exception when unique_violation then
+    raise exception 'client event refused: release_without_seizure' using errcode = 'check_violation';
+  end;
+  v_result := jsonb_build_object('client_status_event_id', v_id);
+  if v_rep is not null then
+    insert into public.client_status_event_representative (organization_id, client_organization_id, event_id,
+                                                           representative, evidence_document_id, recorded_by)
+    values (c.servicer_organization_id, c.id, v_id, v_rep, p_evidence_document_id, auth.uid())
+    returning id into v_rep_id;
+    v_result := v_result || jsonb_build_object('representative_id', v_rep_id);
+  end if;
+  if v_items is not null then
+    insert into public.claims_declared_item (event_id, organization_id, client_organization_id, document_kind,
+                                             document_id, amount_minor)
+    select v_id, c.servicer_organization_id, c.id, x ->> 'document_kind', (x ->> 'document_id')::uuid,
+           (x ->> 'amount_minor')::bigint
+    from jsonb_array_elements(v_items) x;
+    v_result := v_result || jsonb_build_object('declared', jsonb_array_length(v_items));
+  end if;
+  perform private.command_record('record_client_status_event', p_idempotency_key, v_request, v_result);
+  return v_result;
+end;
+$$;
+
+
+-- public.qualify_protection_event (« Préciser : tutelle ou curatelle »), redefined from 20261126090000_client_events.sql
+-- (line 915; same signature and settings — SECURITY DEFINER, search_path '', enable_seqscan off, lock_timeout 2s —, its
+-- grants restated below). M2c-7f-3 review round 1 (MB1-WINDOW-NO-BACKSTOP): after the payout_accounts: lock it takes
+-- the servicer's client_events: lock, before its qualification row is stamped (private.allocation_stamp). Nothing else
+-- changes.
+create or replace function public.qualify_protection_event(p_idempotency_key text, p_event_id uuid, p_kind text,
+                                                p_evidence_document_id uuid)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+set enable_seqscan = off
+set lock_timeout = '2s'
+as $$
+declare
+  e public.client_status_event;
+  v_request jsonb := jsonb_build_object('event_id', p_event_id, 'kind', p_kind,
+                                        'evidence_document_id', p_evidence_document_id);
+  v_result jsonb;
+  v_cu uuid;
+begin
+  select * into e from public.client_status_event where id = p_event_id;
+  if not found or not private.has_role(e.organization_id, array['admin']) then
+    raise exception 'not allowed' using errcode = 'insufficient_privilege';
+  end if;
+  v_result := private.command_replay('qualify_protection_event', p_idempotency_key, v_request);
+  if v_result is not null then
+    return v_result;
+  end if;
+  if p_kind is null or p_kind not in ('guardianship', 'curatorship') then
+    raise exception 'protection qualification refused: bad_kind' using errcode = 'check_violation';
+  end if;
+  if e.kind <> 'guardianship' or e.qualified_at is not null then
+    raise exception 'protection qualification refused: not_an_old_guardianship' using errcode = 'check_violation';
+  end if;
+  if p_evidence_document_id is null
+     or not private.client_document_of(p_evidence_document_id, e.client_organization_id, 'client_status_evidence') then
+    raise exception 'protection qualification refused: evidence_required' using errcode = 'check_violation';
+  end if;
+  perform pg_advisory_xact_lock(hashtext('payout_accounts:' || e.organization_id::text));
+  -- (M2c-7f-3 review round 1, MB1-WINDOW-NO-BACKSTOP) the client events' lock, before the qualification is stamped and
+  -- held to the commit: an allocation job's stamp (private.allocation_stamp) waits for this command to commit, or is
+  -- taken before it starts (a qualification stamped after the job's stamp: the backstop's)
+  perform pg_advisory_xact_lock(hashtext('client_events:' || e.organization_id::text));
+  if exists (select 1 from public.client_status_event_qualification q where q.event_id = e.id) then
+    raise exception 'protection qualification refused: already_qualified' using errcode = 'check_violation';
+  end if;
+  -- (review round 1, CC-2) the curatorship event stamped under the lock, as « Enregistrer un événement » stamps one
+  if p_kind = 'curatorship' then
+    insert into public.client_status_event (organization_id, client_organization_id, kind, effective_date,
+                                            evidence_document_id, note, recorded_by, recorded_at)
+    values (e.organization_id, e.client_organization_id, 'curatorship', e.effective_date, e.evidence_document_id,
+            e.note, auth.uid(), clock_timestamp())
+    returning id into v_cu;
+  end if;
+  insert into public.client_status_event_qualification (event_id, organization_id, client_organization_id, kind,
+                                                        curatorship_event_id, evidence_document_id, recorded_by)
+  values (e.id, e.organization_id, e.client_organization_id, p_kind, v_cu, p_evidence_document_id, auth.uid());
+  v_result := jsonb_build_object('event_id', e.id, 'kind', p_kind, 'curatorship_event_id', v_cu);
+  perform private.command_record('qualify_protection_event', p_idempotency_key, v_request, v_result);
+  return v_result;
+end;
+$$;
+
 
 
 ------------------------------------------------------------------------------------------
@@ -2487,8 +2767,10 @@ $$;
 -- Written as « select distinct client_organization_id … where organization_id = … », the read could be served by
 -- commission_invoice_client_idx read whole in its order (every servicer's invoices, the servicer's on the row) — a
 -- plan priced within the planner's noise of the keyed one under 7c-1's plant: CI's order took it once (PR #53:
--- 12,031 rows against 10,061), and at SSD page costs (random_page_cost 1.1) it is always taken
--- (test_close_out_reads_integration.py). The same clients. Nothing else changes.
+-- 12,031 rows against 10,061); which plan wins follows the table's and its indexes' pages, which the earlier tests'
+-- rolled-back plants leave at any size (at SSD page costs, random_page_cost 1.1, taken in some states, not in others).
+-- With hash and sort priced out it is always taken, and the fence leaves no such plan
+-- (test_close_out_reads_integration.py, TIE_PLANT). The same clients. Nothing else changes.
 
 create or replace function private.run_remittance_runs_checks(p_check_run_id uuid, p_organization_id uuid,
                                                               p_today date default null)
@@ -2860,7 +3142,8 @@ begin
                         0) as ledger
         -- (M2c-7f-3, item 6) the servicer's clients by its key alone, in a fence: no order is asked of the read, so
         -- commission_invoice_client_idx (no condition of it) can never serve it whole in its order — the near tie with
-        -- the servicer's key that read every servicer's invoices (CI's order, PR #53; at SSD page costs, always)
+        -- the servicer's key that read every servicer's invoices (CI's order, PR #53; with hash and sort priced out,
+        -- always)
         from (select distinct i.client_organization_id
               from (select q.client_organization_id from public.commission_invoice q
                     where q.organization_id = p_organization_id offset 0) i) c) y
@@ -3096,16 +3379,337 @@ $$;
 
 
 ------------------------------------------------------------------------------------------
+-- Review round 1: the funds pass's update of the runs booked, by their keys alone
+------------------------------------------------------------------------------------------
+
+-- private.bank_booking_post_rows, redefined from 20261201090000_label_reference_exits.sql (line 2883; same signature
+-- and settings — SECURITY DEFINER, search_path '', enable_seqscan off —, its privileges restated below). M2c-7f-3
+-- review round 1 (found by this round's runs of the db job): its update of the runs booked (`r.id = any (array(…)) …
+-- and r.status in ('approved', 'sent')`) could read remittance_run_pending_uq whole beside the key array — the status
+-- filter implied the partial index's predicate. The status is now spelt `coalesce(r.status, '')`, which proves
+-- nothing of it: the runs by their primary key alone. The same rows, the same status, the same triggers. Nothing else
+-- changes.
+create or replace function private.bank_booking_post_rows(p_organization_id uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+set enable_seqscan = off
+as $$
+declare
+  v_ret record;
+  v_entry uuid;
+  v_bad text;
+  v_pa uuid;
+begin
+  drop table if exists pg_temp._bb_entry;
+  create temp table _bb_entry (entry_no integer primary key, entry_id uuid not null) on commit drop;
+
+  -- (1) the remittances, sweeps, fees, top-ups and losses, and a returned transfer's bank charge (entry_no −ord)
+  if exists (select 1 from pg_temp._bb b
+             where b.kind in ('payout', 'sweep', 'fee', 'top_up', 'loss')
+                or (b.kind in ('payout_returned', 'sweep_returned') and b.tr_minor > b.line_minor)) then
+    perform private.ledger_post_set_begin();
+    insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                                    client_organization_id, source_type, source_id, reason)
+    select b.ord, p_organization_id,
+           case b.kind when 'payout' then 'remittance' when 'sweep' then 'servicer_sweep' when 'fee' then 'bank_fee'
+                       when 'top_up' then 'servicer_top_up' else 'servicer_loss' end,
+           b.line_date,
+           case b.kind when 'payout' then 'remit:' || b.transfer_id when 'sweep' then 'sweep:' || b.transfer_id
+                       when 'fee' then 'fee:' || b.bank_transaction_id when 'top_up' then 'topup:' || b.bank_transaction_id
+                       else 'loss:' || b.bank_transaction_id end,
+           case when b.kind = 'payout' then b.tr_client end,
+           case when b.transfer_id is not null then 'bank_transfer' else 'bank_transaction' end,
+           coalesce(b.transfer_id, b.bank_transaction_id)::text,
+           -- M2c-6b-2b (critic CSO-1): a payout's remittance entry never takes ops' motif as its reason (the client's
+           -- whole-client members read that entry); the motif stays on bank_line_booking.reason, staff only
+           case when b.kind = 'payout' then null
+                else coalesce(nullif(btrim(b.reason), ''),
+                              case b.kind when 'loss' then 'Excédent du retour sur le paiement (OQ-34)' end) end
+    from pg_temp._bb b where b.kind in ('payout', 'sweep', 'fee', 'top_up', 'loss')
+    union all
+    select -b.ord, p_organization_id, 'bank_fee', b.line_date, 'fee:' || b.bank_transaction_id, null,
+           'bank_transaction', b.bank_transaction_id::text,
+           'Frais de la banque déduits du virement revenu impayé (relevé du ' || to_char(b.line_date, 'DD/MM/YYYY') || ')'
+    from pg_temp._bb b where b.kind in ('payout_returned', 'sweep_returned') and b.tr_minor > b.line_minor;
+    insert into pg_temp._lps_line (entry_no, line_no, book, amount_minor, currency, bank_account_id)
+    select e.entry_no, v.line_no, v.book, v.sign * e.amount, e.currency,
+           case v.book when 'client_money_cash' then e.line_bank when 'own_cash' then e.own_bank end
+    from (select b.ord as entry_no, b.kind, b.book_minor as amount, b.currency, b.line_bank,
+                 case b.kind when 'sweep' then b.tr_creditor else b.own_bank end as own_bank
+          from pg_temp._bb b where b.kind in ('payout', 'sweep', 'fee', 'top_up', 'loss')
+          union all
+          select -b.ord, 'fee', b.tr_minor - b.line_minor, b.currency, b.line_bank, null
+          from pg_temp._bb b where b.kind in ('payout_returned', 'sweep_returned') and b.tr_minor > b.line_minor) e
+    cross join lateral (
+      select * from (values
+        -- remittance: +4670[c] N / −5120 N
+        ('payout', 1, 'client_payable', 1), ('payout', 2, 'client_money_cash', -1),
+        -- servicer_sweep: +4679 S / −5120 S ‖ +5122[own] S / −4689 S
+        ('sweep', 1, 'due_to_servicer', 1), ('sweep', 2, 'client_money_cash', -1),
+        ('sweep', 3, 'own_cash', 1), ('sweep', 4, 'due_from_client_funds', -1),
+        -- bank_fee: +4679 / −5120 ‖ +6270 / −4689
+        ('fee', 1, 'due_to_servicer', 1), ('fee', 2, 'client_money_cash', -1),
+        ('fee', 3, 'bank_fees', 1), ('fee', 4, 'due_from_client_funds', -1),
+        -- servicer_top_up: +5120 / −4679 ‖ +4689 / −5122
+        ('top_up', 1, 'client_money_cash', 1), ('top_up', 2, 'due_to_servicer', -1),
+        ('top_up', 3, 'due_from_client_funds', 1), ('top_up', 4, 'own_cash', -1),
+        -- servicer_loss: +4679 / −5120 ‖ +6780 / −4689
+        ('loss', 1, 'due_to_servicer', 1), ('loss', 2, 'client_money_cash', -1),
+        ('loss', 3, 'servicer_losses', 1), ('loss', 4, 'due_from_client_funds', -1)
+      ) w (kind, line_no, book, sign) where w.kind = e.kind) v;
+    insert into pg_temp._bb_entry (entry_no, entry_id) select x.entry_no, x.entry_id from private.ledger_post_set() x;
+  end if;
+
+  -- (2) the returned transfers: their entry reversed at the return date (few: one by one)
+  for v_ret in select b.ord, b.tr_entry, b.bank_transaction_id, b.line_date, b.kind from pg_temp._bb b
+           where b.kind in ('payout_returned', 'sweep_returned') order by b.ord loop
+    select x.entry_id into v_entry
+    from private.ledger_reverse(v_ret.tr_entry, 'return:' || v_ret.bank_transaction_id,
+                                case v_ret.kind when 'payout_returned' then 'Virement de reversement revenu impayé'
+                                            else 'Virement au compte propre revenu impayé' end
+                                || ' (relevé du ' || to_char(v_ret.line_date, 'DD/MM/YYYY') || ')',
+                                v_ret.line_date) x;
+    insert into pg_temp._bb_entry (entry_no, entry_id) values (v_ret.ord, v_entry);
+  end loop;
+
+  -- (3) the booked runs' settlements, at the debit date (§5.2, OQ-37 default)
+  if exists (select 1 from pg_temp._bb b where b.kind = 'payout') then
+    perform private.post_run_settlements(array(select b.tr_run from pg_temp._bb b where b.kind = 'payout' order by b.ord),
+                                         array(select b.line_date from pg_temp._bb b where b.kind = 'payout'
+                                               order by b.ord));
+  end if;
+
+  -- (3b) M2c-7a (plan §3.2.12; design §13 #3 as built): the booked runs' lines reversed while the runs were in flight,
+  -- covered first (each line's reversal, never a same-run pair); the overrun cover below then reads the balances
+  -- after these covers and arises only for what no reversed line explains (LG008's backstop)
+  if exists (select 1 from pg_temp._bb b where b.kind = 'payout') then
+    perform private.cover_booked_run_reversals(
+      array(select b.tr_run from pg_temp._bb b where b.kind = 'payout' order by b.ord),
+      array(select b.line_date from pg_temp._bb b where b.kind = 'payout' order by b.ord),
+      array(select b.transfer_id from pg_temp._bb b where b.kind = 'payout' order by b.ord),
+      array(select b.bank_transaction_id from pg_temp._bb b where b.kind = 'payout' order by b.ord));
+  end if;
+
+  -- (4) the cover: what a booked payout left in debit on its client's 4670 (all its entries posted: the running
+  -- balance), advanced by the servicer at the debit date
+  drop table if exists pg_temp._bb_cover;
+  create temp table _bb_cover on commit drop as
+  select distinct on (b.tr_client, b.currency) b.ord, b.tr_client as client_organization_id, b.currency, b.transfer_id,
+         b.bank_transaction_id, b.line_date, c.balance_minor as overrun, e.entry_id as cause_entry_id,
+         gen_random_uuid() as advance_id,
+         -- M2c-7a ([critic] F10): the single mandate of the run's lines (its primary key prefix), else none
+         (select case when count(distinct q.mandate_id) = 1 and count(q.mandate_id) = count(*)
+                      then (array_agg(q.mandate_id))[1] end
+          from public.remittance_line q where q.run_id = b.tr_run) as mandate_id
+  from pg_temp._bb b
+  join pg_temp._bb_entry e on e.entry_no = b.ord
+  -- (CI scale fix) the balances by their key, the clients' array its condition: joined to the rows alone, a table
+  -- estimated tiny was scanned once per payout row
+  join (select q.client_organization_id, q.currency, q.balance_minor from private.client_payable_balance q
+        where q.client_organization_id = any (array(select x.tr_client from pg_temp._bb x where x.kind = 'payout'))) c
+    on c.client_organization_id = b.tr_client and c.currency = b.currency
+  where b.kind = 'payout' and c.balance_minor > 0
+  order by b.tr_client, b.currency, b.ord;
+  if exists (select 1 from pg_temp._bb_cover) then
+    perform private.ledger_post_set_begin();
+    insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                                    client_organization_id, source_type, source_id, reason)
+    select c.ord, p_organization_id, 'client_advance', c.line_date, 'adv:payout:' || c.transfer_id,
+           c.client_organization_id, 'client_advance', c.advance_id::text,
+           'Reversement au-delà de ce qui restait dû au mandant : avance du cabinet'
+    from pg_temp._bb_cover c;
+    -- client_advance: +4679 A / −4670[c] A ‖ +4112[c] A / −4689 A
+    insert into pg_temp._lps_line (entry_no, line_no, book, amount_minor, currency)
+    select c.ord, v.line_no, v.book, v.sign * c.overrun, c.currency
+    from pg_temp._bb_cover c
+    cross join (values (1, 'due_to_servicer', 1), (2, 'client_payable', -1), (3, 'client_advance_receivable', 1),
+                       (4, 'due_from_client_funds', -1)) v (line_no, book, sign);
+    drop table if exists pg_temp._bb_cover_posted;
+    create temp table _bb_cover_posted on commit drop as select * from private.ledger_post_set();
+    insert into public.client_advance (id, organization_id, client_organization_id, mandate_id, currency, amount_minor,
+                                       cause, cause_entry_id, entry_id, bank_transaction_id, transfer_id)
+    select c.advance_id, p_organization_id, c.client_organization_id, c.mandate_id, c.currency, c.overrun,
+           'payout_overrun', c.cause_entry_id, x.entry_id, c.bank_transaction_id, c.transfer_id
+    from pg_temp._bb_cover c join pg_temp._bb_cover_posted x on x.entry_no = c.ord;
+  end if;
+
+  -- the bookings: one per row, the returned transfer's charge after its return; seq = the line's last + its rank
+  insert into public.bank_line_booking (bank_transaction_id, seq, organization_id, bank_account_id, kind, transfer_id,
+                                        entry_id, amount_minor, method, reason, decided_by)
+  select z.bank_transaction_id,
+         coalesce((select max(k.seq) from public.bank_line_booking k where k.bank_transaction_id = z.bank_transaction_id),
+                  0) + row_number() over (partition by z.bank_transaction_id order by z.o),
+         p_organization_id, z.line_bank, z.kind, z.transfer_id, z.entry_id, z.amount, z.method, z.reason, z.decided_by
+  from (select b.bank_transaction_id, b.ord::bigint * 2 as o, b.line_bank, b.kind, b.transfer_id, e.entry_id,
+               b.book_minor as amount, b.method, nullif(btrim(b.reason), '') as reason, b.decided_by
+        from pg_temp._bb b join pg_temp._bb_entry e on e.entry_no = b.ord
+        union all
+        select b.bank_transaction_id, b.ord::bigint * 2 + 1, b.line_bank, 'fee', null, e.entry_id,
+               b.tr_minor - b.line_minor, b.method, nullif(btrim(b.reason), ''), b.decided_by
+        from pg_temp._bb b join pg_temp._bb_entry e on e.entry_no = -b.ord
+        where b.kind in ('payout_returned', 'sweep_returned')) z
+  order by z.bank_transaction_id, z.o;
+
+  -- the transfers booked (their entry) or returned (the reversal); the runs booked at the debit date; the run's payout
+  -- account returned (it blocks payouts until replaced or reconfirmed: payout_account_returned). The transfers are
+  -- reached by key whatever the statistics (review round 2, P2: joined to the rows alone, a table whose statistics are
+  -- forgotten was hashed over a sequential scan of every servicer's transfers, once per chunk): the array of their
+  -- ids is the index's condition.
+  update public.bank_transfer x set status = 'booked', entry_id = s.entry_id
+  from (select b.transfer_id, e.entry_id from pg_temp._bb b join pg_temp._bb_entry e on e.entry_no = b.ord
+        where b.kind in ('payout', 'sweep', 'top_up') and b.transfer_id is not null) s
+  where x.id = any (array(select b.transfer_id from pg_temp._bb b
+                          where b.kind in ('payout', 'sweep', 'top_up') and b.transfer_id is not null))
+    and x.id = s.transfer_id
+    -- M2c-6b-3a-2 (E): a late predecessor stays cancelled, with no entry of its own (bank_transfer_guard keeps
+    -- cancelled terminal): its debit is its payout booking's
+    and x.status <> 'cancelled';
+  update public.bank_transfer x set status = 'returned', return_entry_id = s.entry_id
+  from (select b.transfer_id, e.entry_id from pg_temp._bb b join pg_temp._bb_entry e on e.entry_no = b.ord
+        where b.kind in ('payout_returned', 'sweep_returned')) s
+  where x.id = any (array(select b.transfer_id from pg_temp._bb b
+                          where b.kind in ('payout_returned', 'sweep_returned') and b.transfer_id is not null))
+    and x.id = s.transfer_id;
+  -- (CI scale fix) the runs and the payout accounts by key as the transfers above: the array of their ids the index's
+  -- condition (joined to the rows alone, remittance_run was hashed over a sequential scan of every servicer's runs)
+  -- (M2c-7f-3 review round 1) the status spelt so that it proves nothing of remittance_run_pending_uq's predicate
+  -- (`status in ('draft', 'approved', 'sent')`, which `r.status in ('approved', 'sent')` implied): that partial index
+  -- could then only be read whole — every servicer's runs in flight — beside the key array, as a BitmapAnd (the
+  -- pattern 7e-3 round 2 found on client_payout_account_current_uq: H8's reads test, the index priced as a vacuum
+  -- leaves it with no run in flight). The same runs, the same status
+  update public.remittance_run r set status = 'booked', booked_on = b.line_date, version = r.version + 1
+  from pg_temp._bb b
+  where r.id = any (array(select x.tr_run from pg_temp._bb x where x.kind = 'payout' and x.tr_run is not null))
+    and b.kind = 'payout' and r.id = b.tr_run and coalesce(r.status, '') in ('approved', 'sent');
+  -- (M2c-7e-3 review round 2) each payout account by its key alone: one statement for them all, its status filter
+  -- implying client_payout_account_current_uq's predicate, was planned under stale statistics as a BitmapAnd of
+  -- that partial index read whole (every servicer's active and returned accounts) and the key — on every call, the
+  -- partial index read even when no part is a payout's return
+  for v_pa in select distinct x.run_payout_account from pg_temp._bb x
+              where x.kind = 'payout_returned' and x.run_payout_account is not null order by 1 loop
+    update public.client_payout_account a set status = 'returned'
+    where a.id = v_pa and a.status = 'active';
+  end loop;
+
+  -- R124-6 (I21): an item of a booked run debited after the date it is held to (its latest execution date, or one
+  -- month for a delay that cannot be met, as private.remittance_late_lines) gets its breach row, once; a returned
+  -- payout paid again is recorded « bloqué : virement revenu impayé » (Q7's default, OQ-36; review legal-texts#1).
+  -- Its payment's key-share lock (the foreign key) was taken before the allocation lock (post_bank_bookings).
+  -- M2c-6b-3a-2 review round 1 (LD-2; CPCE-08): judged at the earliest debit naming another transfer of the run's
+  -- chain by our references (a late predecessor's own id, a detail of an entry kept
+  -- unsplit, its PmtInf's batch line), not booked yet and dated before this line, when there is one — that execution
+  -- paid the client at its date, and the re-issue's later debit booked here as the run's payout (the import books it)
+  -- would otherwise record an append-only row for a run paid on time; the predecessor's line is then « Virement hors
+  -- reversement ». The run is booked at this line's date (its transfer's debit), as before.
+  -- Review round 4 (CPCE-08): one rule — for a run whose chain holds another transfer, the rows are judged at the date
+  -- the chain paid the client and stayed paid (private.remittance_chain_paid: every execution and return of the chain
+  -- on the statements, each counted for the transfer it names, this line its payout's execution): a predecessor whose
+  -- every execution came back paid nothing (its return unflagged included), one executed again after its return or
+  -- more often than it came back stays paid; this line's date when no transfer of the chain stayed paid. A run with
+  -- no other transfer: this line's date, as before.
+  -- M2c-6b-3b part 1 (booking-rows-skip-chain-coverage-and-waiting-lines; CPCE-08): a run whose chain holds another
+  -- transfer gets its rows here only once the paying account's statements cover [least(e0, L), L] and no other
+  -- transfer of the chain handed out has a line dated by L that may be its debit and that the chain's rule does not
+  -- count yet (private.remittance_chain_rows, its holds undecided: any such line waits) — an earlier statement
+  -- imported later, or a line without our references, may show the client paid on time, and the row is append-only;
+  -- the nightly check's booked branch judges the run once they hold (private.run_remittance_runs_checks). A run with no
+  -- other transfer: as before.
+  -- Review round 1 (chain-holds-snapshot-race; CPCE-08): the holds read the chain's paid date again with the coverage and
+  -- the possible debits, in one snapshot, and wait when it is not the one read here (chain_paid, null when no copy
+  -- stayed): an earlier statement imported, or a line booked, by another session since this statement began.
+  with pr0 as materialized (    -- each payout row's run, whether its chain holds another transfer, the chain's paid date
+    select b.tr_run as run_id, b.transfer_id, b.line_date, ru.organization_id, ru.client_organization_id,
+           ru.requested_execution_date, ru.late_reason, c.chained,
+           case when c.chained
+                then (select x.paid_on
+                      from private.remittance_chain_paid(ru.transfer_id, b.bank_transaction_id, b.transfer_id) x)
+                end as chain_paid
+    from pg_temp._bb b
+    cross join lateral (select q.organization_id, q.client_organization_id, q.requested_execution_date, q.late_reason,
+                               q.transfer_id
+                        from public.remittance_run q where q.id = b.tr_run offset 0) ru
+    cross join lateral (select exists (select 1 from private.transfer_chain(ru.transfer_id) h
+                                       where h.transfer_id is distinct from b.transfer_id) as chained) c
+    where b.kind = 'payout'),
+  pr as materialized (          -- … and the date its rows are judged at: this line's when no copy stayed
+    select p.run_id, p.transfer_id, p.organization_id, p.client_organization_id, p.requested_execution_date,
+           p.late_reason, p.chained, p.chain_paid,
+           case when p.chained then coalesce(p.chain_paid, p.line_date) else p.line_date end as paid_on
+    from pr0 p),
+  late as materialized (
+    select p.run_id, p.paid_on as line_date, p.organization_id, p.client_organization_id,
+           p.requested_execution_date, p.late_reason, l.ledger_entry_id, l.payment_id, l.deadline,
+           l.latest_execution_date, l.unmeetable, l.encaissement_date, l.kind
+    from pr p
+    cross join lateral private.remittance_run_late_lines(p.run_id, p.paid_on) l
+    where not p.chained),
+  m as materialized (
+    select k.e_date, d.*
+    from (select distinct l.encaissement_date as e_date from late l
+          where l.unmeetable and l.encaissement_date is not null) k
+    cross join lateral private.remittance_deadline_or_null(k.e_date, 30) d),
+  ch as materialized (
+    select p.run_id, p.organization_id, p.client_organization_id, p.requested_execution_date, p.late_reason,
+           x.ledger_entry_id, x.payment_id, x.deadline, x.latest_execution_date, x.kind, x.debit_unbooked
+    from pr p
+    cross join lateral private.remittance_chain_rows(p.run_id, p.paid_on, p.chain_paid, p.transfer_id, null, null,
+                                                     false) x
+    where p.chained)
+  insert into public.remittance_deadline_breach (organization_id, client_organization_id, ledger_entry_id, payment_id,
+                                                 run_id, deadline, latest_execution_date, requested_execution_date,
+                                                 late_reason, blocked_reason)
+  select l.organization_id, l.client_organization_id, l.ledger_entry_id, l.payment_id, l.run_id,
+         case when l.unmeetable then m.deadline else l.deadline end,
+         case when l.unmeetable then m.latest_execution_date else l.latest_execution_date end,
+         l.requested_execution_date, l.late_reason,
+         case when l.kind = 'payout_returned' then 'payout_returned' end
+  from late l left join m on l.unmeetable and m.e_date = l.encaissement_date
+  where not l.unmeetable or m.latest_execution_date < l.line_date
+  union all
+  select c.organization_id, c.client_organization_id, c.ledger_entry_id, c.payment_id, c.run_id, c.deadline,
+         c.latest_execution_date, c.requested_execution_date, c.late_reason,
+         case when c.debit_unbooked then 'debit_unbooked' when c.kind = 'payout_returned' then 'payout_returned' end
+  from ch c
+  on conflict (ledger_entry_id) do nothing;
+
+  delete from public.bank_debit_review v using pg_temp._bb b where v.bank_transaction_id = b.bank_transaction_id;
+  perform private.ledger_check_now();
+  -- each line booked whole, signed (I19 per line), set-based before the deferred trigger's own check
+  select min(c.bank_transaction_id::text) into v_bad
+  from (select distinct b.bank_transaction_id from pg_temp._bb b) l
+  cross join lateral (select q.id as bank_transaction_id, q.direction, q.amount_minor, q.bank_account_id
+                      from public.bank_transaction q where q.id = l.bank_transaction_id offset 0) c
+  where private.bank_line_cash_moved(c.bank_transaction_id, c.bank_account_id)
+        <> case c.direction when 'credit' then c.amount_minor else -c.amount_minor end;
+  if v_bad is not null then
+    raise exception 'bank line %: not booked whole', v_bad using errcode = 'LG001';
+  end if;
+  set constraints public.bank_line_booking_complete immediate;
+  set constraints public.bank_line_booking_complete deferred;
+end;
+$$;
+
+------------------------------------------------------------------------------------------
 -- Privileges (restated for every function redefined here, as their latest migrations left them)
 ------------------------------------------------------------------------------------------
 
--- (20261126090000) the allocation job's working tables, (20261202090000) its posting and the nightly: the worker's
-revoke execute on function private.allocation_begin(), private.post_allocations(uuid, text, text),
-  private.run_payment_checks(uuid)
+-- (20261126090000) the allocation job's working tables, (20261202090000) its posting and the nightly, (new) its stamp:
+-- the worker's
+revoke execute on function private.allocation_begin(), private.allocation_stamp(uuid),
+  private.post_allocations(uuid, text, text), private.run_payment_checks(uuid)
   from public, anon, authenticated, service_role;
-grant execute on function private.allocation_begin(), private.post_allocations(uuid, text, text),
-  private.run_payment_checks(uuid)
+grant execute on function private.allocation_begin(), private.allocation_stamp(uuid),
+  private.post_allocations(uuid, text, text), private.run_payment_checks(uuid)
   to service_role;
+-- (20261126090000) the client events' commands: authenticated (each checks the caller inside); never anon
+revoke execute on function public.qualify_protection_event(text, uuid, text, uuid),
+  public.record_client_status_event(text, uuid, text, date, uuid, text, uuid, date, jsonb, uuid, jsonb)
+  from public, anon;
+grant execute on function public.qualify_protection_event(text, uuid, text, uuid),
+  public.record_client_status_event(text, uuid, text, date, uuid, text, uuid, date, jsonb, uuid, jsonb)
+  to authenticated;
 -- (20261202090000) internal: the nightly's transfer checks (only private.run_payment_checks calls them), the servicers'
 -- transfers in flight by their text key
 revoke execute on function private.run_transfer_checks(uuid, uuid, date),
@@ -3113,6 +3717,8 @@ revoke execute on function private.run_transfer_checks(uuid, uuid, date),
   from public, anon, authenticated, service_role;
 -- (20261203090000) internal: the ledger's posting set
 revoke execute on function private.ledger_post_set() from public, anon, authenticated, service_role;
+-- (20261201090000) internal: the bookings' posting
+revoke execute on function private.bank_booking_post_rows(uuid) from public, anon, authenticated, service_role;
 -- (20261128090000) internal: the remittance runs' checks (only private.run_payment_checks calls them)
 revoke execute on function private.run_remittance_runs_checks(uuid, uuid, date)
   from public, anon, authenticated, service_role;

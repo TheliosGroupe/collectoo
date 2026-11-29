@@ -729,19 +729,63 @@ OTHER_INVOICES = 2_000
 BY_DESIGN = 12
 
 
-# (M2c-7f-3, item 6) the page cost of a random read as SSD storage is priced (the setting commonly recommended for it):
-# there, the night's client list of I18 (« settlement_ledger ») priced commission_invoice_client_idx read whole in its
-# order below the servicer's key (the near tie 7f-1 left open, « M2c-7f-1 », Left open: the db job's order once tipped
-# it at the default cost; at 1.1 it tips on a fresh database too, chosen at 4,937; at 1.5 the keyed plan, at 5,853)
-SSD_PAGE_COST = 1.1
+# (M2c-7f-3, item 6; review round 1, R1/TD-1) the near tie planted whatever the table's physical history. Costs alone
+# do not plant it: the planner prices a non-partial index and the table by their files' pages (pinning pg_class moves
+# only the rows per page), which the earlier tests' rolled-back plants leave at any size — at SSD page costs
+# (random_page_cost 1.1) the body before 7f-3 took commission_invoice_client_idx whole for I18's client list with the
+# heap at 1,600 pages after the plant, and kept the servicer's key at 2,427 and 3,366 pages, and with 20,934 invoices
+# stored (the review's runs and this round's). So the night is planned with hash and sort priced out (enable_hashagg,
+# enable_sort off): a « select distinct » that an index read whole in its order can serve is served so whenever such a
+# plan exists, whatever the pages. That is the plan the near tie tipped to; the fence leaves none (the servicer's key
+# only). SSD page costs on top. The test runs the body before 7f-3 first, in a savepoint, and asserts it took that plan
+# (the tie planted, every run); then the shipped body within the unchanged bound.
+TIE_PLANT = {"random_page_cost": "1.1", "enable_hashagg": "off", "enable_sort": "off"}
+CLIENT_INDEX = "commission_invoice_client_idx"
 
 
-def _nights_invoice_scans(owing: dict[str, Any], page_cost: float | None) -> None:  # noqa: F811 - the shared fixture
+def _client_index_whole(plans: list[str]) -> list[str]:
+    """Each scan of commission_invoice_client_idx with no Index Cond (the index read whole, every servicer's invoices),
+    in the plans auto_explain logged: its line."""
+    whole = []
+    for plan in plans:
+        lines = plan.split("\n")
+        for k, line in enumerate(lines):
+            if f"using {CLIENT_INDEX} on commission_invoice" not in line:
+                continue
+            depth = len(line) - len(line.lstrip())
+            cond = False
+            for nxt in lines[k + 1 :]:
+                if nxt.strip().startswith("->") or (
+                    nxt.strip() and len(nxt) - len(nxt.lstrip()) <= depth
+                ):
+                    break
+                cond = cond or nxt.strip().startswith("Index Cond:")
+            if not cond:
+                whole.append(" ".join(line.split())[:120])
+    return whole
+
+
+def _night_plans(conn: psycopg.Connection[Any], org: str) -> list[str]:
+    conn.execute("set role postgres")
+    plans = _plans(conn, "select private.run_payment_checks(%s)", org)
+    conn.execute("reset role")
+    return plans
+
+
+def _nights_invoice_scans(
+    owing: dict[str, Any],  # noqa: F811 - the shared fixture
+    settings: dict[str, str] | None = None,
+    *,
+    control: bool = False,
+) -> None:
     """The servicer's invoices read by the night's statements under 7c-1's plant, each scan attributed (auto_explain,
     nested statements, actual rows) and bounded: at most the servicer's invoices + PER_CALL each, at most BY_DESIGN
-    such scans; `page_cost`, when given, the random page cost the night is planned at."""
+    such scans, and none of commission_invoice_client_idx whole; `settings`, when given, what the night is planned
+    under; `control`: the body of private.run_remittance_runs_checks before 7f-3 run first in a savepoint, which must
+    read the client index whole (the tie planted)."""
     tenant = owing["tenant"]
     org = str(tenant["servicer"])
+    before: tuple[list[str], list[tuple[str, int, int]]] | None = None
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         _plant_payments(conn, org)
         # (M2c-7f-1, H1) and other servicers' invoices, unseen by the analyse: before the partial (organization_id)
@@ -764,11 +808,26 @@ def _nights_invoice_scans(owing: dict[str, Any], page_cost: float | None) -> Non
             (org,),
         ).fetchone() or (0, 0)
         assert stored >= invoices + OTHER_INVOICES, (stored, invoices)
-        if page_cost is not None:
-            conn.execute(f"set local random_page_cost = {page_cost}")
-        conn.execute("set role postgres")
-        plans = _plans(conn, "select private.run_payment_checks(%s)", org)
-        conn.execute("reset role")
+        for setting, value in (settings or {}).items():
+            conn.execute(f"set local {setting} = {value}")
+        if control:
+            with conn.transaction(force_rollback=True):
+                conn.execute(_body_before("private.run_remittance_runs_checks"))
+                old = _night_plans(conn, org)
+            before = (
+                _client_index_whole(old),
+                [
+                    x
+                    for plan in old
+                    for x in _reads_of(plan, "commission_invoice")
+                    if x[1] > invoices + PER_CALL
+                ],
+            )
+        plans = _night_plans(conn, org)
+        pages = conn.execute(
+            "select pg_relation_size('public.commission_invoice') / 8192, pg_relation_size(%s::regclass) / 8192",
+            (f"public.{CLIENT_INDEX}",),
+        ).fetchone()
     whole, keyed, keyed_rows = [], 0, 0
     for plan in plans:
         nodes = _reads_of(plan, "commission_invoice")
@@ -779,10 +838,21 @@ def _nights_invoice_scans(owing: dict[str, Any], page_cost: float | None) -> Non
         elif read:  # a per-row function's read of its own document by key
             keyed, keyed_rows = keyed + 1, keyed_rows + read
     print(
-        f"\nthe servicer's {invoices} invoices of {stored}; the night's {len(plans)} statements: {keyed} keyed reads"
-        f" ({keyed_rows} rows), {len(whole)} reading more than {PER_CALL}:\n  "
+        f"\nthe servicer's {invoices} invoices of {stored} (heap, client index: {pages} pages); planned under"
+        f" {settings or 'the defaults'}; the night's {len(plans)} statements: {keyed} keyed reads ({keyed_rows} rows),"
+        f" {len(whole)} reading more than {PER_CALL}:\n  "
         + "\n  ".join(f"{b}: {[(a, n, lp) for a, n, lp in nodes if n]}" for b, nodes in whole)
+        + (
+            f"\n  the body before 7f-3: {before[0]}, scans beyond the bound {before[1]}"
+            if before
+            else ""
+        )
     )
+    if before is not None:
+        # the tie planted: the old body read the client index whole, every invoice stored
+        assert before[0] and before[1], before
+        assert max(n for _a, n, _l in before[1]) >= stored, before
+    assert not _client_index_whole(plans), _client_index_whole(plans)
     assert keyed_rows <= keyed, (keyed, keyed_rows)  # one row each
     assert whole, plans[:3]
     scans = [(b, a, n, lp) for b, nodes in whole for a, n, lp in nodes if n > PER_CALL]
@@ -800,23 +870,46 @@ def test_the_nights_statements_read_the_servicers_invoices_once_each(
     invoices reads each once, by design (BY_DESIGN of them, in one statement), and every per-row read is a keyed read
     of its own document (private.document_open and the like: one row each), never the servicer's invoices once per
     row of another read."""
-    _nights_invoice_scans(owing, None)
+    _nights_invoice_scans(owing)
 
 
-def test_the_nights_client_list_reads_the_servicers_invoices_by_key_at_ssd_page_costs(
+def test_the_nights_client_list_reads_the_servicers_invoices_by_key_with_the_tie_planted(
     owing: dict[str, Any],  # noqa: F811 - the shared fixture
 ) -> None:
-    """(M2c-7f-3, item 6) The same night planned at SSD_PAGE_COST, the near tie planted: I18's list of the servicer's
-    clients (« select distinct client_organization_id … where organization_id = … ») is fenced by the servicer's key
-    (any index of it, never commission_invoice_client_idx read whole in its order), so every scan stays within the
-    same bound. The body before 7f-3 read every servicer's invoices there (12,014 rows, all stored, against 10,061;
-    CI's order once did at the default cost, 12,031: PR #53)."""
-    _nights_invoice_scans(owing, SSD_PAGE_COST)
+    """(M2c-7f-3, item 6; review round 1, R1/TD-1) The same night under TIE_PLANT (hash and sort priced out, SSD page
+    costs): I18's list of the servicer's clients (« select distinct client_organization_id … where organization_id =
+    … ») is fenced by the servicer's key (any index of it, never commission_invoice_client_idx read whole in its
+    order), so every scan stays within the same bound. The body before 7f-3, run first in a savepoint, reads the client
+    index whole there, every invoice stored (asserted: the tie is planted on every run; CI's order once took that plan
+    at the default cost, 12,031 rows against 10,061: PR #53)."""
+    _nights_invoice_scans(owing, TIE_PLANT, control=True)
 
 
 # H8 (the audit of status-filtered updates beside a key array) --------------------------------------------------------
 CURRENT_RUNS = 10_000
 PER_RUN_READ = 12
+# (M2c-7f-3 review round 1) other servicers' booked runs (each its own servicer and client) the analyse sees beside
+# whatever the database holds: the statistics of a table shared by many servicers. Without them the analyse saw what
+# the earlier tests had committed — on a fresh database the fixture's servicer's runs alone (organization_id one value,
+# its selectivity 1: every run priced as the servicer's) — and which whole index of remittance_run a read « by the
+# servicer's key » then took followed the indexes' pages: the nightly's runs in flight read 20,100 rows in one order
+# of this module, 54 to 68 in others; the funds pass 10,050 once, 51 to 73 since
+RUNS_SEEN = 200
+
+
+def _runs_analysed(conn: psycopg.Connection[Any]) -> None:
+    """RUNS_SEEN other servicers' booked runs, then remittance_run analysed (in `conn`'s transaction)."""
+    _raw(
+        conn,
+        "public.remittance_run",
+        f"""insert into public.remittance_run (id, organization_id, client_organization_id, currency, number,
+             status, trigger, known_at, approved_at, booked_on)
+           select gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'EUR',
+                  'RV-2097-' || lpad(g::text, 6, '0'), 'booked', 'manual', now() - interval '60 days',
+                  now() - interval '60 days', current_date - 59
+           from generate_series(1, {RUNS_SEEN}) g""",  # noqa: S608 - the tests' own constants
+    )
+    conn.execute("analyze public.remittance_run")
 
 
 def test_the_funds_pass_books_runs_by_key_beside_every_servicers_current_runs(
@@ -831,7 +924,7 @@ def test_the_funds_pass_books_runs_by_key_beside_every_servicers_current_runs(
     rows per run booked, never every servicer's current runs."""
     org = str(lot["org"])
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
-        conn.execute("analyze public.remittance_run")
+        _runs_analysed(conn)
         _raw(
             conn,
             "public.remittance_run",
@@ -877,6 +970,22 @@ def test_the_funds_pass_books_runs_by_key_beside_every_servicers_current_runs(
                 )
             )
 
+        # (M2c-7f-3 review round 1) the table and the pending runs' index priced as a vacuum left them before these runs
+        # arrived (nearly empty; no run in flight: reltuples 1 and 0) — the state in which the update of the runs booked, its status filter implying that
+        # index's predicate, read it whole beside the key array (a BitmapAnd: 10,050 and 10,070 rows in this round's
+        # runs of the db job); then the body before the review's fix first, in a savepoint (it must read it so: the
+        # state planted on every run), then the shipped body
+        conn.execute(
+            """update pg_class set reltuples = case relname when 'remittance_run' then 1 else 0 end
+               where oid in ('public.remittance_run'::regclass, 'public.remittance_run_pending_uq'::regclass)"""
+        )
+        with conn.transaction(force_rollback=True):
+            conn.execute(_body_before("private.bank_booking_post_rows"))
+            old_before = runs_read()
+            conn.execute("set role postgres")
+            _process_funds_lines(conn, org, None)
+            conn.execute("reset role")
+            old_read = runs_read() - old_before
         before = runs_read()
         conn.execute("set role postgres")  # the worker's role (its temporary tables)
         summary = _process_funds_lines(conn, org, None)
@@ -889,9 +998,12 @@ def test_the_funds_pass_books_runs_by_key_beside_every_servicers_current_runs(
         )
     print(
         f"\n{CURRENT_RUNS} other runs in flight unseen by the analyse; {len(payouts)} payouts debited: {booked} runs"
-        f" booked, remittance_run rows read {read} ({summary})"
+        f" booked, remittance_run rows read {read} ({summary}); the body before the review's fix {old_read}"
     )
     assert booked == len(payouts), (booked, summary)
+    assert old_read > CURRENT_RUNS, (
+        old_read
+    )  # the state planted: the old update reads the pending runs' index whole
     assert read <= PER_RUN_READ * len(payouts) + PER_CALL, (read, len(payouts))
 
 
@@ -916,7 +1028,7 @@ def _file_plant(conn: psycopg.Connection[Any], file_id: str) -> None:
     inserted with a file and rolled back (a subtransaction), the dead index entries rolled-back plants leave; then
     bank_transfer and transfer_file_item analysed with their keys' n_distinct pinned at 2 (a file's transfers priced
     at half the table); then as many of their transfers cancelled out of a file, unseen by the analyse."""
-    conn.execute("analyze public.remittance_run")
+    _runs_analysed(conn)
     _raw(
         conn,
         "public.remittance_run",
@@ -1252,20 +1364,28 @@ FLIGHT_HISTORY = 5_000
 FLIGHT_PAYOUTS = 5_000
 
 
-def _flight_plant(
+def _flight_plant(  # noqa: PLR0913, PLR0917 - the plant's sizes
     conn: psycopg.Connection[Any],
     tenant: dict[str, Any],
     own: str,
     history: int = 0,
     payouts: int = 0,
+    dead: int = FLIGHT_DEAD,
 ) -> None:
-    """FLIGHT_DEAD sweeps inserted and rolled back (the flight index's dead pages); the servicer's sweeps and top-ups
+    """`dead` sweeps (FLIGHT_DEAD) inserted and rolled back (the flight index's dead pages); the servicer's sweeps and top-ups
     in flight, its other transfers in flight, other servicers' (no trigger, no foreign key); (round 2) `history`
     booked sweeps and top-ups of the servicer and `payouts` payouts of its in flight on its dedicated account; then
     bank_transfer's statistics as the db job had them: none (the table never analysed outside the reads tests'
     rolled-back transactions; autovacuum's analyse came after), the table and its indexes priced as it left them."""
     org, bank, iban = str(tenant["servicer"]), str(tenant["bank"]), str(tenant["iban"])
     prefix = "case z.kind when 'refund' then 'RFD' when 'sweep' then 'SWP' else 'TOP' end"
+    # (review round 1, R2) every index of the table rebuilt first, on its committed rows (in this transaction: rolled
+    # back with it): the earlier tests' rolled-back plants leave their dead entries in each of them — under the same
+    # servicer's dedicated account for a fixture's servicer (`topped`: bank_transfer_debtor_idx returned 5,127 entries
+    # to a first « Virements » after the big plant's cases, 3 to the next), which a bitmap read by that account returns
+    # at every call whatever the plan's shape. Then the plant's own dead rows below bloat every index the same way on
+    # every run, whatever ran before, as round 1 meant (the flight index bloated by FLIGHT_DEAD)
+    conn.execute("reindex table public.bank_transfer")
 
     # (tag, rows, servicer, kinds, debtor, creditor, currency, amount, statuses), each an SQL expression but the tag,
     # the rows, the currency and the amount; `k.k` two other keys (servicers or accounts), `g` the row
@@ -1282,7 +1402,7 @@ def _flight_plant(
          "gen_random_uuid()", "EUR", 100, "array['ordered', 'in_file']"),
     )  # fmt: skip
     for tag, n, servicer, kinds, debtor, creditor, currency, amount, statuses in (
-        ("dead", FLIGHT_DEAD, "k.k[1 + g % 2]", "array['sweep']", "gen_random_uuid()", "gen_random_uuid()",
+        ("dead", dead, "k.k[1 + g % 2]", "array['sweep']", "gen_random_uuid()", "gen_random_uuid()",
          "EUR", 100, "array['ordered']"),
         *plants,
     ):  # fmt: skip
@@ -1340,7 +1460,8 @@ def _flight_plant(
     # (M2c-7f-3) and the servicers' text key's index, rebuilt the same way: the earlier tests' rolled-back plants of the
     # same servicer (a fixture's: 7e-1's top-up servicer, `topped`) leave their dead entries under its keys, which a
     # bitmap read of it returns again at each call (none killed); the bound then depended on what ran before (5,000
-    # dead payouts of the big plant read twice by the next nightly's transfer checks)
+    # dead payouts of the big plant read twice by the next nightly's transfer checks). (Review round 1, R2: every
+    # index is rebuilt first, above; these two again after the plant, as before)
     conn.execute("reindex index public.bank_transfer_servicer_flight_key_idx")
     conn.execute("delete from pg_statistic where starelid = 'public.bank_transfer'::regclass")
     for relation, (tuples, pages) in DB_JOB_RELATIONS.items():
@@ -1870,6 +1991,28 @@ def _share_credit(conn: psycopg.Connection[Any], org: str, room: int) -> None:
     )
 
 
+def _cash_for(conn: psycopg.Connection[Any], bank: str, room: int) -> None:
+    """(Review round 1, TD-2) The account's last statement's closing balance raised (no trigger) so that what the
+    account can still pay (private.transfer_cash_position) is at least twice `room`: a generation then files the sweep
+    the share leaves instead of setting it aside (sweep_left_minor)."""
+    cash = one(conn, "select private.transfer_cash_position(%s)", (bank,))
+    assert cash is not None, bank
+    raise_by = max(0, 2 * room - int(cash["available_minor"]))
+    _raw(
+        conn,
+        "public.bank_statement",
+        f"""update public.bank_statement set closing_booked_minor = closing_booked_minor + {raise_by}
+           where id = '{cash["statement_id"]}'""",  # noqa: S608 - the tests' own constants
+    )
+
+
+def _filed(value: Any) -> Any:
+    """A generation's result without what differs between two calls of the same file (its id and number)."""
+    if isinstance(value, dict) and "file_id" in value:
+        return {k: v for k, v in value.items() if k not in ("file_id", "number")}
+    return value
+
+
 def _superseding_file(  # noqa: PLR0913, PLR0917 - the plant's keys
     conn: psycopg.Connection[Any],
     tenant: dict[str, Any],
@@ -1914,7 +2057,7 @@ def _superseding_file(  # noqa: PLR0913, PLR0917 - the plant's keys
 @pytest.mark.parametrize(
     "big", (False, True), ids=("flight", "flight, booked history and payouts in flight")
 )
-def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
+def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(  # noqa: PLR0915
     topped: dict[str, Any],  # noqa: F811 - the shared fixture
     big: bool,
 ) -> None:
@@ -1924,14 +2067,19 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
     or looked up the servicer's sweeps or top-ups in flight by `organization_id` and constants — each a read of its
     whole set in flight by bank_transfer_org_idx — read their own key's rows per call:
     - « Virements » (public.transfer_overview): its sweep preview's sum by private.servicer_flight_minor;
-    - « Générer le fichier » (public.generate_transfer_file): the same sum, also with the share left positive;
+    - « Générer le fichier » (public.generate_transfer_file): the same sum — refused nothing_to_file with nothing
+      ordered to file (the plant's payouts are no run's), and (review round 1, TD-2) with the share left positive and
+      the cash to pay it, a file of the one sweep the share leaves (CARRIED_ROOM), as the old body files it;
     - « Télécharger » (public.transfer_file_download): a generated file's sweep weighed against the share less the
       other sweeps in flight, at the threshold and one above it;
     - « Comptabiliser comme approvisionnement » (public.link_debit, own_credit): the top-up its credit's TOP id names,
       by that id.
     Each call's result equals the old body's (applied beside it in the same transaction); its rows of bank_transfer
     are at most PER_CALL, plus PER_ROW per transfer it lists or locks, plus the account's transfers in a file (the cash
-    position reads each once)."""
+    position reads each once). (Review round 1, TD-3) The `flight` variant tells the old bodies from the new for
+    « Virements », « Générer le fichier » and « Télécharger » (561, 564 to 568 and 577 rows against 60 to 72); the big one
+    only for « Télécharger » (8,077 against 2,572): there the bound allows PER_ROW per ordered transfer, above the old
+    bodies' read of the servicer's set in flight (18,261 and 20,564 to 20,568), so it bounds the new bodies at volume."""
     tenant, own = topped["tenant"], topped["own"]
     org, user, bank = str(tenant["servicer"]), str(tenant["staff"]), str(tenant["bank"])
     measured: dict[str, dict[str, int]] = {}
@@ -1975,7 +2123,7 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
                             before, _file_rows(conn)
                         )
                         values.append(value)
-            if values[0] != values[1]:
+            if _filed(values[0]) != _filed(values[1]):
                 differ[name] = values
             return values[0]
 
@@ -1983,19 +2131,24 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
             "transfer_overview", "public.transfer_overview", "select public.transfer_overview()"
         )
         made = call(
-            "generate_transfer_file",
+            "generate_transfer_file (nothing to file)",
             "public.generate_transfer_file",
             "select public.generate_transfer_file(%s, %s)",
             str(uuid.uuid4()),
             bank,
         )
+
+        def share_and_cash() -> None:
+            _share_credit(conn, org, CARRIED_ROOM)
+            _cash_for(conn, bank, CARRIED_ROOM)
+
         shared = call(
-            "generate_transfer_file (share left)",
+            "generate_transfer_file (the sweep filed)",
             "public.generate_transfer_file",
             "select public.generate_transfer_file(%s, %s)",
             str(uuid.uuid4()),
             bank,
-            setup=lambda: _share_credit(conn, org, CARRIED_ROOM),
+            setup=share_and_cash,
         )
         downloads = {}
         for amount in (CARRIED_ROOM, CARRIED_ROOM + 1):
@@ -2028,9 +2181,15 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
     )
     # the same results as the old bodies'
     assert not differ, differ
-    # the share left positive: the sweep proposed is what the share leaves once the other sweeps in flight are counted
-    if isinstance(shared, dict) and "sweep_minor" in shared:
-        assert int(shared["sweep_minor"]) + int(shared["sweep_left_minor"]) == CARRIED_ROOM, shared
+    # nothing ordered to file (the plant's payouts are no run's, held run_not_in_flight; the refunds on other accounts)
+    assert made.get("error") == "23514" and "nothing_to_file" in made.get("message", ""), made
+    # (review round 1, TD-2) the share left positive and the cash to pay it: a file of the one sweep the share leaves
+    # once the other sweeps in flight are counted (the old body's sweep the same: compared above)
+    assert "file_id" in shared, shared
+    assert int(shared["sweep_minor"]) == CARRIED_ROOM and int(shared["sweep_left_minor"]) == 0, (
+        shared
+    )
+    assert shared["nb_of_txs"] == 1 and int(shared["ctrl_sum_minor"]) == CARRIED_ROOM, shared
     # the file's sweep at the share: served; one above it: blocked, the share named
     blocked = {
         amount: [b for b in (d.get("blocked") or []) if b.get("reason") == "sweep_exceeds_share"]
@@ -2039,11 +2198,11 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
     assert blocked[CARRIED_ROOM] == [], downloads
     assert [b["share_minor"] for b in blocked[CARRIED_ROOM + 1]] == [str(CARRIED_ROOM)], downloads
     assert overview["accounts"], overview
-    assert linked is not None and made is not None
+    assert linked is not None and linked.get("kind") == "own_credit", linked
     bounds = {
         "transfer_overview": PER_CALL + PER_ROW * ordered + in_file,
-        "generate_transfer_file": PER_CALL + PER_ROW * ordered,
-        "generate_transfer_file (share left)": PER_CALL + PER_ROW * (ordered + 1),
+        "generate_transfer_file (nothing to file)": PER_CALL + PER_ROW * ordered,
+        "generate_transfer_file (the sweep filed)": PER_CALL + PER_ROW * (ordered + 1),
         **{f"transfer_file_download ({a})": PER_CALL + PER_ROW + in_file for a in downloads},
         "link_debit (own_credit)": PER_CALL + PER_ROW,
     }
@@ -2060,6 +2219,11 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(
 # bank_transfer_org_idx (partial since 7f-3) keeps its own figure: a read naming the servicer and the status beside the
 # end-to-end id prices the servicer's index the cheaper (generic plans: 8.43 against 12.55 at the plant's figures)
 TABLE_SEEN_NEARLY_EMPTY = 10
+# (review round 1, R2) the plant's own dead rows for that test: with every index rebuilt first (_flight_plant), the
+# non-partial indexes' pages are the plant's alone, and FLIGHT_DEAD left the end-to-end ids' index too small for the
+# old form's lookup to leave it (14 rows, killing nothing); at 20,000 the old form takes bank_transfer_org_idx by the
+# servicer and the status (290 rows, run after run) — the state the db job's order had given it by chance
+LOOKUP_DEAD = 20_000
 
 
 @pytest.mark.parametrize(
@@ -2071,8 +2235,10 @@ def test_the_keyed_lookups_hold_with_the_transfers_priced_nearly_empty(
 ) -> None:
     """(M2c-7f-3, item 2) Two reads whose old form a planner could serve from another index, by chance of the db job's
     order (one of this slice's runs did, the next did not), here in a state that prices them so whatever ran before:
-    _flight_plant, again beside the servicer's booked past and payouts in flight, with bank_transfer priced as analysed
-    nearly empty (TABLE_SEEN_NEARLY_EMPTY). Each call's rows of bank_transfer are bounded, its result the old body's:
+    _flight_plant (every index rebuilt first, then LOOKUP_DEAD dead rows of the plant's own: review round 1, R2), again
+    beside the servicer's booked past and payouts in flight, with bank_transfer priced as analysed nearly empty
+    (TABLE_SEEN_NEARLY_EMPTY). The `flight` variant tells the old forms from the new (link_debit 290 rows, « Virements »
+    561); in the big one the old forms read as the new (review round 1, TD-3): it bounds the new at volume. Each call's rows of bank_transfer are bounded, its result the old body's:
     - « Comptabiliser comme approvisionnement » (public.link_debit, own_credit) finds the top-up its credit's TOP id
       names by that end-to-end id alone (bank_transfer_end_to_end_id_key, unique), the servicer, the kind and the status
       checked on the row: at most PER_CALL plus its one booking. The body before 7f-3 named the end-to-end id beside
@@ -2091,6 +2257,7 @@ def test_the_keyed_lookups_hold_with_the_transfers_priced_nearly_empty(
             own,
             history=FLIGHT_HISTORY if big else 0,
             payouts=FLIGHT_PAYOUTS if big else 0,
+            dead=LOOKUP_DEAD,
         )
         conn.execute(
             "update pg_class set reltuples = %s where oid = 'public.bank_transfer'::regclass",
@@ -2337,7 +2504,7 @@ def test_the_nightly_reads_the_servicers_runs_in_flight_by_its_key_beside_every_
     BitmapAnd of the pending runs' index."""
     org = str(lot["org"])
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
-        conn.execute("analyze public.remittance_run")
+        _runs_analysed(conn)
         _raw(
             conn,
             "public.remittance_run",
@@ -2374,10 +2541,16 @@ def test_the_nightly_reads_the_servicers_runs_in_flight_by_its_key_beside_every_
             body = " ".join(plan.split("Query Text:", 1)[-1].split())[:110]
             statements.append((rows, bool(anded), body))
     statements.sort(reverse=True)
+    # (review round 1, TD-5) `read` counts what pg_stat_xact returns for the table and its indexes (an index entry and
+    # its row each count); the plans' figure is the rows out of the scan nodes
     print(
         f"\n{CURRENT_RUNS} other servicers' runs in flight unseen by the analyse; the servicer's {runs} runs"
-        f" ({in_flight} in flight); generic plans: the nightly read {read} remittance_run rows. Its statements reading"
+        f" ({in_flight} in flight); generic plans: the nightly read {read} remittance_run index entries and rows"
+        f" (pg_stat_xact), {sum(r for r, _a, _b in statements)} rows out of the plans' scans. Its statements reading"
         f" them (rows from the plans, BitmapAnd with remittance_run_pending_uq):\n  "
         + "\n  ".join(f"{r} {'AND ' if a else ''}{b}" for r, a, b in statements[:25])
     )
     assert read <= PER_RUN_READ * runs + PER_CALL, (read, runs, statements[:10])
+    # no plan ANDs the servicer's key with the whole of the pending runs' index in this state (measured, stated in
+    # ADR-0014 « M2c-7f-3 », item 4)
+    assert not [b for _r, a, b in statements if a], statements

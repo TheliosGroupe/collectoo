@@ -6,10 +6,13 @@
 --         the gate's read and the post; an end known before the stamp stays the gate's (046c's fixtures post such
 --         payments by the job's SQL in one transaction — the 7f-1 form, the qualification against the match, refused
 --         them);
+--         and its window (review round 1): an end stamped before the job's stamp but committed after its read — the
+--         commands that stamp an end hold the servicer's client_events: lock exclusively to their commit, the job's
+--         stamp (private.allocation_stamp) passes it shared and keeps nothing;
 -- then the settings and grants of every function 7f-3 redefines (item 4 is measured, not changed: the reads tests).
 -- 033 is unchanged; a guard at the end checks the switch is off.
 begin;
-select plan(6);
+select plan(8);
 
 -- Fixtures and helpers (048a's, copied: 047c's, 047b's, 047a's, 046c's, 045's, 044's, 037's fixture, 035's, 043's,
 -- 045b's, 046a's, 046b's, 046c's, 047a's, 047b's, 047c's and 048a's helpers) -------------------------------------------
@@ -3160,6 +3163,75 @@ select is(pg_temp.iso('mb1_before'),
   'post them (the 7f-1 form, the qualification against the match, refused them)');
 select is(pg_temp.iso('mb1_before', true), pg_temp.iso('mb1_before'), 'MB-1: the same with the switch on');
 
+-- MB-1's window (review round 1, MB1-WINDOW-NO-BACKSTOP): an end stamped before the job's stamp and committed after
+-- its read. The commands that stamp an end — « Préciser : tutelle ou curatelle » (its qualification row) and
+-- « Enregistrer un événement » (the event's recording) — take the servicer's client_events: lock exclusively before
+-- they stamp, held to their commit; the job's stamp (private.allocation_stamp, after private.allocation_begin, before
+-- its read of the files) passes the same lock shared and holds nothing after it: it waits for a command in flight to
+-- commit, and a command that starts after it stamps later. The two sessions themselves:
+-- test_close_out_carried_integration.py. Here, in one session: the stamp replaces allocation_begin's, later, and no lock
+-- is left; without the working tables it is refused; each command holds the lock exclusively inside its subtransaction
+-- (and the lock goes with it when it is rolled back).
+create or replace function pg_temp.mb1_lock(p_mode text) returns boolean language sql as $$
+  select exists (select 1 from pg_locks l
+                 where l.locktype = 'advisory' and l.pid = pg_backend_pid() and l.mode = p_mode and l.granted
+                   and l.objsubid = 1
+                   and l.classid::bigint
+                       = (hashtext('client_events:00000000-0000-0000-0000-0000000000aa')::bigint >> 32) & 4294967295
+                   and l.objid::bigint
+                       = hashtext('client_events:00000000-0000-0000-0000-0000000000aa')::bigint & 4294967295) $$;
+-- a command (its SQL) in a rolled-back subtransaction: [its result's code, the lock held exclusively inside it, after]
+create or replace function pg_temp.mb1_holds(p_sql text) returns jsonb language plpgsql as $$
+declare v jsonb; h boolean;
+begin
+  begin
+    execute p_sql into v;
+    h := pg_temp.mb1_lock('ExclusiveLock');
+    raise exception 'command rolled back' using errcode = 'TR009';
+  exception when sqlstate 'TR009' then
+    null;
+  end;
+  return jsonb_build_array(pg_temp.code(v), h, pg_temp.mb1_lock('ExclusiveLock'));
+end $$;
+create or replace function pg_temp.mb1_barrier() returns jsonb language plpgsql as $$
+declare d date := private.paris_today(); s0 timestamptz; s1 timestamptz; v text; r jsonb;
+begin
+  perform private.allocation_begin();
+  select g.read_at into s0 from pg_temp._alloc_gate g;
+  s1 := private.allocation_stamp('00000000-0000-0000-0000-0000000000aa');
+  r := jsonb_build_object('stamp_later', s1 > s0, 'stamp_kept', (select g.read_at from pg_temp._alloc_gate g) = s1,
+                          'stamps', (select count(*) from pg_temp._alloc_gate),
+                          'lock_after_stamp', pg_temp.mb1_lock('ShareLock') or pg_temp.mb1_lock('ExclusiveLock'));
+  drop table pg_temp._alloc_gate;
+  begin
+    perform private.allocation_stamp('00000000-0000-0000-0000-0000000000aa');
+    v := 'ok';
+  exception when others then
+    v := sqlstate || ' ' || sqlerrm;
+  end;
+  return r || jsonb_build_object(
+    'unbegun', v,
+    -- the job waits 10 s at most for a command in flight (its own transaction fails then, and the queue retries); the
+    -- commands keep their 2 s on each lock they take
+    'lock_timeouts', (select jsonb_object_agg(p.proname, (select substring(c from 'lock_timeout=(.*)')
+                                                        from unnest(p.proconfig) c where c like 'lock_timeout=%'))
+                      from pg_proc p
+                      where p.proname in ('allocation_stamp', 'record_client_status_event', 'qualify_protection_event')),
+    'qualify', pg_temp.mb1_holds(format('select pg_temp.qual(%L, %L, %L)', 'mb1-lock',
+                                        pg_temp.old_tutelle('a7', d - 2, '2 days'), 'guardianship')),
+    'record', pg_temp.mb1_holds(format('select pg_temp.rec(%L, %L, %L, %L)', 'mb1-lock', 'a6', 'death', d - 2)));
+end $$;
+select is(pg_temp.iso('mb1_barrier'),
+  '{"stamp_later": true, "stamp_kept": true, "stamps": 1, "lock_after_stamp": false,
+    "unbegun": "LG006 allocation: the job''s working tables first (private.allocation_begin)",
+    "lock_timeouts": {"allocation_stamp": "10s", "record_client_status_event": "2s",
+                      "qualify_protection_event": "2s"},
+    "qualify": ["ok", true, false], "record": ["ok", true, false]}'::jsonb,
+  'MB-1''s window: the job''s stamp passes the servicer''s client_events: lock (none left after it, its stamp later '
+  'than allocation_begin''s, refused without the working tables); « Préciser : tutelle » and « Enregistrer un '
+  'événement » hold it exclusively to their commit');
+select is(pg_temp.iso('mb1_barrier', true), pg_temp.iso('mb1_barrier'), 'MB-1''s window: the same with the switch on');
+
 
 -- The settings and grants of the functions 7f-3 redefines -------------------------------------------------------------
 select is((select jsonb_object_agg(format('%s.%s(%s)', n.nspname, p.proname, oidvectortypes(p.proargtypes)),
@@ -3169,13 +3241,21 @@ select is((select jsonb_object_agg(format('%s.%s(%s)', n.nspname, p.proname, oid
                                                      has_function_privilege('authenticated', p.oid, 'execute'),
                                                      has_function_privilege('service_role', p.oid, 'execute')))
            from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-           where (n.nspname, p.proname) in (('private', 'allocation_begin'), ('private', 'post_allocations'),
+           where (n.nspname, p.proname) in (('private', 'allocation_begin'), ('private', 'allocation_stamp'),
+                                            ('public', 'record_client_status_event'),
+                                            ('public', 'qualify_protection_event'), ('private', 'post_allocations'),
+                                            ('private', 'bank_booking_post_rows'),
                                             ('public', 'transfer_file_download'), ('public', 'generate_transfer_file'),
                                             ('public', 'link_debit'), ('private', 'run_payment_checks'),
                                             ('private', 'run_transfer_checks'), ('public', 'transfer_overview'),
                                             ('private', 'ledger_post_set'), ('private', 'servicer_flight_minor'),
                                             ('private', 'servicer_flight'), ('private', 'run_remittance_runs_checks'))),
   '{"private.allocation_begin()": [false, true, false, false, false, true],
+    "private.allocation_stamp(uuid)": [false, true, false, false, false, true],
+    "public.record_client_status_event(text, uuid, text, date, uuid, text, uuid, date, jsonb, uuid, jsonb)":
+      [true, true, true, false, true, true],
+    "public.qualify_protection_event(text, uuid, text, uuid)": [true, true, true, false, true, true],
+    "private.bank_booking_post_rows(uuid)": [true, true, true, false, false, false],
     "private.post_allocations(uuid, text, text)": [true, true, false, false, false, true],
     "public.transfer_file_download(uuid, text, boolean)": [true, true, true, false, true, true],
     "public.generate_transfer_file(text, uuid, text)": [true, true, false, false, true, true],

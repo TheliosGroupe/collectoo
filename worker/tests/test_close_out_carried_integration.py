@@ -25,7 +25,7 @@ import psycopg
 import pytest
 from allocation_helpers import File, Item, allocations, create_file, credit, state
 from explain_helpers import ADMIN
-from integration_helpers import DB, one, storage
+from integration_helpers import DB, as_user, one, storage
 from reconciliation_helpers import pay
 from remittance_helpers import recent_business_day, remittance_tenant, staff
 from test_client_payments_integration import _evidence
@@ -117,10 +117,158 @@ def test_an_old_row_qualified_while_the_job_runs_holds_the_payment(
     assert allocations(payment) == []
 
 
+def _blocked_by(watch: psycopg.Connection[Any], pid: int) -> int:
+    """How many sessions wait on a lock `pid` holds."""
+    return int(
+        one(
+            watch,
+            "select count(*) from pg_stat_activity where %s = any(pg_blocking_pids(pid))",
+            (pid,),
+        )
+    )
+
+
+def _ready_payment(tenant: dict[str, Any], amount: int) -> str:
+    """A file of the client owing `amount`, and a payment of it received today, matched (not allocated)."""
+    f = create_file(tenant, File(f"W-{uuid.uuid4().hex[:8]}", "b2b", "Débiteur SARL",
+                                 [Item("INV-1", {"principal": amount}, None)]))  # fmt: skip
+    sid = pay(tenant, storage(), [credit(amount, rf=f.rf)], prefix=f"W{uuid.uuid4().hex[:5].upper()}",
+              start=recent_business_day(), days=1, allocate=False)  # fmt: skip
+    with psycopg.connect(DB) as conn:
+        return str(
+            one(
+                conn,
+                """select p.id from public.payment p join public.bank_transaction t on t.id = p.bank_transaction_id
+                   where t.statement_id = %s""",
+                (sid,),
+            )
+        )
+
+
+def _end_left_open(
+    q: psycopg.Connection[Any], tenant: dict[str, Any], command: str, evidence: str
+) -> Any:
+    """In `q`, begun and left open: the command that stamps an end of the client's mandate, effective two days before
+    the payment — « Préciser : tutelle ou curatelle » of an old row as a tutelle, or « Enregistrer un événement » of a
+    death (as the admin at aal2). Its stamp (the qualification row's, or the event's recording)."""
+    on = recent_business_day() - timedelta(days=2)
+    q.execute("begin")
+    if command == "qualify":
+        old = _old_tutelle(tenant, on, evidence)
+        as_user(q, str(tenant["admin"]), "aal2")
+        q.execute(
+            "select public.qualify_protection_event(%s, %s, 'guardianship', %s)",
+            (str(uuid.uuid4()), old, evidence),
+        )
+        return one(
+            q,
+            "select recorded_at from public.client_status_event_qualification where event_id = %s",
+            (old,),
+        )
+    as_user(q, str(tenant["admin"]), "aal2")
+    event = one(
+        q,
+        "select public.record_client_status_event(%s, %s, 'death', %s, %s, 'Décès (test)')",
+        (str(uuid.uuid4()), tenant["client"], on, evidence),
+    )
+    return one(
+        q,
+        "select recorded_at from public.client_status_event where id = %s",
+        (event["client_status_event_id"],),
+    )
+
+
+def _job_beside(
+    monkeypatch: pytest.MonkeyPatch, q: psycopg.Connection[Any], org: str
+) -> dict[str, Any]:
+    """The allocation job in a thread while `q` is open; `q` committed when the job waits on one of its locks (the
+    stamp's barrier), or else by the job itself between its read of the files and its post (load_policies: the code
+    before the review fix, which never waited). What happened."""
+    gate = threading.Lock()
+    done: dict[str, Any] = {}
+    q_pid = int(one(q, "select pg_backend_pid()"))
+
+    def commit_q() -> None:
+        with gate:
+            if "committed" not in done:
+                q.execute("commit")
+                done["committed"] = time.monotonic()
+
+    load_policies = allocation.load_policies
+
+    def commit_then_load(conn: psycopg.Connection[Any], org: str) -> Any:
+        done.setdefault("hook", "commit" if "committed" not in done else "already committed")
+        commit_q()
+        return load_policies(conn, org)
+
+    def job() -> None:
+        try:
+            with psycopg.connect(DB) as conn, conn.transaction():
+                done["summary"] = allocation.run_allocate(conn, {"organization_id": org})
+                done["stamp"] = one(conn, "select read_at from pg_temp._alloc_gate")
+        except psycopg.Error as exc:  # reported by the caller
+            done["error"] = exc
+
+    monkeypatch.setattr(allocation, "load_policies", commit_then_load)
+    try:
+        worker = threading.Thread(target=job)
+        worker.start()
+        with psycopg.connect(DB, autocommit=True) as watch:
+            for _ in range(500):
+                if _blocked_by(watch, q_pid) or not worker.is_alive():
+                    break
+                time.sleep(0.02)
+            done["waited"] = _blocked_by(watch, q_pid)
+        commit_q()  # while the job waits on its lock (or after the job, on the code before)
+        worker.join(60)
+    finally:
+        monkeypatch.undo()
+    return done
+
+
+@pytest.mark.parametrize("command", ["qualify", "record"])
+def test_an_end_stamped_before_the_jobs_stamp_and_committed_after_its_read_holds_the_payment(
+    monkeypatch: pytest.MonkeyPatch, command: str
+) -> None:
+    """(M2c-7f-3 review round 1, MB1-WINDOW-NO-BACKSTOP) The window the stamp alone left: an end whose own timestamp
+    (the qualification's row, or a new event's recording, clock_timestamp() at its insert) is taken before the job's
+    stamp but whose command commits after the job's read of its files. Neither check caught it: the read could not see
+    the uncommitted row, and the backstop's « known after the stamp » was false. Now each command takes the servicer's
+    client_events: lock exclusively before it stamps its row (held to its commit) and the job's stamp
+    (private.allocation_stamp) passes the same lock shared: the stamp waits for the command's commit, the job's read
+    sees the end and holds the payment client_mandate_ended (C. civ. 2003), nothing allocated, no error.
+    - qualify: an old « Tutelle ou curatelle » row qualified as a tutelle (« Préciser : tutelle ou curatelle »);
+    - record: a death recorded (« Enregistrer un événement »), effective before the payment.
+    On the code before (the job never waits), the command is committed after load_files (the job's own hook, as the
+    review's reproduction did): the old row's qualification is allocated (40,000), the death refused LG006 by H14."""
+    tenant = remittance_tenant()
+    evidence = _evidence(tenant, "client_status_evidence")
+    payment = _ready_payment(tenant, 40_000)
+    assert state(payment) == ("matched", None)
+    q = psycopg.connect(DB)
+    try:
+        stamped = _end_left_open(q, tenant, command, evidence)
+        done = _job_beside(monkeypatch, q, str(tenant["servicer"]))
+    finally:
+        if q.info.transaction_status != psycopg.pq.TransactionStatus.IDLE:
+            q.execute("rollback")
+        q.close()
+    print(f"\n{command}: the job waited on the command's lock: {done.get('waited')}; hook {done.get('hook')}; "
+          f"stamped {stamped}, job's stamp {done.get('stamp')}; {done.get('summary') or done.get('error')}")  # fmt: skip
+    assert "error" not in done, done["error"]
+    assert done["waited"] == 1, done  # the job's stamp waited for the command's commit
+    assert done["hook"] == "already committed", done
+    assert done["stamp"] > stamped, done
+    assert allocations(payment) == []
+    assert state(payment) == ("matched", "client_mandate_ended")
+
+
 # Item 5 --------------------------------------------------------------------------------------------------------------
 # each round a new dedicated account whose 5120 ledger account both sessions create at once. The race is the
-# scheduler's: on the old conflict clause one round in about six failed (measured), so twenty fail at least once
-# but about once in a hundred runs; the arbiter test below is the deterministic one
+# scheduler's: on the old conflict clause one round in six failed in the first measurement, one in twenty in the
+# second, so twenty rounds miss the old clause in about 2.6 % of runs at the first rate ((5/6)^20) and up to about
+# 36 % at the second ((19/20)^20) — the race shows the two sessions post, it is no reliable killer of the old clause;
+# the arbiter test below is the deterministic one (it kills it on every run)
 ROUNDS = 20
 
 

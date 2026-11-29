@@ -11,10 +11,11 @@ lifted or an ops decision. One transaction (the queue's, exactly once):
    or this run sees it), then the payments FOR UPDATE SKIP LOCKED (a payment an ops command holds is
    left to that command; the run is queued again a little later). When the chunk is full the job
    queues its continuation (`after`: where it ended) in the same transaction;
-3. stamp the read (private.allocation_begin: M2c-7f-3, MB-1), then load the files: status,
-   currency, regime, servicing start, blocking holds, the client's mandate's end, allocation
-   policies, each receivable's postings summed per date, and the credit-note proposals of files
-   with a credit;
+3. stamp the read (private.allocation_begin, then private.allocation_stamp: M2c-7f-3, MB-1 — the
+   stamp waits for a command recording an end of a client's mandate to commit), then load the
+   files: status, currency, regime, servicing start, blocking holds, the client's mandate's end,
+   allocation policies, each receivable's postings summed per date, and the credit-note proposals
+   of files with a credit;
 4. gate each payment (`gate`: closed file, other currency, hold, before the servicing start, credit
    note to apply; every gate ops released is passed), then plan it with the pure waterfall
    (`payments.allocation`), in order, on in-memory balances: a later payment of the same file sees
@@ -230,8 +231,11 @@ def run_allocate(conn: Conn, payload: dict[str, Any]) -> dict[str, Any]:
         return {"payments": 0}
     # (M2c-7f-3, MB-1) the working tables, and the stamp of this read of the files: the post refuses
     # an end of a client's mandate known after it (one this read could not see: an old « Tutelle ou
-    # curatelle » row qualified meanwhile), so it is taken before the files are read
+    # curatelle » row qualified meanwhile), so it is taken before the files are read. (Review round
+    # 1) The stamp passes the servicer's client_events: lock, which the commands that stamp an end
+    # hold to their commit: an end stamped before it is committed before the read below
     conn.execute("select private.allocation_begin()")
+    conn.execute("select private.allocation_stamp(%s)", (org,))
     files = load_files(conn, org, {t.account_id for t in targets})
     policies = load_policies(conn, org)
     loaded = time.monotonic()
