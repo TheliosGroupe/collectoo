@@ -14755,7 +14755,7 @@ Rows of `bank_transfer` per call (7f-3 / the old body; `flight` then big):
 
 | Read | flight | big | bound (flight / big) |
 |---|---|---|---|
-| `transfer_overview` | 6 / 561 | 12,710 / 18,265 | 60 / 32,560 |
+| `transfer_overview` | 6 / 561–6,843 | 12,710 / 18,265–24,543 | 60 / 32,560 |
 | `generate_transfer_file` (refused `nothing_to_file`: review round 1, TD-2) | 9 / 564 | 15,016 / 20,571 | 60 / 30,060 |
 | `transfer_file_download` (at the share; above it) | 24, 27 / 577 | 2,525, 2,528 / 8,078 | 72 / 2,572 |
 | `link_debit` (own_credit; the file's order, once) | 14 / 291 | 14 / 2,791 | 72 |
@@ -14859,7 +14859,7 @@ re-applied.
 | `transfer_file_download` before 7f-3 | killed: the per-call test, both variants (577 / 8,078 rows; bounds 72 / 2,572) |
 | the download counting its own sweep among the others | killed: the per-call test (blocked at the share; its result not the old body's) |
 | `generate_transfer_file` before 7f-3 | killed: the per-call test, `flight` (564; bound 60); big passes (15,016 + 5,555 within 30,060) |
-| `transfer_overview` before 7f-3 | killed: the per-call test, `flight` (561; bound 60) |
+| `transfer_overview` before 7f-3 | killed: the per-call test, `flight` (561 to 6,843, by the order of the run; bound 60) |
 | `transfer_overview`'s `todo` joined again | killed: the lookups test, `flight` (the old join read 6,906 rows under the nearly-empty pricing; bound 60); in the file's order it reads 6, the plan as chance gives it | [review round 1: not killed under the rebuilt indexes (6 rows, both tests): Left open] |
 | `link_debit` before 7f-3 | killed: the lookups test, both variants (290 / 2,790; bound 72); the per-call test in the file's order once (291 / 2,791), not in the next run (14) | [review round 1: under the rebuilt indexes, `flight` only (290); big 14, as the new] |
 | `run_payment_checks` before 7f-3 | killed: the nightly test, every variant (the foreign transfers +6,000, bound 2,060; the currencies owing +25,680, bound 300) |
@@ -15065,7 +15065,7 @@ the mutants table now say this: the arbiter test kills the old clause on every r
 - **The lookups test.** It plants `LOOKUP_DEAD` (20,000) dead rows. With 5,000, the end-to-end ids' index was too
   small for the old lookup to leave it (14 rows). At 20,000 the old `link_debit` reads 290 and the old « Virements »
   561, run after run.
-- **The old bodies, `flight`**: « Virements » 561 rows, both generations 564 / 568, the download 577. **Big**: the
+- **The old bodies, `flight`**: « Virements » 561 to 6,843 rows (the per-call test: the old body reads the transfers earlier tests committed, so its figure follows the order of the run; the lookups test's 561 repeats), both generations 564 / 568, the download 577. **Big**: the
   download 8,077.
 - **Not killed any more** (Left open): `link_debit` big (14), and `transfer_overview`'s `todo` join alone (6 rows in
   both tests). Before, the db job's ageing killed them by chance.

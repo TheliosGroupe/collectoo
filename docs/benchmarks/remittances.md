@@ -4116,7 +4116,7 @@ transaction):
 
 | Read | flight | flight, booked history and payouts in flight |
 |---|---|---|
-| « Virements » (`transfer_overview`) | 6 / 561 | 12,710 / 18,265 |
+| « Virements » (`transfer_overview`) | 6 / 561–6,843 | 12,710 / 18,265–24,543 |
 | « Générer le fichier » (`generate_transfer_file`; refused `nothing_to_file`, review round 1 TD-2) | 9 / 564 | 15,016 / 20,571 |
 | « Télécharger » (`transfer_file_download`; at the share, above it) | 24, 27 / 577 | 2,525, 2,528 / 8,078 |
 | « Comptabiliser comme approvisionnement » (`link_debit`, own_credit; the file's order) | 14 / 291 | 14 / 2,791 |
@@ -4200,7 +4200,7 @@ Rows of `bank_transfer` per call under `_flight_plant` (every index rebuilt firs
 
 | Read | flight | flight, booked history and payouts in flight |
 |---|---|---|
-| « Virements » (`transfer_overview`) | 6 / 561 | 12,706 / 18,261 |
+| « Virements » (`transfer_overview`) | 6 / 561–6,843 | 12,706 / 18,261–24,543 |
 | « Générer le fichier », refused `nothing_to_file` | 9 / 564 | 15,009 / 20,564 |
 | « Générer le fichier », the sweep filed (1,000, as the old body files it) | 15 / 568 | 15,015 / 20,568 |
 | « Télécharger » (at the share, above it) | 30, 33 / 577 | 2,530, 2,533 / 8,077 |

@@ -2077,9 +2077,10 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(  # noqa: PLR0
     Each call's result equals the old body's (applied beside it in the same transaction); its rows of bank_transfer
     are at most PER_CALL, plus PER_ROW per transfer it lists or locks, plus the account's transfers in a file (the cash
     position reads each once). (Review round 1, TD-3) The `flight` variant tells the old bodies from the new for
-    « Virements », « Générer le fichier » and « Télécharger » (561, 564 to 568 and 577 rows against 60 to 72); the big one
+    « Virements », « Générer le fichier » and « Télécharger » (561 to 6,843, 564 to 568 and 577 rows against 60 to 72); the big one
     only for « Télécharger » (8,077 against 2,572): there the bound allows PER_ROW per ordered transfer, above the old
-    bodies' read of the servicer's set in flight (18,261 and 20,564 to 20,568), so it bounds the new bodies at volume."""
+    bodies' read of the servicer's set in flight (18,261 to 24,543 and 20,564 to 20,568; the old « Virements » reads the
+    transfers earlier tests committed, so its figures follow the order of the run), so it bounds the new bodies at volume."""
     tenant, own = topped["tenant"], topped["own"]
     org, user, bank = str(tenant["servicer"]), str(tenant["staff"]), str(tenant["bank"])
     measured: dict[str, dict[str, int]] = {}
