@@ -4257,3 +4257,29 @@ during part of them):
   - V3 1.91 s.
   - The world 1,341 s.
 - Then `supabase db reset`, the stack left running.
+
+### M2c-7f-3: row 5 tightened, N1-N3 (2026-11-29, same VM, the second stack `collectoo-cifix` alone; 7f-3's review on the main stack beside it)
+
+ADR-0014 « M2c-7f-3 — row 5 tightened (N1-N3) ». No SQL change: three of row 5's read bounds, keyed on what makes each
+read. One world (a fresh reset with `scale-closeout`'s logging settings, a second servicer beside), each job serial
+and rolled back, interleaved with the second servicer's plain approval (the plain medians, history 8–10: prepare
+6.94 s, approval 4.91 s):
+
+| Job | Runs | Seconds | Bound | The new bounds (the same count in every run) |
+|---|---|---|---|---|
+| The claw-back prepare (53,748 items, 1,000 advances) | 12 + 8 without a vacuum | 6.83–7.95 s (median 7.43); 7.27–7.80 s | 13.05 s | `ledger_entry_pkey` 57,548 probes ≤ 58,448; beside the whole reads, `ledger_account` 2 probes (the planner's) and `account` none ≤ 20 |
+| The claw-back approval | 12 + 8 without a vacuum | 4.83–5.66 s (median 5.35); 5.09–6.10 s | 9.23 s | `ledger_entry_pkey` 57,853 ≤ 58,448; `commission_invoice` 101,931 visits ≤ 99,896 references + 2,600 = 102,496 |
+| The plain approval beside them | 24 | 4.43–5.36 s | — | — |
+
+Each new mutant over a new bound and within round 4's: a key probe per item beside the whole read (51,750 / 51,748
+probes > 20), the advances' `ledger_entry` primary-key probes doubled (61,548 and 61,853 > 58,448), the advances'
+invoice probes doubled (103,931 > 102,496). Every prepare wrote the same 53,748 draft lines and net; every approval
+approved the run.
+
+`scale-closeout`'s file with this round's code, on a fresh reset with the job's logging settings, row 8's fixture left
+out (`-k "not row_8" --durations=0`), under the disk watchdog: **8 passed, 1 deselected** in 1,542 s (the world
+1,261 s). Row 5: the plain medians 7.82 s / 5.31 s; **the claw-back prepare 8.73 s** (bound 14.71 s; 1.12 ×), **its
+approval 5.71 s** (bound 9.98 s; 1.08 ×); 99,896 invoice references, `commission_invoice` 101,931 visits;
+`ledger_entry` 61,548 scans (prepare), 58,888 (approval, 2,326 credited allocations); `ledger_account` and `account`
+one whole scan each, 2 and 0 probes beside. The other rows within their bounds (row 6 median 45 ms; row 7 2.87 s; V3
+2.07 s).
