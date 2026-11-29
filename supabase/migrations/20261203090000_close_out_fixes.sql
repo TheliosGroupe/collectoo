@@ -44,6 +44,12 @@
 -- CI round of PR #53 (the scale-closeout job's first run, past the API's 8 s): private.create_remittance_run redefined
 -- whole from its latest body (20261112090000_remittance_runs.sql line 802) — a first run's service period read by each
 -- pending line's entry and payment by their primary keys alone, whatever the statistics; the same date.
+--
+-- CI round 2 of PR #53 (the claw-back run's approval, §8.3 row 5): private.issue_commission_documents' closing credit
+-- check and private.commission_waiver_insert_guard's « charged by the invoice » read by their keys in fenced laterals
+-- (with commission_invoice_charge analysed while empty, both read every charge of the table: the check once per
+-- allocation), and private.plan_sets_off_barred reads the bars and openings once per client and kind, not once per
+-- settle (1,000 advance settles: 300 ms of the approval). Each redefined whole from its latest body; the same answers.
 
 ------------------------------------------------------------------------------------------
 -- A client's open documents: the client's facts once per call
@@ -945,6 +951,429 @@ end;
 $$;
 
 ------------------------------------------------------------------------------------------
+-- CI round 2 of PR #53: the credit notes' checks by their keys; the approval's set-off check once per client
+------------------------------------------------------------------------------------------
+
+-- private.issue_commission_documents, redefined from 20261127090000_set_off_bars.sql (line 1751; same signature and
+-- settings, its grants restated below). Only its closing credit check changes: what its credit notes credit never
+-- exceeds what each invoice charged each key, nor its HT, nor its VAT. Its documents were joined to their allocations
+-- and corrections, each allocation's charge in a lateral the planner pulled up into the join: with
+-- commission_invoice_charge analysed while empty, the charge's key became a join filter over
+-- commission_invoice_charge_key_idx read with no condition — every charge of the table (it has no servicer column)
+-- once, or once per allocation with the allocations analysed while empty too (the close-out claw-back run's 2,275
+-- allocations: cancelled after minutes). Now each step is a fenced lateral by its key: the call's documents, each
+-- one's allocations and corrections (commission_credit_alloc_pkey, commission_credit_correction_pkey by the credit
+-- note), each allocation's charge and each correction's invoice by their primary keys, the key's and the invoice's
+-- credited sums by commission_credit_alloc_original_idx and commission_credit_correction_original_idx. The same
+-- answer (worker/tests/test_close_out_approval_reads_integration.py; supabase/tests 022's refusals).
+create or replace function private.issue_commission_documents(p_organization_id uuid, p_client_organization_id uuid,
+                                                              p_run_id uuid, p_docs jsonb, p_reason text,
+                                                              p_vat_on_debits boolean default null)
+returns jsonb
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_set public.servicer_billing_settings;
+  v_series text;
+  v_on_debits boolean;
+  v_issue date;
+  v_last integer;
+  v_n integer := jsonb_array_length(p_docs);
+  v_run public.remittance_run;
+  v_out jsonb := '{}';
+  v_doc record;
+  v_seller jsonb;
+  v_buyer jsonb;
+  v_own jsonb;
+  v_professional boolean;
+  v_proceeding jsonb;
+  v_plan jsonb;
+  v_transfer boolean;
+  v_exec date;
+begin
+  if v_n = 0 then
+    return jsonb_build_object('issue_date', null, 'documents', '{}'::jsonb);
+  end if;
+  -- the settings in force at issue, held to the commit (the payload freezes them: L441-9, legal review #4)
+  select * into v_set from public.servicer_billing_settings s where s.organization_id = p_organization_id for share;
+  v_series := coalesce(v_set.invoice_prefix, 'FC');
+  -- the VAT book of the invoices: the one their plan assumed (the approval checked it is still the servicer's), else
+  -- the servicer's now (money review #1)
+  v_on_debits := coalesce(p_vat_on_debits, v_set.vat_on_debits, false);
+  select * into v_run from public.remittance_run where id = p_run_id;
+  -- Numbered on the transaction's Paris day: the counter of its year created if needed and locked in one statement
+  -- (the year of the issue date). The ledger dates entries up to the transaction's day (paris_today() = now()): a
+  -- clock past midnight once the counter is ours means the transaction began the day before; it is retried in a
+  -- fresh one rather than refused as data (numbering review #1). The dates then follow the numbers.
+  v_issue := private.paris_today();
+  insert into private.invoice_counter as c (organization_id, series, year, last_seq, last_issue_date)
+  values (p_organization_id, v_series, extract(year from v_issue)::integer, v_n, v_issue)
+  on conflict (organization_id, series, year)
+    do update set last_seq = c.last_seq + excluded.last_seq, last_issue_date = excluded.last_issue_date
+  returning c.last_seq - v_n into v_last;
+  if (clock_timestamp() at time zone 'Europe/Paris')::date <> v_issue then
+    raise exception 'commission documents: the day turned during the transaction, retry' using errcode = '40001';
+  end if;
+
+  -- the parties, the indemnity (L441-9 I, L441-10 II, D441-5: 40 €, stated to every professional buyer; the latest
+  -- proceeding of the client recorded by the issue date kept beside it, for the dunning step), the own account a due
+  -- invoice is paid to
+  v_seller := private.invoice_party(p_organization_id);
+  v_buyer := private.invoice_party(p_client_organization_id);
+  v_professional := coalesce((v_buyer ->> 'is_professional')::boolean, false);
+  select jsonb_build_object('kind', e.kind, 'effective_date', e.effective_date) into v_proceeding
+  from public.client_status_event e
+  where e.client_organization_id = p_client_organization_id and e.kind in ('proceeding_opened', 'liquidation')
+    and e.effective_date <= v_issue
+  order by e.effective_date desc, e.recorded_at desc, e.id desc limit 1;
+  select jsonb_build_object('iban', b.iban, 'bic', b.bic, 'holder', o.legal_name) into v_own
+  from public.bank_account b join public.organization o on o.id = b.organization_id
+  where b.id = v_set.own_bank_account_id;
+  -- an approval's netted documents are set off with its run, as far as its settlement plan (the draft's, approved
+  -- here) sets them off: on its payout of the requested date, or on the approval date when nothing is transferred
+  -- (N = 0, the plan posted at approval); a due document's date is its due date (legal review #4, round 2)
+  if p_reason = 'commission' and v_run.id is not null then
+    select d.plan into v_plan from private.remittance_draft d where d.run_id = v_run.id;
+    v_transfer := coalesce(v_run.net_minor, 0) > 0;
+    v_exec := coalesce(v_run.requested_execution_date, v_issue);
+  end if;
+
+  drop table if exists pg_temp._docs;
+  create temp table _docs on commit drop as
+  select x.ord::integer as entry_no, (x.doc ->> 'id')::uuid as id, x.doc ->> 'ref' as ref, x.doc ->> 'key' as key,
+         x.doc ->> 'kind' as kind, (x.doc ->> 'mandate_id')::uuid as mandate_id,
+         (x.doc ->> 'ht')::bigint as ht, (x.doc ->> 'vat')::bigint as vat, (x.doc ->> 'ttc')::bigint as ttc,
+         (x.doc ->> 'vat_rate')::numeric as vat_rate,
+         case when x.doc ->> 'kind' = 'invoice' and x.doc ->> 'settlement' = 'due' then 'due' else 'netted' end
+           as settlement,
+         -- what the run's plan sets off on this document (a run's own documents only)
+         pl.planned,
+         -- a due invoice's date, a corrective invoice's set off on the next run at the latest by then (OQ-72), and
+         -- the date by which the next run sets off what this run's plan leaves of a netted invoice (legal#4): the
+         -- mandate's term, 30 days without one, never more than 45 after issue (L441-10 I)
+         case when x.doc ->> 'kind' = 'invoice'
+                   and (x.doc ->> 'settlement' = 'due' or x.doc ->> 'payment' = 'next_run'
+                        or (v_plan is not null and pl.planned < (x.doc ->> 'ttc')::bigint))
+              then v_issue + least(coalesce((x.doc ->> 'due_days')::integer, tm.days, 30), 45) end as due_date,
+         (x.doc ->> 'due_days')::integer as due_days, x.doc,
+         coalesce((x.doc ->> 'service_from')::date, v_run.service_from) as service_from,
+         coalesce((x.doc ->> 'service_to')::date, v_run.service_to) as service_to,
+         v_last + x.ord::integer as seq,
+         coalesce((select sum((c ->> 'vat_pending')::bigint) from jsonb_array_elements(x.doc -> 'corrections') c), 0)
+           as v_pending,
+         coalesce((select sum((c ->> 'vat_collected')::bigint) from jsonb_array_elements(x.doc -> 'corrections') c), 0)
+           as v_collected
+  from jsonb_array_elements(p_docs) with ordinality x (doc, ord)
+  cross join lateral (select coalesce(sum((s ->> 'amount')::bigint), 0)::bigint as planned
+                      from jsonb_array_elements(coalesce(v_plan -> 'settles', '[]')) s
+                      where s ->> 'ref' = x.doc ->> 'ref') pl
+  left join lateral (select (mt.remittance_terms ->> 'invoice_payment_days')::integer as days
+                     from public.mandate_terms mt
+                     where mt.mandate_id = (x.doc ->> 'mandate_id')::uuid and mt.valid_from <= v_issue
+                       and (mt.valid_to is null or v_issue < mt.valid_to)
+                     order by mt.valid_from desc limit 1) tm on true;
+  if exists (select 1 from pg_temp._docs where kind not in ('invoice', 'credit_note') or ttc <> ht + vat
+               or (kind = 'invoice' and (ht <= 0 or vat < 0)) or (kind = 'credit_note' and (ht >= 0 or vat > 0
+                   or v_pending + v_collected <> -vat)))
+     or exists (select 1 from pg_temp._docs d cross join lateral jsonb_array_elements(coalesce(d.doc -> 'corrections', '[]')) c
+                where (c ->> 'vat_pending')::bigint < 0 or (c ->> 'vat_collected')::bigint < 0) then
+    raise exception 'commission documents: amounts out of shape' using errcode = '23514';
+  end if;
+
+  perform private.ledger_post_set_begin();
+  -- the engine and the run's inputs hash on each entry (ADR-0012: what computed it)
+  insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                                  client_organization_id, source_type, source_id, reason, engine_version,
+                                  inputs_hash)
+  select d.entry_no, p_organization_id,
+         case d.kind when 'invoice' then 'commission_invoice' else 'commission_credit_note' end, v_issue, d.key,
+         p_client_organization_id, 'commission_invoice', d.id::text, null,
+         case when v_run.inputs_hash is not null then coalesce(v_run.engine_version, 'commission-1') end,
+         v_run.inputs_hash
+  from pg_temp._docs d;
+  insert into pg_temp._lps_line (entry_no, line_no, book, amount_minor, currency)
+  select l.entry_no, row_number() over (partition by l.entry_no order by l.o)::integer, l.book, l.amount, 'EUR'
+  from (select d.entry_no, 1 as o, 'commission_receivable' as book, d.ttc as amount from pg_temp._docs d
+        union all select d.entry_no, 2, 'servicer_revenue', -d.ht from pg_temp._docs d
+        union all select d.entry_no, 3, case when v_on_debits then 'vat_collected' else 'vat_pending' end, -d.vat
+          from pg_temp._docs d where d.kind = 'invoice' and d.vat > 0
+        union all select d.entry_no, 3, 'vat_pending', d.v_pending from pg_temp._docs d
+          where d.kind = 'credit_note' and d.v_pending > 0
+        union all select d.entry_no, 4, 'vat_collected', d.v_collected from pg_temp._docs d
+          where d.kind = 'credit_note' and d.v_collected > 0) l;
+  drop table if exists pg_temp._doc_entries;
+  create temp table _doc_entries on commit drop as select * from private.ledger_post_set();
+
+  for v_doc in select x.*, e.entry_id from pg_temp._docs x join pg_temp._doc_entries e on e.entry_no = x.entry_no
+           order by x.seq loop
+    insert into public.commission_invoice (id, organization_id, client_organization_id, mandate_id, run_id, kind,
+                                           series, year, seq, number, issue_date, service_from, service_to, currency,
+                                           ht_minor, vat_rate, vat_minor, ttc_minor, vat_book, settlement, due_date,
+                                           reason, payload, payload_sha256, ledger_entry_id)
+    select v_doc.id, p_organization_id, p_client_organization_id, v_doc.mandate_id, p_run_id, v_doc.kind, v_series,
+           extract(year from v_issue)::integer, v_doc.seq,
+           v_series || '-' || extract(year from v_issue)::integer || '-' || lpad(v_doc.seq::text, 6, '0'), v_issue,
+           v_doc.service_from, v_doc.service_to, 'EUR', v_doc.ht, case when v_doc.kind = 'invoice' then v_doc.vat_rate end,
+           v_doc.vat,
+           v_doc.ttc, case when v_doc.kind = 'invoice' then case when v_on_debits then 'vat_collected' else 'vat_pending' end end,
+           v_doc.settlement, v_doc.due_date,
+           p_reason, y.payload, encode(sha256(convert_to(y.payload::text, 'UTF8')), 'hex'), v_doc.entry_id
+    from (select jsonb_build_object(
+            'kind', v_doc.kind,
+            'number', v_series || '-' || extract(year from v_issue)::integer || '-' || lpad(v_doc.seq::text, 6, '0'),
+            'issue_date', v_issue,
+            'seller', v_seller,
+            'buyer', v_buyer,
+            'mandate', (select jsonb_build_object('id', m.id, 'reference', m.reference) from public.mandate m
+                        where m.id = v_doc.mandate_id),
+            'run', case when v_run.id is not null then jsonb_build_object('id', v_run.id, 'number', v_run.number) end,
+            'service_period', jsonb_build_object('from', v_doc.service_from, 'to', v_doc.service_to),
+            'lines', coalesce(v_doc.doc -> 'lines', '[]'),
+            -- per invoice it rectifies, its HT and VAT once this note is applied, all its credit notes included
+            -- (M2c-5b review legal#1: « le montant du total hors taxes et de la TVA due après application de la
+            -- réduction de prix », BOI-TVA-DECLA-30-20-20-20 §260, BOI-TVA-DED-40-10-20 §80)
+            'corrections', (select coalesce(jsonb_agg(x.c || jsonb_build_object(
+                                     'ht_after', (o.ht_minor + pc.ht + ea.ht + (x.c ->> 'ht')::bigint)::text,
+                                     'vat_after', (o.vat_minor + pc.vat + ea.vat + (x.c ->> 'vat')::bigint)::text)
+                                   order by x.ord), '[]')
+                            from jsonb_array_elements(coalesce(v_doc.doc -> 'corrections', '[]'))
+                              with ordinality x (c, ord)
+                            cross join lateral (select q.ht_minor, q.vat_minor from public.commission_invoice q
+                                                where q.id = (x.c ->> 'original_invoice_id')::uuid offset 0) o
+                            cross join lateral (select coalesce(sum(y.ht_minor), 0) as ht,
+                                                       coalesce(sum(y.vat_minor), 0) as vat
+                                                from public.commission_credit_correction y
+                                                where y.original_invoice_id = (x.c ->> 'original_invoice_id')::uuid) pc
+                            cross join lateral (select coalesce(sum((z ->> 'ht')::bigint), 0) as ht,
+                                                       coalesce(sum((z ->> 'vat')::bigint), 0) as vat
+                                                from pg_temp._docs d2
+                                                cross join lateral jsonb_array_elements(
+                                                  coalesce(d2.doc -> 'corrections', '[]')) z
+                                                where d2.seq < v_doc.seq
+                                                  and z ->> 'original_invoice_id' = x.c ->> 'original_invoice_id') ea),
+            'totals', jsonb_build_object('ht_minor', v_doc.ht::text, 'vat_minor', v_doc.vat::text, 'ttc_minor', v_doc.ttc::text,
+                                         'vat_rate', v_doc.vat_rate::text, 'currency', 'EUR'),
+            'settlement', jsonb_build_object('mode', v_doc.settlement, 'clause_ref', v_doc.doc ->> 'clause_ref',
+                                             'due_days', v_doc.due_days),
+            -- the mentions that change over time, as in force at issue (L441-9 I; legal review #4)
+            'due_date', v_doc.due_date,
+            -- netted documents only: what the run sets off (its payout of the requested date; the approval date and
+            -- no transfer when N = 0) and the remainder set off on the next run by a date, or all of it on the next
+            -- run by a date; a due one is paid by its due date to the own account below
+            'payment_reference', case when v_doc.settlement = 'netted' then
+                                   case when v_doc.doc ->> 'payment' = 'next_run'
+                                          or (v_plan is not null and v_doc.kind = 'invoice' and v_doc.planned = 0)
+                                        then jsonb_build_object('mode', 'next_run', 'latest_date', v_doc.due_date)
+                                             || case when v_plan is not null
+                                                     then jsonb_build_object('amount_minor', v_doc.ttc::text)
+                                                     else '{}' end
+                                        when v_plan is not null
+                                        then jsonb_build_object('mode', 'run', 'run_number', v_run.number,
+                                                                'execution_date', v_exec, 'transfer', v_transfer,
+                                                                'amount_minor', v_doc.planned::text)
+                                             || case when v_doc.kind = 'invoice' and v_doc.planned < v_doc.ttc
+                                                     then jsonb_build_object(
+                                                            'remainder_minor', (v_doc.ttc - v_doc.planned)::text,
+                                                            'latest_date', v_doc.due_date)
+                                                     else '{}' end
+                                        when p_reason = 'commission' and v_run.id is not null
+                                        then jsonb_build_object('mode', 'run', 'run_number', v_run.number,
+                                                                'execution_date', v_exec, 'transfer', v_transfer)
+                                   end end,
+            'own_account', case when v_doc.settlement = 'due' then v_own end,
+            'penalty_text', coalesce(v_set.penalty_text,
+              'Pénalités de retard : taux d''intérêt appliqué par la Banque centrale européenne à son opération de '
+              'refinancement la plus récente, majoré de 10 points de pourcentage.'),
+            'flat_indemnity', jsonb_build_object('applies', v_professional,
+                                                 'amount_minor', case when v_professional then '4000' end,
+                                                 'proceeding', v_proceeding),
+            'vat_on_debits', v_on_debits,
+            'reason', p_reason)
+          -- (M2c-7d-2, plan §6.4 [critic] L1) a run's invoice its plan could not set off: its payment line
+          || case when v_doc.doc ? 'payment_note'
+                  then jsonb_build_object('payment_note', v_doc.doc -> 'payment_note') else '{}'::jsonb end
+          as payload) y;
+    v_out := v_out || jsonb_build_object(v_doc.ref, jsonb_build_object(
+      'id', v_doc.id, 'number', v_series || '-' || extract(year from v_issue)::integer || '-' || lpad(v_doc.seq::text, 6, '0')));
+  end loop;
+
+  insert into public.commission_invoice_line (invoice_id, line_no, kind, designation_fr, claim_type_code, rule_id,
+                                              families, tiers, ht_minor, vat_rate, original_invoice_id)
+  select d.id, l.ord::integer, l.line ->> 'kind', l.line ->> 'designation_fr', l.line ->> 'claim_type',
+         l.line ->> 'rule_id', coalesce(array(select jsonb_array_elements_text(l.line -> 'families')), '{}'),
+         coalesce(l.line -> 'tiers', '[]'), (l.line ->> 'ht')::bigint, (l.line ->> 'vat_rate')::numeric,
+         (l.line ->> 'original_invoice_id')::uuid
+  from pg_temp._docs d cross join lateral jsonb_array_elements(d.doc -> 'lines') with ordinality l (line, ord);
+  insert into public.commission_invoice_charge (invoice_id, account_id, tier_key, charged_minor)
+  select d.id, (c ->> 'account_id')::uuid, c ->> 'tier_key', (c ->> 'amount')::bigint
+  from pg_temp._docs d cross join lateral jsonb_array_elements(coalesce(d.doc -> 'charges', '[]')) c
+  where d.kind = 'invoice';
+  insert into public.commission_credit_alloc (credit_note_id, line_no, original_invoice_id, account_id, tier_key,
+                                              ht_minor, entry_id)
+  select d.id, a.ord::integer, (a.x ->> 'original_invoice_id')::uuid, (a.x ->> 'account_id')::uuid, a.x ->> 'tier_key',
+         (a.x ->> 'ht')::bigint, (a.x ->> 'entry_id')::uuid
+  from pg_temp._docs d cross join lateral jsonb_array_elements(coalesce(d.doc -> 'allocations', '[]'))
+    with ordinality a (x, ord)
+  where d.kind = 'credit_note';
+  insert into public.commission_credit_correction (credit_note_id, original_invoice_id, vat_rate, ht_minor, vat_minor,
+                                                   vat_pending_minor, vat_collected_minor, applied_minor, excess_minor)
+  select d.id, (c ->> 'original_invoice_id')::uuid, (c ->> 'vat_rate')::numeric, (c ->> 'ht')::bigint,
+         (c ->> 'vat')::bigint, (c ->> 'vat_pending')::bigint, (c ->> 'vat_collected')::bigint,
+         (c ->> 'applied')::bigint, (c ->> 'excess')::bigint
+  from pg_temp._docs d cross join lateral jsonb_array_elements(coalesce(d.doc -> 'corrections', '[]')) c
+  where d.kind = 'credit_note';
+  -- A credit note reduces the invoices it corrects first (a price correction, 289 I 5): settled at once.
+  insert into public.commission_settlement (organization_id, client_organization_id, document_kind, document_id,
+                                            credit_note_id, entry_id, kind, amount_minor, vat_moved_minor, settled_on,
+                                            run_id)
+  select p_organization_id, p_client_organization_id, 'invoice', (c ->> 'original_invoice_id')::uuid, d.id, null,
+         'credit_note', (c ->> 'applied')::bigint, (c ->> 'vat_pending')::bigint, v_issue, p_run_id
+  from pg_temp._docs d cross join lateral jsonb_array_elements(coalesce(d.doc -> 'corrections', '[]')) c
+  where d.kind = 'credit_note' and ((c ->> 'applied')::bigint > 0 or (c ->> 'vat_pending')::bigint > 0);
+  -- what was credited never exceeds what each invoice charged each key, nor its HT, nor its VAT
+  -- (M2c-7f-2, CI round 2 of PR #53) each of this call's documents, then each of its allocations and corrections by
+  -- the document's key, each one's charge and invoice by their primary keys, the key's and the invoice's credited
+  -- sums by their indexes — each step a fenced lateral, so no join clause can become a filter over another index read
+  -- whole (with the charges analysed while empty, the joined form read every charge of the table per allocation)
+  if exists (select 1
+             from (select d.id from pg_temp._docs d offset 0) d
+             cross join lateral (select a.original_invoice_id, a.account_id, a.tier_key
+                                 from public.commission_credit_alloc a where a.credit_note_id = d.id offset 0) a
+             cross join lateral (select ch.charged_minor from public.commission_invoice_charge ch
+                                 where ch.invoice_id = a.original_invoice_id and ch.account_id = a.account_id
+                                   and ch.tier_key = a.tier_key offset 0) ch
+             cross join lateral (select coalesce(sum(x.ht_minor), 0) as credited from public.commission_credit_alloc x
+                                 where x.original_invoice_id = a.original_invoice_id and x.account_id = a.account_id
+                                   and x.tier_key = a.tier_key) x
+             where ch.charged_minor + x.credited < 0)
+     or exists (select 1
+                from (select d.id from pg_temp._docs d offset 0) d
+                cross join lateral (select c.original_invoice_id, c.ht_minor from public.commission_credit_correction c
+                                    where c.credit_note_id = d.id offset 0) c
+                cross join lateral (select i.id, i.ht_minor, i.vat_minor from public.commission_invoice i
+                                    where i.id = c.original_invoice_id offset 0) i
+                cross join lateral (select coalesce(sum(y.ht_minor), 0) as ht, coalesce(sum(y.vat_minor), 0) as vat
+                                    from public.commission_credit_correction y where y.original_invoice_id = i.id) t
+                cross join lateral (select coalesce(sum(a.ht_minor), 0) as ht from public.commission_credit_alloc a
+                                    where a.credit_note_id = d.id and a.original_invoice_id = i.id) a
+                where i.ht_minor + t.ht < 0 or i.vat_minor + t.vat < 0 or c.ht_minor <> a.ht) then
+    raise exception 'commission credit note: more credited than the invoice charged' using errcode = '23514';
+  end if;
+  return jsonb_build_object('issue_date', v_issue, 'documents', v_out);
+end;
+$$;
+
+-- private.commission_waiver_insert_guard, redefined from 20261114090000_manual_credit_note.sql (line 170; same
+-- settings, its grants restated below). Only « charged by the invoice » changes: a « not exists » the planner hashed
+-- over every charge of the table (commission_invoice_charge_pkey read whole) with the table analysed while empty; now
+-- each (invoice, key) of the statement probes its charge by its primary key in a fenced lateral. The same refusals
+-- (supabase/tests 027).
+create or replace function private.commission_waiver_insert_guard()
+returns trigger
+language plpgsql
+set search_path = ''
+set enable_seqscan = off
+as $$
+begin
+  if exists (select 1 from (select distinct n.invoice_id, n.account_id, n.tier_key, n.organization_id,
+                                            n.client_organization_id from new_rows n) n
+             left join lateral (select i.kind, i.reason, i.organization_id, i.client_organization_id
+                                from public.commission_invoice i where i.id = n.invoice_id offset 0) i on true
+             cross join lateral (select coalesce(sum(w.amount_minor), 0) as balance,
+                                        coalesce(sum(w.amount_minor) filter (where w.cause = 'restored'), 0)
+                                          as restored
+                                 from public.commission_waiver w
+                                 where w.invoice_id = n.invoice_id and w.account_id = n.account_id
+                                   and w.tier_key = n.tier_key) b
+             cross join lateral (select coalesce(-sum(a.ht_minor), 0) as waived
+                                 from public.commission_credit_alloc a
+                                 join lateral (select c.reason from public.commission_invoice c
+                                               where c.id = a.credit_note_id offset 0) c on true
+                                 where a.original_invoice_id = n.invoice_id and a.account_id = n.account_id
+                                   and a.tier_key = n.tier_key and c.reason = 'manual') m
+             -- (M2c-7f-2, CI round 2 of PR #53) the key's charge by its primary key, per (invoice, key) of the
+             -- statement: a fenced lateral (limit 1), never a hash of every charge of the table
+             left join lateral (select true as charged from public.commission_invoice_charge ch
+                                where ch.invoice_id = n.invoice_id and ch.account_id = n.account_id
+                                  and ch.tier_key = n.tier_key limit 1) ch on true
+             where i.kind is distinct from 'invoice'
+                or (i.organization_id, i.client_organization_id)
+                   is distinct from (n.organization_id, n.client_organization_id)
+                or ch.charged is null
+                or b.balance < 0
+                or b.balance > m.waived + case when i.reason = 'run_cancelled' then b.restored else 0 end) then
+    raise exception 'commission waiver: an invoice of its client charging the key, between 0 and what manual credit '
+                    'notes took back' using errcode = 'check_violation';
+  end if;
+  return null;
+end;
+$$;
+
+-- private.plan_sets_off_barred, redefined from 20261127090000_set_off_bars.sql (line 247; same signature and
+-- settings, its grants restated below). The approval's re-check (private.run_set_off_changed) asked
+-- private.document_nettable for each settle: per document, its client's bar (private.client_set_off_barred) and,
+-- through private.document_before_opening, its client's opening (private.client_opening_date) — the same for every
+-- document of a client. The close-out claw-back run's 1,000 advance settles took 300 ms of a 6.7 s approval for that
+-- (§8.3 row 5). Now each document's kind and client are read by its key (an invoice or a credit note first, else an
+-- advance, as document_nettable), the bar and the opening once per client and kind, and each document's birth
+-- (private.document_born_on) only when its client has an opening and no bar: document_nettable's answer, negated, for
+-- each. The run's own invoices (`new:` refs, and a settle without a ref) as before. The same answer
+-- (worker/tests/test_close_out_approval_reads_integration.py compares the earlier body and this one side by side).
+create or replace function private.plan_sets_off_barred(p_run_id uuid, p_client uuid, p_settles jsonb, p_on date)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+set enable_seqscan = off
+as $$
+  with s as materialized (   -- the settles that set off something
+    select s.value as s, coalesce(s ->> 'document_id', s ->> 'ref') as ref
+    from jsonb_array_elements(case when jsonb_typeof(p_settles) = 'array' then p_settles else '[]' end) s
+    where s ->> 'kind' in ('compensation', 'advance') and coalesce((s ->> 'amount')::bigint, 0) > 0),
+  d as materialized (        -- each earlier document named: its kind and client by its key (as document_nettable)
+    select e.ref, x.kind, x.client
+    from (select s.ref from s where s.ref !~ '^new' offset 0) e
+    left join lateral (select i.kind, i.client_organization_id as client from public.commission_invoice i
+                       where i.id = e.ref::uuid
+                       union all
+                       select 'advance', a.client_organization_id from public.client_advance a where a.id = e.ref::uuid
+                       limit 1) x on true),
+  k as materialized (        -- the documents' clients' bars and openings, once per client and kind
+    select c.client, c.kind, private.client_set_off_barred(c.client, p_on, c.kind) as bar,
+           private.client_opening_date(c.client, p_on) as opening
+    from (select distinct d.client, d.kind from d where d.kind is not null and d.kind <> 'credit_note') c)
+  select exists (
+           select 1 from d left join k on k.client = d.client and k.kind = d.kind
+           where case when d.kind is null then true            -- not found: not nettable
+                      when d.kind = 'credit_note' then false
+                      when k.bar is not null then true
+                      when k.opening is null then false
+                      else coalesce(private.document_born_on(d.ref::uuid) < k.opening, false) end)
+      or exists (
+           select 1
+           from (select private.client_opening_date(p_client, p_on) as opening_on) o
+           cross join (select s.s from s where not coalesce(s.ref !~ '^new', false) offset 0) s
+           where case when private.client_set_off_barred(p_client, p_on, 'invoice') is not null then true
+                      when o.opening_on is null then false
+                      else coalesce(
+                             (select min(x.e) from (
+                                select l.encaissement_date as e from private.remittance_draft_line l
+                                where l.run_id = p_run_id and l.invoiced and l.mandate_id::text = substr(s.s ->> 'ref', 5)
+                                union all
+                                select q.encaissement_date
+                                from (select rp.line_run_id, rp.line_no from private.remittance_draft_repricing rp
+                                      where rp.run_id = p_run_id and rp.invoiced offset 0) rp
+                                cross join lateral (select l.encaissement_date, l.mandate_id from public.remittance_line l
+                                                    where l.run_id = rp.line_run_id and l.line_no = rp.line_no
+                                                    offset 0) q
+                                where q.mandate_id::text = substr(s.s ->> 'ref', 5)) x)
+                             < o.opening_on, false) end);
+$$;
+
+------------------------------------------------------------------------------------------
 -- Privileges (restated for every function redefined here, as their latest migrations left them)
 ------------------------------------------------------------------------------------------
 
@@ -967,3 +1396,10 @@ revoke execute on function private.ledger_pooled_key(uuid, text, char, uuid, uui
 revoke execute on function private.create_remittance_run(uuid, uuid, char, text, text, uuid)
   from public, anon, authenticated;
 grant execute on function private.create_remittance_run(uuid, uuid, char, text, text, uuid) to service_role;
+-- (20261114090000) the documents' issue and the waiver guard: internal
+revoke execute on function private.issue_commission_documents(uuid, uuid, uuid, jsonb, text, boolean)
+  from public, anon, authenticated;
+revoke execute on function private.commission_waiver_insert_guard() from public, anon, authenticated;
+-- (20261127090000) the approval's set-off check: internal
+revoke execute on function private.plan_sets_off_barred(uuid, uuid, jsonb, date)
+  from public, anon, authenticated, service_role;

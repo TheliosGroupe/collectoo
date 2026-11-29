@@ -3929,3 +3929,58 @@ The volume files with the fix (CI's logging settings, each part on a fresh reset
   row 6 median 43, p99 79, max 120 ms; row 7 2.98 s (the messages' own 1.08 s). Row 8 was stopped in its fixture by the
   disk watchdog (5,096 MB free, the volume jobs of 7f-3's build beside it).
 - No other timing moved beyond the VM's run-to-run variance.
+
+### M2c-7f-2, CI round 2 of PR #53 (2026-11-29, same VM, the second stack `collectoo-cifix` alone; 7f-3's build on the main stack beside it)
+
+ADR-0014 « M2c-7f-2 — CI round 2 (PR #53) ». CI run 46201274278 failed row 5: the claw-back approval 8.65 s against
+6.71 s (its prepare 8.34 s, within 11.66 s). Measured here on the volume file's own world (its `world` fixture and the
+claw-back fixture's steps, each remittances job in its own transaction; CI's logging settings; stopped after
+« Valider », autovacuum then off so the approval meets the statistics the job leaves):
+
+| Job (the same world, the same VM) | Seconds | Rows read | Per item |
+|---|---|---|---|
+| History runs 1–10, the prepare job | 7.42 8.63 7.71 9.14 8.16 8.56 8.99 7.79 8.23 7.96 | 726,679 → 2,263,308 | — |
+| History runs 1–10, the approval job | 6.66 6.53 6.09 6.01 6.49 6.14 6.23 5.96 5.97 5.71 (median 6.11) | 1,000,316–1,074,123 | 20.0–21.5 |
+| The claw-back prepare (53,748 items) | 8.70 (then 8.68, 8.90, 9.34 rolled back) | 1,963,904–2,208,596 | — |
+| The claw-back approval, before the fix (the worker's handler, rolled back) | 6.93 6.69 6.54 6.48 6.67 | 1,119,573 each | 20.8 |
+| The claw-back approval, with the fix | 6.44 6.40 6.09 | 1,118,562 each | 20.8 |
+
+- The claw-back approval's statements (pg_stat_statements, track all): the 53,748 lines' insert 3.78 s (its foreign-key
+  probes: `account` 153,919, `remittance_run` 103,699, `commission_invoice` 99,910, `ledger_entry` 57,825, `payment`,
+  `portfolio`, `mandate`, `mandate_terms` one per item), the key states 1.09 s, the charges 0.50 s, the line guard
+  0.50 s, the refusal check 0.51 s (of it the set-off re-check 0.30 s: `document_nettable` × 1,000 —
+  `client_set_off_barred` × 1,003, `client_opening_date` × 1,002 — and `document_open` × 1,003 0.12 s), the deferred
+  checks 0.55 s, the documents 0.13 s.
+- The same approval under planted statistics: everything analysed fresh, 2,123,095 rows (the deferred foreign-key
+  checks scan the 11-row `commission_invoice` 99,896 times), 6.92 s; the non-FROZEN tables analysed while empty,
+  cancelled after 10 minutes in `issue_commission_documents`' closing credit check (2,275 allocations × the
+  whole `commission_invoice_charge_key_idx`, 549,935 entries).
+- The closing check alone, inside that approval's transaction: 12 ms as left; 0.72 s (549,935 charges) with the
+  charges analysed while empty; cancelled at 20 s (15.5 million rows) with the allocations too.
+- The prepare's reads, three runs of the same claw-back prepare: every table the same count each time but
+  `ledger_posting` (1,021,732, 906,712, 820,147) and `ledger_account` (111,350, 99,748, 95,256): its commission basis'
+  parallel scan of `ledger_posting` (2.6 million postings), this session's share. That statement keyed by entry
+  (51,748 entries): 207,928 postings read, the same 52,216 rows, but 0.56 s against 0.37 s: not changed.
+
+The new db-job tests (`test_close_out_approval_reads_integration.py`): the credit note over 40 files beside 10,000
+planted charges reads 160 charges and 200–280 allocations in all six cases (the earlier body: cancelled at 8 s, or
+10,280 allocations); the set-off check of 200 advances calls the client-level helpers 5 times (the earlier body: 403);
+970 and 20 cases the same as the earlier bodies.
+
+`scale-closeout`'s file with this round's code, on a fresh reset with the job's logging settings, row 8's fixture left
+out (`pytest -m integration -s tests/test_close_out_scale_integration.py -k "not row_8" --durations=0`: the world and
+the claw-back fixture are what row 5 needs; rows 1–7 and V3 ride on them), under the 5 GB disk watchdog: **8 passed, 1
+deselected** in 1,582 s. The VM ran faster than during the diagnosis (7f-3's build lighter beside it):
+
+| Row 5 | This run | Bound |
+|---|---|---|
+| The plain runs (history 8–10): prepare / approval jobs | 7.31, 7.41, 7.55 s / 5.15, 5.52, 5.72 s (medians 7.41 / 5.52 s) | — |
+| Runner factors (median / M2c-4's 10.6 s, 6.1 s, floored at 1) | 1.00 / 1.00 | — |
+| The claw-back prepare (53,748 items) | **8.14 s** (1.10 × the plain median; 1.02 × per item) | ≤ 8.77 s relative, ≤ 11.66 s ceiling |
+| The claw-back approval | **5.74 s** (1.04 × the plain median; 0.97 × per item) | ≤ 6.53 s relative, ≤ 6.71 s ceiling |
+| Its prepare's rows read | 1,998,610 (`commission_invoice_charge` 499,509; `remittance_pending`, `remittance_draft_line` 107,496; `ledger_posting` 905,908 and `ledger_account` 99,058 not bounded) | per table ≤ 4 per item + 15 per advance + 100 (the earlier charges ≤ 11 per item) |
+| Its approval's rows read | 1,064,911 (`ledger_posting` 215,962, `remittance_run` 103,709, `commission_invoice` 99,941, `commission_credit_alloc` 6,864) | per table ≤ 5 per item + 15 per advance + 100 |
+
+The history's ten prepare jobs 5.89–7.55 s and approval jobs 5.08–5.72 s; « prepared and approved » 12.3–14.3 s. The
+other rows: row 1 3.8 / 4.0 s and 0.65 / 0.63 s; row 6 median 52, p99 88, max 119 ms; row 7 1.21 s (wall 3.07 s; 5.06 s
+with a lock held); V3 2.29 s with a death; « Avances » 119 / 119 ms; the world 1,279 s, the claw-back fixture 288 s.

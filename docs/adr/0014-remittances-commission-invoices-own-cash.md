@@ -13410,6 +13410,9 @@ is held by the db job's reads test, (5b) and (5c) by none (founder question 5 of
 - **The 200 × 60 run** ran as 8 chunks of 25 examples × 60 steps per class, each with its own seed and its own
   Hypothesis database (so a failure in one chunk is never replayed first by the next), the plants' test left out (it
   does not depend on the size).
+- *(CI round 2 of PR #53)* **Row 5's « ≤ 10.6 s × 1.1, ≤ 6.1 s × 1.1 »** is now relative to the same job's plain
+  runs (≤ 1.1 × their median per item), the plan's figures kept as ceilings scaled by the runner factor, with
+  per-table read bounds beside them: « M2c-7f-2 — CI round 2 (PR #53) », Row 5's bounds; founder question there.
 
 ### Left open, with its default
 
@@ -13939,6 +13942,191 @@ On the second stack alone (project `collectoo-cifix`, ports 553xx); the main sta
   the whole table, the reservation and the service period may read the table sequentially once per call: every
   servicer's pending lines, linearly, not per line. Default: keep; `remittance_pending` holds only lines not yet
   remitted.
+
+## M2c-7f-2 — CI round 2 (PR #53) (2026-11-29)
+**What failed.** The dispatched run 46201274278 (head `60eb36e`) failed `scale-closeout`: 8 passed, 1 failed in
+2,534 s. `test_row_5_the_claw_back_run`: the claw-back approval took **8.65 s** against `APPROVAL_S` = 6.1 s × 1.1 =
+6.71 s; its prepare 8.34 s passed (≤ 11.66 s). Locally (« M2c-7f-2 review fixes (round 2) » and the CI round) the
+approval measured 6.05 s and the prepare 7.77–8.38 s. In the same CI run the ten history runs' « prepared and
+approved » took 12.3–14.8 s (locally 10.7–12.6 s, about 1.1–1.2 ×) and the claw-back prepare about 1.0–1.07 × local:
+the approval's 1.43 × was out of line with the rest of the run.
+
+**Cause: no plan or statistics difference; a bound at the level of a plain approval, on a slower runner.**
+- **Measured on the file's own world** (second stack, CI's logging settings; the `world` fixture's body and the
+  claw-back fixture's steps unchanged, each remittances job measured in its own transaction; stopped after « Valider »
+  with autovacuum then off, so the approval met the statistics the job leaves; `docs/benchmarks/remittances.md`
+  « M2c-7f-2, CI round 2 of PR #53 »):
+
+  | job | seconds | rows read | per item |
+  |---|---|---|---|
+  | the ten history approvals (49,987–50,000 lines) | 5.71–6.66 (median 6.11) | 1,000,316–1,074,123 | 20.0–21.5 |
+  | the claw-back approval (53,748 items, 1,000 advances), the worker's handler, rolled back, × 5 | 6.48–6.93 (median 6.67) | 1,119,573 each time | 20.8 |
+
+- **Its reads are a plain approval's, per item and per table**: `ledger_posting` 4.0 (the line guard's postings of
+  each item's entry), `account` 2.9, `remittance_pending` 2.0, `remittance_run` 1.9, `commission_invoice` 1.9, one each
+  of the entry, payment, portfolio, mandate, terms, key state and draft line; for the 1,000 advances `client_advance`
+  5,000, `commission_credit_alloc` 6,825 and `commission_invoice_charge` 2,275 (its two credit notes' 2,275
+  allocations). Nothing grows with the history (history run 1: 1,074,123; run 10: 1,049,972), the other servicers or
+  the advances beyond a few rows each.
+- **The states CI can meet**: the file forgets the eight FROZEN tables before row 5 whatever the runner;
+  `commission_credit_alloc` is empty until this approval (never analysed); the large tables are analysed by autovacuum
+  within one run of their size. Planted on the approval: as left, 1,119,573 rows (6.85 s); everything analysed
+  fresh, 2,123,095 rows in 6.92 s — the deferred foreign-key checks' own query (PostgreSQL's)
+  scanning the 11-row `commission_invoice`, as priced, 99,896 times — the same time.
+- **So the approval's plans are the plain ones in every state the job can leave.** The plan's 6.1 s is M2c-4's plain
+  50k approval on this VM, and today's plain approval on this VM is 6.11 s: the absolute bound stood at about 1.1 ×
+  a plain approval here, and any runner more than 10 % slower than this VM on a write-heavy job failed it. CI measured
+  no plain approval apart (its « prepared and approved » includes the prepare and the request), so its ratio cannot be
+  checked from that log; the new bounds print it.
+- **What the claw-back approval costs above a plain one**: its 3,748 more items (the 1,800 reversals and 2,000 advance
+  items of its world: 1.075 ×) and, for its 1,000 advance settles, the set-off re-check (`run_set_off_changed` →
+  `plan_sets_off_barred` → `document_nettable` per settle: the client's bar and opening, the same for every document,
+  computed 1,000 times: 296 ms of track_functions' 508 ms for `remittance_approval_refusal`), `document_open` per
+  settle 124 ms. 1.09 × the plain median before the fix below, 1.05 × after (6.09–6.44 s, median 6.40 s).
+
+**A read beyond its key in the same path (found by the diagnosis, not CI's state): the credit notes' checks.**
+- `private.issue_commission_documents` ends by checking that what its credit notes credit never exceeds what each
+  invoice charged each key, nor its HT or VAT: its documents joined to their allocations, each allocation's charge in a
+  lateral. Inside the claw-back approval's open transaction (2 documents, 2,275 allocations), EXPLAIN and rows read:
+  as left, 2,275 charges (12 ms); with `commission_invoice_charge` analysed while empty, the lateral pulled up and its
+  key a join filter over `commission_invoice_charge_key_idx` read with no condition — 549,935 charges (every charge of
+  the table, which has no servicer column) as the outer side, 0.72 s; with the allocations analysed while empty too,
+  the whole index per allocation (15.5 million rows read in 20 s, cancelled). On the db job's plant (below), with the
+  statistics forgotten or the house plant, every planted allocation (10,280) once.
+- `private.commission_waiver_insert_guard`'s « charged by the invoice » (`not exists` over the charges) was hashed over
+  every charge of the table (510,387) with it analysed while empty: a manual credit note's waivers.
+
+**Fix** (`20261203090000_close_out_fixes.sql`, unmerged, edited in place; the section « CI round 2 of PR #53 »):
+- `private.issue_commission_documents` redefined whole from its latest body (`20261127090000_set_off_bars.sql` line
+  1751); only the closing check changes: the call's documents, each one's allocations and corrections by its key, each
+  allocation's charge and each correction's invoice by their primary keys, the key's and the invoice's credited sums
+  by their indexes, each step a fenced lateral.
+- `private.commission_waiver_insert_guard` redefined whole from `20261114090000_manual_credit_note.sql` line 170: the
+  charge's existence by its primary key in a fenced lateral (`limit 1`).
+- `private.plan_sets_off_barred` redefined whole from `20261127090000_set_off_bars.sql` line 247: each document's kind
+  and client by its key (an invoice or credit note first, else an advance, as `document_nettable`), the bar and the
+  opening once per client and kind (materialized), each document's birth only when its client has an opening and no
+  bar: `document_nettable`'s answer, negated, for each; the run's own invoices (`new:` refs, a settle without a ref) as
+  before.
+- Settings (SECURITY DEFINER where they had it, `search_path ''`, `enable_seqscan off`) and grants restated (revoked
+  from `public`, `anon`, `authenticated`, and from `service_role` for `plan_sets_off_barred`). No signature changed:
+  `database.types.ts` is identical.
+
+**Tests** (`worker/tests/test_close_out_approval_reads_integration.py`, `db` job):
+- `test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_statistics` (× 3 states × custom/generic):
+  a manual credit note (`public.issue_credit_note`, the real path) of half a booked run's invoice over its 40 files,
+  beside 10,000 charges and allocations of two other clients (the house plant of `test_close_out_fixes_reads`), the
+  four commission tables analysed while empty, forgotten, or the house plant: at most `PER_ALLOCATION` (6) rows per
+  allocation of each table plus 60. **On `60eb36e`'s body: 6 of 6 fail** — under « analysed while empty » cancelled by
+  the API's 8 s in the closing check (on the volume world beside it: every charge per allocation); forgotten and the
+  house plant: `commission_credit_alloc` 10,280 (bound 300). **Fixed: 6 pass** (charges 160, allocations 200–280).
+- `test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances` (custom/generic): 200 advance settles of
+  one client: the client-level helpers called at most 6 times (track_functions, deterministic), the rows read a few
+  per advance. **On `60eb36e`'s body: 403 calls, fails; fixed: 5.**
+- `test_the_set_off_check_is_the_same_as_before`: the earlier body and this one side by side (rolled back), five
+  clients (no event, a liquidation, a proceeding opened before or after their documents, one in the future), their
+  invoices, credit note and advances and a document not found, settles of each kind, spelling and amount alone and
+  mixed, two days: **970 cases the same**.
+- `test_close_out_fixes_reads_integration.py`'s CI-round test of « Préparer maintenant » now forgets
+  `remittance_run`'s statistics in each of its states (Suites below; founder question 2).
+- `test_the_credit_check_is_the_same_as_before`: the earlier closing check and this one (each read from its migration)
+  over planted allocations and corrections within, at and beyond what an invoice charged a key and its HT, custom and
+  generic plans: **the same in all 20** (10 sets of documents × 2 plans; 5 of the sets refused). `supabase/tests` 022 and 027 hold the refusals' messages.
+
+### Mutants (CI round 2)
+Each applied to the stack over the fix, the new tests run once, the fix restored after each.
+
+| Mutant | Result |
+|---|---|
+| (1) the earlier closing credit check in the new body | killed: « analysed while empty » cancelled at 8 s; forgotten, `commission_credit_alloc` 10,360 |
+| (2) the waiver guard's earlier « not exists » | killed: 736,027 and 520,987 charges under « analysed while empty » |
+| (3) the closing check's laterals unfenced (`offset 0` removed) | killed: 19.6 million charges under « analysed while empty »; 10,360 allocations forgotten |
+| (4) the waiver guard's lateral without its `limit 1` | killed: 942,444 and 901,402 charges |
+| (5) the earlier `plan_sets_off_barred` | killed: 403 client-level calls (bound 6) |
+| (6) the bar read per document in the new body | killed: 205 calls |
+
+### Row 5's bounds (a deviation, with why)
+- **Before**: prepare ≤ 10.6 s × 1.1, approval ≤ 6.1 s × 1.1, absolute. Those are M2c-4's plain 50k runs on this VM:
+  the plan's « M2c-4's measures ». On a runner 10–50 % slower they fail whatever the code (runs of the same tree vary
+  25–50 % in CI), and on this VM today the approval's figure is already a plain approval's.
+- **Now** (`worker/tests/test_close_out_scale_integration.py`, `_row_5_bounds`, `_row_5_reads_over`):
+  - **relative**: each job ≤ `RELATIVE` (1.1) × the median, per item, of the last `PLAIN_RUNS` (3) history runs' own
+    prepare and approval jobs (50k-line runs of the same world, measured in the same job), at the claw-back run's
+    items — the plan's comparison re-measured on the same runner;
+  - **the plan's figures as ceilings**, scaled only by the runner factor the same plain runs show (their median over
+    M2c-4's 10.6 s and 6.1 s, never below 1): on this VM the factors are 1.00 and the ceilings 11.66 s and 6.71 s
+    exactly;
+  - **rows read per table**, deterministic whatever the runner: the approval ≤ 5 per item + 15 per advance + 100 (its
+    most, `ledger_posting`, 4.0); the prepare ≤ 4 per item + 15 per advance + 100, the earlier charges
+    (`commission_invoice_charge`) ≤ (RUNS + 1) per item (one per earlier run of each key: the totals' design, review
+    round 1 VC-3). A read of the history (500,000 lines, key states or charges, 600,000 entries, 2.6 million postings)
+    or of every row of a table per item fails them.
+  - Not bounded by rows: the prepare's `ledger_posting` and `ledger_account` — its commission basis may run as a
+    parallel scan of `ledger_posting` (2.6 million postings at 50k, 0.37 s; keyed probes of its 51,748 entries took
+    0.56 s, measured, so not changed), and this session sees only its own share of the rows: three runs of the same
+    prepare read 1,021,732, 906,712 and 820,147. Bounded by its time.
+- **Why per item, and what it loosens**: the claw-back run carries 3,748 more items than a plain 50k run (1.075 ×).
+  The relative bound gives them their per-item cost; the ceiling does not (it compares with the plan's 50k-run figure,
+  scaled only by the runner), so on this VM the approval is held to the plan's 6.71 s as before. On a slower runner
+  both move with it. The read bounds are the stronger check beside them: a plan regression fails on any runner.
+- Both bounds and the plain measures are printed by the row.
+
+### Founder question (CI round 2)
+1. Row 5's bounds: (a) **default** — relative to the same job's plain runs (≤ 1.1 × their median per item) with the
+   plan's figures as ceilings scaled by the runner factor, plus the per-table read bounds; (b) the plan's absolute
+   figures only (fails on runners slower than this VM: CI run 46201274278); (c) relative without the per-item
+   normalization (≤ 1.1 × a plain 50k run whatever the claw-back run's extra items: the approval 1.04 × and the
+   prepare 1.10 × on this VM after this fix: no margin for the prepare).
+2. The CI-round test of « Préparer maintenant » (`test_close_out_fixes_reads_integration.py`): (a) **default** —
+   `remittance_run`'s statistics forgotten in each of its planted states (deterministic; the reservation's
+   foreign-key check then probes by the key); (b) bound that check apart (≤ the runs of one page per line), keeping
+   `remittance_run`'s statistics as the earlier files leave them.
+
+### Suites (CI round 2)
+On the second stack alone (project `collectoo-cifix`, ports 553xx); the main stack was in use by 7f-3's build.
+- Worker: `ruff check .`, `ruff format --check .` (229 files) and `mypy` (strict, 229 files) are clean.
+- `supabase test db` after a fresh reset: **Files=55, Tests=3,263, PASS** (556 s; again 542 s). The generated types are
+  identical.
+- Then, on the same database without a reset, the integration step as `ci.yml` runs it: the first run **360 passed, 5
+  failed, 1 skipped** (1,165 s). The five: `test_close_out_fixes_reads_integration.py`'s CI-round test of « Préparer
+  maintenant » (5 of its 6 cases): `remittance_run` 8,073–8,877 rows for its 400 lines (bound 3,260 in all), about 20
+  per line — the reservation's foreign-key check (`remittance_pending.draft_run_id`, PostgreSQL's own query by the
+  run's key) seq-scanning `remittance_run` while it was one analysed page holding the runs the earlier files had left
+  (this round's new file among them). Alone afterwards: 402, all six pass. The test now forgets `remittance_run`'s
+  statistics in each of its states (its subject is the service period's reads; a table of a page read per line is
+  the planner's cheaper read): recorded below and in Left open, founder question 2. With that, the whole sequence again on
+  a fresh reset (`supabase test db` 3,263, PASS, 542 s; the types identical; then the integration step as `ci.yml`):
+  **365 passed, 1 skipped** (1,113 s).
+- `scale-closeout`'s file on a fresh reset with the job's logging settings, row 8's fixture left out (`-k "not
+  row_8"`: the world and the claw-back fixture are what row 5 needs), under a watchdog that stops it below 5 GB free:
+  **8 passed, 1 deselected** (1,582 s). Row 5: the plain runs' medians (history 8–10) prepare 7.41 s, approval 5.52 s,
+  runner factors 1.00; **the claw-back prepare 8.14 s** (relative bound 8.77 s, ceiling 11.66 s; 1.10 × the plain
+  median, 1.02 × per item) and **its approval 5.74 s** (relative bound 6.53 s, ceiling 6.71 s; 1.04 ×, 0.97 × per
+  item); rows read: the prepare 1,998,610 (`commission_invoice_charge` 499,509 of its 606,328; `ledger_posting` 905,908
+  and `ledger_account` 99,058 not bounded), the approval 1,064,911 (`ledger_posting` 215,962 of its 283,840). Rows 1–4,
+  6, 7 and V3 as before (`docs/benchmarks/remittances.md` « M2c-7f-2, CI round 2 of PR #53 »). Row 8 (its 5,000-payout
+  fixture, untouched by this round) was not run: CI run 46201274278 passed it on `60eb36e`.
+- Then `supabase db reset`, and the orphaned uploads of this stack's storage deleted (`docs/CLOUD_ENV.md`); the second
+  stack is left running at the fix's schema.
+
+### Left open (CI round 2, low), with its default
+- **CI's 8.65 s is not reproduced.** On this VM the claw-back approval is 1.05 × a plain one after the fix; CI's next
+  dispatched run prints its plain approvals. Default: if the claw-back approval is above 1.1 × the plain on CI's
+  runner, that is a cost to cut in the approval, not a bound to move.
+- **The reservation's foreign-key check reads `remittance_run` whole while the table is one analysed page** (every
+  run of the stack per pending line: about 20 in the db job's step; PostgreSQL's own query, priced right for a page).
+  Bounded by a page per line; at a production size the planner probes the key. Default: keep (founder question 2).
+- **`document_open` per settle** (124 ms for 1,000 advances: per document, the invoice probe, then the advance's open
+  part): keyed, a few rows each; not set-based here. Default: keep (2 % of the approval).
+- **The prepare's commission basis reads every debtor-receivable account and, at this size, scans `ledger_posting`
+  in parallel** (every servicer's postings: 0.37 s at 2.6 million; on a tiny world beside the volume world, 81,656
+  `ledger_account` rows for 430 items): the planner's cheaper plan at this size, measured against keyed probes (0.56 s).
+  Default: keep; key it (a fenced function by entry) if a reads test or a larger ledger shows the whole read slower.
+- **The prepare's reads under autovacuum's statistics grow with the history** (the history runs, measured: one
+  `remittance_run` row per earlier charge, 50,005 → 499,893 over ten runs; `remittance_draft_line` up to 300,000, every
+  earlier draft's lines, then back to 100,000), not under the FROZEN state row 5 measures. Default: keep (the history
+  prepares are within the time; the totals' design reads each earlier charge); bound them when a later slice touches
+  the prepare's loader.
 
 ## Founder decisions (2026-11-09, all defaults; design §24)
 Twice-monthly runs with a deadline guard (#1); the shorter of the mandate's delay and one calendar month (#2); netting only under a clause (#3); commission on allocations only (#4); the supported grids (#5); credit notes for undone collections (#6); advances, claw-back only by clause, no hold-back (#7); **the servicer bears a return beyond its payment (#8)**; **the commission swept the day payouts are debited, bank fees on the dedicated account the servicer's cost (#9)**; IBAN changes confirmed by a second person (#10); one approver (#11); one yearly invoice series (#12); mainland-France professional clients in EUR (#13); **one dedicated account per currency (#14)**; pain.001 files uploaded by ops, the payee check kept (#15).

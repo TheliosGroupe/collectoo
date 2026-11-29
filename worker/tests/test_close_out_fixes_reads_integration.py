@@ -726,7 +726,7 @@ def _plant_service_statistics(conn: psycopg.Connection[Any], state: str) -> None
     pages: every index probe priced alike, a whole read of an index priced as one probe); the entries analysed
     before their payments (as autovacuum left ledger_entry after the close-out world's boarding, CI run 46182070534:
     payment_id null in the whole sample, ledger_entry_payment_idx empty; payment analysed, remittance_pending never);
-    or none at all (forgotten: the scale job's remittance_pending)."""
+    or none at all (forgotten: the scale job's remittance_pending). remittance_run forgotten in each."""
 
     def forget(table: str, tuples: str, pages: str) -> None:
         conn.execute("delete from pg_statistic where starelid = %s::regclass", (table,))
@@ -758,6 +758,11 @@ def _plant_service_statistics(conn: psycopg.Connection[Any], state: str) -> None
     else:
         for table in SERVICE_TABLES:
             forget(table, "-1", "0")
+    # (CI round 2 of PR #53) remittance_run forgotten in every state: the reservation's foreign-key check
+    # (PostgreSQL's own query, by the run's key) reads the whole table while it is one analysed page — every run of
+    # the stack per pending line, the runs earlier files of the db job left (about 20 per line in its integration
+    # step after this round's new file) — whatever this statement does; not what this test measures
+    forget("public.remittance_run", "-1", "0")
 
 
 def _all_rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
