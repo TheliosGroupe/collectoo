@@ -43,10 +43,11 @@ it.
   collection of every file and the client's run (the claw-back takes the 1,000 advances back,
   oldest first, on the mandate's money): its prepare and approval jobs timed, « Avances » timed
   before its approval; its settlement at its debit (the funds pass's post_run_settlements) timed.
-  (CI round 2 of PR #53) Its prepare and approval against the same job's plain runs: at most
-  RELATIVE (1.1) x the median, per item, of the last PLAIN_RUNS history runs' own jobs, at its
-  items; and at most the plan's figures scaled by the runner factor those runs show. Each job's
-  rows read per table within its work (per item, per advance), whatever the runner.
+  (CI rounds 2 and 3 of PR #53) Each job's reads per table within its own bound (APPROVAL_READS,
+  PREPARE_READS: per item, per advance taken back, per call; reads_helpers: index-only scans
+  counted, a tiny table by its scans), whatever the runner: the deterministic guard. Its times at
+  most the plan's figures x RUNNER_SPREAD (1.5, fixed), and at most RELATIVE (1.75) x the median,
+  per item, of the last PLAIN_RUNS history runs' own jobs, at its items.
 - Row 3: before that run's payout is debited, RETURNS_IN_FLIGHT (1,000) of its own lines'
   payments returned (reversed while the run is in flight: nothing to cover yet); at its booking
   the funds pass covers them (`cover_booked_run_reversals`), timed — in the same funds pass.
@@ -60,14 +61,17 @@ it.
 
 Function times come from `pg_stat_xact_user_functions` (track_functions, the superuser's session
 running the job as the worker's role); rows read from `pg_stat_xact_user_tables` (index fetches +
-sequential reads): deterministic, whatever the cache. CLOSEOUT_* change the sizes (for a quick
-local run; the bounds are the plan's at full size)."""
+sequential reads; row 5's by reads_helpers, which adds the indexes' entries and the scans):
+deterministic, whatever the cache. CLOSEOUT_* change the sizes (for a quick local run; the
+bounds are the plan's at full size)."""
 
 from __future__ import annotations
 
 import json
 import logging
+import math
 import os
+import re
 import statistics
 import threading
 import time
@@ -84,6 +88,7 @@ from debit_helpers import return_entry
 from explain_helpers import ADMIN
 from integration_helpers import DB, as_user, one, storage
 from psycopg.types.json import Jsonb
+from reads_helpers import TableReads, reads_since, table_reads
 from reconciliation_helpers import pay
 from remittance_helpers import (
     add_admin,
@@ -162,32 +167,21 @@ NIGHTLY_INCREASE_S = 2.0  # row 4: the whole nightly, before and after 7a's chec
 # row 5: M2c-4's measures of a plain 50k run (the plan's figures; this VM's, then)
 M2C4_PREPARE_S = 10.6
 M2C4_APPROVAL_S = 6.1
-# row 5: the plan's bounds, now ceilings scaled by the job's runner factor (_row_5_bounds)
-PREPARE_S = M2C4_PREPARE_S * 1.1
-APPROVAL_S = M2C4_APPROVAL_S * 1.1
-# (CI round 2 of PR #53; ADR-0014 « M2c-7f-2 — CI round 2 (PR #53) », Deviations; founder question)
-# row 5's times against the same job's plain runs: the median, per item, of the last PLAIN_RUNS
-# history runs' prepare and approval jobs (the same world, the same runner), times the claw-back
-# run's items, times RELATIVE
+# (CI round 3 of PR #53; ADR-0014 « M2c-7f-2 — CI round 3 (PR #53) », founder question 1) row 5's
+# ceilings: the plan's figures times RUNNER_SPREAD, the spread ci.yml records for runs of the same
+# tree (25-50 %), fixed: no factor a run computes. The plan's « x 1.1 » is within one VM's noise
+# (the same claw-back approval, the same reads: 6.58-8.26 s on one world, CI round 2's verifier).
+RUNNER_SPREAD = 1.5
+PREPARE_S = M2C4_PREPARE_S * RUNNER_SPREAD  # 15.9 s
+APPROVAL_S = M2C4_APPROVAL_S * RUNNER_SPREAD  # 9.15 s
+# and against the same job's plain runs: at most RELATIVE x the median, per item, of the last
+# PLAIN_RUNS history runs' own jobs (the same world, the same runner), at the claw-back run's
+# items. RELATIVE a sixth above the noise of one job with the same reads (± 20 %: up to 1.2 / 0.8
+# = 1.5 between two runs; the claw-back approval over the plain median per item, measured: at most
+# 1.23 on one world; CI run 46201274278's, estimated: 1.48): it only tightens the ceiling (on a
+# runner faster than this VM), never loosens it
 PLAIN_RUNS = 3
-RELATIVE = 1.1
-# row 5's rows read per table (deterministic, whatever the runner): per item of the claw-back run,
-# per advance taken back, plus PER_CALL. The approval: an item's line, its entry's postings (the
-# line guard: four), its pending row (the count and the delete), its foreign keys (entry, payment,
-# account, portfolio, mandate, terms, invoice), its key state and charge; an advance's document and
-# set-off checks. The prepare: an item's pending row and draft lines, its entry, payment and file,
-# its key's latest state; an advance's covers, settlements and attributions; and the earlier charges
-# of the run's keys, one per earlier run (the totals, ADR « M2c-7f-2 review fixes », VC-3)
-APPROVAL_READS_PER_ITEM = 5
-PREPARE_READS_PER_ITEM = 4
-READS_PER_ADVANCE = 15
-PREPARE_EARLIER_CHARGES = ("public.commission_invoice_charge",)  # (RUNS + 1) per item
-# the prepare's commission basis (each allocation entry's debtor-receivable postings) may run as a
-# parallel scan of ledger_posting joined to every debtor-receivable account (2.6 million postings at
-# 50k: 0.37 s, cheaper than the 51,748 entries' keyed probes, 0.56 s): this session sees its own
-# share of the rows, not the workers' — no count to bound (three runs of the same prepare:
-# 1,021,732, 906,712 and 820,147 ledger_posting rows); bounded by its time
-PREPARE_PARALLEL = ("public.ledger_posting", "public.ledger_account")
+RELATIVE = 1.75
 SETTLEMENT_S = 2.0  # row 5: the settlement at the debit (1,000 settlement rows)
 ADVANCES_PAGE_S = 0.3  # row 5: « Avances »
 CLIENT_PAYMENT_S = 0.2  # row 6: each record_client_payment
@@ -196,6 +190,102 @@ FUNDS_PASS_S = 24.0 * 1.1  # row 8
 BLOCKERS_S = 8.0  # V3: 5,000 calls, a death recorded
 # a few rows a call reads besides its own (the servicer's reference rows, a check run's)
 PER_CALL = 100
+
+
+@dataclass(frozen=True)
+class Reads:
+    """(CI round 3 of PR #53) a table's bounds in one of row 5's jobs: per item of the claw-back
+    run, per advance it takes back, plus per call. Held by reads_helpers.TableReads.over: its
+    `work` (its rows; a tiny table's scans) at `bound`, its index entries at ENTRY_VERSIONS x
+    that, and its `scans` (each probe, a row found or not) at `scans_bound`, whose rates are the
+    work's unless given."""
+
+    per_item: float = 0.0
+    per_advance: float = 0.0
+    scans_per_item: float | None = None
+    scans_per_advance: float | None = None
+    per_call: int = PER_CALL
+
+    def bound(self, items: int, advances: int) -> int:
+        return math.ceil(self.per_item * items + self.per_advance * advances) + self.per_call
+
+    def scans_bound(self, items: int, advances: int) -> int:
+        per_item = self.per_item if self.scans_per_item is None else self.scans_per_item
+        per_advance = self.per_advance if self.scans_per_advance is None else self.scans_per_advance
+        return math.ceil(per_item * items + per_advance * advances) + self.per_call
+
+
+# (CI round 3 of PR #53; ADR-0014 « M2c-7f-2 — CI round 3 (PR #53) ») row 5's reads, table by table
+# (reads_helpers: a table's rows, or a tiny table's scans; its index entries at ENTRY_VERSIONS x
+# that; its scans): each rate above what the job reads on the claw-back world (53,748 items, 1,000
+# advances; the same counts in twenty-two repeats and in every statistics state the file can leave:
+# as autovacuum left them, all analysed, forgotten, generic plans), by 10-25 % — the run's
+# composition varies a little from one world to another (2,270 or 2,275 credit allocations) — and
+# below twice it where the advances alone read the table: a per-advance regression of 2 x trips
+# it. A table neither names: PER_CALL. Every bound below the one allowance each table had until
+# this round (approval 5 per item + 15 per advance + PER_CALL = 283,840; prepare 4 per item + 15
+# per advance + PER_CALL, the earlier charges RUNS + 1 per item; rows only).
+APPROVAL_READS: dict[str, Reads] = {
+    # per item: its entry's postings (the line guard: four; one probe each entry), their accounts
+    # (one row each of four probes), its file's account and its foreign keys (about three), its
+    # pending row (the count and the delete), its entry, its draft line, its payment, portfolio,
+    # mandate and terms, its key state; its line's run and invoice (the foreign-key checks: about
+    # two each; the run's two index entries per probe while its row's update is fresh)
+    "public.ledger_posting": Reads(4.6, scans_per_item=1.15),
+    "public.ledger_account": Reads(1.15, scans_per_item=4.6),
+    "public.account": Reads(3.3),
+    "private.remittance_pending": Reads(2.3),
+    "public.remittance_run": Reads(2.2),
+    "public.commission_invoice": Reads(2.2, 3.0),
+    "public.ledger_entry": Reads(1.1, 5.0, scans_per_advance=6.0),
+    "private.remittance_draft_line": Reads(1.15),
+    "public.payment": Reads(1.25),
+    "public.portfolio": Reads(1.15),
+    "public.mandate": Reads(1.15),
+    "public.mandate_terms": Reads(1.15),
+    "public.remittance_key_state": Reads(1.1),
+    # per advance taken back: its document and set-off checks (four rows of client_advance), its
+    # open part (its settlements and its reversal probed), its live repayment request probed; its
+    # reversals' commission credited back (about 2.3 allocations per advance: each one's charge,
+    # its key's credited sums)
+    "public.client_advance": Reads(per_advance=4.5),
+    "public.commission_settlement": Reads(scans_per_advance=1.15),
+    "public.advance_repayment_request_item": Reads(per_advance=1.15),
+    "public.commission_credit_alloc": Reads(per_advance=15.5, scans_per_advance=2.6),
+    "public.commission_invoice_charge": Reads(per_advance=2.6),
+}
+PREPARE_READS: dict[str, Reads] = {
+    # per item: its pending row and its draft line (each read twice), its entry, its payment (two
+    # index entries per row while its allocation's update is fresh), its file (the accounts read
+    # whole once), its key's latest state, its draft line's run (the foreign-key check)
+    "private.remittance_pending": Reads(2.3),
+    "private.remittance_draft_line": Reads(2.3, scans_per_item=1.15),
+    "public.payment": Reads(1.15),
+    "public.ledger_entry": Reads(1.1, 6.0, scans_per_advance=10.0),
+    "public.remittance_run": Reads(1.15),
+    "public.account": Reads(1.1),
+    "public.remittance_key_state": Reads(1.1),
+    # the earlier charges of the run's keys: one per earlier run (the totals, ADR « M2c-7f-2 review
+    # fixes », VC-3)
+    "public.commission_invoice_charge": Reads(float(RUNS)),
+    # per advance: its covers, settlements and attributions (12 rows of client_advance in 8 probes,
+    # 2 settlements in 4); its live repayment request probed; the reversals' lines and repricings
+    # (1.8 per advance: the day's 1,000 and 800 more), and their keys' earlier charges' credits and
+    # waivers probed (one per earlier run each)
+    "public.client_advance": Reads(per_advance=13.5, scans_per_advance=9.0),
+    "public.commission_settlement": Reads(per_advance=2.4, scans_per_advance=4.6),
+    "public.advance_repayment_request_item": Reads(per_advance=1.15),
+    "public.remittance_line": Reads(per_advance=2.1),
+    "public.remittance_line_repricing": Reads(per_advance=2.1),
+    "public.commission_credit_alloc": Reads(per_advance=2.0 * (RUNS + 1)),
+    "public.commission_waiver": Reads(per_advance=2.0 * (RUNS + 1)),
+}
+# the prepare's commission basis (each allocation entry's debtor-receivable postings) may run as a
+# parallel scan of ledger_posting joined to every debtor-receivable account (2.6 million postings at
+# 50k: 0.37 s, cheaper than the 51,748 entries' keyed probes, 0.56 s): this session sees its own
+# share of the rows, not the workers' — no count to bound (three runs of the same prepare:
+# 1,021,732, 906,712 and 820,147 ledger_posting rows); bounded by its time
+PREPARE_PARALLEL = ("public.ledger_posting", "public.ledger_account")
 # row 4: below this many rows, a table's reads are compared within this many rows
 SPREAD_SLACK = 50
 # row 4: the delta pass's remittance_line rows per reversal of the day (its line, the same-run
@@ -226,25 +316,25 @@ class World:
 
 def _drain_remittances(
     times: list[tuple[str, float]] | None = None,
-    reads: list[tuple[str, dict[str, int]]] | None = None,
+    reads: list[tuple[str, dict[str, TableReads]]] | None = None,
 ) -> None:
     """The remittances queue drained (one consumer: one client's run at a time); the documents
     jobs taken off unrun (they render PDFs and touch no booking, as the scale-payouts fixture).
-    `times`: (message type, seconds) of each message handled; `reads`: (message type, rows read
-    per table in its transaction), read outside the timed part."""
+    `times`: (message type, seconds) of each message handled; `reads`: (message type, its
+    transaction's reads per table: reads_helpers), read outside the timed part."""
     handle = remittances_handler(storage())
 
     def handler(payload: dict[str, Any], conn: psycopg.Connection[Any]) -> None:
         kind = str(payload.get("type"))
         if kind == "documents":
             return
-        before = _reads(conn) if reads is not None else {}
+        before = table_reads(conn) if reads is not None else {}
         started = time.monotonic()
         handle(payload, conn)
         if times is not None:
             times.append((kind, time.monotonic() - started))
         if reads is not None:
-            reads.append((kind, _delta(_reads(conn), before)))
+            reads.append((kind, reads_since(conn, before)))
 
     consumer = QueueConsumer(DB, "remittances", handler, on_dead=remittances_dead)
     while consumer.poll_once():
@@ -1081,7 +1171,7 @@ class Clawback:
     booking: list[dict[str, Any]]
     covers_at_booking: int
     settlements: int
-    reads: list[tuple[str, dict[str, int]]] = field(default_factory=list)  # its jobs' rows read
+    reads: list[tuple[str, dict[str, TableReads]]] = field(default_factory=list)  # its jobs' reads
     items: int = 0  # its items (lines)
 
 
@@ -1121,7 +1211,7 @@ def clawback(world: World) -> Clawback:
     # the claw-back run: a new collection, « Préparer maintenant », its prepare job timed
     collection = _collection(world, "CB")
     times: list[tuple[str, float]] = []
-    job_reads: list[tuple[str, dict[str, int]]] = []
+    job_reads: list[tuple[str, dict[str, TableReads]]] = []
     with frozen_statistics(*FROZEN):
         for t in FROZEN:
             forget_statistics(t)
@@ -1251,53 +1341,62 @@ def test_row_6_client_payments(clawback: Clawback) -> None:
 
 
 def _row_5_bounds(world: World, items: int) -> dict[str, float]:
-    """Row 5's time bounds on this runner (CI round 2 of PR #53). The plain reference: the median,
-    per item, of the last PLAIN_RUNS history runs' prepare and approval jobs (50k-line runs of the
-    same world, measured in the same job); the claw-back run's bound RELATIVE times that, at its
-    items. The plan's figures (M2c-4's plain runs, ≤ 10.6 s x 1.1 and 6.1 s x 1.1) stay as
-    ceilings, scaled only by the runner factor the same plain runs show (their median over
-    M2c-4's measure, never below 1)."""
+    """Row 5's time bounds (CI round 3 of PR #53). The plain reference: the median, per item, of
+    the last PLAIN_RUNS history runs' prepare and approval jobs (50k-line runs of the same world,
+    measured in the same job); the claw-back run's relative bound RELATIVE times that, at its
+    items. The ceilings: the plan's figures (M2c-4's plain runs, 10.6 s and 6.1 s) times
+    RUNNER_SPREAD, fixed. A job's bound is the lower of the two."""
     plain = world.timings["history_jobs"][-PLAIN_RUNS:]
     out: dict[str, float] = {}
-    for job, m2c4, ceiling in (
-        ("prepare", M2C4_PREPARE_S, PREPARE_S),
-        ("approve", M2C4_APPROVAL_S, APPROVAL_S),
-    ):
+    for job, ceiling in (("prepare", PREPARE_S), ("approve", APPROVAL_S)):
         median = statistics.median(j[f"{job}_s"] for j in plain)
         per_item = statistics.median(j[f"{job}_s"] / j["lines"] for j in plain)
         out[f"{job}_plain"] = median
         out[f"{job}_relative"] = RELATIVE * per_item * items
-        out[f"{job}_factor"] = max(1.0, median / m2c4)
-        out[f"{job}_ceiling"] = ceiling * out[f"{job}_factor"]
+        out[f"{job}_ceiling"] = ceiling
+        out[f"{job}_bound"] = min(out[f"{job}_relative"], ceiling)
     return out
 
 
 def _row_5_reads_over(
-    job: str, reads: dict[str, int], items: int, advances: int
-) -> dict[str, tuple[int, int]]:
-    """The tables a row 5 job (`prepare` or `approve`) read beyond its bound: (rows read, bound)."""
-    over = {}
-    for table, n in reads.items():
+    job: str, reads: dict[str, TableReads], items: int, advances: int
+) -> dict[str, list[tuple[str, int, int]]]:
+    """The tables a row 5 job (`prepare` or `approve`) read beyond their bounds (APPROVAL_READS,
+    PREPARE_READS; a table neither names, PER_CALL): per table, (what was counted, it, its
+    bound) — its work (`rows`, or a tiny table's `scans`), its `index entries` (ENTRY_VERSIONS x
+    the work's bound) and its `all scans` (reads_helpers.TableReads.over)."""
+    spec = APPROVAL_READS if job == "approve" else PREPARE_READS
+    over: dict[str, list[tuple[str, int, int]]] = {}
+    for table, r in reads.items():
         if job == "prepare" and table in PREPARE_PARALLEL:
             continue
-        if job == "prepare":
-            rate = RUNS + 1 if table in PREPARE_EARLIER_CHARGES else PREPARE_READS_PER_ITEM
-        else:
-            rate = APPROVAL_READS_PER_ITEM
-        bound = rate * items + READS_PER_ADVANCE * advances + PER_CALL
-        if n > bound:
-            over[table] = (n, bound)
+        # a temporary table by its name in any session's pg_temp schema
+        s = spec.get(re.sub(r"^pg_temp_\d+\.", "pg_temp.", table), Reads())
+        found = r.over(s.bound(items, advances), s.scans_bound(items, advances))
+        if found:
+            over[table] = found
     return over
+
+
+def _reads_text(reads: dict[str, TableReads]) -> str:
+    top = sorted(reads.items(), key=lambda x: -max(x[1].read, x[1].scans))
+    return ", ".join(
+        f"{t} {r.rows:,} rows / {r.entries:,} entries / {r.scans:,} scans"
+        + (f" (tiny: {r.pages} pages)" if r.tiny else "")
+        for t, r in top
+    )
 
 
 def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
     """§8.3 row 5 [critic] F10: 50k new collections and 1,000 open advances under the claw-back
-    clause, 200 of them payout_overrun on 50k-line runs: its prepare ≤ 10.6 s x 1.1, its approval
-    ≤ 6.1 s x 1.1 (M2c-4's measures), its settlement at the debit < 2 s (1,000 settlement rows);
-    « Avances » < 300 ms. (CI round 2 of PR #53; ADR-0014 « M2c-7f-2 — CI round 2 (PR #53) »,
-    Deviations, founder question) the times against the same job's plain runs (_row_5_bounds: ≤
-    RELATIVE x their median per item, at the claw-back run's items, and ≤ the plan's figure
-    scaled by their runner factor), and each job's rows read per table within its work."""
+    clause, 200 of them payout_overrun on 50k-line runs: its prepare and approval within the plan's
+    figures (M2c-4's measures, 10.6 s and 6.1 s), its settlement at the debit < 2 s (1,000
+    settlement rows); « Avances » < 300 ms. (CI rounds 2 and 3 of PR #53; ADR-0014 « M2c-7f-2 —
+    CI round 3 (PR #53) », founder question) the reads first, per table, deterministic whatever
+    the runner (APPROVAL_READS, PREPARE_READS: per item, per advance; a table's rows, a tiny
+    table's scans, the index entries at ENTRY_VERSIONS x that, every scan); then the times: ≤ the
+    plan's figures x RUNNER_SPREAD, fixed, and ≤ RELATIVE x the same job's plain runs' median per
+    item at the claw-back run's items."""
     prepares = [s for k, s in clawback.times if k == "prepare"]
     approvals = [s for k, s in clawback.times if k == "approve"]
     assert len(prepares) == 1 and len(approvals) >= 1, clawback.times
@@ -1307,14 +1406,14 @@ def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
     print(
         f"\nrow 5: {clawback.items} items, {clawback.taken} advances taken back; the plain runs"
         f" (last {PLAIN_RUNS}): prepare {b['prepare_plain']:.2f}s, approval"
-        f" {b['approve_plain']:.2f}s"
-        f" (runner factors {b['prepare_factor']:.2f}, {b['approve_factor']:.2f}); the claw-back"
-        f" prepare {prepares[0]:.2f}s (relative bound {b['prepare_relative']:.2f}s, ceiling"
-        f" {b['prepare_ceiling']:.2f}s; {prepares[0] / b['prepare_plain']:.2f} x plain), approval"
-        f" {approvals[-1]:.2f}s (relative bound {b['approve_relative']:.2f}s, ceiling"
-        f" {b['approve_ceiling']:.2f}s; {approvals[-1] / b['approve_plain']:.2f} x plain); rows"
-        f" read: prepare {sum(prepare_reads.values()):,} {prepare_reads}, approval"
-        f" {sum(approve_reads.values()):,} {approve_reads}"
+        f" {b['approve_plain']:.2f}s; the claw-back prepare {prepares[0]:.2f}s (relative bound"
+        f" {b['prepare_relative']:.2f}s, ceiling {b['prepare_ceiling']:.2f}s;"
+        f" {prepares[0] / b['prepare_plain']:.2f} x plain), approval {approvals[-1]:.2f}s"
+        f" (relative bound {b['approve_relative']:.2f}s, ceiling {b['approve_ceiling']:.2f}s;"
+        f" {approvals[-1] / b['approve_plain']:.2f} x plain); reads: prepare"
+        f" {sum(r.rows for r in prepare_reads.values()):,} rows ({_reads_text(prepare_reads)}),"
+        f" approval {sum(r.rows for r in approve_reads.values()):,} rows"
+        f" ({_reads_text(approve_reads)})"
     )
     # the reads first: a plan regression is one whatever the runner
     over = {
@@ -1322,8 +1421,8 @@ def test_row_5_the_claw_back_run(world: World, clawback: Clawback) -> None:
         "approve": _row_5_reads_over("approve", approve_reads, clawback.items, clawback.taken),
     }
     assert over == {"prepare": {}, "approve": {}}, over
-    assert prepares[0] <= min(b["prepare_relative"], b["prepare_ceiling"]), (clawback.times, b)
-    assert approvals[-1] <= min(b["approve_relative"], b["approve_ceiling"]), (clawback.times, b)
+    assert prepares[0] <= b["prepare_bound"], (clawback.times, b)
+    assert approvals[-1] <= b["approve_bound"], (clawback.times, b)
     assert clawback.taken == OPEN_ADVANCES, clawback.taken
     assert clawback.settlements == OPEN_ADVANCES, clawback.settlements
     calls, ms = _funds(clawback)["post_run_settlements"]

@@ -64,7 +64,10 @@ primary key alone (fenced laterals).
   lines of each other key, the three tables' statistics planted (analysed while empty; the entries analysed before
   their payments; forgotten), custom and generic plans: the command reads at most PER_LINE rows per pending line plus
   PER_CALL, and its run has the lines and the service period of the oracle. On eaedd68's body: 2,161,615 to 3,283,545
-  rows (bound 3,260).
+  rows (bound 3,260). (CI round 3 of PR #53) A tiny table's reads are its scans, and the index entries are held at
+  ENTRY_VERSIONS x the same bound (reads_helpers): remittance_run stays as the earlier files left it (round 2 forgot
+  it), its foreign-key check one visit per line whether it probes the key or reads the table's page, bounded on its
+  own (at most one per pending line plus PER_CALL).
 - `test_the_first_runs_service_period_is_the_same_as_before`: the earlier body and this one side by side, in
   rolled-back transactions, give the same draft for two clients in two currencies (a posting at 23:30 UTC, lines
   without a payment or an entry, value dates before, after and without the booking, a pair with nothing pending).
@@ -83,6 +86,7 @@ import psycopg
 import pytest
 from explain_helpers import ADMIN
 from integration_helpers import DB, one, storage
+from reads_helpers import ENTRY_VERSIONS, reads_since, table_reads
 from reconciliation_helpers import pay
 from remittance_helpers import (
     add_client,
@@ -726,7 +730,8 @@ def _plant_service_statistics(conn: psycopg.Connection[Any], state: str) -> None
     pages: every index probe priced alike, a whole read of an index priced as one probe); the entries analysed
     before their payments (as autovacuum left ledger_entry after the close-out world's boarding, CI run 46182070534:
     payment_id null in the whole sample, ledger_entry_payment_idx empty; payment analysed, remittance_pending never);
-    or none at all (forgotten: the scale job's remittance_pending). remittance_run forgotten in each."""
+    or none at all (forgotten: the scale job's remittance_pending). remittance_run as the earlier files left it (CI
+    round 3 of PR #53: round 2 forgot it; its foreign-key check is bounded by its scans instead, reads_helpers)."""
 
     def forget(table: str, tuples: str, pages: str) -> None:
         conn.execute("delete from pg_statistic where starelid = %s::regclass", (table,))
@@ -758,19 +763,6 @@ def _plant_service_statistics(conn: psycopg.Connection[Any], state: str) -> None
     else:
         for table in SERVICE_TABLES:
             forget(table, "-1", "0")
-    # (CI round 2 of PR #53) remittance_run forgotten in every state: the reservation's foreign-key check
-    # (PostgreSQL's own query, by the run's key) reads the whole table while it is one analysed page — every run of
-    # the stack per pending line, the runs earlier files of the db job left (about 20 per line in its integration
-    # step after this round's new file) — whatever this statement does; not what this test measures
-    forget("public.remittance_run", "-1", "0")
-
-
-def _all_rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select relid::regclass::text, coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0)
-           from pg_stat_xact_user_tables"""
-    ).fetchall()
-    return {str(r[0]): int(r[1]) for r in rows}
 
 
 def _first_run_start(
@@ -801,9 +793,11 @@ def test_the_first_run_reads_each_pending_line_by_its_keys_whatever_the_statisti
 ) -> None:
     """« Préparer maintenant » for a client's first run (public.request_remittance_run, the API's command at aal2,
     within its 8 s), its PENDING pending lines beside PLANTED_ENTRIES allocations of another servicer and
-    PLANTED_LINES lines of each other key: the rows read from every table at most PER_LINE per pending line plus
-    PER_CALL, the run's lines and service period those of the oracle. On the earlier body (eaedd68): each line read
-    every entry with a payment (ledger_entry_payment_idx whole) or half the payments (payment_org_key whole)."""
+    PLANTED_LINES lines of each other key: the rows read from every table (CI round 3 of PR #53: a tiny table's
+    scans; the index entries at ENTRY_VERSIONS x the same bound) at most PER_LINE per pending line plus PER_CALL, the
+    runs table one visit per line, the run's lines and service period those of the oracle. On the earlier body
+    (eaedd68): each line read every entry with a payment (ledger_entry_payment_idx whole) or half the payments
+    (payment_org_key whole)."""
     tenant = pending["tenant"]
     org, client, other = (
         str(tenant["servicer"]),
@@ -836,26 +830,39 @@ def test_the_first_run_reads_each_pending_line_by_its_keys_whatever_the_statisti
         _plant_service_statistics(conn, statistics)
         if plan == "generic":
             conn.execute("set local plan_cache_mode = force_generic_plan")
-        before = _all_rows(conn)
+        before = table_reads(conn)
         _as(conn, str(tenant["staff"]))
         out = one(
             conn, "select public.request_remittance_run(%s, %s, 'EUR')", (str(uuid.uuid4()), client)
         )
         conn.execute("reset role")
-        after = _all_rows(conn)
+        reads = reads_since(conn, before)
         run = conn.execute(
             "select service_from, item_count from public.remittance_run where id = %s",
             (out["run_id"],),
         ).fetchone()
-    read = {t: after[t] - before.get(t, 0) for t in after if after[t] - before.get(t, 0)}
+    # (CI round 3 of PR #53) each table's work (reads_helpers): its rows, or a tiny table's scans — remittance_run, one
+    # analysed page as the earlier files of the db job leave it, read whole by the reservation's foreign-key check
+    # (PostgreSQL's own query, by the run's key: every run of the stack per line, 8,073-8,877 rows in the db job's
+    # step) for what a probe costs: one visit per line either way; and the index entries, at ENTRY_VERSIONS x the
+    # same bound (an index-only read of a whole index fails it; the pending lines' updated versions do not)
+    read = {t: r.work for t, r in reads.items() if r.work}
     total = sum(read.values())
+    entries = sum(r.entries for r in reads.values() if not r.tiny)
     print(
-        f"\n« Préparer maintenant », {PENDING} pending lines (statistics {statistics}, {plan} plans): {total} rows"
-        f" read {read}"
+        f"\n« Préparer maintenant », {PENDING} pending lines (statistics {statistics}, {plan} plans): {total} read"
+        f" {read}, {entries} index entries (tiny tables by their scans: {[t for t, r in reads.items() if r.tiny]};"
+        f" the runs table {reads.get('public.remittance_run')}; every table {reads})"
     )
     assert run is not None and run[1] == PENDING and out["items"] == PENDING, (run, out)
     assert run[0] == want, (run, want)
     assert total <= PER_LINE * PENDING + PER_CALL, read
+    assert entries <= ENTRY_VERSIONS * (PER_LINE * PENDING + PER_CALL), reads
+    # (CI round 3 of PR #53) the runs table on its own terms: one visit per pending line (its reservation's
+    # foreign-key check, by the run's key: a probe, or a read of the table's few pages), a few for the call
+    runs = reads.get("public.remittance_run")
+    assert runs is not None, reads
+    assert runs.scans <= PENDING + PER_CALL and runs.work <= PENDING + PER_CALL, runs
 
 
 def _run_of(

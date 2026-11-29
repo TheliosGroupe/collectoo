@@ -32,6 +32,15 @@ reads each document's kind and client by its key, the bars and openings once per
   clients with no event, a liquidation, a proceeding opened before or after their documents, one in the future; the
   documents an invoice, a credit note, an advance (born before or after the opening) or none; settles of each kind,
   amount and spelling, alone and together.
+  (CI round 3 of PR #53) Both set-off tests plant their advances' entries themselves (they took the stack's earliest
+  entries, so needed 200 left by other files: alone on a fresh reset they failed).
+
+The waiver guard (CI round 3 of PR #53). private.commission_waiver_insert_guard's « charging the key » (round 2's keyed
+probe) was held by no test: its « or false » mutant passed them all.
+
+- `test_the_waiver_guard_refuses_a_key_its_invoice_does_not_charge`: a manual credit note took 100 back on two keys of
+  an invoice's file, one the invoice charges and one it does not; a waiver of 100 is let in on the first and refused
+  on the second, every other condition of the guard the same.
 """
 
 from __future__ import annotations
@@ -48,6 +57,7 @@ import pytest
 from allocation_helpers import File, Item, create_file, credit, statement
 from explain_helpers import ADMIN
 from integration_helpers import DB, one, storage
+from reads_helpers import TableReads, reads_since, table_reads
 from remittance_helpers import (
     add_admin,
     approve,
@@ -59,7 +69,7 @@ from remittance_helpers import (
     request_run,
     run_row,
 )
-from test_close_out_fixes_reads_integration import PLANTED, _plant_charges
+from test_close_out_fixes_reads_integration import PLANTED, _always_triggers, _plant_charges
 
 pytestmark = pytest.mark.integration
 
@@ -80,19 +90,17 @@ ADVANCES = 200
 CLIENT_CALLS = 6  # the client-level helpers' calls in one set-off check, whatever its documents
 CLIENT_HELPERS = ("client_set_off_barred", "client_opening_date")
 PER_ADVANCE = 6  # rows read per advance settle (its advance, its invoice probe)
+BORN = date(2026, 6, 1)  # the first planted advance's birth (its entry's effective date)
 
 
-def _rows(conn: psycopg.Connection[Any], tables: tuple[str, ...]) -> dict[str, int]:
-    """This transaction's rows returned per table so far (its sequential reads and its indexes' entries)."""
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(tables),),
-    ).fetchall()
-    return {str(r[0]): int(r[1]) for r in rows}
+def _rows(
+    conn: psycopg.Connection[Any], before: dict[str, TableReads], tables: tuple[str, ...]
+) -> dict[str, int]:
+    """This transaction's reads of each table since `before` (reads_helpers.table_reads earlier in it): its heap rows
+    or its indexes' entries, the larger (CI round 3 of PR #53: its sequential reads and its indexes' entries until
+    then, at most as many)."""
+    reads = reads_since(conn, before)
+    return {t: reads[t].read if t in reads else 0 for t in tables}
 
 
 def _as(conn: psycopg.Connection[Any], user: str) -> None:
@@ -170,7 +178,7 @@ def test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_stat
             _analysed_while_empty(conn, COMMISSION)
         if plans == "generic":
             conn.execute("set local plan_cache_mode = force_generic_plan")
-        before = _rows(conn, COMMISSION)
+        before = table_reads(conn)
         _as(conn, tenant["admin"])
         out = one(
             conn,
@@ -186,7 +194,7 @@ def test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_stat
             ),
         )
         conn.execute("reset role")
-        reads = {t: n - before.get(t, 0) for t, n in _rows(conn, COMMISSION).items()}
+        reads = _rows(conn, before, COMMISSION)
         allocations = int(
             one(
                 conn,
@@ -209,21 +217,28 @@ def test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_stat
 # -- the approval's set-off check --------------------------------------------------------------------------------------
 
 
-def _plant_documents(conn: psycopg.Connection[Any], org: str, client: str, n: int) -> list[str]:
-    """(planted, triggers and foreign keys off) n advances of the client, each on an entry of the stack's ledger (their
-    birth its effective date). Their ids."""
-    entries = [
-        str(r[0])
-        for r in conn.execute(
-            """select e.id from public.ledger_entry e
-               where not exists (select 1 from public.client_advance a where a.entry_id = e.id)
-               order by e.effective_date, e.id limit %s""",
-            (n,),
-        ).fetchall()
-    ]
-    assert len(entries) == n, "the stack's ledger has too few entries"
+def _plant_documents(
+    conn: psycopg.Connection[Any], org: str, client: str, n: int, born: date = BORN
+) -> list[str]:
+    """(planted, triggers and foreign keys off) n advances of the client, each on an entry of its own planted here (CI
+    round 3 of PR #53: not on the entries other files left, so the test passes alone on a fresh reset), the k-th born
+    on `born` + k days (an advance's birth is its entry's effective date). Their ids."""
     ids = [str(uuid.uuid4()) for _ in range(n)]
+    entries = [str(uuid.uuid4()) for _ in range(n)]
     conn.execute("set local session_replication_role = replica")
+    off = _always_triggers(conn, "public.ledger_entry")
+    for trig in off:
+        conn.execute(f"alter table public.ledger_entry disable trigger {trig}")
+    conn.execute(
+        """insert into public.ledger_entry (id, organization_id, client_organization_id, entry_type, effective_date,
+             line_count, idempotency_key, request_hash, source_type, source_id)
+           select x.entry, %s, %s, 'client_advance', %s::date + (x.k - 1)::integer, 2, 'plant:' || x.entry,
+                  repeat('0', 64), 'client_advance', x.id::text
+           from unnest(%s::uuid[], %s::uuid[]) with ordinality x (id, entry, k)""",
+        (org, client, born, ids, entries),
+    )
+    for trig in off:
+        conn.execute(f"alter table public.ledger_entry enable always trigger {trig}")
     for trig in ("client_advance_guard", "client_advance_append_only"):
         conn.execute(f"alter table public.client_advance disable trigger {trig}")
     conn.execute(
@@ -261,10 +276,7 @@ def test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances(
             conn.execute("set local plan_cache_mode = force_generic_plan")
         conn.execute("set local track_functions = 'all'")
         before_calls = _calls(conn)
-        before = _rows(
-            conn,
-            ("public.client_advance", "public.commission_invoice", "public.client_status_event"),
-        )
+        before = table_reads(conn)
         conn.execute("set role postgres")  # the approval's job: the worker's role
         changed = one(
             conn,
@@ -273,17 +285,11 @@ def test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances(
         )
         conn.execute("reset role")
         calls = {f: n - before_calls.get(f, 0) for f, n in _calls(conn).items()}
-        reads = {
-            t: n - before.get(t, 0)
-            for t, n in _rows(
-                conn,
-                (
-                    "public.client_advance",
-                    "public.commission_invoice",
-                    "public.client_status_event",
-                ),
-            ).items()
-        }
+        reads = _rows(
+            conn,
+            before,
+            ("public.client_advance", "public.commission_invoice", "public.client_status_event"),
+        )
     client_calls = sum(calls.get(f, 0) for f in CLIENT_HELPERS)
     print(
         f"\nthe set-off check of {ADVANCES} advances ({plans} plans): calls {calls}, rows read {reads}"
@@ -329,9 +335,13 @@ def _plant_events(
 
 
 def _plant_invoices(
-    conn: psycopg.Connection[Any], org: str, docs: list[tuple[str, str, str, date]]
+    conn: psycopg.Connection[Any],
+    org: str,
+    docs: list[tuple[str, str, str, date]],
+    reason: str = "commission",
 ) -> None:
-    """(planted, triggers and foreign keys off) commission_invoice rows (id, client, kind, issue date), no line."""
+    """(planted, triggers and foreign keys off) commission_invoice rows (id, client, kind, issue date), no line; their
+    reason `reason`."""
     conn.execute("set local session_replication_role = replica")
     for trig in ("commission_invoice_guard", "commission_invoice_append_only"):
         conn.execute(f"alter table public.commission_invoice disable trigger {trig}")
@@ -342,13 +352,14 @@ def _plant_invoices(
                  series, year, seq, number, issue_date, currency, ht_minor, vat_rate, vat_minor, ttc_minor, vat_book,
                  settlement, due_date, reason, payload, payload_sha256, ledger_entry_id)
                select %s, %s, %s, gen_random_uuid(), %s, 'ZQ', y.y, s.s, 'ZQ-' || y.y || '-' || lpad(s.s::text, 6, '0'),
-                      %s, 'EUR', %s, %s, %s, %s, %s, 'netted', null, 'commission', '{}', repeat('0', 64),
+                      %s, 'EUR', %s, %s, %s, %s, %s, 'netted', null, %s, '{}', repeat('0', 64),
                       gen_random_uuid()
                from (select extract(year from %s::date)::integer y) y
                cross join lateral (select coalesce(max(q.seq), 0) + 1 s from public.commission_invoice q
                                    where q.organization_id = %s and q.series = 'ZQ' and q.year = y.y) s""",
             (i, org, client, kind, day, 100 if invoice else -100, 0.2 if invoice else None,
-             20 if invoice else -20, 120 if invoice else -120, "vat_pending" if invoice else None, day, org),
+             20 if invoice else -20, 120 if invoice else -120, "vat_pending" if invoice else None, reason, day,
+             org),
         )  # fmt: skip
     for trig in ("commission_invoice_guard", "commission_invoice_append_only"):
         conn.execute(f"alter table public.commission_invoice enable always trigger {trig}")
@@ -577,3 +588,96 @@ def test_the_credit_check_is_the_same_as_before() -> None:
         and answers["corr not allocs"] is True
     ), answers
     assert answers["corr ok"] is False and answers["within+beyond"] is True, answers
+
+
+# -- the waiver guard's « charging the key » (CI round 3 of PR #53) ----------------------------------------------------
+
+
+def _waiver(
+    conn: psycopg.Connection[Any], invoice: dict[str, str], tier_key: str, note: str
+) -> str | None:
+    """A credit note's waiver of 100 on (the invoice, its file, tier_key), in a savepoint: None when the guard lets it
+    in, else its refusal (sqlstate: message)."""
+    try:
+        with conn.transaction():
+            conn.execute(
+                """insert into public.commission_waiver (organization_id, client_organization_id, invoice_id,
+                     account_id, tier_key, amount_minor, cause, credit_note_id)
+                   values (%s, %s, %s, %s, %s, 100, 'credit_note', %s)""",
+                (
+                    invoice["org"],
+                    invoice["client"],
+                    invoice["id"],
+                    invoice["account"],
+                    tier_key,
+                    note,
+                ),
+            )
+    except psycopg.Error as exc:
+        return f"{exc.sqlstate}: {exc.diag.message_primary}"
+    return None
+
+
+def test_the_waiver_guard_refuses_a_key_its_invoice_does_not_charge(
+    invoiced: dict[str, Any],
+) -> None:
+    """private.commission_waiver_insert_guard (CI round 2's keyed probe): a waiver on a key its invoice does not charge
+    is refused, whatever else holds. A manual credit note of the client (planted) took 100 back on two keys of the
+    invoice's file: the key the invoice charges, and another tier key it does not; a waiver of 100 is let in on the
+    first and refused on the second — the client, the invoice's kind and the amount (within what the manual note took
+    back) the same, so only « charging the key » refuses it (the « or false » mutant lets both in)."""
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        row = conn.execute(
+            """select i.organization_id::text, i.client_organization_id::text, c.account_id::text, c.tier_key
+               from public.commission_invoice i join public.commission_invoice_charge c on c.invoice_id = i.id
+               where i.id = %s order by c.account_id limit 1""",
+            (invoiced["invoice"],),
+        ).fetchone()
+        assert row is not None
+        org, client, account, charged = row
+        invoice = {"id": invoiced["invoice"], "org": org, "client": client, "account": account}
+        uncharged = f"{charged}-non-facture"
+        assert (
+            one(
+                conn,
+                """select count(*) from public.commission_invoice_charge
+                   where invoice_id = %s and account_id = %s and tier_key = %s""",
+                (invoiced["invoice"], account, uncharged),
+            )
+            == 0
+        )
+        note = str(uuid.uuid4())
+        _plant_invoices(conn, org, [(note, client, "credit_note", paris_today())], reason="manual")
+        conn.execute("set local session_replication_role = replica")
+        conn.execute(
+            "alter table public.commission_credit_alloc disable trigger commission_credit_alloc_insert_guard"
+        )
+        conn.execute(
+            """insert into public.commission_credit_alloc (credit_note_id, line_no, original_invoice_id, account_id,
+                 tier_key, ht_minor)
+               values (%s, 1, %s, %s, %s, -100), (%s, 2, %s, %s, %s, -100)""",
+            (
+                note,
+                invoiced["invoice"],
+                account,
+                charged,
+                note,
+                invoiced["invoice"],
+                account,
+                uncharged,
+            ),
+        )
+        conn.execute(
+            "alter table public.commission_credit_alloc enable always trigger commission_credit_alloc_insert_guard"
+        )
+        conn.execute("set local session_replication_role = origin")
+        on_charged = _waiver(conn, invoice, charged, note)
+        on_uncharged = _waiver(conn, invoice, uncharged, note)
+    print(
+        f"\nthe waiver guard: on the charged key {on_charged}; on a key the invoice does not charge {on_uncharged}"
+    )
+    assert on_charged is None, on_charged
+    assert on_uncharged == (
+        "23514: commission waiver: an invoice of its client charging the key, between 0 and what manual credit notes"
+        " took back"
+    ), on_uncharged
