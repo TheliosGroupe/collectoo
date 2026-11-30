@@ -1,0 +1,133 @@
+# TEST FIXTURE — not a rule pack (M3a-2, docs/design/m3a-2-plan.md). It exercises the rule-pack/1 loader with the shape
+# of design §7.2 (docs/design/m3-calculation.md), normalised to the closed vocabulary. It is never in worker/rule_packs/,
+# never in a migration and never activated: the b2b_invoice pack itself comes with M3b-1. Every reference below is
+# quoted word for word as design §3.1 quotes it (read on LibreJustice on 2026-11-09; test_rule_pack_format.py checks
+# each quote and URL against §3.1). No limitation rule: C. com. L110-4 has no quote in §3.1.
+schema: rule-pack/1
+pack: b2b_invoice.commercial_b2b
+label_fr: "Facture entre professionnels (fixture de test)"
+effective_from: 2019-04-26
+revision: 1
+applies_by: accrual_day
+transitional_ref: cass_com_2009_03_03
+coverage:
+  first_late_day_from: 2019-04-26
+legal_references:
+  l441_10_ii:
+    title: "C. com. art. L441-10 II"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l441-10
+    versions_read: ["2019-04-26/2026-08-31", "2026-09-01/2026-12-31", "2027-01-01/"]
+    read_on: 2026-11-09
+    quote: "… pénalités de retard exigibles le jour suivant la date de règlement figurant sur la facture …"
+  l441_10_ii_rate:
+    title: "C. com. art. L441-10 II"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l441-10
+    versions_read: ["2019-04-26/2026-08-31", "2026-09-01/2026-12-31", "2027-01-01/"]
+    read_on: 2026-11-09
+    quote: "Sauf disposition contraire qui ne peut toutefois fixer un taux inférieur à trois fois le taux d'intérêt légal, ce taux est égal au taux d'intérêt appliqué par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10 points de pourcentage. Dans ce cas, le taux applicable pendant le premier semestre … est le taux en vigueur au 1er janvier … second semestre … au 1er juillet …"
+  l441_10_ii_indemnity:
+    title: "C. com. art. L441-10 II"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l441-10
+    versions_read: ["2019-04-26/2026-08-31", "2026-09-01/2026-12-31", "2027-01-01/"]
+    read_on: 2026-11-09
+    quote: "Les pénalités de retard sont exigibles sans qu'un rappel soit nécessaire. Tout professionnel en situation de retard de paiement est de plein droit débiteur … d'une indemnité forfaitaire pour frais de recouvrement …"
+  l441_10_ii_bar:
+    title: "C. com. art. L441-10 II"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l441-10
+    versions_read: ["2019-04-26/2026-08-31", "2026-09-01/2026-12-31", "2027-01-01/"]
+    read_on: 2026-11-09
+    quote: "… le créancier ne peut invoquer le bénéfice de ces indemnités lorsque l'ouverture d'une procédure de sauvegarde, de redressement ou de liquidation judiciaire interdit le paiement à son échéance de la créance qui lui est due."
+  d441_5:
+    title: "C. com. art. D441-5"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/d441-5
+    read_on: 2026-11-09
+    quote: "… est fixé à 40 euros."
+  cjue_c_370_21:
+    title: "CJUE 1er déc. 2022, C-370/21, pt 26"
+    url: https://librejustice.fr/decision/jj5vhyqjUk1b
+    read_on: 2026-11-09
+    quote: "… est dû à un créancier qui a rempli ses obligations pour chaque paiement non effectué à l'échéance en rémunération d'une transaction commerciale, attestée dans une facture … à moins que le débiteur ne soit pas responsable de ces retards"
+  cass_com_2009_03_03:
+    title: "Cass. com. 3 mars 2009, 07-16.527"
+    url: https://librejustice.fr/decision/7nnBK9Q9HZq0
+    read_on: 2026-11-09
+    quote: "… les pénalités de retard pour non paiement des factures sont dues de plein droit, sans rappel et sans avoir à être indiquées dans les conditions générales des contrats"
+  l622_28:
+    title: "C. com. art. L622-28"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    read_on: 2026-11-09
+    quote: "Le jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous intérêts de retard et majorations, à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un an ou de contrats assortis d'un paiement différé d'un an ou plus."
+  l722_14:
+    title: "C. conso art. L722-14"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l722-14
+    versions_read: ["2018-01-01/"]
+    read_on: 2026-11-09
+    quote: "Les créances figurant dans l'état d'endettement du débiteur dressé par la commission ne peuvent produire d'intérêts ou générer de pénalités de retard à compter de la date de recevabilité et jusqu'à la mise en œuvre des mesures prévues aux 1° et 2° de l'article L. 724-1 et aux articles L. 732-1, L. 733-1, L. 733-4 et L. 733-7."
+  c_civ_1343_1:
+    title: "C. civ. art. 1343-1"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    read_on: 2026-11-09
+    quote: "Le paiement partiel s'impute d'abord sur les intérêts."
+  c_civ_1343_5:
+    title: "C. civ. art. 1343-5 al. 4"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-5
+    read_on: 2026-11-09
+    quote: "Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le délai fixé par le juge."
+inputs:
+  item.due_date: {type: date, required: true}                  # L441-10 I default unknown → blocked
+  creditor_terms.penalty_clause: {type: enum, values: [cgv_rate, no_clause, unknown], required: true}
+  creditor_terms.cgv_rate_percent:
+    type: rate
+    required: false
+    required_if: {creditor_terms.penalty_clause: cgv_rate}
+conventions: {first_day_offset: 1, period: half_open, year: calendar, rounding: half_up_per_line}
+components:
+  late_penalty: {family: interest, ref: l441_10_ii}
+  b2b_flat_indemnity: {family: indemnity, ref: [l441_10_ii_indemnity, d441_5]}
+streams:
+  - id: penalties
+    component: late_penalty
+    items: [invoice]
+    base: [principal]
+    start: {anchor: item.due_date, ref: l441_10_ii}
+    stop:
+      - {event: collective_proceeding_opened, ref: l622_28}
+      - {event: surendettement_admissible, ref: l722_14}
+      - {event: judicial_delay, mode: suspend, ref: c_civ_1343_5}
+    rate:
+      by_input: creditor_terms.penalty_clause
+      cases:
+        cgv_rate:
+          term: creditor_terms.cgv_rate_percent
+          floor_check: {index: legal_rate, category: creditor, times: "3", per: semester}
+          below_floor: apply_as_written_flagged
+        no_clause: {index: ecb_mro, fixing: semester_start, plus_pp: "10"}
+        unknown:
+          lowest_of:
+            - {index: legal_rate, category: creditor, times: "3", per: semester}
+            - {index: ecb_mro, fixing: semester_start, plus_pp: "10"}
+    ref: [l441_10_ii, l441_10_ii_rate, cass_com_2009_03_03]
+    open_questions: [OQ-54, OQ-55]
+charges:
+  - id: flat_indemnity
+    component: b2b_flat_indemnity
+    amount: {fixed_minor: 4000, currency: EUR}
+    per: claim_item
+    items: [invoice]
+    when: item_paid_or_open_after_due_date
+    at: {anchor: item.due_date, offset_days: 1}
+    unless:
+      - {event: collective_proceeding_opened, on_or_before: item.due_date, ref: l441_10_ii_bar}
+      - {seller_included: b2b_flat_indemnity}
+    hold_while: [{hold: dispute}]
+    bears_interest: false
+    ref: [l441_10_ii_indemnity, d441_5, cjue_c_370_21]
+    open_questions: [OQ-2, OQ-6, OQ-56]
+capitalisation: false
+pre_cutoff: {by_claim_policy: true, base: cutoff_principal, skip_if_seller_included: true}
+allocation:
+  accessory_rank: {default: before_principal, overridable: true}
+  unclassified: last
+  ref: [c_civ_1343_1]
+limitation: []
+hors_calcul_if: [{party: public_body}, {event: judgment}]

@@ -1,0 +1,639 @@
+# One failing fixture per rule of design §7.6 (docs/design/m3-calculation.md; plan docs/design/m3a-2-plan.md §4), and
+# one per named error. Each case is a valid fixture of valid/ (`base`: b2b, b2c, pro, consumer) with one textual change
+# (`replace`: [old, new], `old` found exactly once). test_rule_pack_format.py writes it to
+# <pack>/<effective_from>.r<revision>.yaml (or `file`) and loads it with the real loader. It must fail with EXACTLY
+# the named error (`code`), at `path`, the reason containing `reason`. Every error carries the file, the path and the
+# reason. The cross-file rules (file names, revision chains) are tested on directories in the test itself.
+cases:
+  # -- rule 1: JSON Schema (draft 2020-12), the closed vocabulary --------------------------------------------------------
+  - id: r01_unknown_top_level_key
+    rule: 1
+    base: b2b
+    replace: [["capitalisation: false\n", "capitalisation: false\npenalties_cap: none\n"]]
+    expect: {code: schema, path: "", reason: "penalties_cap"}
+  - id: r01_unknown_event_kind
+    rule: 1
+    base: b2b
+    replace: [["{event: surendettement_admissible, ref: l722_14}", "{event: bankruptcy, ref: l722_14}"]]
+    expect: {code: schema, path: "streams[0].stop[1].event", reason: "bankruptcy"}
+  - id: r01_pack_without_a_regime
+    rule: 1
+    base: b2b
+    replace: [["pack: b2b_invoice.commercial_b2b", "pack: b2b_invoice"]]
+    expect: {code: schema, path: "pack", reason: "does not match"}
+  - id: r01_allocation_not_a_mapping
+    rule: 1
+    base: b2b
+    replace: [["allocation:\n  accessory_rank: {default: before_principal, overridable: true}\n  unclassified: last\n  ref: [c_civ_1343_1]\n", "allocation: [unclassified]\n"]]
+    expect: {code: schema, path: "allocation", reason: "not of type 'object'"}
+  - id: r01_other_schema_version
+    rule: 1
+    base: b2b
+    replace: [["schema: rule-pack/1", "schema: rule-pack/2"]]
+    expect: {code: schema, path: "schema", reason: "rule-pack/1"}
+  # -- rule 2: float, sexagesimal and unquoted percent scalars; rates strings, amounts integers, ISO dates, true/false ----
+  - id: r02_float_amount
+    rule: 2
+    base: b2b
+    replace: [["fixed_minor: 4000", "fixed_minor: 4000.0"]]
+    expect: {code: float_scalar, path: "charges[0].amount.fixed_minor", reason: "a float"}
+  - id: r02_float_rate
+    rule: 2
+    base: b2b
+    replace: [["no_clause: {index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}", "no_clause: {index: ecb_mro, fixing: semester_start, plus_pp: 10.0}"]]
+    expect: {code: float_scalar, path: "streams[0].rate.cases.no_clause.plus_pp", reason: "a float"}
+  - id: r02_unquoted_percent
+    rule: 2
+    base: b2b
+    replace: [["floor_check: {index: legal_rate, category: creditor, times: \"3\", per: semester}", "floor_check: {index: legal_rate, category: creditor, times: 3, per: semester}"]]
+    expect: {code: unquoted_percent, path: "streams[0].rate.cases.cgv_rate.floor_check.times", reason: "quoted string"}
+  - id: r02_percent_sign
+    rule: 2
+    base: consumer
+    replace: [["percent: \"8\"", "percent: 8 %"]]
+    expect: {code: unquoted_percent, path: "charges[0].percent_of.percent", reason: "quoted string"}
+  - id: r02_sexagesimal
+    rule: 2
+    base: b2b
+    replace: [["offset_days: 1}", "offset_days: 1:00}"]]
+    expect: {code: sexagesimal_scalar, path: "charges[0].at.offset_days", reason: "sexagesimal"}
+  - id: r02_integer_format
+    rule: 2
+    base: b2b
+    replace: [["fixed_minor: 4000", "fixed_minor: 0xFA0"]]
+    expect: {code: integer_format, path: "charges[0].amount.fixed_minor", reason: "decimal"}
+  - id: r02_boolean_word
+    rule: 2
+    base: b2b
+    replace: [["    bears_interest: false\n", "    bears_interest: no\n"]]
+    expect: {code: boolean_word, path: "charges[0].bears_interest", reason: "true or false"}
+  - id: r02_non_iso_date
+    rule: 2
+    base: b2b
+    replace: [["effective_from: 2019-04-26", "effective_from: 2019-4-26"]]
+    expect: {code: non_iso_date, path: "effective_from", reason: "YYYY-MM-DD"}
+  - id: r02_duplicate_key
+    rule: 2
+    base: b2b
+    replace: [["revision: 1\n", "revision: 1\nlabel_fr: \"Autre libellé\"\n"]]
+    expect: {code: duplicate_key, path: "label_fr", reason: "twice"}
+  - id: r02_plain_percent
+    rule: 2
+    base: b2b
+    replace: [["capitalisation: false\n", "capitalisation: false\nnote: 8 %\n"]]
+    expect: {code: unquoted_percent, path: "note", reason: "without « % »"}
+  - id: r02_impossible_date
+    rule: 2
+    base: b2b
+    replace: [["effective_from: 2019-04-26", "effective_from: 2019-02-30"]]
+    expect: {code: non_iso_date, path: "effective_from", reason: "calendar date"}
+  - id: r02_anchor
+    rule: 2
+    base: b2b
+    replace: [["  late_penalty: {family: interest, ref: l441_10_ii}\n", "  late_penalty: &lp {family: interest, ref: l441_10_ii}\n"]]
+    expect: {code: yaml_anchor, path: "components.late_penalty", reason: "&lp"}
+  - id: r02_merge_key
+    rule: 2
+    base: b2b
+    replace: [["b2b_flat_indemnity: {family: indemnity, ref: [l441_10_ii_indemnity, d441_5]}", "b2b_flat_indemnity: {<<: {family: interest}, family: indemnity, ref: [l441_10_ii_indemnity, d441_5]}"]]
+    expect: {code: yaml_anchor, path: "components.b2b_flat_indemnity.<<", reason: "merge key"}
+  - id: r02_tag
+    rule: 2
+    base: b2b
+    replace: [["label_fr: \"Facture entre professionnels (fixture de test)\"", "label_fr: !fr \"Facture entre professionnels (fixture de test)\""]]
+    expect: {code: yaml_tag, path: "label_fr", reason: "!fr"}
+  - id: r02_mapping_key
+    rule: 2
+    base: b2b
+    replace: [["capitalisation: false\n", "capitalisation: false\n? [a, b]\n: 1\n"]]
+    expect: {code: mapping_key, path: "", reason: "plain string"}
+  # -- rule 3: references resolve, each with a URL, a read date and a quote; open questions exist in COMPLIANCE §9 ------
+  - id: r03_reference_missing
+    rule: 3
+    base: b2b
+    replace: [["    ref: [l441_10_ii_indemnity, d441_5, cjue_c_370_21]\n", ""]]
+    expect: {code: reference_missing, path: "charges[0]", reason: "names no legal reference"}
+  - id: r03_reference_missing_on_a_condition
+    rule: 3
+    base: b2b
+    replace: [["{event: collective_proceeding_opened, on_or_before: item.due_date, ref: l441_10_ii_bar}", "{event: collective_proceeding_opened, on_or_before: item.due_date}"]]
+    expect: {code: reference_missing, path: "charges[0].unless[0]", reason: "names no legal reference"}
+  - id: r03_reference_unresolved
+    rule: 3
+    base: b2b
+    replace: [["{event: surendettement_admissible, ref: l722_14}", "{event: surendettement_admissible, ref: l722_15}"]]
+    expect: {code: reference_unresolved, path: "streams[0].stop[1].ref", reason: "l722_15"}
+  - id: r03_reference_unresolved_in_a_list
+    rule: 3
+    base: b2b
+    replace: [["  ref: [c_civ_1343_1]\n", "  ref: [c_civ_1343_9]\n"]]
+    expect: {code: reference_unresolved, path: "allocation.ref[0]", reason: "c_civ_1343_9"}
+  - id: r03_transitional_ref_unresolved
+    rule: 3
+    base: b2b
+    replace: [["transitional_ref: cass_com_2009_03_03", "transitional_ref: nowhere"]]
+    expect: {code: reference_unresolved, path: "transitional_ref", reason: "nowhere"}
+  - id: r03_reference_incomplete
+    rule: 3
+    base: b2b
+    replace: [["    quote: \"… est fixé à 40 euros.\"\n", ""]]
+    expect: {code: reference_incomplete, path: "legal_references.d441_5", reason: "quote"}
+  - id: r03_open_question_unknown
+    rule: 3
+    base: b2b
+    replace: [["open_questions: [OQ-54, OQ-55]", "open_questions: [OQ-54, OQ-999]"]]
+    expect: {code: open_question_unknown, path: "streams[0].open_questions[1]", reason: "OQ-999"}
+  # -- rule 4: no interest-family component in a stream base but capitalised_interest (C. civ. 1343-2) -------------------
+  - id: r04_interest_on_interest
+    rule: 4
+    base: b2b
+    replace: [["    base: [principal]\n", "    base: [principal, late_penalty]\n"]]
+    expect: {code: interest_on_interest, path: "streams[0].base[1]", reason: "late_penalty"}
+  - id: r04_seller_interest_in_base
+    rule: 4
+    base: consumer
+    replace: [["    base: [principal]                                # capital only (INT-06; OQ-62)\n", "    base: [principal, accrued_interest]\n"]]
+    expect: {code: interest_on_interest, path: "streams[1].base[1]", reason: "accrued_interest"}
+  # -- rule 5: no capitalisation for consumer credit and mortgage (INT-06), none for B2B in v1 ---------------------------
+  - id: r05_capitalisation_consumer
+    rule: 5
+    base: consumer
+    replace: [["capitalisation: false                                # forced for consumer regimes (§7.6 rule 5, INT-06)\n", "capitalisation:\n  source: contract_clause\n  period: P1Y\n  anchor: stream_start\n  moves: unpaid_interest_of_elapsed_year_and_interest_due_1y\n  never_after: [collective_proceeding_opened]\n  ref: c_civ_1343_1\n"]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation", reason: "Cass. 1re civ. 9 févr. 2012"}
+  - id: r05_capitalisation_b2c
+    rule: 5
+    base: b2c
+    replace: [["capitalisation: false\n", "capitalisation:\n  source: contract_clause\n  period: P1Y\n  anchor: stream_start\n  moves: unpaid_interest_of_elapsed_year_and_interest_due_1y\n  never_after: [collective_proceeding_opened]\n  ref: c_civ_1343_1\n"]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation", reason: "capitalised_interest"}
+  - id: r05_capitalisation_b2b
+    rule: 5
+    base: b2b
+    replace: [["capitalisation: false\n", "capitalisation:\n  source: contract_clause\n  period: P1Y\n  anchor: stream_start\n  moves: unpaid_interest_of_elapsed_year_and_interest_due_1y\n  never_after: [collective_proceeding_opened]\n  ref: c_civ_1343_1\n"]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation", reason: "B2B in v1 (OQ-55)"}
+  # where a regime may capitalise (professional_credit): never after an opening judgment (C. com. L622-28), only by the
+  # contract's clause (C. civ. 1343-2 « si le contrat l'a prévu »), only for contracts from 2016-10-01 (ord. 2016-131
+  # art. 9: design §3.1 « Professional loans signed before 2016-10-01 get no capitalisation »), into its component
+  - id: r05_capitalisation_after_an_opening
+    rule: 5
+    base: pro
+    replace: [["never_after: [collective_proceeding_opened]", "never_after: [judgment]"]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation.never_after", reason: "L622-28"}
+  - id: r05_capitalisation_never_after_acceleration_only
+    rule: 5
+    base: pro
+    replace: [["never_after: [collective_proceeding_opened]", "never_after: [acceleration]"]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation.never_after", reason: "collective_proceeding_opened"}
+  - id: r05_capitalisation_without_the_clause
+    rule: 5
+    base: pro
+    replace: [["  requires_term: contract_terms.capitalisation_clause\n", ""]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation.requires_term", reason: "1343-2"}
+  - id: r05_capitalisation_on_another_term
+    rule: 5
+    base: pro
+    replace: [["  requires_term: contract_terms.capitalisation_clause\n", "  requires_term: contract_terms.contractual_indemnity\n"]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation.requires_term", reason: "contract_terms.capitalisation_clause"}
+  - id: r05_capitalisation_before_2016_10_01
+    rule: 5
+    base: pro
+    replace: [["  contract_date_from: 2016-10-01\n", "  contract_date_from: 2016-09-30\n"]]
+    expect: {code: capitalisation_forbidden, path: "coverage.contract_date_from", reason: "2016-131"}
+  - id: r05_capitalisation_without_a_contract_date
+    rule: 5
+    base: pro
+    replace: [["coverage:\n  contract_date_from: 2016-10-01\n", ""]]
+    expect: {code: capitalisation_forbidden, path: "coverage.contract_date_from", reason: "2016-10-01"}
+  - id: r05_capitalisation_without_its_component
+    rule: 5
+    base: pro
+    replace: [["  capitalised_interest: {family: interest, ref: c_civ_1343_2}\n", ""]]
+    expect: {code: capitalisation_forbidden, path: "capitalisation", reason: "capitalised_interest"}
+  # -- rule 6: components exist with their family, in the regime's whitelist (INT-05); no recovery_fee; costs need a title
+  - id: r06_component_unknown
+    rule: 6
+    base: b2b
+    replace: [["  late_penalty: {family: interest, ref: l441_10_ii}\n", "  late_penalty: {family: interest, ref: l441_10_ii}\n  late_fee: {family: indemnity, ref: d441_5}\n"]]
+    expect: {code: component_unknown, path: "components.late_fee", reason: "late_fee"}
+  - id: r06_opening_component_declared
+    rule: 6
+    base: b2b
+    replace: [["  late_penalty: {family: interest, ref: l441_10_ii}\n", "  late_penalty: {family: interest, ref: l441_10_ii}\n  accrued_interest: {family: interest, ref: l441_10_ii}\n"]]
+    expect: {code: component_not_allowed, path: "components.accrued_interest", reason: "opening"}
+  - id: r06_component_family
+    rule: 6
+    base: b2b
+    replace: [["b2b_flat_indemnity: {family: indemnity,", "b2b_flat_indemnity: {family: interest,"]]
+    expect: {code: component_family, path: "components.b2b_flat_indemnity.family", reason: "indemnity"}
+  - id: r06_component_not_allowed
+    rule: 6
+    base: consumer
+    replace: [["  procedure_cost: {family: cost,", "  contractual_indemnity: {family: indemnity, ref: l312_38}\n  procedure_cost: {family: cost,"]]
+    expect: {code: component_not_allowed, path: "components.contractual_indemnity", reason: "consumer_credit_pre_ccd2"}
+  - id: r06_component_outside_pack_whitelist
+    rule: 6
+    base: consumer
+    replace: [["whitelist: [principal, contractual_interest, late_interest, statutory_indemnity, procedure_cost]", "whitelist: [principal, contractual_interest, late_interest, statutory_indemnity]"]]
+    expect: {code: component_not_allowed, path: "components.procedure_cost", reason: "whitelist"}
+  - id: r06_stream_posts_an_undeclared_component
+    rule: 6
+    base: b2b
+    replace: [["    component: late_penalty\n", "    component: legal_interest\n"]]
+    expect: {code: component_not_allowed, path: "streams[0].component", reason: "declares"}
+  - id: r06_charge_posts_an_undeclared_component
+    rule: 6
+    base: consumer
+    replace: [["    component: statutory_indemnity\n", "    component: contractual_indemnity\n"]]
+    expect: {code: component_not_allowed, path: "charges[0].component", reason: "declares"}
+  - id: r06_charge_posts_interest
+    rule: 6
+    base: b2b
+    replace: [["    component: b2b_flat_indemnity\n", "    component: late_penalty\n"]]
+    expect: {code: component_family, path: "charges[0].component", reason: "indemnity"}
+  - id: r06_recovery_fee
+    rule: 6
+    base: b2b
+    replace: [["  late_penalty: {family: interest, ref: l441_10_ii}\n", "  late_penalty: {family: interest, ref: l441_10_ii}\n  recovery_fee: {family: cost, requires: enforceable_title, ref: d441_5}\n"]]
+    expect: {code: recovery_fee, path: "components.recovery_fee", reason: "L111-8"}
+  - id: r06_recovery_fee_as_a_value
+    rule: 6
+    base: b2b
+    replace: [["    component: b2b_flat_indemnity\n", "    component: recovery_fee\n"]]
+    expect: {code: recovery_fee, path: "charges[0].component", reason: "L111-8"}
+  - id: r06_cost_without_title
+    rule: 6
+    base: consumer
+    replace: [["procedure_cost: {family: cost, requires: enforceable_title, ref:", "procedure_cost: {family: cost, ref:"]]
+    expect: {code: cost_without_title, path: "components.procedure_cost", reason: "enforceable_title"}
+  # no pack rule posts a cost: a charge posts an indemnity only; a cost comes from an act with its evidence (M3a-3,
+  # LG009), never from a pack amount (CPCE L111-8 al. 2; L312-38 « à l'exclusion de tout remboursement forfaitaire de
+  # frais de recouvrement »; design §3.1 « nothing posts to them in M3 »)
+  - id: r06_cost_charge_fixed_amount
+    rule: 6
+    base: consumer
+    replace: [["charges:\n", "charges:\n  - {id: frais, component: procedure_cost, amount: {fixed_minor: 15000, currency: EUR}, at: {event: acceleration}, bears_interest: false, ref: [l312_38_costs]}\n"]]
+    expect: {code: cost_charge, path: "charges[0].component", reason: "L111-8"}
+  - id: r06_cost_charge_percentage
+    rule: 6
+    base: consumer
+    replace: [["charges:\n", "charges:\n  - {id: frais, component: procedure_cost, percent_of: {percent: \"10\", base: [principal]}, at: {event: acceleration}, bears_interest: false, ref: [l312_38_costs]}\n"]]
+    expect: {code: cost_charge, path: "charges[0].component", reason: "forfaitaire"}
+  - id: r06_cost_charge_per_late_invoice
+    rule: 6
+    base: b2b
+    replace:
+      - ["  b2b_flat_indemnity: {family: indemnity, ref: [l441_10_ii_indemnity, d441_5]}\n", "  b2b_flat_indemnity: {family: indemnity, ref: [l441_10_ii_indemnity, d441_5]}\n  enforcement_cost: {family: cost, requires: enforceable_title, ref: d441_5}\n"]
+      - ["charges:\n", "charges:\n  - {id: frais_execution, component: enforcement_cost, amount: {fixed_minor: 9900, currency: EUR}, per: claim_item, at: {anchor: item.due_date, offset_days: 1}, bears_interest: false, ref: d441_5}\n"]
+    expect: {code: cost_charge, path: "charges[0].component", reason: "an act with its evidence"}
+  - id: r06_component_unknown_posted
+    rule: 6
+    base: b2b
+    replace: [["    component: late_penalty\n", "    component: frais\n"]]
+    expect: {code: component_unknown, path: "streams[0].component", reason: "frais"}
+  - id: r06_component_unknown_in_a_base
+    rule: 6
+    base: b2b
+    replace: [["    base: [principal]\n", "    base: [principal, frais]\n"]]
+    expect: {code: component_unknown, path: "streams[0].base[1]", reason: "frais"}
+  - id: r06_component_unknown_seller_included
+    rule: 6
+    base: b2b
+    replace: [["{seller_included: b2b_flat_indemnity}", "{seller_included: frais}"]]
+    expect: {code: component_unknown, path: "charges[0].unless[1].seller_included", reason: "frais"}
+  - id: r06_pack_whitelist_outside_the_regime
+    rule: 6
+    base: consumer
+    replace: [["whitelist: [principal, contractual_interest, late_interest, statutory_indemnity, procedure_cost]", "whitelist: [principal, contractual_interest, late_interest, statutory_indemnity, procedure_cost, legal_interest]"]]
+    expect: {code: component_not_allowed, path: "whitelist[5]", reason: "consumer_credit_pre_ccd2"}
+  # the D312-16 indemnity is the decree's: « une indemnité égale à 8 % du capital restant dû à la date de la
+  # défaillance » (design §3.1; the base per §7.5, OQ-5). Another figure needs an engine or vocabulary change with its text
+  - id: r06_statutory_indemnity_percent
+    rule: 6
+    base: consumer
+    replace: [["percent: \"8\"", "percent: \"80\""]]
+    expect: {code: statutory_indemnity_amount, path: "charges[0].percent_of.percent", reason: "8 %"}
+  - id: r06_statutory_indemnity_base
+    rule: 6
+    base: consumer
+    replace: [["base: capital_after_last_due_instalment", "base: [principal, contractual_interest, late_interest]"]]
+    expect: {code: statutory_indemnity_amount, path: "charges[0].percent_of.base", reason: "capital_after_last_due_instalment"}
+  - id: r06_statutory_indemnity_fixed
+    rule: 6
+    base: consumer
+    replace: [["percent_of: {percent: \"8\", base: capital_after_last_due_instalment, at_date: acceleration}", "amount: {fixed_minor: 4000, currency: EUR}"]]
+    expect: {code: statutory_indemnity_amount, path: "charges[0]", reason: "D312-16"}
+  # « … du capital restant dû à la date de la défaillance »: the capital at the acceleration (design §7.5, OQ-5), never
+  # at another event (review round 2, new:indemnity-multiplicity (d))
+  - id: r06_statutory_indemnity_at_a_rescheduling
+    rule: 6
+    base: consumer
+    replace: [["at_date: acceleration}", "at_date: rescheduling}"]]
+    expect: {code: statutory_indemnity_amount, path: "charges[0].percent_of.at_date", reason: "défaillance"}
+  - id: r06_statutory_indemnity_without_its_date
+    rule: 6
+    base: consumer
+    replace: [["base: capital_after_last_due_instalment, at_date: acceleration}", "base: capital_after_last_due_instalment}"]]
+    expect: {code: statutory_indemnity_amount, path: "charges[0].percent_of.at_date", reason: "acceleration"}
+  # an indemnity the law allows once per item (the €40: once per late claim item, CJUE C-370/21 pts 25-26; D312-16:
+  # once, when the lender demands immediate repayment) or once as the contract stipulates it (C. civ. 1231-5 al. 1) is
+  # posted by one charge of the pack (review round 2, new:indemnity-multiplicity)
+  - id: r06_flat_indemnity_twice
+    rule: 6
+    base: b2b
+    replace: [["    open_questions: [OQ-2, OQ-6, OQ-56]\n", "    open_questions: [OQ-2, OQ-6, OQ-56]\n  - {id: flat_indemnity_bis, component: b2b_flat_indemnity, amount: {fixed_minor: 4000, currency: EUR}, per: claim_item, items: [invoice], when: item_paid_or_open_after_due_date, at: {anchor: item.due_date, offset_days: 1}, unless: [{event: collective_proceeding_opened, on_or_before: item.due_date, ref: l441_10_ii_bar}, {seller_included: b2b_flat_indemnity}], hold_while: [{hold: dispute}], bears_interest: false, ref: [l441_10_ii_indemnity, d441_5, cjue_c_370_21]}\n"]]
+    expect: {code: indemnity_multiplicity, path: "charges[1].component", reason: "C-370/21"}
+  - id: r06_statutory_indemnity_twice
+    rule: 6
+    base: consumer
+    replace: [["    open_questions: [OQ-5, OQ-61]\n", "    open_questions: [OQ-5, OQ-61]\n  - {id: d312_16_bis, component: statutory_indemnity, percent_of: {percent: \"8\", base: capital_after_last_due_instalment, at_date: acceleration}, at: {event: acceleration}, requires_term: contract_terms.statutory_indemnity_clause, requires_claim_policy: true, requires_event: [formal_notice], unless: [acceleration_before_servicing_start, {seller_included: statutory_indemnity}, {event: surendettement_admissible, on_or_before: acceleration, ref: l722_14}], bears_interest: false, ref: [d312_16, l312_39_indemnity, c_civ_1231_5]}\n"]]
+    expect: {code: indemnity_multiplicity, path: "charges[1].component", reason: "D312-16"}
+  - id: r06_contractual_indemnity_twice
+    rule: 6
+    base: pro
+    replace: [["    open_questions: [OQ-61]\n", "    open_questions: [OQ-61]\n  - {id: indemnity_bis, component: contractual_indemnity, percent_of: {term: contract_terms.contractual_indemnity.percent, base: [principal], at_date: acceleration}, at: {event: acceleration}, requires_term: contract_terms.contractual_indemnity, requires_event: [formal_notice], bears_interest: false, ref: c_civ_1231_5}\n"]]
+    expect: {code: indemnity_multiplicity, path: "charges[1].component", reason: "plus forte"}
+  # one stream per interest component: a second one would accrue it twice on the same days (new:indemnity-multiplicity (e))
+  - id: r06_penalties_twice
+    rule: 6
+    base: b2b
+    replace: [["    open_questions: [OQ-54, OQ-55]\n", "    open_questions: [OQ-54, OQ-55]\n  - {id: penalties_bis, component: late_penalty, items: [invoice], base: [principal], start: {anchor: item.due_date, ref: l441_10_ii}, stop: [{event: collective_proceeding_opened, ref: l622_28}], rate: {index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}, ref: l441_10_ii}\n"]]
+    expect: {code: stream_multiplicity, path: "streams[1].component", reason: "streams[0]"}
+  # D312-16 is owed once, when the lender demands immediate repayment: at the acceleration, never per item
+  - id: r06_statutory_indemnity_per_instalment
+    rule: 6
+    base: consumer
+    replace: [["    at: {event: acceleration}\n", "    at: {event: acceleration}\n    per: claim_item\n    items: [instalment]\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].per", reason: "remboursement immédiat"}
+  - id: r06_statutory_indemnity_at_each_due_date
+    rule: 6
+    base: consumer
+    replace: [["    at: {event: acceleration}\n", "    at: {anchor: item.due_date, offset_days: 1}\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].at", reason: "acceleration"}
+  - id: r06_statutory_indemnity_on_late_items
+    rule: 6
+    base: consumer
+    replace: [["    at: {event: acceleration}\n", "    at: {event: acceleration}\n    when: item_paid_or_open_after_due_date\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].when", reason: "remboursement immédiat"}
+  # the contract's indemnity is one sum, posted once at the acceleration (design §3.2 « One-off », §7.4), never per late
+  # item nor at another event (review round 3, new:contractual-indemnity-frequency-and-base)
+  - id: r06_contractual_indemnity_per_late_item
+    rule: 6
+    base: pro
+    replace: [["    at: {event: acceleration}\n", "    at: {event: acceleration}\n    per: claim_item\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].per", reason: "§7.4"}
+  - id: r06_contractual_indemnity_on_late_items
+    rule: 6
+    base: pro
+    replace: [["    at: {event: acceleration}\n", "    at: {event: acceleration}\n    when: item_paid_or_open_after_due_date\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].when", reason: "§7.4"}
+  - id: r06_contractual_indemnity_at_each_due_date
+    rule: 6
+    base: pro
+    replace: [["    at: {event: acceleration}\n", "    at: {anchor: item.due_date, offset_days: 1}\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].at", reason: "acceleration"}
+  - id: r06_contractual_indemnity_at_a_judgment
+    rule: 6
+    base: pro
+    replace: [["    at: {event: acceleration}\n", "    at: {event: judgment}\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].at", reason: "acceleration"}
+  # -- rule 7: the €40 only for commercial_b2b, in EUR ------------------------------------------------------------------
+  - id: r07_flat_indemnity_regime
+    rule: 7
+    base: b2c
+    replace: [["  legal_interest: {family: interest, ref: c_civ_1231_6}\n", "  legal_interest: {family: interest, ref: c_civ_1231_6}\n  b2b_flat_indemnity: {family: indemnity, ref: c_civ_1231_6}\n"]]
+    expect: {code: flat_indemnity_regime, path: "components.b2b_flat_indemnity", reason: "commercial_b2b"}
+  - id: r07_flat_indemnity_currency
+    rule: 7
+    base: b2b
+    replace: [["currency: EUR}", "currency: USD}"]]
+    expect: {code: flat_indemnity_currency, path: "charges[0].amount.currency", reason: "EUR"}
+  # D441-5 « … est fixé à 40 euros. »: 4 000 minor units (design §3.1), never 40 (€0.40) nor any other figure
+  - id: r07_flat_indemnity_amount_in_euros
+    rule: 7
+    base: b2b
+    replace: [["fixed_minor: 4000", "fixed_minor: 40"]]
+    expect: {code: flat_indemnity_amount, path: "charges[0].amount.fixed_minor", reason: "4000"}
+  - id: r07_flat_indemnity_amount_other
+    rule: 7
+    base: b2b
+    replace: [["fixed_minor: 4000", "fixed_minor: 5000"]]
+    expect: {code: flat_indemnity_amount, path: "charges[0].amount.fixed_minor", reason: "40 euros"}
+  # the €40 is owed once « pour chaque paiement non effectué à l'échéance » (CJUE C-370/21 pt 26): per late claim item,
+  # dated from the item's due date (review round 2, new:indemnity-multiplicity)
+  - id: r07_flat_indemnity_per_account
+    rule: 7
+    base: b2b
+    replace: [["    per: claim_item\n", "    per: account\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].per", reason: "C-370/21"}
+  - id: r07_flat_indemnity_without_its_item
+    rule: 7
+    base: b2b
+    replace: [["    per: claim_item\n", ""]]
+    expect: {code: indemnity_frequency, path: "charges[0].per", reason: "claim_item"}
+  - id: r07_flat_indemnity_on_items_paid_in_time
+    rule: 7
+    base: b2b
+    replace: [["    when: item_paid_or_open_after_due_date\n", ""]]
+    expect: {code: indemnity_frequency, path: "charges[0].when", reason: "item_paid_or_open_after_due_date"}
+  - id: r07_flat_indemnity_at_an_event
+    rule: 7
+    base: b2b
+    replace: [["    at: {anchor: item.due_date, offset_days: 1}\n", "    at: {event: formal_notice}\n"]]
+    expect: {code: indemnity_frequency, path: "charges[0].at", reason: "item.due_date"}
+  # -- rule 8: no allocation key orders principal before interest (C. civ. 1343-1) ----------------------------------------
+  - id: r08_allocation_principal_first
+    rule: 8
+    base: b2b
+    replace: [["  unclassified: last\n  ref: [c_civ_1343_1]\n", "  unclassified: last\n  principal_first: true\n  ref: [c_civ_1343_1]\n"]]
+    expect: {code: allocation_order, path: "allocation.principal_first", reason: "1343-1"}
+  # -- rule 9: L313-3 steps only on a legal-rate stream -------------------------------------------------------------------
+  - id: r09_l313_3_on_penalties
+    rule: 9
+    base: b2b
+    replace: [["    ref: [l441_10_ii, l441_10_ii_rate, cass_com_2009_03_03]\n", "    steps: [{kind: l313_3, ref: l441_10_ii}]\n    ref: [l441_10_ii, l441_10_ii_rate, cass_com_2009_03_03]\n"]]
+    expect: {code: l313_3_scope, path: "streams[0].steps[0]", reason: "legal-rate"}
+  - id: r09_l313_3_on_a_multiplied_legal_rate
+    rule: 9
+    base: b2c
+    replace: [["    rate: {index: legal_rate, category: creditor, per: semester}\n    ref: c_civ_1231_6\n", "    rate: {index: legal_rate, category: creditor, per: semester, times: \"3\"}\n    steps: [{kind: l313_3, ref: l313_3}]\n    ref: c_civ_1231_6\n"]]
+    expect: {code: l313_3_scope, path: "streams[0].steps[0]", reason: "legal-rate"}
+  # -- rule 10: contractual and statutory indemnities require a notice event (C. civ. 1231-5 al. 5) -----------------------
+  - id: r10_statutory_indemnity_without_notice
+    rule: 10
+    base: consumer
+    replace: [["    requires_event: [formal_notice]\n", ""]]
+    expect: {code: indemnity_without_notice, path: "charges[0]", reason: "formal_notice"}
+  - id: r10_contractual_indemnity_without_notice
+    rule: 10
+    base: pro
+    replace: [["    requires_event: [formal_notice]\n", ""]]
+    expect: {code: indemnity_without_notice, path: "charges[0]", reason: "1231-5"}
+  # a contractual indemnity exists only by the contract's clause, in evidence, and is the sum it stipulates: « Lorsque
+  # le contrat stipule que celui qui manquera de l'exécuter paiera une certaine somme à titre de dommages et intérêts, il
+  # ne peut être alloué à l'autre partie une somme plus forte ni moindre. » (C. civ. 1231-5 al. 1; design §3.2, §7.4;
+  # review round 2, new:contractual-indemnity-without-clause)
+  - id: r10_contractual_indemnity_without_its_clause
+    rule: 10
+    base: pro
+    replace: [["    requires_term: contract_terms.contractual_indemnity\n", ""]]
+    expect: {code: contractual_indemnity_clause, path: "charges[0].requires_term", reason: "1231-5"}
+  - id: r10_contractual_indemnity_on_another_term
+    rule: 10
+    base: pro
+    replace: [["    requires_term: contract_terms.contractual_indemnity\n", "    requires_term: contract_terms.late_rate_percent\n"]]
+    expect: {code: contractual_indemnity_clause, path: "charges[0].requires_term", reason: "contract_terms.contractual_indemnity"}
+  - id: r10_contractual_indemnity_fixed_amount
+    rule: 10
+    base: pro
+    replace: [["    percent_of: {term: contract_terms.contractual_indemnity.percent, base: [principal, contractual_interest], at_date: acceleration}\n", "    amount: {fixed_minor: 50000, currency: EUR}\n"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].amount", reason: "stipule"}
+  - id: r10_contractual_indemnity_fixed_percent
+    rule: 10
+    base: pro
+    replace: [["percent_of: {term: contract_terms.contractual_indemnity.percent,", "percent_of: {percent: \"10\","]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.percent", reason: "contract_terms.contractual_indemnity.percent"}
+  - id: r10_contractual_indemnity_from_another_term
+    rule: 10
+    base: pro
+    replace: [["percent_of: {term: contract_terms.contractual_indemnity.percent,", "percent_of: {term: contract_terms.late_rate_percent,"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.term", reason: "contract_terms.contractual_indemnity.percent"}
+  # its base is principal and échu interest (design §3.3 #1; §7.4 `base: [principal, contractual_interest]`; founder
+  # question 5): never itself, another indemnity, a cost or the seller's unclassified openings; read at the acceleration,
+  # where it is posted (review round 3, new:contractual-indemnity-frequency-and-base)
+  - id: r10_contractual_indemnity_on_itself
+    rule: 10
+    base: pro
+    replace: [["base: [principal, contractual_interest]", "base: [principal, contractual_interest, contractual_indemnity]"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.base[2]", reason: "§3.3 #1"}
+  - id: r10_contractual_indemnity_on_another_indemnity
+    rule: 10
+    base: pro
+    replace: [["base: [principal, contractual_interest]", "base: [principal, statutory_indemnity]"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.base[1]", reason: "indemnity"}
+  - id: r10_contractual_indemnity_on_a_cost
+    rule: 10
+    base: pro
+    replace: [["base: [principal, contractual_interest]", "base: [principal, procedure_cost]"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.base[1]", reason: "cost"}
+  - id: r10_contractual_indemnity_on_the_seller_s_other_balances
+    rule: 10
+    base: pro
+    replace: [["base: [principal, contractual_interest]", "base: [principal, other_balances]"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.base[1]", reason: "unclassified"}
+  - id: r10_contractual_indemnity_on_the_balancing_line
+    rule: 10
+    base: pro
+    replace: [["base: [principal, contractual_interest]", "base: [balancing_line, principal]"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.base[0]", reason: "unclassified"}
+  - id: r10_contractual_indemnity_on_a_judgment_s_capital
+    rule: 10
+    base: pro
+    replace: [["at_date: acceleration}", "at_date: judgment}"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.at_date", reason: "acceleration"}
+  - id: r10_contractual_indemnity_without_its_date
+    rule: 10
+    base: pro
+    replace: [[", at_date: acceleration}", "}"]]
+    expect: {code: contractual_indemnity_amount, path: "charges[0].percent_of.at_date", reason: "acceleration"}
+  # -- rule 11: a forclusion is not interrupted by an acknowledgement (C. civ. 2220) --------------------------------------
+  - id: r11_forclusion_acknowledgement
+    rule: 11
+    base: consumer
+    replace: [["    interrupted_by: [court_claim_filed]", "    interrupted_by: [acknowledgement, court_claim_filed]"]]
+    expect: {code: forclusion_acknowledgement, path: "limitation[0].interrupted_by[0]", reason: "2220"}
+  # restarting a forclusion from an acknowledgement is an interruption by another name (C. civ. 2220); R312-35 moves the
+  # start only after a rescheduling, a plan or measures (design §3.1, §7.5)
+  - id: r11_forclusion_restarts_after_an_acknowledgement
+    rule: 11
+    base: consumer
+    replace: [["restart_after: [rescheduling, surendettement_measures]", "restart_after: [rescheduling, surendettement_measures, acknowledgement]"]]
+    expect: {code: forclusion_acknowledgement, path: "limitation[0].restart_after[2]", reason: "2220"}
+  - id: r11_forclusion_restarts_after_a_notice
+    rule: 11
+    base: consumer
+    replace: [["restart_after: [rescheduling, surendettement_measures]", "restart_after: [formal_notice]"]]
+    expect: {code: forclusion_restart, path: "limitation[0].restart_after[0]", reason: "R312-35"}
+  # a prescription runs anew only after an interrupting cause a quoted text names: an acknowledgement (C. civ. 2240) or a
+  # court claim (2241); never after a mise en demeure, an opening or a judgment (review round 2, new:prescription-restart)
+  - id: r11_prescription_restarts_after_a_notice
+    rule: 11
+    base: b2c
+    replace: [["    interrupted_by: [acknowledgement, court_claim_filed]\n", "    interrupted_by: [acknowledgement, court_claim_filed]\n    restart_after: [formal_notice]\n"]]
+    expect: {code: prescription_restart, path: "limitation[0].restart_after[0]", reason: "2240"}
+  - id: r11_prescription_restarts_after_an_opening
+    rule: 11
+    base: b2c
+    replace: [["    interrupted_by: [acknowledgement, court_claim_filed]\n", "    interrupted_by: [acknowledgement, court_claim_filed]\n    restart_after: [collective_proceeding_opened]\n"]]
+    expect: {code: prescription_restart, path: "limitation[0].restart_after[0]", reason: "2241"}
+  - id: r11_prescription_restarts_after_a_judgment
+    rule: 11
+    base: b2c
+    replace: [["    interrupted_by: [acknowledgement, court_claim_filed]\n", "    interrupted_by: [acknowledgement, court_claim_filed]\n    restart_after: [acknowledgement, judgment]\n"]]
+    expect: {code: prescription_restart, path: "limitation[0].restart_after[1]", reason: "judgment"}
+  # -- rule 12: consumer packs refuse 360-day bases (Cass. 1re civ. 19 juin 2013) -----------------------------------------
+  - id: r12_consumer_360_year
+    rule: 12
+    base: consumer
+    replace: [["  year: calendar                                     # Cass. 1re civ. 19 juin 2013\n", "  year: ACT/360\n"]]
+    expect: {code: consumer_360_basis, path: "conventions.year", reason: "ACT/360"}
+  - id: r12_consumer_refusal_list
+    rule: 12
+    base: consumer
+    replace: [["  refuse_day_counts: [ACT/360, 30/360, 30E/360]", "  refuse_day_counts: [ACT/360, 30/360]"]]
+    expect: {code: consumer_360_basis, path: "conventions.refuse_day_counts", reason: "30E/360"}
+  # -- rule 13: every index exists (revision chains and file names: directory tests) ---------------------------------------
+  - id: r13_index_unknown
+    rule: 13
+    base: b2b
+    replace: [["no_clause: {index: ecb_mro,", "no_clause: {index: euribor_3m,"]]
+    expect: {code: index_unknown, path: "streams[0].rate.cases.no_clause.index", reason: "euribor_3m"}
+  # -- rule 14: applies_by and its transitional reference ------------------------------------------------------------------
+  - id: r14_applies_by_missing
+    rule: 14
+    base: b2b
+    replace: [["applies_by: accrual_day\n", ""]]
+    expect: {code: applies_by_missing, path: "applies_by", reason: "applies_by"}
+  - id: r14_transitional_ref_missing
+    rule: 14
+    base: b2b
+    replace: [["transitional_ref: cass_com_2009_03_03\n", ""]]
+    expect: {code: applies_by_missing, path: "transitional_ref", reason: "transitional"}
+  # -- rule 15: VALIDATED never in the YAML (it comes from rule_pack_validation) -------------------------------------------
+  - id: r15_status_validated
+    rule: 15
+    base: b2b
+    replace: [["revision: 1\n", "revision: 1\nstatus: validated\n"]]
+    expect: {code: status_in_yaml, path: "status", reason: "rule_pack_validation"}
+  - id: r15_status_in_a_stream
+    rule: 15
+    base: b2b
+    replace: [["    component: late_penalty\n", "    component: late_penalty\n    status: validated\n"]]
+    expect: {code: status_in_yaml, path: "streams[0].status", reason: "rule_pack_validation"}
+  - id: r15_validated_by
+    rule: 15
+    base: pro
+    replace: [["revision: 1\n", "revision: 1\nvalidated_by: le fondateur\n"]]
+    expect: {code: status_in_yaml, path: "validated_by", reason: "rule_pack_validation"}
+  # -- beside §7.6: the pack code names a claim type and a regime; rule ids are unique ------------------------------------
+  - id: x_pack_code_unknown_regime
+    rule: 0
+    base: b2b
+    file: b2b_invoice.commercial/2019-04-26.r1.yaml
+    replace: [["pack: b2b_invoice.commercial_b2b", "pack: b2b_invoice.commercial"]]
+    expect: {code: pack_code, path: "pack", reason: "commercial"}
+  - id: x_pack_code_unknown_regime_capitalising
+    rule: 0
+    base: pro
+    file: professional_loan.professional/2016-10-01.r1.yaml
+    replace: [["pack: professional_loan.professional_credit", "pack: professional_loan.professional"]]
+    expect: {code: pack_code, path: "pack", reason: "professional"}
+  - id: x_pack_code_unknown_regime_with_a_whitelist
+    rule: 0
+    base: consumer
+    file: consumer_instalment_loan.consumer/2016-10-10.r1.yaml
+    replace: [["pack: consumer_instalment_loan.consumer_credit_pre_ccd2", "pack: consumer_instalment_loan.consumer"]]
+    expect: {code: pack_code, path: "pack", reason: "consumer"}
+  - id: x_duplicate_rule_id
+    rule: 0
+    base: pro
+    replace: [["  - id: legal_fallback\n", "  - id: late\n"]]
+    expect: {code: duplicate_rule_id, path: "streams[2].id", reason: "late"}

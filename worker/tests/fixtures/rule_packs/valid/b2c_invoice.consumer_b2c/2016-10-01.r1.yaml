@@ -1,0 +1,86 @@
+# TEST FIXTURE — not a rule pack (M3a-2, docs/design/m3a-2-plan.md). The shape of design §7.3, normalised to the closed
+# vocabulary. Never in worker/rule_packs/, never in a migration, never activated: the b2c_invoice pack comes with M3b-2,
+# which decides its own `applies_by` and dates (the fixture's are the fixture's). Every reference is quoted word for
+# word as design §3.1 quotes it (read on LibreJustice on 2026-11-09).
+schema: rule-pack/1
+pack: b2c_invoice.consumer_b2c
+label_fr: "Facture ou abonnement particulier (fixture de test)"
+effective_from: 2016-10-01
+revision: 1
+applies_by: contract_date
+transitional_ref: ord_2016_131_art_9
+legal_references:
+  ord_2016_131_art_9:
+    title: "Ord. n° 2016-131 du 10 février 2016, art. 9"
+    url: https://librejustice.fr/norm/fr/ordonnance-n-2016-131-du-10-fevrier-2016-portant-reforme-du-droit-des-contrats/9
+    read_on: 2026-11-09
+    quote: "Les contrats conclus avant cette date demeurent soumis à la loi ancienne, y compris pour leurs effets légaux et pour les dispositions d'ordre public."
+  c_civ_1231_6:
+    title: "C. civ. art. 1231-6"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-6
+    read_on: 2026-11-09
+    quote: "… consistent dans l'intérêt au taux légal, à compter de la mise en demeure."
+  c_civ_1344:
+    title: "C. civ. art. 1344"
+    url: https://librejustice.fr/norm/fr/code-civil/1344
+    read_on: 2026-11-09
+    quote: "… soit par une sommation ou un acte portant interpellation suffisante, soit, si le contrat le prévoit, par la seule exigibilité de l'obligation."
+  l313_3:
+    title: "CMF art. L313-3"
+    url: https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-3
+    read_on: 2026-11-09
+    quote: "… le taux de l'intérêt légal est majoré de cinq points à l'expiration d'un délai de deux mois à compter du jour où la décision de justice est devenue exécutoire, fût-ce par provision."
+  l722_14:
+    title: "C. conso art. L722-14"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l722-14
+    versions_read: ["2018-01-01/"]
+    note: "The version in force since 2018-01-01 (design §3.1). The earlier version was not read: this fixture's dates before 2018 are a test's, never a pack's."
+    read_on: 2026-11-09
+    quote: "Les créances figurant dans l'état d'endettement du débiteur dressé par la commission ne peuvent produire d'intérêts ou générer de pénalités de retard à compter de la date de recevabilité et jusqu'à la mise en œuvre des mesures prévues aux 1° et 2° de l'article L. 724-1 et aux articles L. 732-1, L. 733-1, L. 733-4 et L. 733-7."
+  c_civ_1343_1:
+    title: "C. civ. art. 1343-1"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    read_on: 2026-11-09
+    quote: "Le paiement partiel s'impute d'abord sur les intérêts."
+  l218_2:
+    title: "C. conso art. L218-2"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l218-2
+    read_on: 2026-11-09
+    quote: "… se prescrit par deux ans"
+  c_civ_2240:
+    title: "C. civ. art. 2240"
+    url: https://librejustice.fr/norm/fr/code-civil/2240
+    read_on: 2026-11-09
+    quote: "La reconnaissance par le débiteur … interrompt le délai de prescription."
+  c_civ_2241:
+    title: "C. civ. art. 2241"
+    url: https://librejustice.fr/norm/fr/code-civil/2241
+    read_on: 2026-11-09
+    quote: "La demande en justice, même en référé, interrompt le délai de prescription ainsi que le délai de forclusion."
+inputs:
+  item.due_date: {type: date, required: true}
+conventions: {first_day_offset: 1, period: half_open, year: calendar, rounding: half_up_per_line}
+components:
+  legal_interest: {family: interest, ref: c_civ_1231_6}
+streams:
+  - id: legal_interest
+    component: legal_interest
+    items: [invoice]
+    base: [principal]
+    start: {event: formal_notice, date: received_on, requires_evidence: true, ref: [c_civ_1231_6, c_civ_1344]}
+    stop: [{event: surendettement_admissible, ref: l722_14}]
+    rate: {index: legal_rate, category: creditor, per: semester}
+    ref: c_civ_1231_6
+    open_questions: [OQ-3]
+charges: []                      # no €40: L441-10 binds « Tout professionnel »
+capitalisation: false
+allocation:
+  accessory_rank: {default: before_principal, overridable: true}
+  unclassified: last
+  ref: c_civ_1343_1
+limitation:
+  - kind: prescription
+    period: P2Y
+    from: item.due_date
+    interrupted_by: [acknowledgement, court_claim_filed]
+    ref: [l218_2, c_civ_2240, c_civ_2241]
