@@ -34,10 +34,30 @@ def _fixtures() -> list[packs.Pack]:
     return [rule_packs.load_file(path, root=VALID) for path in sorted(VALID.glob("*/*.yaml"))]
 
 
+def _set_aside_committed(conn: psycopg.Connection[Any]) -> None:
+    """M3b-1 commits b2b_invoice.commercial_b2b 2019-04-26 r1 (migration 20261208090100), the
+    version the B2B fixture is named as: set aside inside the case's rolled-back transaction, so the
+    fixture's rendering applies as it would on a database without it (the table owner switches the
+    append-only triggers off and back on, ALWAYS)."""
+    conn.execute(
+        "alter table private.rule_pack_version disable trigger rule_pack_version_append_only"
+    )
+    conn.execute("alter table private.rule_pack disable trigger rule_pack_append_only")
+    conn.execute(
+        "delete from private.rule_pack_version where pack_code = 'b2b_invoice.commercial_b2b'"
+    )
+    conn.execute("delete from private.rule_pack where code = 'b2b_invoice.commercial_b2b'")
+    conn.execute(
+        "alter table private.rule_pack_version enable always trigger rule_pack_version_append_only"
+    )
+    conn.execute("alter table private.rule_pack enable always trigger rule_pack_append_only")
+
+
 def test_a_generated_version_applies_and_reads_back() -> None:
     fixtures = _fixtures()
     assert len(fixtures) == 4
     with psycopg.connect(DB) as conn, conn.transaction():
+        _set_aside_committed(conn)
         for pack in fixtures:
             conn.execute(rule_packs.render(pack).encode())
         rows = {r["id"]: r for r in rule_packs.fetch_versions(conn)}
@@ -92,6 +112,7 @@ def _servicer_with_admin(conn: psycopg.Connection[Any]) -> tuple[str, str]:
 def test_the_dry_run_stub_reports_no_engine_and_activation_stays_refused() -> None:
     pack = next(p for p in _fixtures() if p.code == "b2b_invoice.commercial_b2b")
     with psycopg.connect(DB) as conn, conn.transaction():
+        _set_aside_committed(conn)
         conn.execute(rule_packs.render(pack).encode())
         servicer, admin = _servicer_with_admin(conn)
         # even validated (a row only a migration from the founder's signed cases inserts: here, the

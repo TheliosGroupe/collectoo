@@ -49,6 +49,26 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"account_engine_summary": {
+                  Row: {
+                    "account_id": string,"as_of": string,"client_organization_id": string,"computable": boolean,"computed_at": string,"currency": string,"engine_version": string,"final": boolean,"frozen_from": string | null,"indemnity_minor": number | null,"inputs_hash": string | null,"interest_minor": number | null,"ledger_indemnity_minor": number,"ledger_interest_minor": number,"ledger_other_minor": number,"ledger_principal_minor": number,"ledger_total_minor": number,"notes": NonNullable<Json>,"organization_id": string,"other_minor": number | null,"pack_state": string | null,"pack_version_id": string | null,"pending_minor": number | null,"portfolio_id": string,"principal_minor": number | null,"reasons": NonNullable<Json>,"stamp": number,"status": string,"total_minor": number | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id": string,"as_of": string,"client_organization_id": string,"computable": boolean,"computed_at"?: string,"currency": string,"engine_version": string,"final": boolean,"frozen_from"?: string | null,"indemnity_minor"?: number | null,"inputs_hash"?: string | null,"interest_minor"?: number | null,"ledger_indemnity_minor": number,"ledger_interest_minor": number,"ledger_other_minor": number,"ledger_principal_minor": number,"ledger_total_minor": number,"notes"?: NonNullable<Json>,"organization_id": string,"other_minor"?: number | null,"pack_state"?: string | null,"pack_version_id"?: string | null,"pending_minor"?: number | null,"portfolio_id": string,"principal_minor"?: number | null,"reasons"?: NonNullable<Json>,"stamp": number,"status": string,"total_minor"?: number | null
+                  }
+                  Update: {
+                    "account_id"?: string,"as_of"?: string,"client_organization_id"?: string,"computable"?: boolean,"computed_at"?: string,"currency"?: string,"engine_version"?: string,"final"?: boolean,"frozen_from"?: string | null,"indemnity_minor"?: number | null,"inputs_hash"?: string | null,"interest_minor"?: number | null,"ledger_indemnity_minor"?: number,"ledger_interest_minor"?: number,"ledger_other_minor"?: number,"ledger_principal_minor"?: number,"ledger_total_minor"?: number,"notes"?: NonNullable<Json>,"organization_id"?: string,"other_minor"?: number | null,"pack_state"?: string | null,"pack_version_id"?: string | null,"pending_minor"?: number | null,"portfolio_id"?: string,"principal_minor"?: number | null,"reasons"?: NonNullable<Json>,"stamp"?: number,"status"?: string,"total_minor"?: number | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "account_engine_summary_account_id_fkey"
+      columns: ["account_id"]
+isOneToOne: true
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"account_event": {
                   Row: {
                     "account_hold_id": string | null,"account_id": string,"boarding_batch_id": string | null,"claim_item_id": string | null,"client_organization_id": string,"details": NonNullable<Json>,"event_date": string,"evidence_document_id": string | null,"id": string,"kind": string,"organization_id": string,"portfolio_id": string,"reason": string | null,"recorded_at": string,"recorded_by": string | null,"source": string,"source_row_ref": string | null,"voids_event_id": string | null
@@ -1637,14 +1657,14 @@ isOneToOne: false
                   ]
                 },"creditor_terms": {
                   Row: {
-                    "applies_to_invoices_issued_from": string,"cgv_rate_percent": number | null,"client_organization_id": string,"evidence_document_id": string | null,"id": string,"organization_id": string,"penalty_clause": string,"portfolio_id": string | null,"reason": string,"recorded_at": string,"recorded_by": string | null,"supersedes_id": string | null
+                    "applies_to_invoices_issued_from": string,"cgv_legal_multiple": number | null,"cgv_rate_percent": number | null,"client_organization_id": string,"evidence_document_id": string | null,"id": string,"organization_id": string,"penalty_clause": string,"portfolio_id": string | null,"reason": string,"recorded_at": string,"recorded_by": string | null,"supersedes_id": string | null
                   }
                   ComputedFields: never
                   Insert: {
-                    "applies_to_invoices_issued_from": string,"cgv_rate_percent"?: number | null,"client_organization_id": string,"evidence_document_id"?: string | null,"id"?: string,"organization_id": string,"penalty_clause": string,"portfolio_id"?: string | null,"reason": string,"recorded_at"?: string,"recorded_by"?: string | null,"supersedes_id"?: string | null
+                    "applies_to_invoices_issued_from": string,"cgv_legal_multiple"?: number | null,"cgv_rate_percent"?: number | null,"client_organization_id": string,"evidence_document_id"?: string | null,"id"?: string,"organization_id": string,"penalty_clause": string,"portfolio_id"?: string | null,"reason": string,"recorded_at"?: string,"recorded_by"?: string | null,"supersedes_id"?: string | null
                   }
                   Update: {
-                    "applies_to_invoices_issued_from"?: string,"cgv_rate_percent"?: number | null,"client_organization_id"?: string,"evidence_document_id"?: string | null,"id"?: string,"organization_id"?: string,"penalty_clause"?: string,"portfolio_id"?: string | null,"reason"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"supersedes_id"?: string | null
+                    "applies_to_invoices_issued_from"?: string,"cgv_legal_multiple"?: number | null,"cgv_rate_percent"?: number | null,"client_organization_id"?: string,"evidence_document_id"?: string | null,"id"?: string,"organization_id"?: string,"penalty_clause"?: string,"portfolio_id"?: string | null,"reason"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"supersedes_id"?: string | null
                   }
                   Relationships: [
                     {
@@ -3386,6 +3406,9 @@ isOneToOne: false
               "balance_minor": number,"claim_item_id": string,"component": string,"currency": string
             }[]
                            },
+"account_calc_card":
+{ Args: { "p_account_id": string }; Returns: Json
+                           },
 "account_detail":
 { Args: { "p_account_id": string }; Returns: Json
                            },
@@ -3637,7 +3660,7 @@ isOneToOne: false
 { Args: { "p_account_id": string,"p_claim_item_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_reason": string,"p_supersedes_id": string,"p_terms": Json }; Returns: string
                            },
 "record_creditor_terms":
-{ Args: { "p_applies_from": string,"p_cgv_rate_percent": string,"p_client_organization_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_penalty_clause": string,"p_portfolio_id": string,"p_reason": string,"p_supersedes_id": string }; Returns: string
+{ Args: { "p_applies_from": string,"p_cgv_legal_multiple"?: string,"p_cgv_rate_percent": string,"p_client_organization_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_penalty_clause": string,"p_portfolio_id": string,"p_reason": string,"p_supersedes_id": string }; Returns: string
                            },
 "record_direct_payment":
 { Args: { "p_account_id": string,"p_amount_minor": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_item_ids": (string)[],"p_paid_on": string,"p_reason": string }; Returns: Json

@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import shutil
+import subprocess
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -254,3 +255,97 @@ def test_a_signoff_value_of_the_wrong_type_is_a_named_error(
     entry[key] = value
     tree.signoff([entry])
     assert "signoff_schema" in tree.check()
+
+
+# -- M3b-1 (ADR-0015 « Left open », ENG-7 part 1): a validation migration new against the base -----
+
+
+def _git(repo: Path, *args: str) -> str:
+    return subprocess.run(  # noqa: S603 - git on a test repository
+        ["git", *args],  # noqa: S607 - git on PATH
+        cwd=repo,
+        check=True,
+        capture_output=True,
+        text=True,
+    ).stdout
+
+
+def _repo(root: Path) -> None:
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "config", "user.email", "test@example.invalid")
+    _git(root, "config", "user.name", "Test")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-q", "-m", "base")
+
+
+def _check_against(tree: Tree, repo: Path, base: str) -> set[str]:
+    return {
+        e.code
+        for e in golden.check(
+            tree.golden,
+            migrations=tree.migrations,
+            rule_packs_root=tree.packs,
+            base=base,
+            repo=repo,
+        )
+    }
+
+
+def test_a_new_validation_migration_needs_every_listed_case_as_signed(
+    tree: Tree, tmp_path: Path
+) -> None:
+    """A migration this branch adds (not on the base) writing rule_pack_validation renders a signed
+    entry whose every case is present, VALIDATED by the signer, with its listed bytes."""
+    _repo(tmp_path)
+    one, two = tree.case("first"), tree.case("second")
+    tree.signoff([tree.entry(one, two)])
+    tree.migration(
+        "20261215090000_rule_pack_validation_b2c.sql",
+        golden.validation_sql(tree.golden / "b2c_invoice" / "SIGNOFF.yaml", 0),
+    )
+    assert _check_against(tree, tmp_path, "main") == set()
+    # a listed case removed: the new row would rest on a case that is not there
+    two.unlink()
+    assert _check_against(tree, tmp_path, "main") == {"signed_cases_incomplete"}
+    # without the base, the entry is history (M3a-4's rule): the same tree passes
+    assert tree.check() == set()
+
+
+def test_a_new_validation_migration_refuses_a_listed_case_changed_since(
+    tree: Tree, tmp_path: Path
+) -> None:
+    _repo(tmp_path)
+    case = tree.case()
+    tree.signoff([tree.entry(case)])
+    tree.migration(
+        "20261215090000_rule_pack_validation_b2c.sql",
+        golden.validation_sql(tree.golden / "b2c_invoice" / "SIGNOFF.yaml", 0),
+    )
+    case.write_text(case.read_text(encoding="utf-8") + "# edited\n", encoding="utf-8")
+    assert "signed_cases_incomplete" in _check_against(tree, tmp_path, "main")
+
+
+def test_an_old_validation_migration_is_history(tree: Tree, tmp_path: Path) -> None:
+    """A migration already on the base keeps its row: its entry's cases may have moved on since
+    (set back to TO_VALIDATE, corrected, removed)."""
+    case = tree.case()
+    tree.signoff([tree.entry(case)])
+    tree.migration(
+        "20261215090000_rule_pack_validation_b2c.sql",
+        golden.validation_sql(tree.golden / "b2c_invoice" / "SIGNOFF.yaml", 0),
+    )
+    _repo(tmp_path)
+    case.unlink()
+    assert _check_against(tree, tmp_path, "main") == set()
+
+
+def test_the_cli_takes_the_base(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, object] = {}
+
+    def fake_check(*_a: object, **kw: object) -> list[object]:
+        seen.update(kw)
+        return []
+
+    monkeypatch.setattr(golden, "check", fake_check)
+    assert golden.main(["check", "--base", "origin/main"]) == 0
+    assert seen["base"] == "origin/main"

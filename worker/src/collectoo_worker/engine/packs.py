@@ -180,6 +180,37 @@ CONTRACTUAL_INDEMNITY_PERCENT = "contract_terms.contractual_indemnity.percent"
 #: `contractual_indemnity {percent, base[]}`) is founder question 5 (plan §6).
 CONTRACTUAL_INDEMNITY_BASE_FAMILIES = frozenset({"principal", "interest"})
 DAY_COUNTS_360 = frozenset({"ACT/360", "30/360", "30E/360"})
+#: The regimes whose debtors are professionals, whom a collective proceeding can reach: every
+#: computed interest stream of their packs stops at the opening judgment (C. com. L622-28 « Le
+#: jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous
+#: intérêts de retard et majorations … »; L641-3 for a liquidation). M3b-1 (ADR-0015 « Left open »,
+#: LR-5); the consumer regimes' stops (L722-14) come with their packs.
+OPENING_STOP_REGIMES = frozenset({"commercial_b2b", "professional_credit"})
+#: The statutory constants of a B2B pack (M3b-1, new:statutory-constants), each its text's:
+#: penalties « … exigibles le jour suivant la date de règlement figurant sur la facture … » (L441-10
+#: II: the first day is the day after the due date); the €40 « … due au créancier dans le cas où les
+#: sommes dues sont réglées après cette date » (L441-10 II: owed the day after); « … se prescrivent
+#: par cinq ans … » (C. com. L110-4 I; C. civ. 2224).
+B2B_FIRST_DAY_OFFSET = 1
+B2B_FLAT_INDEMNITY_OFFSET_DAYS = 1
+B2B_PRESCRIPTION = "P5Y"
+#: L441-10 II's rates (M3b-1 review round 1, LM-3): « … ce taux est égal au taux d'intérêt appliqué
+#: par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10
+#: points de pourcentage. … le taux en vigueur au 1er janvier … au 1er juillet … » (no clause);
+#: « … qui ne peut toutefois fixer un taux inférieur à trois fois le taux d'intérêt légal … » (the
+#: floor, per semester as the legal rate is); « inconnue »: the lower of the two (OQ-54's
+#: conservative default, design §2.2 #5).
+B2B_NO_CLAUSE_RATE: dict[str, str] = {
+    "index": "ecb_mro",
+    "fixing": "semester_start",
+    "plus_pp": "10",
+}
+B2B_FLOOR_RATE: dict[str, str] = {
+    "index": "legal_rate",
+    "category": "creditor",
+    "times": "3",
+    "per": "semester",
+}
 #: The allocation keys a pack may set (design §8.6; payments.allocation.Policy): none can order
 #: principal before interest (C. civ. 1343-1, LG006).
 ALLOCATION_KEYS = frozenset({"accessory_rank", "unclassified", "not_yet_due_capital", "ref"})
@@ -189,8 +220,9 @@ STATUS_KEYS = frozenset({"status", "validated", "validated_by", "validated_on"})
 RATE_KEYS = frozenset({"times", "plus_pp", "percent"})
 #: What must hold a legal reference (design §7.1 « References »): every stream, stop, charge,
 #: limitation, allocation, capitalisation, component, L313-3 step and event condition of a charge
-#: (`unless: {event: …}`). Not yet required (ADR-0015 « Rule packs », left open): the entries of
-#: `until`, `start` and `hors_calcul_if`, and a reference's `versions_read`.
+#: (`unless: {event: …}`), and since M3b-1 (ADR-0015 LR-6) every `start`, `until` and
+#: `hors_calcul_if` entry; every reference names the versions of its text that were read
+#: (`versions_read`; a decision has one, its date).
 _REF_REQUIRED = "names no legal reference (`ref`): every rule cites a text read, design §7.1"
 
 #: Named errors: code → (design §7.6 rule, what it refuses). Rule 0: the pack code and rule ids.
@@ -210,8 +242,13 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     "reference_missing": (3, "a rule without a legal reference"),
     "reference_unresolved": (3, "a reference that names no entry of legal_references"),
     "reference_incomplete": (3, "a reference without its URL, read date or quote"),
+    "versions_read_missing": (3, "a reference without the versions of its text that were read"),
     "open_question_unknown": (3, "an open question not in COMPLIANCE §9"),
     "interest_on_interest": (4, "an interest-family component in a stream base (C. civ. 1343-2)"),
+    "base_bears_no_interest": (
+        4,
+        "a stream base naming a component a charge posts with `bears_interest: false`",
+    ),
     "capitalisation_forbidden": (
         5,
         "capitalisation for consumer credit, mortgage or B2B v1 (INT-06); elsewhere, without"
@@ -229,6 +266,11 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         "the D312-16 indemnity other than 8 % of the capital at the acceleration",
     ),
     "stream_multiplicity": (6, "a second stream accruing one interest component"),
+    "opening_stop_missing": (
+        6,
+        "a computed interest stream of a professional debtor's pack without the stop at an opening"
+        " judgment (C. com. L622-28)",
+    ),
     "indemnity_multiplicity": (
         6,
         "a second charge posting one indemnity (the €40, D312-16, the contract's indemnity)",
@@ -242,6 +284,24 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     "flat_indemnity_regime": (7, "the €40 outside commercial_b2b"),
     "flat_indemnity_currency": (7, "the €40 in another currency than EUR"),
     "flat_indemnity_amount": (7, "the €40 other than 4 000 minor units (D441-5)"),
+    "flat_indemnity_opening_bar": (
+        7,
+        "the €40 without its bar at an opening on or before the due date (C. com. L441-10 II)",
+    ),
+    "flat_indemnity_seller_included": (
+        7,
+        "the €40 without its skip when the seller already invoiced it (one per late item, OQ-56)",
+    ),
+    "flat_indemnity_dispute_hold": (
+        7,
+        "the €40 not held while the item is disputed (CJUE C-370/21 pt 26, OQ-56)",
+    ),
+    "statutory_constant": (
+        7,
+        "a B2B constant other than its text's: the first day, the €40's day, the prescription"
+        " period, the no-clause rate (ECB + 10), the floor (three times legal), the unknown"
+        " clause (the lower of both), the €40 bearing no penalty",
+    ),
     "allocation_order": (8, "an allocation key that could order principal before interest"),
     "l313_3_scope": (9, "an L313-3 step on a stream whose rate is not the legal rate"),
     "indemnity_without_notice": (10, "an indemnity without a notice event (C. civ. 1231-5 al. 5)"),
@@ -632,6 +692,7 @@ class _Checker:
         self.conventions()
         self.indices()
         self.rule_ids()
+        self.hors_calcul()
 
     # rule 0
     def pack_code(self) -> None:
@@ -706,6 +767,14 @@ class _Checker:
                     ("legal_references", key),
                     f"a reference carries its URL, read date and verbatim quote; {key} lacks"
                     f" {', '.join(lacking)}",
+                )
+            if isinstance(ref, dict) and not entry.get("versions_read"):
+                self.add(
+                    "versions_read_missing",
+                    ("legal_references", key),
+                    f"{key} names no versions read (`versions_read`: the versions of the text the"
+                    " pack"
+                    " encodes, each read; a decision's one version is its date): design §7.1",
                 )
         if "transitional_ref" in self.doc:
             self._resolve(self.doc["transitional_ref"], ("transitional_ref",))
@@ -839,15 +908,33 @@ class _Checker:
     # rule 4, rule 9, rule 3 (streams)
     def streams(self) -> None:
         accrued: dict[str, int] = {}
+        no_interest = {
+            c.get("component")
+            for c in map(_dict, _list(self.doc.get("charges")))
+            if c.get("bears_interest") is False
+        }
         for i, stream in enumerate(_list(self.doc.get("streams"))):
             path: Path_ = ("streams", i)
             s = _dict(stream)
             self._require_ref(stream, path)
+            self._require_ref(s.get("start"), (*path, "start"))
+            for j, until in enumerate(_list(s.get("until"))):
+                self._require_ref(until, (*path, "until", j))
+            self._opening_stop(s, path)
+            self._b2b_rates(s, path)
             self._component_ref(s.get("component"), (*path, "component"))
             self._posted(s.get("component"), (*path, "component"), "stream")
             self._once(s.get("component"), accrued, i, (*path, "component"), "stream")
             for j, code in enumerate(_list(s.get("base"))):
                 family = self._component_ref(code, (*path, "base", j))
+                if code in no_interest:
+                    self.add(
+                        "base_bears_no_interest",
+                        (*path, "base", j),
+                        f"{code} is posted by a charge with `bears_interest: false`: no stream"
+                        " bears"
+                        " interest on it",
+                    )
                 if family == "interest" and code != "capitalised_interest":
                     self.add(
                         "interest_on_interest",
@@ -867,6 +954,32 @@ class _Checker:
                         "the L313-3 step (+5 points) applies to a legal-rate stream only: this"
                         " stream's rate is not the legal-rate index (design §7.6 rule 9)",
                     )
+
+    def _opening_stop(self, s: dict[str, Any], path: Path_) -> None:
+        """Every computed interest stream of a professional debtor's pack stops at an opening
+        judgment (C. com. L622-28; L641-3; M3b-1, LR-5). The engine applies the stop anyway
+        (rules.UNIVERSAL_STOPS); the pack states it, with its text, so the pack says what it
+        computes."""
+        if self.regime not in OPENING_STOP_REGIMES or "rate" not in s:
+            return
+        if not any(
+            _dict(x).get("event") == "collective_proceeding_opened" for x in _list(s.get("stop"))
+        ):
+            self.add(
+                "opening_stop_missing",
+                (*path, "stop"),
+                "an interest stream of a professional debtor stops at the opening judgment: « Le"
+                " jugement"
+                " d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de"
+                " tous intérêts"
+                " de retard et majorations … » (C. com. L622-28): `stop: [{event:"
+                " collective_proceeding_opened, ref: …}]`",
+            )
+
+    # rule 3 (hors calcul): each cause cites its text (M3b-1, LR-6)
+    def hors_calcul(self) -> None:
+        for i, cause in enumerate(_list(self.doc.get("hors_calcul_if"))):
+            self._require_ref(cause, ("hors_calcul_if", i))
 
     # rule 10, rule 7, rule 3 (charges)
     def charges(self) -> None:
@@ -958,6 +1071,108 @@ class _Checker:
             )
         if declared:
             self._flat_indemnity_frequency(c, path)
+            self._flat_indemnity_bars(c, path)
+
+    def _flat_indemnity_bars(self, charge: dict[str, Any], path: Path_) -> None:
+        """The €40's legal bars, required (M3b-1, new:charge-bars-not-required), and its day
+        (statutory constants)."""
+        unless = [_dict(x) for x in _list(charge.get("unless"))]
+        if not any(
+            u.get("event") == "collective_proceeding_opened"
+            and u.get("on_or_before") == "item.due_date"
+            for u in unless
+        ):
+            self.add(
+                "flat_indemnity_opening_bar",
+                (*path, "unless"),
+                "« Toutefois, le créancier ne peut invoquer le bénéfice de ces indemnités lorsque"
+                " l'ouverture"
+                " d'une procédure de sauvegarde, de redressement ou de liquidation judiciaire"
+                " interdit le"
+                " paiement à son échéance de la créance qui lui est due. » (C. com. L441-10 II):"
+                " `unless:"
+                " [{event: collective_proceeding_opened, on_or_before: item.due_date, ref: …}]`",
+            )
+        if not any(u.get("seller_included") == "b2b_flat_indemnity" for u in unless):
+            self.add(
+                "flat_indemnity_seller_included",
+                (*path, "unless"),
+                "the €40 the seller already invoiced is not charged twice (one per late item, CJUE"
+                " C-370/21"
+                " pt 26; OQ-56): `unless: [{seller_included: b2b_flat_indemnity}]`",
+            )
+        if not any(_dict(h).get("hold") == "dispute" for h in _list(charge.get("hold_while"))):
+            self.add(
+                "flat_indemnity_dispute_hold",
+                (*path, "hold_while"),
+                "the €40 is owed « … à moins que le débiteur ne soit pas responsable de ces retards"
+                " » (CJUE"
+                " C-370/21 pt 26; OQ-56 default: held while disputed): `hold_while:"
+                " [{hold: dispute}]`",
+            )
+        if self.regime == "commercial_b2b" and charge.get("bears_interest") is not False:
+            self.add(
+                "statutory_constant",
+                (*path, "bears_interest"),
+                "the €40 is a fixed sum (D441-5 « … est fixé à 40 euros. »), not a sum due on the"
+                " invoice on which L441-10 II's penalties run « … le jour suivant la date de"
+                " règlement figurant sur la facture … »: `bears_interest: false`",
+            )
+        at = _dict(charge.get("at"))
+        if (
+            self.regime == "commercial_b2b"
+            and at.get("anchor") == "item.due_date"
+            and at.get("offset_days") != B2B_FLAT_INDEMNITY_OFFSET_DAYS
+        ):
+            self.add(
+                "statutory_constant",
+                (*path, "at", "offset_days"),
+                "the €40 is « … due au créancier dans le cas où les sommes dues sont réglées après"
+                " cette date"
+                " » (C. com. L441-10 II): the day after the due date, `offset_days:"
+                f" {B2B_FLAT_INDEMNITY_OFFSET_DAYS}`,"
+                f" not {at.get('offset_days')!r}",
+            )
+
+    def _b2b_rates(self, stream: dict[str, Any], path: Path_) -> None:
+        """The B2B penalties' statutory rates as L441-10 II states them (LM-3): the no-clause rate,
+        every floor check and the « unknown » clause (the lower of both, OQ-54)."""
+        if self.regime != "commercial_b2b":
+            return
+        rate = _dict(stream.get("rate"))
+        cases = _dict(rate.get("cases"))
+        where = (*path, "rate", "cases")
+        if "no_clause" in cases and _dict(cases["no_clause"]) != B2B_NO_CLAUSE_RATE:
+            self.add(
+                "statutory_constant",
+                (*where, "no_clause"),
+                "without a clause the rate « … est égal au taux d'intérêt appliqué par la Banque"
+                " centrale européenne à son opération de refinancement la plus récente majoré de 10"
+                " points de pourcentage » (C. com. L441-10 II), fixed on 1 January and 1 July:"
+                f" `{B2B_NO_CLAUSE_RATE}`, not {cases['no_clause']!r}",
+            )
+        for name, case in cases.items():
+            floor = _dict(case).get("floor_check")
+            if floor is not None and _dict(floor) != B2B_FLOOR_RATE:
+                self.add(
+                    "statutory_constant",
+                    (*where, name, "floor_check"),
+                    "a clause « … ne peut toutefois fixer un taux inférieur à trois fois le taux"
+                    " d'intérêt légal … » (C. com. L441-10 II): the floor is"
+                    f" `{B2B_FLOOR_RATE}`, not {floor!r}",
+                )
+        if "unknown" in cases:
+            lowest = [_dict(x) for x in _list(_dict(cases["unknown"]).get("lowest_of"))]
+            expected = [B2B_FLOOR_RATE, B2B_NO_CLAUSE_RATE]
+            if len(lowest) != 2 or not all(x in lowest for x in expected):
+                self.add(
+                    "statutory_constant",
+                    (*where, "unknown"),
+                    "a clause not known is the lower of « trois fois le taux d'intérêt légal » and"
+                    " the ECB rate « … majoré de 10 points de pourcentage » (C. com. L441-10 II;"
+                    " OQ-54's conservative default, design §2.2 #5): `lowest_of:"
+                    f" [{B2B_FLOOR_RATE}, {B2B_NO_CLAUSE_RATE}]`",
+                )
 
     def _flat_indemnity_frequency(self, charge: dict[str, Any], path: Path_) -> None:
         """The €40 once per late claim item, from the item's due date (design §3.1, §7.2; OQ-56)."""
@@ -1202,6 +1417,13 @@ class _Checker:
                             f" court claim ({_C_CIV_2241})",
                         )
             elif r.get("kind") == "prescription":
+                if self.regime == "commercial_b2b" and r.get("period") != B2B_PRESCRIPTION:
+                    self.add(
+                        "statutory_constant",
+                        ("limitation", i, "period"),
+                        "« … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ. 2224):"
+                        f" `period: {B2B_PRESCRIPTION}`, not {r.get('period')!r}",
+                    )
                 for j, what in enumerate(_list(r.get("restart_after"))):
                     if isinstance(what, str) and what not in PRESCRIPTION_RESTARTS:
                         self.add(
@@ -1218,6 +1440,16 @@ class _Checker:
     # rule 12
     def conventions(self) -> None:
         conv = _dict(self.doc.get("conventions"))
+        if self.regime == "commercial_b2b" and conv.get("first_day_offset") != B2B_FIRST_DAY_OFFSET:
+            self.add(
+                "statutory_constant",
+                ("conventions", "first_day_offset"),
+                "penalties are « … exigibles le jour suivant la date de règlement figurant sur la"
+                " facture … »"
+                f" (C. com. L441-10 II): `first_day_offset: {B2B_FIRST_DAY_OFFSET}`, not"
+                f" {conv.get('first_day_offset')!r} (a golden case may still test another"
+                " convention)",
+            )
         if self.regime not in CONSUMER_DEBTORS:
             return
         year = conv.get("year")

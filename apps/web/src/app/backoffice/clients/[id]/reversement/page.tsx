@@ -160,7 +160,7 @@ export default async function ClientRemittancePage({
     supabase
       .from("creditor_terms")
       // the rate as text (::text): a rate never passes through a JS number
-      .select("id, portfolio_id, applies_to_invoices_issued_from, penalty_clause, cgv_rate_percent::text, supersedes_id, recorded_at")
+      .select("id, portfolio_id, applies_to_invoices_issued_from, penalty_clause, cgv_rate_percent::text, cgv_legal_multiple::text, supersedes_id, recorded_at")
       .eq("client_organization_id", id),
     supabase.from("ledger_component").select("code, label_fr"),
   ]);

@@ -1,11 +1,12 @@
-# An opening judgment after the due date: the €40 is due (the opening did not bar the payment at its due date) and the
-# penalties stop at the opening (C. com. L622-28 « Le jugement d'ouverture arrête le cours … de tous intérêts de
-# retard »). 1 000,00 × 7,86 % × 30/365 = 6,4602… → 6,46.
+# An opening judgment after the €40's date (the day after the due date): the €40 is counted (the opening did not bar
+# the payment at its due date, and it is no charge inside a stop; an opening on that very day: `opening-day-after-
+# due-date`) and the penalties stop at the opening (C. com. L622-28 « Le jugement d'ouverture arrête le cours … de tous
+# intérêts de retard »). 1 000,00 × 7,86 % × 30/365 = 6,4602… → 6,46.
 schema: golden-case/1
 case: opening-after-due-date
 status: TO_VALIDATE
 source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
-pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
 conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
 as_of: 2026-09-30
 inputs:

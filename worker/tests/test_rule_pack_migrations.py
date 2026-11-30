@@ -106,7 +106,7 @@ def test_an_edited_committed_version_fails_the_check_and_is_never_rewritten(tmp_
     _, packs_root, migrations = _pack_repo(tmp_path)
     before = (migrations / B2B_SQL).read_text(encoding="utf-8")
     path = packs_root / B2B
-    path.write_text(path.read_text("utf-8").replace("offset_days: 1}", "offset_days: 2}"), "utf-8")
+    path.write_text(path.read_text("utf-8").replace("year: calendar", "year: ACT/365F"), "utf-8")
     assert _codes(rule_packs.check(migrations, packs_root)) == [("committed_version_changed", B2B)]
     with pytest.raises(packs.RulePackInvalid) as exc:
         rule_packs.write(migrations, packs_root)
@@ -207,7 +207,7 @@ def test_a_committed_version_s_migration_never_changes_on_main(tmp_path: Path) -
     of a migration that is on main."""
     repo, packs_root, migrations = _pack_repo(tmp_path)
     path = packs_root / B2B
-    path.write_text(path.read_text("utf-8").replace("offset_days: 1}", "offset_days: 2}"), "utf-8")
+    path.write_text(path.read_text("utf-8").replace("year: calendar", "year: ACT/365F"), "utf-8")
     (migrations / B2B_SQL).unlink()
     rule_packs.write(migrations, packs_root)  # regenerated under a new name: the old one is gone
     assert rule_packs.check(migrations, packs_root) == []

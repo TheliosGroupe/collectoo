@@ -448,7 +448,7 @@ Engine entries carry `source_type = 'engine'`, so the triggers ignore them. Meas
    - Stored as observations (as built in M3a-1): one row per day a notice gives the rate (« on 1 <month> »), with its source. The notices never give the ECB's own change date, so none is derived; only the 1 January and 1 July values feed L441-10.
    - Primary source: the Official Journal C notices of the rate applied by the ECB to its main refinancing operations, on EUR-Lex (`eur-lex.europa.eu`, already allowed). M3a-1 tries it.
    - If that does not cover every 1 January and 1 July since 2019, the founder allows `data-api.ecb.europa.eu` (ECB Data Portal) or sends the values with their ECB links. The host is never worked around.
-   - Until loaded, the B2B `no_clause` and `unknown` paths report `blocked: rate_missing`; the `cgv_rate` path works.
+   - Until loaded, the B2B `no_clause` and `unknown` paths are provisional from the missing semester (`rate_missing`), never guessed (as built, M3b-1: item 5 below); the `cgv_rate` path works.
 4. **Lookup.**
    - `RateBook.value(index, day, known_at)` returns a `Rate` (integer micro-percent + row id) or `Missing(index, semester)`, never a guess. A SQL twin is parity-tested on 10k dates.
    - Legal rate: the semester containing the day.

@@ -32,8 +32,14 @@ def _normaliser(name: str) -> Normaliser:
 
 
 def main(argv: list[str] | None = None) -> int:
-    """`collectoo-worker consume boarding payments remittances`: run the consumers until stopped."""
-    from collectoo_worker.jobs import boarding, payments, remittances  # noqa: PLC0415 - fast --help
+    """`collectoo-worker consume boarding payments remittances engine`: run the consumers until
+    stopped."""
+    from collectoo_worker.jobs import (  # noqa: PLC0415 - fast --help
+        boarding,
+        engine,
+        payments,
+        remittances,
+    )
     from collectoo_worker.runtime.queue import (  # noqa: PLC0415
         QueueConsumer,
         json_log_formatter,
@@ -44,7 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="collectoo-worker")
     sub = parser.add_subparsers(dest="cmd", required=True)
     consume = sub.add_parser("consume", help="consume one or more queues")
-    consume.add_argument("queues", nargs="+", choices=["boarding", "payments", "remittances"])
+    consume.add_argument(
+        "queues", nargs="+", choices=["boarding", "payments", "remittances", "engine"]
+    )
     args = parser.parse_args(argv)
 
     handler_ = logging.StreamHandler(sys.stdout)
@@ -60,6 +68,9 @@ def main(argv: list[str] | None = None) -> int:
             addresses = _normaliser(os.environ.get("ADDRESS_NORMALISER", "mock"))
             handler = boarding.make_handler(storage, provider, addresses)
             consumers.append(QueueConsumer(db, queue, handler, on_dead=boarding.record_dead_job))
+        elif queue == "engine":
+            # M3b-1: each file's live calculation (engine.summary), never posted
+            consumers.append(QueueConsumer(db, queue, engine.make_handler(db)))
         elif queue == "remittances":
             consumers.append(
                 QueueConsumer(

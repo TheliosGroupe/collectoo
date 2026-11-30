@@ -297,8 +297,9 @@ cases:
   - id: r06_component_unknown_seller_included
     rule: 6
     base: b2b
-    replace: [["{seller_included: b2b_flat_indemnity}", "{seller_included: frais}"]]
-    expect: {code: component_unknown, path: "charges[0].unless[1].seller_included", reason: "frais"}
+    # M3b-1: the €40's seller-included skip is required (flat_indemnity_seller_included), so the unknown one is added
+    replace: [["{seller_included: b2b_flat_indemnity}", "{seller_included: b2b_flat_indemnity}\n      - {seller_included: frais}"]]
+    expect: {code: component_unknown, path: "charges[0].unless[2].seller_included", reason: "frais"}
   - id: r06_pack_whitelist_outside_the_regime
     rule: 6
     base: consumer
@@ -583,9 +584,9 @@ cases:
   # -- rule 13: every index exists (revision chains and file names: directory tests) ---------------------------------------
   - id: r13_index_unknown
     rule: 13
-    base: b2b
-    replace: [["no_clause: {index: ecb_mro,", "no_clause: {index: euribor_3m,"]]
-    expect: {code: index_unknown, path: "streams[0].rate.cases.no_clause.index", reason: "euribor_3m"}
+    base: b2c   # (M3b-1: a B2B rate other than L441-10 II's is also a statutory_constant)
+    replace: [["rate: {index: legal_rate, category: creditor, per: semester}", "rate: {index: euribor_3m, category: creditor, per: semester}"]]
+    expect: {code: index_unknown, path: "streams[0].rate.index", reason: "euribor_3m"}
   # -- rule 14: applies_by and its transitional reference ------------------------------------------------------------------
   - id: r14_applies_by_missing
     rule: 14
@@ -637,3 +638,100 @@ cases:
     base: pro
     replace: [["  - id: legal_fallback\n", "  - id: late\n"]]
     expect: {code: duplicate_rule_id, path: "streams[2].id", reason: "late"}
+  # -- M3b-1 (ADR-0015 « Left open »: LR-6, LR-5, new:charge-bars-not-required, new:statutory-constants): each binds the
+  # first committed pack (worker/rule_packs/b2b_invoice.commercial_b2b), so each is a validator before it lands ---------
+  - id: r03_reference_missing_on_a_start
+    rule: 3
+    base: b2b
+    replace: [["    start: {anchor: item.due_date, ref: l441_10_ii}\n", "    start: {anchor: item.due_date}\n"]]
+    expect: {code: reference_missing, path: "streams[0].start", reason: "legal reference"}
+  - id: r03_reference_missing_on_an_until
+    rule: 3
+    base: consumer
+    replace: [["{event: surendettement_admissible, ref: l722_14}]", "{event: surendettement_admissible}]"]]
+    expect: {code: reference_missing, path: "streams[0].until[1]", reason: "legal reference"}
+  - id: r03_reference_missing_on_a_hors_calcul_cause
+    rule: 3
+    base: b2b
+    replace: [["hors_calcul_if: [{event: judgment, ref: c_civ_1231_7}]", "hors_calcul_if: [{event: judgment}]"]]
+    expect: {code: reference_missing, path: "hors_calcul_if[0]", reason: "legal reference"}
+  - id: r03_versions_read_missing
+    rule: 3
+    base: b2b
+    replace: [["    versions_read: [\"2013-01-01/2021-02-26\", \"2021-02-27/\"]\n", ""]]
+    expect: {code: versions_read_missing, path: "legal_references.d441_5", reason: "versions"}
+  - id: r06_opening_stop_missing
+    rule: 6
+    base: b2b
+    replace: [["      - {event: collective_proceeding_opened, ref: l622_28}\n", ""]]
+    expect: {code: opening_stop_missing, path: "streams[0].stop", reason: "L622-28"}
+  - id: r06_opening_stop_missing_professional
+    rule: 6
+    base: pro
+    replace: [["    stop: [{event: collective_proceeding_opened, ref: l622_28}]\n", ""]]
+    expect: {code: opening_stop_missing, path: "streams[2].stop", reason: "L622-28"}
+  - id: r07_flat_indemnity_without_its_opening_bar
+    rule: 7
+    base: b2b
+    replace: [["      - {event: collective_proceeding_opened, on_or_before: item.due_date, ref: l441_10_ii_bar}\n", ""]]
+    expect: {code: flat_indemnity_opening_bar, path: "charges[0].unless", reason: "Toutefois"}
+  - id: r07_flat_indemnity_without_the_seller_included_skip
+    rule: 7
+    base: b2b
+    replace: [["      - {seller_included: b2b_flat_indemnity}\n", ""]]
+    expect: {code: flat_indemnity_seller_included, path: "charges[0].unless", reason: "seller_included"}
+  - id: r07_flat_indemnity_without_its_dispute_hold
+    rule: 7
+    base: b2b
+    replace: [["    hold_while: [{hold: dispute}]\n", ""]]
+    expect: {code: flat_indemnity_dispute_hold, path: "charges[0].hold_while", reason: "responsable"}
+  - id: r07_b2b_first_day_is_the_day_after
+    rule: 7
+    base: b2b
+    replace: [["conventions: {first_day_offset: 1,", "conventions: {first_day_offset: 0,"]]
+    expect: {code: statutory_constant, path: "conventions.first_day_offset", reason: "le jour suivant"}
+  - id: r07_flat_indemnity_the_day_after
+    rule: 7
+    base: b2b
+    replace: [["at: {anchor: item.due_date, offset_days: 1}", "at: {anchor: item.due_date, offset_days: 0}"]]
+    expect: {code: statutory_constant, path: "charges[0].at.offset_days", reason: "après cette date"}
+  - id: r07_b2b_prescription_is_five_years
+    rule: 7
+    base: b2b
+    replace: [["limitation: []", "limitation: [{kind: prescription, period: P3Y, from: item.due_date, ref: c_civ_1343_1}]"]]
+    expect: {code: statutory_constant, path: "limitation[0].period", reason: "cinq ans"}
+  - id: r07_b2b_no_clause_is_ecb_plus_ten_points
+    rule: 7
+    base: b2b
+    replace: [["no_clause: {index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}", "no_clause: {index: ecb_mro, fixing: semester_start, plus_pp: \"12\"}"]]
+    expect: {code: statutory_constant, path: "streams[0].rate.cases.no_clause", reason: "majoré de 10 points"}
+  - id: r07_b2b_no_clause_is_the_ecb_rate
+    rule: 7
+    base: b2b
+    replace: [["no_clause: {index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}", "no_clause: {index: legal_rate, category: creditor, times: \"3\", per: semester}"]]
+    expect: {code: statutory_constant, path: "streams[0].rate.cases.no_clause", reason: "Banque centrale européenne"}
+  - id: r07_b2b_floor_is_three_times_the_legal_rate
+    rule: 7
+    base: b2b
+    replace: [["floor_check: {index: legal_rate, category: creditor, times: \"3\", per: semester}", "floor_check: {index: legal_rate, category: creditor, times: \"2\", per: semester}"]]
+    expect: {code: statutory_constant, path: "streams[0].rate.cases.cgv_rate.floor_check", reason: "trois fois"}
+  - id: r07_b2b_unknown_clause_is_the_lower_of_both
+    rule: 7
+    base: b2b
+    replace: [["        unknown:\n          lowest_of:\n            - {index: legal_rate, category: creditor, times: \"3\", per: semester}\n            - {index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}\n", "        unknown: {lowest_of: [{index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}, {index: ecb_mro, fixing: semester_start, plus_pp: \"10\"}]}\n"]]
+    expect: {code: statutory_constant, path: "streams[0].rate.cases.unknown", reason: "OQ-54"}
+  - id: r07_flat_indemnity_bears_no_penalty
+    rule: 7
+    base: b2b
+    replace: [["    bears_interest: false\n", "    bears_interest: true\n"]]
+    expect: {code: statutory_constant, path: "charges[0].bears_interest", reason: "fixé à 40 euros"}
+  - id: r07_flat_indemnity_opening_bar_at_the_due_date
+    rule: 7
+    base: b2b
+    replace: [["{event: collective_proceeding_opened, on_or_before: item.due_date, ref: l441_10_ii_bar}", "{event: collective_proceeding_opened, on_or_before: acceleration, ref: l441_10_ii_bar}"]]
+    expect: {code: flat_indemnity_opening_bar, path: "charges[0].unless", reason: "interdit le"}
+  - id: r04_base_naming_a_charge_that_bears_no_interest
+    rule: 4
+    base: b2b
+    replace: [["    base: [principal]\n", "    base: [principal, b2b_flat_indemnity]\n"]]
+    expect: {code: base_bears_no_interest, path: "streams[0].base[1]", reason: "bears_interest: false"}

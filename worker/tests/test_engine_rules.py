@@ -29,11 +29,21 @@ from engine_helpers import (
     with_,
 )
 
+from collectoo_worker import rule_packs
 from collectoo_worker.engine import facts as f
 from collectoo_worker.engine import l313_3, limitation
 from collectoo_worker.engine.daycount import Conventions
 from collectoo_worker.engine.numbers import segment_amount as seg
+from collectoo_worker.engine.packs import Pack
 from collectoo_worker.engine.replay import Replay, replay
+
+
+def real_b2b() -> Pack:
+    """The committed b2b_invoice pack (M3b-1)."""
+    return rule_packs.load_file(
+        rule_packs.RULE_PACKS / "b2b_invoice.commercial_b2b" / "2019-04-26.r1.yaml"
+    )
+
 
 AS_WRITTEN = Conventions(first_day_offset=0, year="ACT/365F", rounding="half_up_per_line")
 
@@ -131,8 +141,19 @@ def test_a_tape_event_is_noted() -> None:
     assert "tape_event_ignored" in notes(r)
 
 
-def test_a_missing_due_date_blocks_the_item() -> None:
+def test_a_missing_due_date_blocks_the_file() -> None:
+    """The pack's `inputs:` require item.due_date (M3b-1, MATH-LAW-2; L441-10 I's default runs from
+    a receipt we do not know): the file is blocked, per item, nothing computed."""
     r = run(b2b(due=None), B2B, date(2026, 9, 30))
+    assert r.lines == () and r.charges == () and not r.computable
+    assert statuses(r) == {("blocked", "input_missing", "F-1", None)}
+
+
+def test_a_due_date_missing_where_no_input_requires_it_blocks_the_rules_that_read_it() -> None:
+    """Without the pack's `inputs:` entry, the M3a-4 behaviour: each rule anchored on the due date
+    is blocked for that item."""
+    pack = edited_pack(B2B, ("  item.due_date: {type: date, required: true}", ""))
+    r = run(b2b(due=None), B2B, date(2026, 9, 30), pack=pack)
     assert r.lines == () and r.charges == ()
     assert statuses(r) == {
         ("blocked", "due_date_missing", "F-1", "late_penalty"),
@@ -155,7 +176,7 @@ def test_b2b_rate_cases() -> None:
     assert [x[3] for x in spans(no_clause, "late_penalty")] == [12_150_000]  # ECB 2,15 % + 10
     missing = run(b2b(clause=None), B2B, through)
     assert spans(missing, "late_penalty") == []
-    assert ("blocked", "input_missing", "F-1", "late_penalty") in statuses(missing)
+    assert ("blocked", "input_missing", None, None) in statuses(missing)  # the file (M3b-1)
 
 
 def test_the_legal_rate_follows_the_owner_category() -> None:
@@ -300,7 +321,9 @@ def test_a_judgment_makes_the_file_hors_calcul_from_its_date() -> None:
 
 
 def test_a_public_body_is_hors_calcul_from_the_servicing_start() -> None:
-    r = run(b2b(public_body=True), B2B, date(2026, 9, 30))
+    """On the committed pack (its `hors_calcul_if` cites C. commande publique R2192-31; the M3a-2
+    fixture no longer carries the cause, whose text design §3.1 does not quote)."""
+    r = run(b2b(public_body=True), B2B, date(2026, 9, 30), pack=real_b2b())
     assert r.lines == () and r.charges == ()
     assert ("hors_calcul", "public_body", None, None) in statuses(r)
 
@@ -584,7 +607,9 @@ def test_two_versions_with_other_rules_over_the_period_block_the_file() -> None:
     later = edited_pack(
         B2B,
         ("effective_from: 2019-04-26", "effective_from: 2026-06-01"),
-        ('plus_pp: "10"}', 'plus_pp: "9"}'),
+        # another rule the engine computes from (M3b-1 review round 1: L441-10 II's rates are now
+        # bound to their text, so a version with another ECB margin no longer loads)
+        ("    items: [invoice]\n    when:", "    items: [invoice, instalment]\n    when:"),
     )
     r = replay(b2b(), [fixture_pack(B2B), later], tables(), through=date(2026, 9, 30))
     assert r.lines == ()

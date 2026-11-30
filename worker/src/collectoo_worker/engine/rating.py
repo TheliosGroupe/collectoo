@@ -86,6 +86,8 @@ class Rater:
             return self.creditor_terms.penalty_clause if self.creditor_terms else None
         if path == "creditor_terms.cgv_rate_percent":
             return self.creditor_terms.cgv_rate_percent if self.creditor_terms else None
+        if path == "creditor_terms.cgv_legal_multiple":
+            return self.creditor_terms.legal_multiple if self.creditor_terms else None
         return term(self.contract_terms, path)
 
     def category(self, day: date) -> str | None:
@@ -157,11 +159,19 @@ class Rater:
             index = "ecb_mro"
         else:  # pragma: no cover - the loader refuses an unknown index (§7.6 rule 13)
             raise ValueError(f"unknown index {name}")
+        times = spec.get("times")
+        if "times_term" in spec:
+            # a clause's multiple of the index (« 3 fois le taux légal », M3b-1): the clause's own
+            # figure, as text
+            times = self.input(spec["times_term"])
+            if times is None:
+                return RateBlock("input_missing", spec["times_term"])
+            times = str(times)
         value = self.book.value(index, day, self.known_at)
         if isinstance(value, Missing):
             return RateGap(value.index, value.semester)
         self.rows_read[str(value.row_id)] = value.micro
-        scaled = _scaled(value.micro, spec.get("times"), spec.get("plus_pp"))
+        scaled = _scaled(value.micro, times, spec.get("plus_pp"))
         if isinstance(scaled, RateBlock):
             return scaled
         return RateAt(scaled, (str(value.row_id),))

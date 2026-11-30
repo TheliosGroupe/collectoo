@@ -195,3 +195,44 @@ def test_a_case_on_a_day_count_its_pack_refuses_is_invalid(tmp_path: Path) -> No
     path.write_text(text, encoding="utf-8")
     with pytest.raises(harness.CaseInvalid, match="refuse"):
         golden.run_case(path)
+
+
+# -- M3b-1: a case states the notes it expects (ADR-0015 « Left open », ENG-8) ---------------------
+
+
+def _below_floor() -> Path:
+    (path,) = [p for p in CASES if p.stem == "cgv-below-floor"]
+    return path
+
+
+def test_expected_notes_are_compared_as_a_set() -> None:
+    """A case that lists `expected.notes` is compared in full: a note missing, a note not expected
+    and another detail are each a French diff line."""
+    doc = yaml.safe_load(_below_floor().read_text(encoding="utf-8"))
+    result = golden.run_case(_below_floor()).result
+    doc["expected"]["notes"][1]["detail"] = "5.00 % < 8.26 %"
+    doc["expected"]["notes"].append({"code": "seller_included", "item": "F-3000"})
+    del doc["expected"]["notes"][0]
+    case = harness.parse_case(doc, name="cgv-below-floor", claim_type="b2b_invoice")
+    diffs = harness.compare(case, result)
+    assert "note attendue seller_included F-3000 : absente" in diffs, diffs
+    assert any(
+        d.startswith("note inattendue below_floor F-3000 late_penalty 2026-01-01") for d in diffs
+    ), diffs
+    assert any(d.startswith("note below_floor F-3000 late_penalty 2026-07-01") for d in diffs), (
+        diffs
+    )
+
+
+def test_a_case_without_expected_notes_does_not_compare_them() -> None:
+    doc = yaml.safe_load(_below_floor().read_text(encoding="utf-8"))
+    del doc["expected"]["notes"]
+    case = harness.parse_case(doc, name="cgv-below-floor", claim_type="b2b_invoice")
+    assert harness.compare(case, golden.run_case(_below_floor()).result) == []
+
+
+def test_an_expected_note_with_a_mistyped_key_is_refused() -> None:
+    doc = yaml.safe_load(_below_floor().read_text(encoding="utf-8"))
+    doc["expected"]["notes"][0]["details"] = "x"
+    with pytest.raises(harness.CaseInvalid, match="details"):
+        harness.parse_case(doc, name="cgv-below-floor", claim_type="b2b_invoice")

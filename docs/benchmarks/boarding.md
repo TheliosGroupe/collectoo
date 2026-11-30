@@ -94,3 +94,20 @@ Local run, 2026-11-30 (cloud session VM, 4 vCPU, fresh `supabase db reset`):
 make bench-boarding            # generate + measure
 cd worker && uv run python -m collectoo_worker.bench --loans 1000000 --out ../tmp/bench --reuse
 ```
+
+### The live calculation's marks (M3b-1)
+
+M3b-1 marks a file for its summary when it is confirmed (a statement trigger on `account`, staged → confirmed) and
+when its opening is posted (a statement trigger on `ledger_entry`): two marks per file, appended to
+`private.engine_summary_dirty`, one `engine` message. A tape's facts and terms mark nothing (the confirmation covers
+them). Local run, 2026-11-30 (cloud session VM, 4 vCPU, fresh `supabase db reset`):
+
+| Step | Time |
+|---|---|
+| 50k boarding end to end (budget 300 s) | 79 s (commit 20.4 s, confirmation job 23.4 s) |
+| The same before M3b-1 (M3a-2's run above) | 89 s (commit 25.5 s, confirmation job 24.7 s) |
+
+- Within the run-to-run noise: the marks are two set-based inserts of 50,000 rows in the confirmation job.
+- Review round 1 (2026-12-01): an ownership period now marks its file too (staged at boarding: the marking reads the
+  50,000 accounts by key and marks none, the confirmation marking them): 50k boarding end to end **80 s** (commit
+  22.7 s, confirmation job 23.3 s), the same VM — within the noise, budget 300 s.

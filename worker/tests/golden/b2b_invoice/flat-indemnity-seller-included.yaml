@@ -1,0 +1,30 @@
+# The seller already invoiced the €40 (its contract terms say so: `seller_included`): it is not charged a second time
+# (one €40 per late item, CJUE C-370/21 pt 26; OQ-56 default). The penalties still run:
+#   1 000,00 × 7,86 % × 60/365 = 12,92; × 8,25 % × 91/365 = 20,5684… → 20,57. TO VALIDATE; synthetic.
+schema: golden-case/1
+case: flat-indemnity-seller-included
+status: TO_VALIDATE
+source: "docs/design/m3b-1-plan.md §7; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-5000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-5000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-5000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  contract_terms: {seller_included: [b2b_flat_indemnity]}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+expected:
+  lines:
+    - {item: F-5000, component: late_penalty, from: 2026-05-02, to: 2026-07-01, days: 60, base: "1000.00", rate: "7.86", amount: "12.92"}
+    - {item: F-5000, component: late_penalty, from: 2026-07-01, to: 2026-09-30, days: 91, base: "1000.00", rate: "8.25", amount: "20.57"}
+  charges: []
+  totals: {principal: "1000.00", interest: "33.49", indemnity: "0.00", total: "1033.49"}
+  statuses: []
+  notes:
+    - {code: seller_included, item: F-5000, component: b2b_flat_indemnity, date: 2026-05-02}

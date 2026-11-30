@@ -76,7 +76,7 @@ export async function setClaimPolicy(formData: FormData): Promise<ActionResult> 
 
 /**
  * M3a-3 (design §2.2 #5, §13, D4): « Taux des pénalités (CGV) » — the client's clause for the invoices issued from a
- * date: its CGV rate, « pas de clause » or « inconnue », with the CGV (public.record_creditor_terms, admin at aal2). A
+ * date: its CGV rate, a multiple of the legal rate (M3b-1), « pas de clause » or « inconnue », with the CGV (public.record_creditor_terms, admin at aal2). A
  * correction supersedes the version of its date the page showed.
  */
 export async function recordCreditorTerms(formData: FormData): Promise<ActionResult> {
@@ -87,9 +87,14 @@ export async function recordCreditorTerms(formData: FormData): Promise<ActionRes
   // a correction keeps the date of the version it corrects (the page sends each version's date)
   const from = UUID.test(supersedes) ? field(formData, `from_${supersedes}`) : field(formData, "applies_from");
   if (!UUID.test(key) || !UUID.test(client)) return { error: "unknown" };
-  if (!["cgv_rate", "no_clause", "unknown"].includes(clause) || !DATE.test(from)) return { error: "creditor_terms_invalid" };
+  if (!["cgv_rate", "legal_rate_multiple", "no_clause", "unknown"].includes(clause) || !DATE.test(from)) {
+    return { error: "creditor_terms_invalid" };
+  }
   const rate = clause === "cgv_rate" ? rateFromText(field(formData, "cgv_rate")) : null;
   if (clause === "cgv_rate" && !rate) return { error: "creditor_terms_invalid" };
+  // « 3 fois le taux légal »: the multiple as written (text, never a JS number); the same bounds as a rate
+  const multiple = clause === "legal_rate_multiple" ? rateFromText(field(formData, "cgv_legal_multiple")) : null;
+  if (clause === "legal_rate_multiple" && !multiple) return { error: "creditor_terms_invalid" };
   const doc = field(formData, "document_id");
   if (clause !== "unknown" && !UUID.test(doc)) return { error: "creditor_terms_evidence" };
   const { supabase } = await staffSession();
@@ -103,6 +108,7 @@ export async function recordCreditorTerms(formData: FormData): Promise<ActionRes
     p_evidence_document_id: (UUID.test(doc) ? doc : null) as unknown as string,
     p_supersedes_id: (UUID.test(supersedes) ? supersedes : null) as unknown as string,
     p_reason: field(formData, "reason") || "CGV du client",
+    ...(multiple ? { p_cgv_legal_multiple: multiple } : {}),
   });
   return done(error, clientPath(formData));
 }

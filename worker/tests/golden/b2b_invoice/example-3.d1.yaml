@@ -8,9 +8,11 @@
 #   2026-06-15 → 2026-07-01, 16 days: 7 231,22 × 7,86 % × 16/365 = 24,9150… → 24,92;
 #   2026-07-01 → 2026-10-31, 122 days: 7 231,22 × 8,25 % × 122/365 = 199,4034… → 199,40.
 #   Total 7 231,22 + 24,92 + 199,40 = 7 455,54 €.
-# The supplier's clause « 3 × the legal rate » is not a fixed CGV rate, so the creditor terms say `unknown`: the
-# lower of 3 × the legal rate (« autres cas ») and ECB + 10 points, per semester — 2026-H1 min(7,86 %, 12,15 %),
-# 2026-H2 min(8,25 %, 12,40 %): the example's rates (plan founder question 4).
+# The supplier's clause « 3 × the legal rate » is recorded as it is written (M3b-1, plan docs/design/m3b-1-plan.md §1,
+# founder question 1): a CGV clause « multiple du taux légal » of 3, the legal rate of the creditor's category (« autres
+# cas ») per semester (OQ-54 default) — 3 × 2,62 % = 7,86 % in 2026-H1, 3 × 2,75 % = 8,25 % in 2026-H2: the example's
+# rates. On the committed pack (worker/rule_packs/), TO VALIDATE. The same figures with the clause « inconnue »:
+# example-3.unknown-clause.
 # Assumed inputs the example does not state: our servicing start (2026-04-15, after the due date) with the mandate
 # claiming penalties and the €40 from the legal start (design §8.5 « Pre-cut-off »): computed from the first late
 # day on the cut-off principal, the €40 dated at the servicing start.
@@ -18,7 +20,7 @@ schema: golden-case/1
 case: example-3.d1
 status: TO_VALIDATE
 source: "docs/CALCULATION_RULES.md §6 example 3; docs/design/m3-calculation.md §12 (D1 column)"
-pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
 conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
 as_of: 2026-10-31
 inputs:
@@ -28,7 +30,7 @@ inputs:
     - {id: F-2026-118, kind: invoice, issue_date: 2026-03-02, due_date: 2026-04-01}
   openings:
     - {item: F-2026-118, component: principal, date: 2026-04-15, amount: "12000.00"}
-  creditor_terms: {penalty_clause: unknown}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
   claim_policy:
     - {from: 2026-04-15, claimed: [late_penalty, b2b_flat_indemnity], pre_cutoff: from_legal_start}
   cash:

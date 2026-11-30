@@ -3,6 +3,8 @@
 # never in a migration, never activated: the consumer_instalment_loan packs come with M3b-4. Every reference is quoted
 # word for word as design §3.1 quotes it (read on LibreJustice on 2026-11-09). The date is the fixture's: design §3.1
 # reads L312-39 as « single version since 2016-10-10 ».
+# M3b-1 (ADR-0015 LR-6): every reference names the versions read (`versions_read`, the versions LibreJustice lists,
+# checked 2026-11-30), and every `until`, `start` and `hors_calcul_if` entry its reference.
 schema: rule-pack/1
 pack: consumer_instalment_loan.consumer_credit_pre_ccd2
 label_fr: "Crédit à la consommation amortissable, contrats en cours au 20 novembre 2026 (fixture de test)"
@@ -14,56 +16,67 @@ legal_references:
   ord_2025_880_art_99:
     title: "Ord. n° 2025-880 du 3 septembre 2025, art. 99"
     url: https://librejustice.fr/norm/fr/ordonnance-n-2025-880-du-3-septembre-2025-relative-au-credit-a-la-consommation/99
+    versions_read: ["2025-09-05/"]
     read_on: 2026-11-09
     quote: "Les contrats de crédit en cours au 20 novembre 2026 restent régis par les dispositions … dans leur rédaction antérieure …"
   l312_38:
     title: "C. conso art. L312-38"
     url: https://librejustice.fr/norm/fr/code-de-la-consommation/l312-38
+    versions_read: ["2016-07-01/"]
     read_on: 2026-11-09
     quote: "Aucune indemnité ni aucuns frais autres que ceux mentionnés aux articles L. 312-39 et L. 312-40 ne peuvent être mis à la charge de l'emprunteur …"
   l312_38_costs:
     title: "C. conso art. L312-38"
     url: https://librejustice.fr/norm/fr/code-de-la-consommation/l312-38
+    versions_read: ["2016-07-01/"]
     read_on: 2026-11-09
     quote: "… le remboursement des frais taxables … à l'exclusion de tout remboursement forfaitaire de frais de recouvrement."
   l312_39:
     title: "C. conso art. L312-39"
     url: https://librejustice.fr/norm/fr/code-de-la-consommation/l312-39
+    versions_read: ["2016-10-10/"]
     read_on: 2026-11-09
     quote: "… le remboursement immédiat du capital restant dû, majoré des intérêts échus mais non payés. Jusqu'à la date du règlement effectif, les sommes restant dues produisent les intérêts de retard à un taux égal à celui du prêt."
   l312_39_indemnity:
     title: "C. conso art. L312-39"
     url: https://librejustice.fr/norm/fr/code-de-la-consommation/l312-39
+    versions_read: ["2016-10-10/"]
     read_on: 2026-11-09
     quote: "… une indemnité qui, dépendant de la durée restant à courir du contrat et sans préjudice de l'application de l'article 1231-5 …"
   d312_16:
     title: "C. conso art. D312-16"
     url: https://librejustice.fr/norm/fr/code-de-la-consommation/d312-16
+    versions_read: ["2016-07-01/"]
     read_on: 2026-11-09
     quote: "Lorsque le prêteur exige le remboursement immédiat … une indemnité égale à 8 % du capital restant dû à la date de la défaillance."
   c_civ_1231_5:
     title: "C. civ. art. 1231-5 al. 5"
     url: https://librejustice.fr/norm/fr/code-civil/1231-5
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Sauf inexécution définitive, la pénalité n'est encourue que lorsque le débiteur est mis en demeure."
   c_civ_1343_1:
     title: "C. civ. art. 1343-1"
     url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Le paiement partiel s'impute d'abord sur les intérêts."
   c_civ_1343_1_rate:
     title: "C. civ. art. 1343-1"
     url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Le taux de l'intérêt conventionnel doit être fixé par écrit. Il est réputé annuel par défaut."
   cass_1re_2015_06_03:
     title: "Cass. 1re civ. 3 juin 2015, 14-15.655"
     url: https://librejustice.fr/decision/4RFRvshPTEfg
+    versions_read: ["2015-06-03/"]
     read_on: 2026-11-09
     quote: "… celle-ci ne peut, sauf disposition expresse et non équivoque, être déclarée acquise au créancier sans la délivrance d'une mise en demeure restée sans effet, précisant le délai dont dispose le débiteur pour y faire obstacle"
   cass_1re_2013_06_19:
     title: "Cass. 1re civ. 19 juin 2013, 12-16.651"
     url: https://librejustice.fr/decision/2ZI-pqS0t9Xq
+    versions_read: ["2013-06-19/"]
     read_on: 2026-11-09
     quote: "… le taux de l'intérêt conventionnel mentionné par écrit dans l'acte de prêt consenti à un consommateur ou un non-professionnel doit … être calculé sur la base de l'année civile"
   l722_14:
@@ -76,23 +89,51 @@ legal_references:
   l622_28:
     title: "C. com. art. L622-28"
     url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Le jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous intérêts de retard et majorations, à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un an ou de contrats assortis d'un paiement différé d'un an ou plus."
   r312_35:
     title: "C. conso art. R312-35"
     url: https://librejustice.fr/norm/fr/code-de-la-consommation/r312-35
+    versions_read: ["2020-01-01/"]
     read_on: 2026-11-09
     quote: "… dans les deux ans de l'événement qui leur a donné naissance à peine de forclusion … le non-paiement des sommes dues à la suite de la résiliation du contrat ou de son terme ; ou le premier incident de paiement non régularisé …"
   c_civ_2220:
     title: "C. civ. art. 2220"
     url: https://librejustice.fr/norm/fr/code-civil/2220
+    versions_read: ["2008-06-19/"]
     read_on: 2026-11-09
     quote: "Les délais de forclusion ne sont pas, sauf dispositions contraires … régis par le présent titre."
   c_civ_2241:
     title: "C. civ. art. 2241"
     url: https://librejustice.fr/norm/fr/code-civil/2241
+    versions_read: ["2008-06-19/"]
     read_on: 2026-11-09
     quote: "La demande en justice, même en référé, interrompt le délai de prescription ainsi que le délai de forclusion."
+  c_civ_1231_7:
+    title: "C. civ. art. 1231-7"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-7
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-11-09
+    quote: "… la condamnation à une indemnité emporte intérêts au taux légal même en l'absence de demande …"
+  c_civ_1343_5_al_2:
+    title: "C. civ. art. 1343-5 al. 2"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-5
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-11-09
+    quote: "… porteront intérêt à un taux réduit au moins égal au taux légal, ou que les paiements s'imputeront d'abord sur le capital."
+  l733_1:
+    title: "C. conso art. L733-1 2°"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l733-1
+    versions_read: ["2018-01-01/"]
+    read_on: 2026-11-09
+    quote: "Imputer les paiements, d'abord sur le capital"
+  l341_8:
+    title: "C. conso art. L341-8"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l341-8
+    versions_read: ["2016-07-01/2026-11-19"]
+    read_on: 2026-11-09
+    quote: "… l'emprunteur n'est tenu qu'au seul remboursement du capital suivant l'échéancier prévu …"
 inputs:
   contract_terms.contract_rate_percent: {type: rate, required: true}
   contract_terms.statutory_indemnity_clause: {type: boolean, required: false}
@@ -112,7 +153,7 @@ streams:
   - id: schedule_interest
     component: contractual_interest
     source: schedule
-    until: [{event: acceleration}, {event: surendettement_admissible}]
+    until: [{event: acceleration, ref: cass_1re_2015_06_03}, {event: surendettement_admissible, ref: l722_14}]
     ref: [c_civ_1343_1_rate, l722_14]
   - id: late
     component: late_interest
@@ -154,8 +195,8 @@ limitation:
     interrupted_by: [court_claim_filed]              # acknowledgement refused (2220)
     ref: [r312_35, c_civ_2220, c_civ_2241]
 hors_calcul_if:
-  - {event: surendettement_measures}
-  - {event: interest_forfeiture}
-  - {event: judgment}
-  - {event: judicial_delay, any: [reduced_rate, capital_first]}
-  - {terms: {rate_type: variable}}
+  - {event: surendettement_measures, ref: l733_1}
+  - {event: interest_forfeiture, ref: l341_8}
+  - {event: judgment, ref: c_civ_1231_7}
+  - {event: judicial_delay, any: [reduced_rate, capital_first], ref: c_civ_1343_5_al_2}
+  - {terms: {rate_type: variable}, ref: c_civ_1343_1_rate}

@@ -122,10 +122,14 @@ def test_every_fixture_reference_is_quoted_from_design_3_1(base: str) -> None:
 
 
 def test_the_fixtures_are_not_rule_packs() -> None:
-    """worker/rule_packs/ holds no claim-type pack in M3a-2: the b2b_invoice pack comes with M3b-1
-    (design §17)."""
-    assert rule_packs.load_dir(rule_packs.RULE_PACKS) == []
-    assert not [p for p in rule_packs.RULE_PACKS.iterdir() if "." in p.name and p.is_dir()]
+    """worker/rule_packs/ holds the packs committed slice by slice (design §17): since M3b-1 the
+    b2b_invoice pack only, never a fixture (whose label says so)."""
+    committed = rule_packs.load_dir(rule_packs.RULE_PACKS)
+    assert [p.code for p in committed] == ["b2b_invoice.commercial_b2b"]
+    assert all("fixture" not in p.label_fr for p in committed)
+    assert {p.document_sha256 for p in committed}.isdisjoint(
+        _load(VALID / path).document_sha256 for path in BASES.values()
+    )
 
 
 # -- one failing fixture per rule ------------------------------------------------------------------
@@ -766,11 +770,20 @@ def test_compute_sha256_ignores_labels_references_and_the_revision(tmp_path: Pat
 @pytest.mark.parametrize(
     "replace",
     [
-        [['plus_pp: "10"}\n        unknown', 'plus_pp: "11"}\n        unknown']],
-        [["offset_days: 1}", "offset_days: 2}"]],  # the €40 is fixed by D441-5: its day moves
-        [["first_day_offset: 1", "first_day_offset: 0"]],
+        # M3b-1: the €40's day, the B2B first day, the dispute hold and L441-10 II's rates are now
+        # fixed by their texts (statutory_constant, flat_indemnity_dispute_hold: their failing
+        # fixtures); what the engine computes from still moves the hash: the penalties and the €40
+        # on instalments too, another year, another hold
+        [["    items: [invoice]\n    base:", "    items: [invoice, instalment]\n    base:"]],
+        [["    items: [invoice]\n    when:", "    items: [invoice, instalment]\n    when:"]],
+        [["year: calendar", "year: ACT/365F"]],
         [["applies_by: accrual_day", "applies_by: invoice_issue_date"]],
-        [["hold_while: [{hold: dispute}]", "hold_while: []"]],
+        [
+            [
+                "hold_while: [{hold: dispute}]",
+                "hold_while: [{hold: dispute}, {hold: collective_proceeding}]",
+            ]
+        ],
     ],
 )
 def test_compute_sha256_follows_what_the_engine_computes(

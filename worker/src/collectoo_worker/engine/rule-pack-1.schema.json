@@ -147,6 +147,7 @@
         "item.issue_date",
         "creditor_terms.penalty_clause",
         "creditor_terms.cgv_rate_percent",
+        "creditor_terms.cgv_legal_multiple",
         "contract_terms.contract_rate_percent",
         "contract_terms.rate_type",
         "contract_terms.day_count",
@@ -258,8 +259,13 @@
         "fixing": {"enum": ["semester_start"]},
         "per": {"enum": ["semester"]},
         "times": {"$ref": "#/$defs/pct"},
-        "plus_pp": {"$ref": "#/$defs/pct"}
-      }
+        "times_term": {"$ref": "#/$defs/inputPath"},
+        "plus_pp": {"$ref": "#/$defs/pct"},
+        "floor_check": {"$ref": "#/$defs/indexRate"},
+        "below_floor": {"enum": ["apply_as_written_flagged"]}
+      },
+      "not": {"required": ["times", "times_term"]},
+      "dependentRequired": {"below_floor": ["floor_check"]}
     },
     "lowestOf": {
       "type": "object",

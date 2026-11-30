@@ -26,6 +26,7 @@ import argparse
 import hashlib
 import json
 import re
+import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -77,6 +78,12 @@ ERRORS = {
     "validation_not_signed": (
         "a migration writing rule_pack_validation that is not a signed entry's rendering"
     ),
+    "signed_cases_incomplete": (
+        "a validation migration new against the base whose signed entry lacks a listed case, or"
+        " lists"
+        " one changed since or not VALIDATED by its signer"
+    ),
+    "base_unreadable": "the base the migrations are compared with cannot be read (git)",
 }
 
 
@@ -379,12 +386,77 @@ def _check_migrations(
             )
 
 
+def _base_migrations(base: str, migrations: Path, repo: Path) -> set[str] | None:
+    """The migration files the base holds (`git ls-tree`: no checkout, a shallow fetch suffices);
+    None when the base cannot be read."""
+    try:
+        rel = migrations.resolve().relative_to(repo.resolve())
+        out = subprocess.run(  # noqa: S603 - git on the repository, the base ref as one argument
+            ["git", "ls-tree", "--name-only", base, f"{rel.as_posix()}/"],  # noqa: S607 - git on PATH
+            cwd=repo,
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    except (ValueError, OSError, subprocess.CalledProcessError):
+        return None
+    return {Path(line).name for line in out.splitlines() if line.endswith(".sql")}
+
+
+def _check_new_validations(  # noqa: PLR0913, PLR0917 - the trees, the base and where to report
+    entries: Sequence[Entry],
+    root: Path,
+    migrations: Path,
+    base: str,
+    repo: Path,
+    errors: list[SignoffError],
+) -> None:
+    """M3b-1 (ADR-0015 « Left open », ENG-7 part 1): a migration this branch adds (not on the base)
+    that writes rule_pack_validation renders a signed entry whose every listed case is present, with
+    its listed bytes, VALIDATED by the signer. Older migrations' entries are history: their cases
+    may have moved on since."""
+    old = _base_migrations(base, migrations, repo)
+    if old is None:
+        errors.append(SignoffError("base_unreadable", base, "git cannot list its migrations"))
+        return
+    for path in sorted(migrations.glob("*.sql")):
+        if path.name in old:
+            continue
+        text = path.read_text(encoding="utf-8")
+        if not _WRITES.search(_SQL_COMMENT.sub(" ", text)):
+            continue
+        for e in entries:
+            if not e.signed or _entry_faulty(e) or render_validation(e) not in text:
+                continue
+            for name, sha in e.cases:
+                case_path = root / e.claim_type / name
+                ok = case_path.is_file() and sha256_file(case_path) == sha
+                if ok:
+                    case = read_case(case_path)
+                    ok = case.status == "VALIDATED" and case.validated_by == e.signed_by
+                if not ok:
+                    errors.append(
+                        SignoffError(
+                            "signed_cases_incomplete",
+                            path.name,
+                            f"{e.claim_type}/{name} is missing, changed since the signature or not"
+                            f" VALIDATED by {e.signed_by}: a new validation row rests on every"
+                            " listed case",
+                        )
+                    )
+
+
 def _entry_faulty(entry: Entry) -> bool:
     return golden_set_sha256(entry.cases) != entry.golden_set_sha256
 
 
 def check(
-    root: Path = GOLDEN, *, migrations: Path = MIGRATIONS, rule_packs_root: Path = RULE_PACKS
+    root: Path = GOLDEN,
+    *,
+    migrations: Path = MIGRATIONS,
+    rule_packs_root: Path = RULE_PACKS,
+    base: str | None = None,
+    repo: Path = REPO,
 ) -> list[SignoffError]:
     errors: list[SignoffError] = []
     entries: list[Entry] = []
@@ -414,6 +486,8 @@ def check(
                     )
                 )
     _check_migrations(entries, migrations, errors)
+    if base is not None:
+        _check_new_validations(entries, root, migrations, base, repo, errors)
     return errors
 
 
@@ -460,7 +534,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="cmd", required=True)
     p_run = sub.add_parser("run")
     p_run.add_argument("--root", type=Path, default=GOLDEN)
-    sub.add_parser("check")
+    p_check = sub.add_parser("check")
+    p_check.add_argument(
+        "--base", help="a git ref (CI: origin/main): migrations new against it are checked in full"
+    )
     p_draft = sub.add_parser("draft")
     p_draft.add_argument("claim_type")
     p_draft.add_argument("pack")
@@ -485,7 +562,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1 if failed else 0
     if args.cmd == "check":
-        errors = check()
+        errors = check(base=args.base)
         for e in errors:
             out.write(f"{e}\n")
         return 1 if errors else 0

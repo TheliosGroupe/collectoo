@@ -117,8 +117,13 @@ class ClaimPolicy:
 
 @dataclass(frozen=True, slots=True)
 class CreditorTerms:
-    penalty_clause: str  # cgv_rate | no_clause | unknown
+    """The client's late-payment clause for the file's invoices (public.creditor_terms): a CGV rate,
+    a CGV multiple of the legal rate (« 3 fois le taux légal », M3b-1), « pas de clause » or
+    « inconnue »; rates and multiples as text."""
+
+    penalty_clause: str  # cgv_rate | legal_rate_multiple | no_clause | unknown
     cgv_rate_percent: str | None = None
+    legal_multiple: str | None = None
 
 
 @dataclass(frozen=True, slots=True)

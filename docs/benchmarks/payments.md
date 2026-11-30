@@ -399,3 +399,23 @@ The scale job's command as `ci.yml` runs it (`RECEIPT_FILES=5000`), right after 
 - the 50,000-line camt.053: the import job **26.1 s** (parse 4.8 s, ingest 9.5 s; 26.0 s), the same lines again 6.2 s
   (ingest 1.4 s);
 - 1,000 returns imported and linked in 26.2 s.
+
+## The live calculation's marks on allocation (M3b-1)
+
+Every allocation entry of a file marks it for its summary (a statement trigger on `ledger_entry`, appended to
+`private.engine_summary_dirty`; one `engine` message per transaction and servicer since review round 1, DBC-1). Never a lock: no unique key
+but the mark's own stamp, so an allocation run never waits on a mark and a command never waits on the run's marks.
+`test_allocation_scale_integration.py`, local run, 2026-11-30 (cloud session VM, 4 vCPU, fresh `supabase db reset`):
+
+| Step | Time |
+|---|---|
+| 50,000 files boarded | 68 s |
+| 50,000 credits imported and matched | 23.4 s |
+| 50,000 payments allocated (5 × 10k; post 7.9–8.8 s a chunk) | **54.1 s** (before M3b-1: 50.2–50.4 s, post 8.2–9.0 s) |
+| 1,000 returns imported and linked; nightly checks over 50,000 payments | 22.6 s; 3.4 s |
+
+- About 4 s more over 50,000 allocations (≈ 0.08 ms an allocation), within the job's 10 s per chunk and the run-to-run
+  spread; the allocation lock is held as long as before within that noise.
+- Review round 1 (2026-12-01; one message per transaction and servicer, the marking's transaction-local flag; the
+  same VM, the E2E's leftovers in the database): boarded 70 s, matched 24.1 s, **allocated 58.0 s** (post 8.7–9.6 s a
+  chunk, under the job's 10 s), returns 21.5 s, nightly checks 3.4 s — within the same spread.

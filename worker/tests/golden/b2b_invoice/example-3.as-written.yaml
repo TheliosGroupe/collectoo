@@ -6,11 +6,12 @@
 #   16 days: 7 233,81 × 7,86 % × 16/365 = 24,9239… → 24,92; 122 days at 8,25 %: 199,4748… → 199,47.
 #   Total 7 233,81 + 24,92 + 199,47 = 7 458,20 €. (Rounding the two later segments once would give 224,40 €
 #   instead of 224,39 €: design §12; the schema's only rounding is per line.)
+# The clause « 3 × le taux légal » recorded as written (multiple 3, M3b-1 plan §1): 7,86 % then 8,25 %.
 schema: golden-case/1
 case: example-3.as-written
 status: TO_VALIDATE
 source: "docs/CALCULATION_RULES.md §6 example 3; docs/design/m3-calculation.md §12 (column « as written in CALCULATION_RULES §6 »)"
-pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
 conventions: {first_day_offset: 0, year: ACT/365F, rounding: half_up_per_line}
 as_of: 2026-10-31
 inputs:
@@ -20,7 +21,7 @@ inputs:
     - {id: F-2026-118, kind: invoice, issue_date: 2026-03-02, due_date: 2026-04-01}
   openings:
     - {item: F-2026-118, component: principal, date: 2026-04-15, amount: "12000.00"}
-  creditor_terms: {penalty_clause: unknown}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
   claim_policy:
     - {from: 2026-04-15, claimed: [late_penalty, b2b_flat_indemnity], pre_cutoff: from_legal_start}
   cash:

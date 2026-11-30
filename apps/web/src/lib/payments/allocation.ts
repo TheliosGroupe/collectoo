@@ -31,6 +31,17 @@ export const COMPONENT_LABEL: Record<string, string> = {
   accrued_interest: "Intérêts échus",
   other_balances: "Autres sommes déclarées par le cédant",
   balancing_line: "Écart au solde légal déclaré",
+  // M3b-1: the engine's components (public.ledger_component's labels), named on the file page's « Conditions »
+  contractual_interest: "Intérêts conventionnels échus",
+  late_interest: "Intérêts de retard",
+  legal_interest: "Intérêts au taux légal",
+  late_penalty: "Pénalités de retard",
+  capitalised_interest: "Intérêts capitalisés",
+  statutory_indemnity: "Indemnité légale de défaillance",
+  b2b_flat_indemnity: "Indemnité forfaitaire pour frais de recouvrement",
+  contractual_indemnity: "Indemnité contractuelle (clause pénale)",
+  procedure_cost: "Frais taxables",
+  enforcement_cost: "Frais d'exécution forcée",
 };
 
 export function componentLabel(code: string): string {
