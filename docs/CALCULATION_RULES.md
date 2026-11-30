@@ -10,17 +10,23 @@
 - Money: integer **cents** + currency. Rates: `Decimal`. Never floats.
 - Every computed line in a statement of account (*décompte*) carries: component, base, rate, period, day count, legal/contract reference, rule-pack version.
 
-## 2. Engine conventions (proposed defaults — TO VALIDATE)
+## 2. Engine conventions (as built in M3a-4 — TO VALIDATE, founder decisions D1 and D2)
 
-| Topic | Default | Overridable by |
-|---|---|---|
-| Day count for late/legal interest | **Actual/365**; a period is `[start, end)`: `days = end − start` | Contract (e.g. 30/360, Actual/360 for some pro loans) |
-| Day count for contractual instalment interest | As per the amortisation schedule (imported or rebuilt; monthly rate = annual/12) | Contract |
-| Accrual posting | Interest accrued per **segment** (change of base, rate or rule) and posted at segment end | — |
-| Rounding | Full `Decimal` precision inside a segment; **round half-up to the cent** when posting a segment | Rule pack (e.g. banker's rounding if a client's system uses it, for reconciliation) |
-| Rate change inside a period | Split the period at the change date (legal rate semesters 1 Jan / 1 Jul; B2B ECB reference 1 Jan / 1 Jul; L313-3 +5 pts date) | — |
-| Leap years | Actual/365 even in a leap year (French practice "année civile" vs 366 is a known debate) | Rule pack flag `leap_year_basis: 365 \| 366` — TO VALIDATE |
-| Time zone | Business dates in Europe/Paris; timestamps stored UTC | — |
+The conventions are data: a block of each rule pack (`conventions:`, schema `rule-pack/1`), which a golden case may
+override to tell a convention from an error (design §7.1, §14.1). The engine (`collectoo_worker.engine`, `engine-1`; ADR-0015
+« Engine core and golden harness ») builds the defaults of design §20 D1 and D2; the alternatives below are the conventions
+as this section first wrote them, and every worked example of §6 runs under both (golden cases `example-N.d1` and
+`example-N.as-written`).
+
+| Topic | Built default (D1, D2) | Alternative (as first written here) | Overridable by |
+|---|---|---|---|
+| First day | the day after the triggering date: the due date ([L441-10](https://librejustice.fr/norm/fr/code-de-commerce/l441-10) II « exigibles le jour suivant la date de règlement »), the receipt of the mise en demeure, the acceleration (`first_day_offset: 1`) | the triggering date itself (`first_day_offset: 0`) | pack, golden case |
+| Period | `[first day, end)`: `days = end − start`; the base drops on a payment's day (the payment day is not charged on what it paid) and rises on a return's day; a décompte « au D » holds the days before D | the same | — |
+| Year | the calendar year: 365 days, **366 in a leap year**; a line is split only where the year length changes (`year: calendar`) | ACT/365 fixed, 365 days even in a leap year (`year: ACT/365F`) | pack, golden case; a professional loan's contract day count (`ACT/360`, `30/360`, `30E/360` with its own day formula) for its contract-rate streams; consumer packs refuse 360-day bases |
+| Rounding | each line (an economic segment: a maximal period of one stream on one item with the same base, rate, year length and state) rounded half-up to the cent once, in exact integers; a reading inside a line takes `round(exact to that day)`, so the total never depends on posting dates (design §8.4) | the same (« round half-up when posting a segment » gave the same lines in §6) | — |
+| Rates | integer micro-percent; `times`, `plus_pp` and `lowest_of` exact; a missing published rate stops the stream at the last known day (`provisional`), never guessed (§4.3) | — | — |
+| Schedule interest | as the schedule says (monthly rate = annual / 12, interest rounded per period, the last instalment adjusts) | — | contract |
+| Time zone | business dates in Europe/Paris; timestamps stored UTC | — | — |
 
 ## 3. Claim types × rule-pack parameters
 
@@ -194,6 +200,36 @@ Validation rules on load (schema + semantic):
 
 Computed with Python `Decimal`, round half-up to the cent at each posting. Script kept with the engine golden tests in M3.
 
+### As built (M3a-4): the four examples under both conventions
+
+The engine replays each example as a golden case (`worker/tests/golden/<claim_type>/example-N.d1.yaml` under D1 and D2,
+`example-N.as-written.yaml` under the conventions as §2 first wrote them), on the M3a-2 test-fixture packs and the real rate
+tables, to the cent. The texts below are the examples as first written; the inputs they leave unsaid (our servicing start,
+the notice before an acceleration, the creditor terms) are stated in each case file.
+
+| Example | Under D1 and D2 (built) | As written | Design §12 says | Status |
+|---|---|---|---|---|
+| 1 Consumer loan | **4 658,15 €** | **4 658,85 €** | 4 657,49 € / 4 658,19 € | **finding F1**: not reproducible from the rules as written |
+| 2 Professional loan | **22 143,22 €** | **22 147,37 €** | 22 143,23 € / 22 147,37 € | **finding F2** under D1 (one cent); as written reproduced |
+| 3 B2B invoice | **7 455,54 €** | **7 458,20 €** | 7 455,54 € / 7 458,20 € | reproduced |
+| 4 B2C invoice | **486,80 €** | **486,84 €** | 486,80 € / 486,84 € | reproduced |
+
+- **F1 — example 1 misses instalment #33.** The schedule rebuilt from the contract (10 000,00 € at 6 % over 48 months from
+  2023-04-05) equals the extract below to the cent, and its #33 falls due on **2025-12-05, before the 2025-12-10
+  acceleration**. Under the rules as written (schedule interest until the acceleration; D312-16 on the capital after the
+  last instalment due at the acceleration, step 4) #33's interest, 18,01 €, is échu (78,50 € in all, not 60,49 €) and the
+  D312-16 base is 3 385,76 € (270,86 €, not 288,21 €). D1: 4 246,66 + 78,50 + 62,13 + 270,86 = 4 658,15 €. Founder question
+  (plan `docs/design/m3a-4-plan.md` §9 q.1): correct the example (include #33), or move its acceleration before 2025-12-05.
+- **F2 — example 2 under D1, one cent.** Design §8.2 makes a line per stream on the stream's whole base, and the professional
+  loan's late stream has one base (capital and capitalised interest): after the capitalisation, 21 037,28 × 7,20 % × 30/365
+  = 124,49 €. Design §12 rounds the capital and the capitalised interest apart (115,76 + 8,74 = 124,50 €). Built as §8.2
+  (plan §9 q.2). As written, both give 128,64 €.
+- **Example 3's clause.** « 3 × the legal interest rate » is not a fixed CGV rate, so the creditor terms say « inconnue »:
+  the lower of 3 × the legal rate and ECB + 10 points, per semester — 7,86 % then 8,25 %, the example's rates (plan §9 q.4).
+- **Year (D2).** None of the four crosses a leap year, so both year conventions give the same figures; the cases
+  `leap-2024.d1` and `leap-2024.act365f` show the difference (60 days of 2024 at 5,07 % on 1 000,00 €: 8,31 € over 366
+  days, 8,33 € over 365).
+
 ### Example 1 — Consumer instalment loan (pre-CCD2 regime)
 
 **Inputs**
@@ -220,7 +256,9 @@ Computed with Python `Decimal`, round half-up to the cent at each posting. Scrip
 4. Indemnity 8 % of "capital restant dû à la date de la défaillance" ([D312-16](https://librejustice.fr/norm/fr/code-de-la-consommation/d312-16)), read as CRD after the last *due* instalment: 3 602.60 × 8 % = **288.21 €** (alternative reading on 4 246.66 → 339.73 €; OQ-5).
 5. Interest on unpaid instalments between their due dates and acceleration: **not included** (OQ-4).
 
-**Statement at 2026-03-10: 4 246.66 + 60.49 + 62.83 + 288.21 = 4 658.19 € — TO VALIDATE**
+**Statement at 2026-03-10: 4 246.66 + 60.49 + 62.83 + 288.21 = 4 658.19 € — TO VALIDATE** (*as built, M3a-4: instalment #33,
+due 2025-12-05, is before the acceleration; the rules as written give 4 658,85 € as written and 4 658,15 € under D1 — finding
+F1 above*)
 
 ### Example 2 — Professional / SME loan
 
@@ -245,7 +283,8 @@ Computed with Python `Decimal`, round half-up to the cent at each posting. Scrip
 5. 2026-09-30 → 2026-10-31 = 31 days: on capital 19 560.47 × 7.20 % × 31/365 = **119.61 €**; on capitalised interest 1 476.81 × 7.20 % × 31/365 = **9.03 €**.
 6. Late interest on #39 between 2025-09-10 and 2025-09-30: not included (contract-dependent).
 
-**Statement at 2026-10-31: 19 560.47 + 68.46 + 981.45 + 1 408.35 + 119.61 + 9.03 = 22 147.37 € — TO VALIDATE**
+**Statement at 2026-10-31: 19 560.47 + 68.46 + 981.45 + 1 408.35 + 119.61 + 9.03 = 22 147.37 € — TO VALIDATE** (*as built,
+M3a-4: reproduced as written; 22 143,22 € under D1 — finding F2 above*)
 
 ### Example 3 — B2B invoice
 
@@ -261,7 +300,8 @@ Computed with Python `Decimal`, round half-up to the cent at each posting. Scrip
 4. 2026-06-15 → 2026-07-01 = 16 days at 7.86 %: 7 233.81 × 7.86 % × 16/365 = **24.92 €**.
 5. 2026-07-01 → 2026-10-31 = 122 days at 8.25 %: 7 233.81 × 8.25 % × 122/365 = **199.47 €**.
 
-**Statement at 2026-10-31: 7 233.81 + 24.92 + 199.47 = 7 458.20 € — TO VALIDATE** (no collection fees: L111-8).
+**Statement at 2026-10-31: 7 233.81 + 24.92 + 199.47 = 7 458.20 € — TO VALIDATE** (no collection fees: L111-8). (*As built,
+M3a-4: reproduced; 7 455,54 € under D1.*)
 
 ### Example 4 — B2C invoice (energy subscription)
 
@@ -276,7 +316,7 @@ Computed with Python `Decimal`, round half-up to the cent at each posting. Scrip
 3. No €40 (B2B only), no collection fees (L111-8), no capitalisation (< 1 year).
 4. Limitation: 2 years ([L218-2](https://librejustice.fr/norm/fr/code-de-la-consommation/l218-2)), from when the creditor knew or should have known (Code civil 2224 start rule, ⚖️) → indicative deadline **2028-02-10**; interrupting events (acknowledgement, payment) to be tracked.
 
-**Statement at 2026-09-30: 480.00 + 3.55 + 3.29 = 486.84 € — TO VALIDATE**
+**Statement at 2026-09-30: 480.00 + 3.55 + 3.29 = 486.84 € — TO VALIDATE** (*as built, M3a-4: reproduced; 486,80 € under D1*)
 
 ## 6b. Allocation of payments (imputation) — M2b-4, M2b-6
 

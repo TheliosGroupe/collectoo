@@ -1,8 +1,8 @@
 # ADR-0015: Calculation engine and accrual posting (amends ADR-0005)
 
 - Status: Started — the rates part is accepted with M3a-1 (2026-11-30), the rule-pack format with M3a-2, the facts and
-  the ledger vocabulary with M3a-3; the engine, posting and décompte parts land with M3a-4 … M3c-3 (`docs/design/m3-calculation.md` §17) and are recorded here as
-  they are built.
+  the ledger vocabulary with M3a-3, the engine core and the golden harness with M3a-4; posting and the décompte land with
+  M3b-1 … M3c-3 (`docs/design/m3-calculation.md` §17) and are recorded here as they are built.
 - Date: 2026-11-30
 - Design: `docs/design/m3-calculation.md` (three-design panel and judge), §5.1, §6, §7, §13, §14; plans
   `docs/design/m3a-1-plan.md`, `docs/design/m3a-2-plan.md`. Founder decisions: §20 (pending; D5 is built as its
@@ -312,6 +312,113 @@ read and the walls its postings will meet.
   from tomorrow; and the client's « Taux des pénalités (CGV) » (a CGV rate as written, « pas de clause », « inconnue »).
   Rates are read as text (`::text`), never a JS number. Screenshots `m3-mandate-accessories` (mobile + desktop).
 
+## Decision — Engine core and golden harness (M3a-4)
+
+Plan `docs/design/m3a-4-plan.md`; design §8 (all), §9.1 and §9.3 (pure), §12, §14.1, §14.2, §17 row M3a-4. **Pure**: the
+engine computes and plans; it never reads or writes the database (posting is M3c-1). No migration.
+
+### The replay (`collectoo_worker.engine`, `engine-1`)
+- `replay(facts, packs, book, through, known_at, conventions, working_day)` replays one file from its servicing start —
+  earlier only for the pre-cut-off days a B2B claim policy asks for — to `through`. Modules: `numbers` (half-up once in
+  exact integers, design §8.4), `daycount` (conventions; calendar, ACT/365F, ACT/360, 30/360, 30E/360; CPC 641 month
+  arithmetic), `facts` (the inputs), `rating` (the pack's rate forms over `RateBook`), `timeline` (open segments),
+  `schedule` (the rebuilt French schedule), `rules` (starts, stops, hors calcul, claims, the version), `l313_3`,
+  `limitation`, `replay`, `plan`, `hashing`, `harness`. A static test bans float, clocks, I/O, the database, the network
+  and any LLM import from the package.
+- **Day order** (§8.2): the days before D, schedule interest due on D, charges due on D, capitalisation on D, cash events
+  on D (M2b order), then each stream's value for D onward from what is owed after all of it. **Deviation from §8.2's
+  wording**: its first sentence (« day d bears interest on what is owed after the cash events of day d − 1 ») contradicts
+  its second (« a payment on D stops interest on what it paid from D »), §8.3 and example 3; built as the second (finding
+  F3).
+- **Economic segments** per (item, stream), extended while the base, the rate value, the year length and the state are
+  equal (so a posting date, an equal rate row or a no-op pack version never splits a line), each line rounded once; a
+  reading inside a line takes `round(exact to that day)` and the line's own rounding when it closes, so totals never
+  depend on posting dates (property 3).
+- **Allocation inside the replay** (§8.6): at each cash date the slots are the replay's running balances (each open
+  segment rounded to that day; non-engine deltas dated later lower the availability as M2b's `FileBalances` does), the
+  policy the pack's default, then the stored or client policy where `overridable`, then `for_regime`; the unchanged
+  `cap_items` and `allocate`. Before an effective acceleration a loan's capital not yet due is held (the schedule's capital
+  after the last due instalment, §2.2 #17; every loan, whatever the pack's `not_yet_due_capital`, review round 1). A
+  netting keeps its given lines; a return reverses the lines at its date.
+- **Rules** — each from the pack or a design section that quotes its text:
+  - starts: due + offset; the earliest notice with a receipt date after the item's due date (a notice without one starts
+    nothing, `notice_without_receipt`; one received by the due date puts nothing on notice, `notice_before_due_date`,
+    OQ-102; on a loan, from a notice, only the capital due before its receipt bears interest); an acceleration effective
+    under the pack's `requires` (a live notice whose `regularisation_days` expired before it). **An event known only
+    from the tape starts nothing and adds no charge** (§5.2, D8). The pack's acceleration precondition applies to every
+    rule anchored on the acceleration, D312-16 included (§2.2 #10); any recorded acceleration still ends `until` streams
+    (claiming less);
+  - stops never resume; `suspend` covers `[from, to]` inclusive (M3a-3's guard); L622-28's `keep_if` keeps the contract rate
+    on the non-interest base only (« … les intérêts échus de ces créances ne peuvent produire des intérêts. »). **Design
+    §3.3 #6 is applied to every stream and charge**, whatever the pack lists: an admissibility (L722-14) and an opening
+    judgment (L622-28) stop every stream, schedule interest included (unless the pack's opening stop keeps a long loan's
+    contract rate: its schedule interest then keeps falling due, review round 1), and every charge; a judge's delay
+    suspends every stream but legal interest at the base rate (OQ-59 default, review round 1) and drops every charge
+    (as M3a-3's guards, which would refuse the posting anyway) — never more than the pack, only less;
+  - hors calcul from the earliest of the pack's `hors_calcul_if`, the universal causes of design §1 and D11 (a judgment,
+    surendettement measures, an interest forfeiture, a reduced-rate or capital-first order, a variable or actuarial
+    rate; review round 1) and its coverage (`first_late_day_from` per item); a
+    version no `applies_by` date selects, or several versions with other rules over the file's period, block the file as
+    a whole (M3b computes version changes; equal rules are one version, property 5);
+  - charges dated `max(trigger, servicing start)`, before the cut-off only with the policy's `from_legal_start`; dropped
+    in a stop or a delay; `hold_while` holds a charge while the hold is active at `through`; `unless`, `requires_term`,
+    `requires_event` (a non-tape event on or before the charge), one charge per `exclusive_group`;
+  - capitalisation a whole year after the first day of the stream whose base holds `capitalised_interest`, then a
+    whole year after each capitalisation: the same day and month, a 29 February's on 1 March (`daycount.a_year_after`,
+    the later of the counts from the first day and from the day before it; verifier lows): that
+    stream's unpaid interest plus every other unpaid interest due for a year or more (payments take a component's oldest
+    first), never on or after an opening of its loan or the file, never without the clause, never for consumer credit
+    or B2B;
+  - claimed components: the claim-policy version in force on the day (prospective; of two from one day, the higher
+    `version`; a waiver from origin removes a component from every earlier version); no policy, nothing;
+  - limitation: indicative dates per pack rule, interrupted (a new period from an interruption on or before the end) and
+    uninterrupted (OQ-67); R312-35's first unregularised incident computed from the schedule and the replay's balances
+    (estimated from the opening when the arrears predate our servicing start);
+  - L313-3: a step starting the day after two months (CPC 641) extended to the next working day (CPC 642, a calendar the
+    caller gives), legal-rate streams only, reduced by a JEX decision, suspended in a judge's delay; unit-tested, used by no
+    pack.
+- **Statuses**: `blocked` (an input missing, per item and component: due date, notice, notice without receipt,
+  acceleration not justified or only on the tape, an input, the owner category, the schedule, the contract date; or the
+  file: no version, versions that differ), `provisional` (a published rate missing from a semester: the stream stops
+  there), `hors_calcul`; notes for what the page shows without blocking (below the CGV floor, a charge held, in a stop,
+  before the cut-off, seller-included or barred, not claimed, a tape event ignored, stopped).
+- **Inputs hash**: sha256 of canonical JSON of every fact, voided events included, the pack versions and their
+  `compute_sha256`, the rate rows read and their values, the conventions, the engine and allocation versions, `through`,
+  `known_at`; inputs are sorted canonically, so their order changes neither the output nor the hash (property 8).
+
+### The plan (`engine.plan`)
+- Target entries keyed by what they are (`accrual` at each posting date of §9.1, `charge` per rule and item,
+  `capitalisation` per item, `allocation` and `return` per cash event); an entry equal to the target stays, any other is
+  reversed at its own date and the target posted at its date; §9.4 (d)'s order; `apply` gives what posting would leave. An
+  allocation whose lines change is restated at its date; when its cash total changes, the plan names it in `review` and is
+  not automatic (§10.2). Lines are compared, never hashes. **Past a hors-calcul date allocations are not the engine's**: the
+  plan neither restates nor reverses them (payments are then allocated on the ledger as it stands).
+
+### The golden harness and SIGNOFF (M3-12)
+- `worker/tests/golden/<claim_type>/<case>.yaml`, schema `golden-case/1`: inputs, a `conventions:` header, the date, the
+  expected lines, schedule interest, charges, capitalisations, allocations, totals, statuses and limitation dates, as text
+  euros and percents (the packs' YAML scan refuses a float). `python -m collectoo_worker.golden run` prints a French line
+  per difference (« F-2026-118 late_penalty 2026-06-15→2026-07-01 : attendu 24,93, obtenu 24,92 ») and the count to
+  validate; a new case is a new file. **Deviation**: a case's validation is `{VALIDATED: {by, date, source}}`, not
+  §14.1's `{by, on, source}`: YAML 1.1 reads a plain `on` key as a boolean, which the scan refuses.
+- **SIGNOFF.yaml** (`golden-signoff/1`), one per claim type, signed by the founder only, shipped unsigned. `golden check`
+  (CI `py` job, and a test on the real tree): every SIGNOFF well formed, its golden-set hash the hash of its list, its
+  signer a person's name (the `validated_by` rule); a signed entry names a committed pack version (never a fixture) and its
+  cases, where their bytes still match, are VALIDATED by the signer and run on that version; every VALIDATED case is in an
+  entry its validator signed, with its current bytes (so its expected values cannot change unless it is set back to
+  TO_VALIDATE); and **every migration writing `public.rule_pack_validation` is exactly the rendering of a signed entry**
+  (`validation_not_signed`) — the tie M3a-2 left open (LR-9). Like `version_not_generated`, a text scan: a reminder against
+  a mistake, not a guard against a deliberate author.
+
+### Worked examples (design §12): findings, not fudged
+- Examples 3 and 4 reproduce §12 under both conventions: 7 455,54 / 7 458,20 € and 486,80 / 486,84 €.
+- **F1**: example 1 skips instalment #33 (due 2025-12-05, before the 2025-12-10 acceleration); the rules as written give
+  4 658,15 € under D1 and 4 658,85 € as written (§12: 4 657,49 / 4 658,19 €). The cases carry the rules' figures, the
+  design's and the cause.
+- **F2**: example 2 under D1 rounds capital and capitalised interest apart in §12 (22 143,23 €); §8.2's one line per stream
+  gives 22 143,22 €. As written both give 22 147,37 €.
+- Founder questions with their defaults: plan §9.
+
 ## Consequences
 - Every rate the engine will post from is traceable to a quoted text and reproducible as known at any past moment.
 - A rule pack reaches the database through its generated migration, rendered from a file the validators passed (CI
@@ -473,7 +580,114 @@ slice's own migration (`20261207090000_calc_facts.sql`), tests first, each seen 
 - Recorded, not built (« Left open »): the evidence of a file's fact may still be a client-level document (LAW-4 a), and
   a title is never voided (LAW-4 c: « live » is gone from CPCE-09 and the ROADMAP).
 
+### M3a-4 review round 1 (2026-11-30)
+Tests first — each test of a fix seen failing on 0d04606; the boundary tests of ENG-5 and ENG-6 pass there and kill the
+reviewer's surviving mutants —, then a mutant per fix (each killed by the suites: `test_engine_rules.py`,
+`test_engine_plan.py`, `test_engine_golden.py`, `test_golden_signoff.py`, the properties); seven
+golden cases added, each failing on 0d04606 and computed by hand in exact fractions (`judicial-delay`,
+`acceleration-on-a-due-date`, `judgment`, `notice-before-due-date`, `legal-interest-before-acceleration`,
+`payment-before-acceleration`, `capital-first-order`): 25 cases, all TO VALIDATE.
+- **A judge's delay left loans' late interest running** (law, medium; MATH-LAW-1): only a stream listing
+  `{event: judicial_delay, mode: suspend}` was suspended (the B2B penalties). Now every stream is, whatever the pack
+  lists, but legal interest at the base rate (C. civ. 1343-5 al. 4; OQ-59 default « suspend everything except legal
+  interest at the base rate »); its L313-3 step already was; the schedule's contract interest is no « majoration » and
+  still falls due. Property 14 now covers every stream, the generators draw delays where loans' late streams run.
+- **Hors calcul only where the pack listed it** (law, medium; MATH-LAW-2): a judgment (D11), surendettement measures, an
+  interest forfeiture, a reduced-rate or capital-first order (1343-5 al. 2, §3.3 #7) and a variable or actuarial rate
+  (§1: « never approximated ») now make every file hors calcul (`rules.UNIVERSAL_HORS_CALCUL`). The pack's `inputs:`
+  block is still not read (« Left open »).
+- **A notice before the sum was due** (law, medium; MATH-LAW-3): C. civ. 1231-6 grants interest for « … retard dans le
+  paiement … »; a notice now counts for an invoice only when received after its due date (`notice_before_due_date`
+  otherwise), and on a loan a notice-started stream bears only on the capital due before the receipt (all of it when an
+  effective acceleration preceded the notice; each later notice extends it), so the professional fallback no longer
+  charges legal interest on capital that bears the schedule's interest. Conservative default, OQ-102.
+- **Capital not yet due prepaid on a professional loan** (money, medium; MATH-LAW-4): §8.6 step 1 holds a loan's capital
+  not yet due before an effective acceleration for every loan; it was held only when the pack said
+  `not_yet_due_capital` (the consumer fixture). New property: before an acceleration no payment takes principal beyond
+  the capital due.
+- **The input order decided** (determinism, medium; ENG-1): two claim-policy versions of one day were ordered by their
+  input order, the hash not. `ClaimPolicy.version` (public.claim_policy.version) orders them; the same day and version,
+  or two owner periods from one day (the table's exclusion forbids them), are refused as input errors
+  (`facts.check`). Property 8 shuffles policies, owners and close dates too.
+- **An emptied restatement planned as automatic** (money, medium; ENG-2): a restated allocation the target no longer has
+  (the whole payment a remainder) is now a cash-total change, named in `review` (design §10.2).
+- **An instalment due on the acceleration day** (law, medium; ENG-3, MATH-LAW-5): its interest was dropped while
+  D312-16 counted it due. Built as the plan's day order (schedule interest due on D before the events of D): échu, its
+  interest claimed, D312-16 on the capital after it (4 661,64 € on example 1's loan accelerated on #33's date).
+- **Schedule interest stopped under the L622-28 loan exception** (law, medium; ENG-4, MATH-LAW-8): the pack's opening
+  stop that keeps a long loan's contract rate now keeps its schedule interest too (`PointLine.kept`); a pack without
+  the exception (the consumer one) still stops it; property 14 exempts kept points from openings only.
+- **Boundary mutants survived** (tests, medium; ENG-5, ENG-6): unit tests at each boundary — capitalisation on the
+  opening day, a hold lifted on `through`, schedule interest after an admissibility or opening, a JEX majoration above
+  5 points, the pre-cut-off base with a later principal increase, interest due exactly a year before the anniversary,
+  a rate beyond six decimals — and generators biased to them (openings at anniversaries and before the acceleration,
+  `through` on a hold's lifting, notices around a due date). Each of the reviewer's surviving mutants is now killed.
+- Lows fixed: capitalisation anniversaries from the trigger (MATH-LAW-6); a pack's `refuse_day_counts` refuses the
+  conventions, in the replay and in a golden case (MATH-LAW-7); the SIGNOFF tie looks for a rendering where it counts
+  the writes (outside comments) and refuses a quoted date or revision with `signoff_schema` (ENG-7 2, 3); an expected
+  entry's keys are closed and required per section, and a capitalisation diff prints euros (ENG-8); the static test
+  bans `/` and a negative power (the schedule's instalment is now `Fraction(numerator, denominator)`) and a clock under
+  any module name (ENG-9). Design §12's table marks F1 and F2 beside the first-written figures (MATH-LAW-9: the hand
+  recomputation confirms both; the founder's answers to plan §9 questions 1 and 2 decide the corrections).
+- **Verifier lows** (the adversarial verifier of round 1, all low; tests first, each seen failing on 8986a10 or killing
+  its mutant, 15 mutants planted and killed): (1) a regression of the MATH-LAW-6 fix: counting the year from the day
+  before the first day capitalised a 1 March first day (an acceleration on 28 February 2023 under D1, or on 1 March
+  under offset 0) on 29 February 2024, a day early (876,11 € instead of 878,07 € on a 10 000 € loan; 1343-2 « … dus au
+  moins pour une année entière … »). The verifier's suggested count from the trigger gives the same 29 February under
+  D1, so neither is built: `daycount.a_year_after` takes the later of the two counts — the same day and month a year
+  later, a 29 February's on 1 March (CPC 641 ends that year on 28 February) — from the first day, then from each
+  capitalisation, so a 29 February first day capitalises on 1 March every year, 2028 included (the claiming-less
+  reading; founder question, plan §9 question 8, OQ-63). Unit tests under both offsets with the repro, property 23
+  (against a reference, both offsets' trigger counts), property 24 (the date generators reach 1 March before a leap
+  year) and a file property under both offsets. (2) A pack's `until` (the event that ends the schedule's interest) was
+  read across the file: an acceleration of loan L-1 dropped L-2's #34-#36; it now reads the instalment's loan's events
+  and the file's (`rules.of_kind` with the item). Two more reads of the same kind: the capitalisation's `never_after`
+  and the limitation's acceleration anchor (`non_payment_after_termination`) now read the loan's events and the
+  file's; the hors-calcul causes stay file-wide by design (D11: they freeze the file). (3) The static test also bans
+  `math`, `cmath`, `statistics`, `operator`, the builtin `pow` and true division by its method name
+  (`__truediv__`, `__rtruediv__`, `__itruediv__`, read on anything or named in a string), each in its self-control.
+  (4) Two boundaries tested: a payment on the acceleration day takes the whole capital (`_not_yet_due`'s `acc <= day`),
+  and a tape notice before the recorded one starts nothing (`notice_receipts` skips the tape). No golden figure
+  changes (25 cases, 0 diffs). Left open: an event-anchored charge of a file with several loans (below).
+- **Second verification** (three more lows, each with its mutant killed): (1) an opening stops the interest « de toutes
+  créances » (C. com. L622-28 al. 1) and an admissibility suspends every claim (C. conso L722-14), so
+  `facts.check` refuses a `collective_proceeding_opened` or `surendettement_admissible` tagged to one claim
+  (`DEBTOR_EVENTS`): read per loan, such an opening let another loan capitalise after it. The database already records
+  both on the file (`place_account_hold`, tape boarding) and LG010 refuses a capitalisation after any opening of the
+  account. (2) A file-level acceleration anchors every loan's forclusion (tested; the item-tagged half was). (3) The
+  static test also bans a complex literal or call, `__pow__`, `__rpow__`, `__ipow__`, `__float__`, `__complex__`,
+  `__builtins__`, the `builtins` module and array libraries; a method name assembled at run time is left to code review.
+
 ## Left open
+- M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
+  computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
+  (claiming less, never more). Default: per loan, each with its own acceleration and exclusive group, in the slice that
+  boards a file with several loans (M3b-3 instalment items, M3b-4 consumer pack), with a two-loan golden case.
+- M3a-4 review round 1 (ENG-7 1): a signed entry whose listed cases are missing or changed is history, so `golden check`
+  accepts it and its rendered migration although no VALIDATED case backs the new row. Default: with M3b-1 (the first
+  signed pack), `check` compares the migrations new against the base branch with the entry's cases, every one present,
+  VALIDATED and with its listed bytes; older entries stay history.
+- M3a-4 review round 1 (ENG-8): a case cannot state the notes it expects (below the CGV floor, a charge held or barred,
+  a tape event ignored). Default: an optional `expected.notes` section with the first case that needs it (M3b-1's CGV
+  below the floor).
+- M3a-4 review round 1 (ENG-10): the inputs hash does not cover the CPC 642 working-day calendar the L313-3 step reads (a
+  caller's predicate). Default: with M3c-1, when the calendar becomes a table, its version (or the answers the step read)
+  enters the hash; no pack uses the step meanwhile.
+- M3a-4 review round 1 (MATH-LAW-2): the engine does not read a pack's `inputs:` block (`required`, `allowed`): a missing
+  term blocks only the rule that reads it, and the one `allowed` the fixtures use (`rate_type: [fixed]`) is enforced by
+  the universal hors-calcul causes. Default: with M3b-1, a `required` input missing blocks the file, an `allowed`
+  violation is hors calcul, each with its status.
+- M3a-4 review round 1 (MATH-LAW-9): design §12 and CALCULATION_RULES §6 keep example 1's and example 2's first-written
+  figures beside the as-built notes (4 658,15 / 4 658,85 € and 22 143,22 € under the rules). Default: corrected once the
+  founder answers plan §9 questions 1 and 2.
+- M3a-4: the large-file p99 (design §15: 20 ms for 200 invoices and 50 payments) is not met — 106 ms median, two thirds in
+  the unchanged M2b waterfall run once per payment over 600 slots (`docs/benchmarks/engine.md`). Default: incremental slots
+  with `alloc-2` in M3c-2; the nightly estimate (≈ 27 s of engine time for 50,000 files) is within its 5 minutes.
+- M3a-4: claim-policy versions apply by day (accrual days, charge dates). Versions are prospective (M3a-3: from tomorrow
+  at the earliest), but a waiver from origin lowers earlier days, and the plan then restates the allocations it changes
+  (review when a cash total changes, §10.2); each allocation's stored policy (§8.6) comes with M3c-2. Several pack versions with other rules over one file's period block the file (M3b); the first unregularised incident is
+  an estimate when the arrears predate our servicing start; the €40 on each instalment of an invoice schedule (C-370/21
+  pt 25, OQ-56) needs instalment items (M3b-3).
 - Public buyers (R2192-31) and any rule needing the ECB rate on another day: hors calcul (design §1).
 - Pre-2015 legal rates and pre-2019 ECB rates: not loaded; a claim needing them is blocked.
 - M3a-2: ~~the DB side of the whitelist, the capitalisation refusal and the cost-title guard and the engine components~~
@@ -494,9 +708,9 @@ slice's own migration (`20261207090000_calc_facts.sql`), tests first, each seen 
   …`), an insert through a view over the table or after renaming it, passes it (each tried on this tree). Code
   review of every migration and the immutable version rows (ALWAYS triggers; a version never changes once inserted)
   are the guard; activation also needs the founder's validation. Default: kept as a reminder; no parser is built.
-- M3a-2: a validation row is not yet tied to the founder's signed `SIGNOFF.yaml` (LR-9). Default (M3a-4, with
-  SIGNOFF): CI fails unless every migration inserting into `rule_pack_validation` matches a `SIGNOFF.yaml` whose
-  golden-set sha256 equals the row's, signed by the founder.
+- ~~M3a-2: a validation row is not yet tied to the founder's signed `SIGNOFF.yaml` (LR-9).~~ Built with M3a-4: CI fails
+  unless every migration writing `rule_pack_validation` is exactly the rendering of an entry the founder signed (« Engine
+  core and golden harness », above).
 - M3a-2 (LR-5): the per-regime constraints listed under « Not validated in M3a-2 » (the L622-28 opening stop on every
   interest stream, the L722-14 stop on every consumer stream, the consumer late interest at the loan rate on capital
   only, the B2C legal interest from a `formal_notice`, the consumer calendar year). Default: each becomes a validator

@@ -1,0 +1,29 @@
+# Worked example 4 (example-4.d1) with a judgment recorded on 2026-06-01. Review round 1 (MATH-LAW-2): a judgment makes the
+# file hors calcul from its date for every pack, whatever its `hors_calcul_if` lists (design §1, §2.2 #8, D11: its heads
+# are the later judgment pack). The B2C fixture lists none. TO VALIDATE.
+# By hand: legal interest 480,00 × 2,62 % × 72/365 = 2,48 (2026-03-21 → 2026-06-01); nothing after. Total 482,48 €.
+schema: golden-case/1
+case: judgment
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §1, §2.2 #8 (D11); example 4 inputs; review round 1"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480J, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-2026-480, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-2026-480, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-4, kind: formal_notice, date: 2026-03-20, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+    - {id: JUG-4, kind: judgment, date: 2026-06-01, details: {court: "TJ Lyon", case_ref: "26/00042"}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+expected:
+  lines:
+    - {item: FAC-2026-480, component: legal_interest, from: 2026-03-21, to: 2026-06-01, days: 72, base: "480.00", rate: "2.62", amount: "2.48"}
+  totals: {principal: "480.00", interest: "2.48", total: "482.48"}
+  statuses:
+    - {state: hors_calcul, reason: judgment, since: 2026-06-01}

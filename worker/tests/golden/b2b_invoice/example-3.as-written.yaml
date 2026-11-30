@@ -1,0 +1,43 @@
+# Worked example 3 (docs/CALCULATION_RULES.md §6; docs/design/m3-calculation.md §12) under the conventions as
+# CALCULATION_RULES §2 wrote them: penalties from the due date itself (first_day_offset 0), ACT/365 fixed, each line
+# rounded half-up to the cent; the payment day is not charged. TO VALIDATE. Reproduces §12's 7 458,20 € to the cent:
+#   2026-04-01 → 2026-06-15, 75 days: 12 000,00 × 7,86 % × 75/365 = 193,8082… → 193,81;
+#   payment 5 000,00 €: 193,81 penalties, 40,00 indemnity, 4 766,19 principal → principal 7 233,81;
+#   16 days: 7 233,81 × 7,86 % × 16/365 = 24,9239… → 24,92; 122 days at 8,25 %: 199,4748… → 199,47.
+#   Total 7 233,81 + 24,92 + 199,47 = 7 458,20 €. (Rounding the two later segments once would give 224,40 €
+#   instead of 224,39 €: design §12; the schema's only rounding is per line.)
+schema: golden-case/1
+case: example-3.as-written
+status: TO_VALIDATE
+source: "docs/CALCULATION_RULES.md §6 example 3; docs/design/m3-calculation.md §12 (column « as written in CALCULATION_RULES §6 »)"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+conventions: {first_day_offset: 0, year: ACT/365F, rounding: half_up_per_line}
+as_of: 2026-10-31
+inputs:
+  account: {id: M-0042, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-15}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-2026-118, kind: invoice, issue_date: 2026-03-02, due_date: 2026-04-01}
+  openings:
+    - {item: F-2026-118, component: principal, date: 2026-04-15, amount: "12000.00"}
+  creditor_terms: {penalty_clause: unknown}
+  claim_policy:
+    - {from: 2026-04-15, claimed: [late_penalty, b2b_flat_indemnity], pre_cutoff: from_legal_start}
+  cash:
+    - {id: P1, date: 2026-06-15, amount: "5000.00"}
+expected:
+  lines:
+    - {item: F-2026-118, component: late_penalty, from: 2026-04-01, to: 2026-06-15, days: 75, base: "12000.00", rate: "7.86", amount: "193.81"}
+    - {item: F-2026-118, component: late_penalty, from: 2026-06-15, to: 2026-07-01, days: 16, base: "7233.81", rate: "7.86", amount: "24.92"}
+    - {item: F-2026-118, component: late_penalty, from: 2026-07-01, to: 2026-10-31, days: 122, base: "7233.81", rate: "8.25", amount: "199.47"}
+  charges:
+    - {item: F-2026-118, component: b2b_flat_indemnity, date: 2026-04-15, amount: "40.00"}
+  allocations:
+    - cash: P1
+      lines:
+        - {item: F-2026-118, component: late_penalty, amount: "193.81"}
+        - {item: F-2026-118, component: b2b_flat_indemnity, amount: "40.00"}
+        - {item: F-2026-118, component: principal, amount: "4766.19"}
+      remainder: "0.00"
+  totals: {principal: "7233.81", interest: "224.39", indemnity: "0.00", total: "7458.20"}
+  statuses: []

@@ -1,0 +1,50 @@
+# Worked example 2 (docs/CALCULATION_RULES.md §6; docs/design/m3-calculation.md §12) under the conventions as
+# CALCULATION_RULES §2 wrote them: the first day is the acceleration day itself (first_day_offset 0), ACT/365 fixed,
+# each line rounded half-up to the cent. TO VALIDATE. Reproduces design §12's 22 147,37 € to the cent:
+#   late interest 2025-09-30 → 2026-09-30, 365 days: 1 408,35; capitalisation at the anniversary 2026-09-30:
+#   1 408,35 + 68,46 (#39, due since 2025-09-10) = 1 476,81; 2026-09-30 → 2026-10-31, 31 days:
+#   21 037,28 × 7,20 % × 31/365 = 128,6444… → 128,64 (rounded on the capital and the capitalised interest apart,
+#   119,61 + 9,03, it is 128,64 as well: see finding F2 in example-2.d1.yaml).
+#   Total 19 560,47 + 1 476,81 + 128,64 + 981,45 = 22 147,37 €.
+schema: golden-case/1
+case: example-2.as-written
+status: TO_VALIDATE
+source: "docs/CALCULATION_RULES.md §6 example 2; docs/design/m3-calculation.md §12 (column « as written in CALCULATION_RULES §6 »)"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 0, year: ACT/365F, rounding: half_up_per_line}
+as_of: 2026-10-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+  charges:
+    - {item: PRO-2022-7, component: contractual_indemnity, date: 2025-09-30, base: "19628.93", percent: "5", amount: "981.45"}
+  lines:
+    - {item: PRO-2022-7, component: late_interest, from: 2025-09-30, to: 2026-09-30, days: 365, base: "19560.47", rate: "7.2", amount: "1408.35"}
+    - {item: PRO-2022-7, component: late_interest, from: 2026-09-30, to: 2026-10-31, days: 31, base: "21037.28", rate: "7.2", amount: "128.64"}
+  capitalisations:
+    - {item: PRO-2022-7, date: 2026-09-30, amount: "1476.81", moves: {late_interest: "1408.35", contractual_interest: "68.46"}}
+  totals: {principal: "19560.47", interest: "1605.45", indemnity: "981.45", total: "22147.37"}
+  statuses: []

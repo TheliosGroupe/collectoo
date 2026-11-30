@@ -1,0 +1,26 @@
+# C. conso L722-14: no interest « à compter de la date de recevabilité » — the stream stops on the admissibility date
+# (2026-05-15 not charged). 480,00 × 2,62 % × 55/365 = 1,8950… → 1,90.
+schema: golden-case/1
+case: l722-14
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480E, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-E, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-E, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED, kind: formal_notice, date: 2026-03-20, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+    - {id: ADM, kind: surendettement_admissible, date: 2026-05-15}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+expected:
+  lines:
+    - {item: FAC-E, component: legal_interest, from: 2026-03-21, to: 2026-05-15, days: 55, base: "480.00", rate: "2.62", amount: "1.90"}
+  totals: {principal: "480.00", interest: "1.90", total: "481.90"}
+  statuses: []

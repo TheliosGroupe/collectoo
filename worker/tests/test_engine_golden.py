@@ -1,0 +1,197 @@
+"""The golden harness (ROADMAP M3-12; design §14.1; plan docs/design/m3a-4-plan.md §4): every case
+under worker/tests/golden/<claim_type>/ passes to the cent, the diff is readable line by line, and a
+new case needs no code."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import yaml
+
+from collectoo_worker import golden
+from collectoo_worker.engine import harness
+
+CASES = golden.case_paths()
+
+
+def test_the_cases_are_found() -> None:
+    names = {p.stem for p in CASES}
+    for n in (1, 2, 3, 4):
+        assert f"example-{n}.d1" in names, n
+        assert f"example-{n}.as-written" in names, n
+    assert {p.parent.name for p in CASES} == {
+        "consumer_instalment_loan",
+        "professional_loan",
+        "b2b_invoice",
+        "b2c_invoice",
+    }
+    assert not any(p.name == "SIGNOFF.yaml" for p in CASES)
+
+
+@pytest.mark.parametrize("path", CASES, ids=[f"{p.parent.name}/{p.stem}" for p in CASES])
+def test_golden_case(path: Path) -> None:
+    outcome = golden.run_case(path)
+    assert outcome.diffs == [], "\n" + "\n".join(outcome.diffs)
+
+
+def test_both_conventions_of_each_example_differ_as_d1_says() -> None:
+    """D1: under the as-written convention the first day is the triggering date itself, so each
+    example's interest is higher than under D1 (design §12)."""
+    for n in (1, 2, 3, 4):
+        (d1,) = [p for p in CASES if p.stem == f"example-{n}.d1"]
+        (aw,) = [p for p in CASES if p.stem == f"example-{n}.as-written"]
+        total_d1 = golden.run_case(d1).result.totals()["total"]
+        total_aw = golden.run_case(aw).result.totals()["total"]
+        assert total_d1 < total_aw, n
+
+
+def _example_3() -> Path:
+    (path,) = [p for p in CASES if p.stem == "example-3.d1"]
+    return path
+
+
+def test_the_diff_names_item_component_period_expected_and_obtained_to_the_cent() -> None:
+    case = golden.read_case(_example_3())
+    doc = yaml.safe_load(_example_3().read_text(encoding="utf-8"))
+    doc["expected"]["lines"][1]["amount"] = "24.93"
+    doc["expected"]["totals"]["total"] = "7455.55"
+    wrong = harness.parse_case(doc, name=case.name, claim_type=case.claim_type)
+    diffs = harness.compare(wrong, golden.run_case(_example_3()).result)
+    assert "F-2026-118 late_penalty 2026-06-15→2026-07-01 : attendu 24,93, obtenu 24,92" in diffs
+    assert "total : attendu 7 455,55, obtenu 7 455,54" in diffs
+
+
+def test_a_missing_and_an_unexpected_line_are_named() -> None:
+    doc = yaml.safe_load(_example_3().read_text(encoding="utf-8"))
+    removed = doc["expected"]["lines"].pop(2)
+    doc["expected"]["lines"].append({**removed, "from": "2026-07-02", "days": 121})
+    case = harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
+    diffs = harness.compare(case, golden.run_case(_example_3()).result)
+    assert any("2026-07-02→2026-10-31 : attendu" in d and "absente" in d for d in diffs), diffs
+    assert any("2026-07-01→2026-10-31 : inattendue" in d for d in diffs), diffs
+
+
+def _tree(tmp_path: Path) -> Path:
+    root = tmp_path / "golden"
+    (root / "b2c_invoice").mkdir(parents=True)
+    return root
+
+
+def test_a_new_case_needs_no_code(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (src,) = [p for p in CASES if p.stem == "example-4.d1"]
+    text = src.read_text(encoding="utf-8").replace("case: example-4.d1", "case: dropped-in")
+    (root / "b2c_invoice" / "dropped-in.yaml").write_text(text, encoding="utf-8")
+    report = golden.run(root)
+    assert [(o.path.name, o.diffs) for o in report.outcomes] == [("dropped-in.yaml", [])]
+    assert report.to_validate == 1
+
+
+def test_the_runner_prints_the_diff_and_the_count_to_validate(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = _tree(tmp_path)
+    (src,) = [p for p in CASES if p.stem == "example-4.d1"]
+    text = src.read_text(encoding="utf-8").replace("case: example-4.d1", "case: wrong")
+    text = text.replace('amount: "3.29"', 'amount: "3.30"')
+    (root / "b2c_invoice" / "wrong.yaml").write_text(text, encoding="utf-8")
+    assert golden.main(["run", "--root", str(root)]) == 1
+    out = capsys.readouterr().out
+    assert "FAC-2026-480 legal_interest 2026-07-01→2026-09-30 : attendu 3,30, obtenu 3,29" in out
+    assert "1 cas à valider" in out
+    assert golden.main(["run"]) == 0
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ('amount: "3.29"', "amount: 3.29", "float"),
+        ('amount: "3.29"', 'amount: "3.291"', "two decimals"),
+        ('rate: "2.75"', 'rate: "2.7500001"', "six decimals"),
+        ("schema: golden-case/1", "schema: golden-case/9", "schema"),
+        ("case: example-4.d1", "case: another-name", "file name"),
+        ("as_of: 2026-09-30", "as_of: 30/09/2026", "date"),
+        ("  claim_policy:", "  unknown_key: 1\n  claim_policy:", "unknown"),
+    ],
+)
+def test_malformed_cases_are_refused_with_their_reason(
+    tmp_path: Path, old: str, new: str, message: str
+) -> None:
+    root = _tree(tmp_path)
+    (src,) = [p for p in CASES if p.stem == "example-4.d1"]
+    text = src.read_text(encoding="utf-8")
+    assert old in text
+    path = root / "b2c_invoice" / "example-4.d1.yaml"
+    path.write_text(text.replace(old, new, 1), encoding="utf-8")
+    with pytest.raises(harness.CaseInvalid, match=message):
+        golden.read_case(path)
+
+
+def test_a_case_with_rate_overrides_is_never_validated(tmp_path: Path) -> None:
+    root = _tree(tmp_path)
+    (src,) = [p for p in CASES if p.stem == "missing-rate"]
+    text = src.read_text(encoding="utf-8").replace(
+        "status: TO_VALIDATE", "status: {VALIDATED: {by: Jean Martin, date: 2026-12-01, source: x}}"
+    )
+    path = root / "b2c_invoice" / "missing-rate.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(harness.CaseInvalid, match="synthetic rates"):
+        golden.read_case(path)
+
+
+@pytest.mark.parametrize(
+    ("section", "index", "edit", "message"),
+    [
+        ("lines", 0, {"rate_percent": "9.99"}, "rate_percent: unknown key"),
+        ("lines", 0, {"dayz": 999}, "dayz: unknown key"),
+        ("charges", 0, {"hold": True}, "hold: unknown key"),
+        ("lines", 0, {"amount": None}, "amount: missing"),
+        ("lines", 0, {"from": None}, "from: missing"),
+        ("statuses", None, {"state": "blocked"}, "reason: missing"),
+        ("totals", None, {"grand_total": "1.00"}, "grand_total: unknown key"),
+    ],
+)
+def test_an_expected_entry_with_a_mistyped_or_missing_key_is_refused(
+    section: str, index: int | None, edit: dict[str, object], message: str
+) -> None:
+    """Review round 1 (ENG-8): a key the runner does not compare is refused, never ignored, and a
+    missing one is named instead of a KeyError."""
+    doc = yaml.safe_load(_example_3().read_text(encoding="utf-8"))
+    if section == "statuses":
+        doc["expected"]["statuses"] = [edit]
+    elif section == "totals":
+        doc["expected"]["totals"].update(edit)
+    else:
+        entry = doc["expected"][section][index]
+        for k, v in edit.items():
+            if v is None:
+                entry.pop(k)
+            else:
+                entry[k] = v
+    with pytest.raises(harness.CaseInvalid, match=message):
+        harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
+
+
+def test_a_capitalisation_diff_is_in_euros() -> None:
+    (path,) = [p for p in CASES if p.stem == "example-2.d1"]
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    doc["expected"]["capitalisations"][0]["moves"]["late_interest"] = "1408.36"
+    case = harness.parse_case(doc, name="example-2.d1", claim_type="professional_loan")
+    diffs = harness.compare(case, golden.run_case(path).result)
+    assert any("late_interest 1 408,36" in d and "late_interest 1 408,35" in d for d in diffs), (
+        diffs
+    )
+
+
+def test_a_case_on_a_day_count_its_pack_refuses_is_invalid(tmp_path: Path) -> None:
+    """The consumer pack refuses 360-day bases (Cass. 1re civ. 19 juin 2013; design §7.5): a case
+    cannot encode such a figure as expected (review round 1, MATH-LAW-7)."""
+    root = tmp_path / "golden"
+    (root / "consumer_instalment_loan").mkdir(parents=True)
+    (src,) = [p for p in CASES if p.stem == "example-1.d1"]
+    text = src.read_text(encoding="utf-8").replace("year: calendar", "year: ACT/360")
+    path = root / "consumer_instalment_loan" / "example-1.d1.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(harness.CaseInvalid, match="refuse"):
+        golden.run_case(path)

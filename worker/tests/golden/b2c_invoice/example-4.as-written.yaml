@@ -1,0 +1,32 @@
+# Worked example 4 (docs/CALCULATION_RULES.md §6; docs/design/m3-calculation.md §12) under the conventions as
+# CALCULATION_RULES §2 wrote them: from the day of the notice's receipt itself (first_day_offset 0), ACT/365 fixed,
+# each line rounded half-up to the cent. TO VALIDATE. Reproduces design §12's 486,84 € to the cent:
+#   2026-03-20 → 2026-07-01, 103 days: 480,00 × 2,62 % × 103/365 = 3,5488… → 3,55; then 91 days at 2,75 %: 3,29.
+#   Total 486,84 €.
+schema: golden-case/1
+case: example-4.as-written
+status: TO_VALIDATE
+source: "docs/CALCULATION_RULES.md §6 example 4; docs/design/m3-calculation.md §12 (column « as written in CALCULATION_RULES §6 »)"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 0, year: ACT/365F, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-2026-480, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-2026-480, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-4, kind: formal_notice, date: 2026-03-20, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+expected:
+  lines:
+    - {item: FAC-2026-480, component: legal_interest, from: 2026-03-20, to: 2026-07-01, days: 103, base: "480.00", rate: "2.62", amount: "3.55"}
+    - {item: FAC-2026-480, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "6.84", indemnity: "0.00", total: "486.84"}
+  statuses: []
+  limitation:
+    - {item: FAC-2026-480, kind: prescription, from: 2026-02-10, date: 2028-02-10, uninterrupted: 2028-02-10}

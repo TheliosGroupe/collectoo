@@ -713,6 +713,27 @@ hors_calcul_if: [{event: surendettement_measures}, {event: interest_forfeiture},
 
 ## 8. Engine (pure Python, `collectoo_worker.engine`, `engine-1`)
 
+> **As built (M3a-4, 2026-11-30):** `docs/design/m3a-4-plan.md`, ADR-0015 « Engine core and golden harness ». The replay,
+> the plan and the golden harness are built, pure (no database read or write; posting is M3c-1). Deviations and findings:
+> §8.2's first sentence (« day d bears interest on what is owed after the cash events of day d − 1 ») contradicts its second
+> and example 3 — built as « a payment on D stops interest on what it paid from D » (F3); §3.3 #6's stops are applied to
+> every stream and charge whatever the pack lists (claiming less, never more); an event known only from the tape starts
+> nothing and adds no charge (§5.2, D8), and the pack's acceleration precondition binds D312-16 too (§2.2 #10); past a
+> hors-calcul date the plan leaves allocations alone; the large-file p99 of §15 is not met (106 ms median against 20 ms,
+> two thirds in the unchanged M2b waterfall; `docs/benchmarks/engine.md`).
+> **Review round 1 (2026-11-30)**, also whatever the pack lists: a judge's delay suspends every stream but legal interest at
+> the base rate (§3.1, OQ-59 default) — the schedule's contract interest still falls due —, and the schedule's interest
+> keeps falling due after an opening where the pack's opening stop keeps a long loan's contract rate (§3.3 #6); a
+> judgment, surendettement measures, an interest forfeiture, a reduced-rate or capital-first order and a variable or
+> actuarial rate make every file hors calcul (§1, D11); a loan's capital not yet due is held before an effective
+> acceleration (§8.6 step 1) and, from a notice, legal interest bears only on what was due before its receipt (an invoice
+> due on or after it, nothing: OQ-102); an instalment due on the acceleration day is échu (its interest claimed, D312-16 on
+> the capital after it); capitalisation comes a whole year after the first day, then after each capitalisation, the later
+> of the counts from the first day and from the trigger (a 29 February or a 1 March first day → 1 March; OQ-63); a
+> pack's `until`, the capitalisation's `never_after` and the limitation's acceleration anchor read the loan's events and
+> the file's, never another loan's; a pack's `refuse_day_counts` refuses the conventions too; two claim-policy versions
+> of one day go by their `version` (the same day and number, or two owner periods from one day, are an input error).
+
 ### 8.1 Inputs and outputs
 
 **Inputs** are loaded set-based by a thin repository, through analysed temp tables (ARCHITECTURE §4, `stats_helpers` adverse settings):
@@ -989,10 +1010,20 @@ année civile ; chaque ligne arrondie au centime.  Barème b2b_invoice 2019-04-2
 
 ## 12. Worked examples under the conventions (TO VALIDATE; exact integers, half-up per line)
 
+> **As built (M3a-4, 2026-11-30):** examples 3 and 4 reproduce this table to the cent under both conventions (golden cases
+> `example-N.d1` and `example-N.as-written`). Two figures do not follow from the rules as written, and are reported, not
+> fudged (`docs/design/m3a-4-plan.md` §7; founder questions 1 and 2 of its §9):
+> - **F1, example 1**: instalment #33 falls due on 2025-12-05, before the 2025-12-10 acceleration (the rebuilt schedule
+>   equals the extract to the cent). Its interest (18,01 €) is échu and D312-16's base is the capital after #33,
+>   3 385,76 € (270,86 €): **4 658,15 €** under D1, **4 658,85 €** as written (this table: 4 657,49 / 4 658,19 €).
+> - **F2, example 2 under D1**: this table rounds the capital and the capitalised interest apart (115,76 + 8,74 €); §8.2's
+>   one line per stream on its whole base gives 124,49 €, so **22 143,22 €** (this table: 22 143,23 €). As written both
+>   give 22 147,37 €.
+
 | Example | As written in CALCULATION_RULES §6 | Under D1 (day after; payment day not charged) | What changes |
 |---|---|---|---|
-| 1 Consumer loan | late interest 90 days 62,83 € → **4 658,19 €** | 89 days 62,13 € → **4 657,49 €** | first day 2025-12-11; D312-16 base at the acceleration date = 3 602,60 € (288,21 €) unchanged |
-| 2 Professional loan | 365 + 31 days → **22 147,37 €** | first day 2025-10-01, year 1 = 365 days (1 408,35 €), capitalisation on 2026-10-01, then 30 days: 115,76 € + 8,74 € → **22 143,23 €** | anniversary moves with the first day (OQ-63) |
+| 1 Consumer loan | late interest 90 days 62,83 € → **4 658,19 €** (F1: the rules give 4 658,85 €) | 89 days 62,13 € → **4 657,49 €** (F1: the rules give 4 658,15 €) | first day 2025-12-11; D312-16 base at the acceleration date = 3 602,60 € (288,21 €) unchanged (F1: 3 385,76 €, 270,86 €) |
+| 2 Professional loan | 365 + 31 days → **22 147,37 €** | first day 2025-10-01, year 1 = 365 days (1 408,35 €), capitalisation on 2026-10-01, then 30 days: 115,76 € + 8,74 € → **22 143,23 €** (F2: one line, 124,49 €, gives 22 143,22 €) | anniversary moves with the first day (OQ-63) |
 | 3 B2B invoice | 75 / 16 / 122 days → **7 458,20 €** | 74 / 16 / 122 days: 191,22 / 24,92 / 199,40 → **7 455,54 €** | allocation 191,22 / 40,00 / 4 768,78 |
 | 4 B2C invoice | 103 + 91 days → **486,84 €** | 102 + 91 days: 3,51 + 3,29 → **486,80 €** | first day 2026-03-21 |
 
