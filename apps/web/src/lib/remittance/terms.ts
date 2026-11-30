@@ -386,6 +386,14 @@ export function identityErrorCode(message: string): ErrorCode {
     ["payout account refused: bad_attestation", "payout_bad_attestation"],
     // (review round 1, CC-3) the event and payout-account commands wait 2 s at most for the payout_accounts: lock
     ["lock timeout", "payout_accounts_busy"],
+    // M3a-3: the mandate's accessories and the client's CGV (public.set_claim_policy, public.record_creditor_terms)
+    ["claim policy: the scope's latest version", "accessories_stale"],
+    ["claim policy: a policy is prospective", "accessories_prospective"],
+    ["claim policy: a waiver from origin", "accessories_lower_only"],
+    ["claim policy:", "accessories_invalid"],
+    ["creditor terms: they are not the current", "creditor_terms_stale"],
+    ["creditor terms: the evidence", "creditor_terms_evidence"],
+    ["creditor terms:", "creditor_terms_invalid"],
     ["changed since", "changed_since_read"],
     ["a legal name is required", "legal_name_required"],
     ["invalid SIREN", "siren_invalid"],

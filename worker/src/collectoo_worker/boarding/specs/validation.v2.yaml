@@ -18,6 +18,10 @@ severity:
   impossible_date: blocking
   bad_date: blocking
   bad_amount: blocking
+  bad_rate: blocking                 # M3a-3: a rate that is not a percentage (0 to 100, 6 decimals)
+  fact_in_future: blocking           # M3a-3: a notice or acceleration dated after the batch's validation day
+  notice_received_before_sent: blocking
+  conflicting_fact: blocking         # M3a-3: one account's rows give two values of a notice date, acceleration or rate
   unknown_value: blocking
   invalid_siren: warning
   invalid_siret: warning

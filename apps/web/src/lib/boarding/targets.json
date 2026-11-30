@@ -95,6 +95,31 @@
   "description": "Period covered (e.g. rent month MM/YYYY)."
  },
  {
+  "id": "event.formal_notice.sent_on",
+  "type": "date",
+  "description": "Date the formal notice (mise en demeure) was sent."
+ },
+ {
+  "id": "event.formal_notice.received_on",
+  "type": "date",
+  "description": "Date the debtor received the formal notice (acknowledgement of receipt)."
+ },
+ {
+  "id": "event.acceleration.date",
+  "type": "date",
+  "description": "Date the lender called in the whole loan (déchéance du terme)."
+ },
+ {
+  "id": "terms.contract_rate_percent",
+  "type": "rate",
+  "description": "Contractual interest rate of the loan or contract, in percent per year as written."
+ },
+ {
+  "id": "terms.late_rate_percent",
+  "type": "rate",
+  "description": "Contractual late-payment rate, in percent per year as written."
+ },
+ {
   "id": "eba.f1_00_counterparty_group_identifier",
   "type": "alphanumeric",
   "description": "EU NPL template 1.00 Counterparty Group Identifier"

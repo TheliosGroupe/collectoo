@@ -7,6 +7,7 @@ import type { Json } from "@/lib/database.types";
 import { cleanTypedCode } from "@/lib/payments/iban";
 import { declaredFromForm, representativeFromForm } from "@/lib/remittance/client-events";
 import { addressFromForm, cleanSiren, identityErrorCode } from "@/lib/remittance/terms";
+import { claimedFromForm, rateFromText } from "@/lib/calc/accessories";
 
 /**
  * M2c-2 back-office commands: billing identities, billing settings, payout accounts, client events, mandate terms.
@@ -38,6 +39,72 @@ function done(error: { message: string } | null, ...paths: string[]): ActionResu
 function clientPath(formData: FormData): string {
   const client = field(formData, "client_organization_id");
   return UUID.test(client) ? `/backoffice/clients/${client}/reversement` : "/backoffice/clients";
+}
+
+/**
+ * M3a-3 (design §13, D3): a mandate's « Accessoires réclamés » — an explicit choice for each engine component (none is
+ * pre-selected), the treatment before our cut-off, the mandate's clause and its document, from tomorrow at the earliest
+ * (public.set_claim_policy, admin at aal2, compare and set on the version shown).
+ */
+export async function setClaimPolicy(formData: FormData): Promise<ActionResult> {
+  const key = field(formData, "idempotency_key");
+  const mandate = field(formData, "mandate_id");
+  const doc = field(formData, "document_id");
+  const from = field(formData, "effective_from");
+  if (!UUID.test(key) || !UUID.test(mandate)) return { error: "unknown" };
+  const claimed = claimedFromForm(formData);
+  if (!claimed) return { error: "accessories_choice_missing" };
+  if (!UUID.test(doc) || !DATE.test(from)) return { error: "accessories_invalid" };
+  const { supabase } = await staffSession();
+  const { error } = await supabase.rpc("set_claim_policy", {
+    p_idempotency_key: key,
+    p_mandate_id: mandate,
+    p_portfolio_id: null as unknown as string,
+    p_account_id: null as unknown as string,
+    p_claim_item_id: null as unknown as string,
+    p_claimed_components: claimed,
+    p_pre_cutoff: field(formData, "pre_cutoff"),
+    p_waiver_scope: null as unknown as string,
+    p_effective_from: from,
+    p_mandate_clause_ref: field(formData, "clause_ref"),
+    p_evidence_document_id: doc,
+    p_expected_version: version(formData) as unknown as number,
+    p_reason: "Accessoires réclamés selon le mandat",
+  });
+  return done(error, clientPath(formData));
+}
+
+/**
+ * M3a-3 (design §2.2 #5, §13, D4): « Taux des pénalités (CGV) » — the client's clause for the invoices issued from a
+ * date: its CGV rate, « pas de clause » or « inconnue », with the CGV (public.record_creditor_terms, admin at aal2). A
+ * correction supersedes the version of its date the page showed.
+ */
+export async function recordCreditorTerms(formData: FormData): Promise<ActionResult> {
+  const key = field(formData, "idempotency_key");
+  const client = field(formData, "client_organization_id");
+  const clause = field(formData, "penalty_clause");
+  const supersedes = field(formData, "supersedes_id");
+  // a correction keeps the date of the version it corrects (the page sends each version's date)
+  const from = UUID.test(supersedes) ? field(formData, `from_${supersedes}`) : field(formData, "applies_from");
+  if (!UUID.test(key) || !UUID.test(client)) return { error: "unknown" };
+  if (!["cgv_rate", "no_clause", "unknown"].includes(clause) || !DATE.test(from)) return { error: "creditor_terms_invalid" };
+  const rate = clause === "cgv_rate" ? rateFromText(field(formData, "cgv_rate")) : null;
+  if (clause === "cgv_rate" && !rate) return { error: "creditor_terms_invalid" };
+  const doc = field(formData, "document_id");
+  if (clause !== "unknown" && !UUID.test(doc)) return { error: "creditor_terms_evidence" };
+  const { supabase } = await staffSession();
+  const { error } = await supabase.rpc("record_creditor_terms", {
+    p_idempotency_key: key,
+    p_client_organization_id: client,
+    p_portfolio_id: null as unknown as string,
+    p_applies_from: from,
+    p_penalty_clause: clause,
+    p_cgv_rate_percent: rate as unknown as string,
+    p_evidence_document_id: (UUID.test(doc) ? doc : null) as unknown as string,
+    p_supersedes_id: (UUID.test(supersedes) ? supersedes : null) as unknown as string,
+    p_reason: field(formData, "reason") || "CGV du client",
+  });
+  return done(error, clientPath(formData));
 }
 
 /** « Identité de facturation » of the servicer or of a client (admin). */

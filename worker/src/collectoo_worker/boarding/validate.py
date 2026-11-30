@@ -8,11 +8,13 @@ columns per target (Polars series), claim type and legal regime per row, and val
 
 from __future__ import annotations
 
+import datetime as dt
 from collections import Counter
 from dataclasses import dataclass, field
 from functools import cache
 from importlib import resources
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import polars as pl
 import yaml
@@ -624,6 +626,60 @@ def _amounts(result: FileResult, log: IssueLog) -> None:
     )
 
 
+#: M3a-3 (design §5.2 « Boarding »): a civil file's notices, accelerations and rates, written as
+#: facts at confirmation.
+FACT_DATES = (
+    "event.formal_notice.sent_on",
+    "event.formal_notice.received_on",
+    "event.acceleration.date",
+)
+FACT_TARGETS = (*FACT_DATES, "terms.contract_rate_percent", "terms.late_rate_percent")
+
+
+def _facts(result: FileResult, log: IssueLog, today: dt.date) -> None:
+    """No fact after today, a notice received on or after it was sent, one value per account (each
+    account's rows give it one fact of each kind)."""
+    mapped = [t for t in FACT_TARGETS if t in result.values]
+    if not mapped:
+        return
+    for target in (t for t in FACT_DATES if t in result.values):
+        log.add_rows(
+            result.file_id,
+            _rows(result.values[target] > today),
+            code="fact_in_future",
+            message="a notice or an acceleration is never dated in the future",
+            column=result.column_for(target),
+            target=target,
+        )
+    sent = result.col("event.formal_notice.sent_on", pl.Date())
+    received = result.col("event.formal_notice.received_on", pl.Date())
+    log.add_rows(
+        result.file_id,
+        _rows(received < sent),
+        code="notice_received_before_sent",
+        message="the notice is received before it was sent",
+        column=result.column_for("event.formal_notice.received_on"),
+        target="event.formal_notice.received_on",
+    )
+    ref = result.col("account.external_ref")
+    for target in mapped:
+        values = pl.DataFrame({"ref": ref, "v": result.values[target].cast(pl.Utf8)})
+        twice = (
+            values.drop_nulls()
+            .group_by("ref")
+            .agg(pl.col("v").n_unique().alias("n"))
+            .filter(pl.col("n") > 1)["ref"]
+        )
+        log.add_rows(
+            result.file_id,
+            _rows(ref.is_in(twice.implode()) & values["v"].is_not_null()),
+            code="conflicting_fact",
+            message="the account's rows give two values of this fact",
+            column=result.column_for(target),
+            target=target,
+        )
+
+
 def _contacts(result: FileResult, log: IssueLog) -> None:
     if not ({"contact.email", "contact.phone"} & set(result.values)):
         return
@@ -744,8 +800,10 @@ def validate_batch(  # noqa: PLR0913 - the batch's inputs
     art4_exempt: bool,
     join_keys: list[dict[str, Any]],
     currencies: frozenset[str] = DEFAULT_CURRENCIES,
+    today: dt.date | None = None,
 ) -> IssueLog:
-    """`currencies`: the claim currencies accepted (public.currency with exponent 2)."""
+    """`currencies`: the claim currencies accepted (public.currency with exponent 2); `today`: the
+    Paris day facts may not follow (default: now)."""
     log = IssueLog(conformance=conformance)
     spec = load_spec()
     for result in files:
@@ -755,6 +813,7 @@ def validate_batch(  # noqa: PLR0913 - the batch's inputs
         _months(result, log)
         _duplicates(result, log)
         _amounts(result, log)
+        _facts(result, log, today or dt.datetime.now(ZoneInfo("Europe/Paris")).date())
         _contacts(result, log)
         _eba_mandatory(result, log, art4_exempt)
     _eba_tables(files, log)

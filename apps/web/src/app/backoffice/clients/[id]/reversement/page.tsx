@@ -35,6 +35,8 @@ import { parseClientRepaymentRequests, stillRequestedParam, withdrawnAdvancesPar
 import { parseOpenDocuments } from "@/lib/remittance/settlements";
 import { PAYOUT_KIND, declarableDocuments, parseClientEvents } from "@/lib/remittance/client-events";
 import { ClientEventsSection } from "./client-events-section";
+import { CreditorTermsBlock, MandateAccessories } from "./accessories-section";
+import type { ClaimPolicy, CreditorTerms } from "@/lib/calc/accessories";
 import { ClientOwes } from "./client-owes";
 import { ClientDocumentUpload } from "./document-upload";
 
@@ -119,7 +121,8 @@ export default async function ClientRemittancePage({
   const isAdmin = role === "admin";
   const isMoney = isAdmin || role === "ops_manager";
 
-  const [identityRes, gapsRes, readinessRes, payoutRes, docsRes, mandatesRes, claimTypesRes, owesRes, requestsRes, eventsViewRes] = await Promise.all([
+  const [identityRes, gapsRes, readinessRes, payoutRes, docsRes, mandatesRes, claimTypesRes, owesRes, requestsRes, eventsViewRes,
+    policiesRes, creditorRes, componentsRes] = await Promise.all([
     // the capital as text: integer minor units never pass through a JS number (review M2c-2)
     supabase.from("billing_identity").select(BILLING_IDENTITY_COLUMNS).eq("organization_id", id).maybeSingle(),
     supabase.rpc("billing_identity_gaps", { p_organization_id: id }),
@@ -147,6 +150,19 @@ export default async function ClientRemittancePage({
       : Promise.resolve({ data: null }),
     // M2c-7d-1 (plan §6.4): its events, who acts for it, the payee they require, the letters' addressees (money staff)
     isMoney ? supabase.rpc("client_events_view", { p_client_organization_id: id }) : Promise.resolve({ data: null }),
+    // M3a-3 (design §13): the mandates' accessories, the client's CGV clause, the components' French labels
+    supabase
+      .from("claim_policy")
+      .select(
+        "id, mandate_id, portfolio_id, account_id, claim_item_id, version, effective_from, claimed_components, pre_cutoff, waiver_scope, mandate_clause_ref, recorded_at",
+      )
+      .eq("client_organization_id", id),
+    supabase
+      .from("creditor_terms")
+      // the rate as text (::text): a rate never passes through a JS number
+      .select("id, portfolio_id, applies_to_invoices_issued_from, penalty_clause, cgv_rate_percent::text, supersedes_id, recorded_at")
+      .eq("client_organization_id", id),
+    supabase.from("ledger_component").select("code, label_fr"),
   ]);
   const eventsView = parseClientEvents(eventsViewRes.data);
   const accountReview = new Map((eventsView?.accounts ?? []).map((a) => [a.payout_account_id, a]));
@@ -173,6 +189,9 @@ export default async function ClientRemittancePage({
   const authority = docs.filter((d) => d.kind === "payout_authority_evidence");
   const courtAccounts = payouts.filter((p) => p.kind === "court_appointed");
   const docName = new Map(docs.map((d) => [d.id, d.file_name ?? DOCUMENT_KIND[d.kind]]));
+  const policies = (policiesRes.data ?? []) as unknown as ClaimPolicy[];
+  const creditorTerms = (creditorRes.data ?? []) as unknown as CreditorTerms[];
+  const componentLabels = new Map((componentsRes.data ?? []).map((c) => [c.code, c.label_fr]));
 
   return (
     <WidePage title={client.legal_name} back={{ href: "/backoffice/clients", label: "Clients" }}>
@@ -577,6 +596,16 @@ export default async function ClientRemittancePage({
                     </li>
                   ))}
                 </ol>
+                <MandateAccessories
+                  mandateId={m.id}
+                  clientId={id}
+                  policies={policies}
+                  labels={componentLabels}
+                  mandateDocs={mandateDocs}
+                  isAdmin={isAdmin}
+                  today={today}
+                  firstStart={firstStart}
+                />
                 {isAdmin ? (
                   <details className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
                     <summary className="cursor-pointer text-sm font-medium">Nouvelles conditions financières</summary>
@@ -733,6 +762,7 @@ export default async function ClientRemittancePage({
             );
           })
         )}
+        <CreditorTermsBlock clientId={id} terms={creditorTerms} mandateDocs={mandateDocs} isAdmin={isAdmin} />
         {/* M2c-7d-2 (plan §6.4): what the runs set off once the client's events are read — the servicer's rule */}
         <div className="mt-3" data-testid="set-off-rule">
           <InfoNote>

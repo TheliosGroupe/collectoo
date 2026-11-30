@@ -678,15 +678,12 @@ def test_capitalised_interest_may_bear_interest_and_charge_bases_may_hold_intere
 
 def test_the_regime_whitelist_is_design_5_3() -> None:
     """design §5.3: what the engine may post per regime (INT-05 for consumer credit); the cost
-    components need a title; every regime may post an enforcement cost. Regimes whose texts M3 has
-    not read get nothing else."""
+    components need a title; every regime but consumer credit may post an enforcement cost
+    (L312-38 allows consumer credit its taxable costs only: §7.5, M3a-3 review round 1). Regimes
+    whose texts M3 has not read get nothing else."""
     w = packs.REGIME_WHITELIST
     consumer = {"contractual_interest", "late_interest", "statutory_indemnity", "procedure_cost"}
-    assert (
-        w["consumer_credit_pre_ccd2"]
-        == w["consumer_credit_ccd2"]
-        == consumer | {"enforcement_cost"}
-    )
+    assert w["consumer_credit_pre_ccd2"] == w["consumer_credit_ccd2"] == consumer
     assert w["commercial_b2b"] == {"late_penalty", "b2b_flat_indemnity", "enforcement_cost"}
     assert w["consumer_b2c"] == {"legal_interest", "enforcement_cost"}
     assert w["professional_credit"] == {
@@ -718,8 +715,9 @@ def test_the_schema_is_a_draft_2020_12_schema() -> None:
 
 def test_the_open_question_ids_come_from_compliance_section_9() -> None:
     ids = rule_packs.open_questions()
-    assert {"OQ-1", "OQ-54", "OQ-63", "OQ-99"} <= ids
-    assert "OQ-100" not in ids
+    # OQ-100 and OQ-101: M3a-3 review round 1
+    assert {"OQ-1", "OQ-54", "OQ-63", "OQ-99", "OQ-101"} <= ids
+    assert "OQ-999" not in ids
     assert all(re.fullmatch(r"OQ-[1-9][0-9]*", i) for i in ids)
 
 

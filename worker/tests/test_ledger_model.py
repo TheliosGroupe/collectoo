@@ -15,6 +15,7 @@ from collectoo_worker.ledger import (
     Book,
     ClientMoneyShortError,
     Component,
+    EngineGuardError,
     EntryDraft,
     EntryType,
     InvalidRequestError,
@@ -31,7 +32,9 @@ from collectoo_worker.ledger import (
 from collectoo_worker.ledger.model import (
     ALLOWED_BOOKS,
     BOOKS,
+    CLAIM_BOOKS,
     CLIENT_MONEY_BOOKS,
+    ENGINE_ENTRY_TYPES,
     FUND_ENTRY_TYPES,
     FUND_SOURCE_TYPES,
     MIRROR_BOOKS,
@@ -294,6 +297,28 @@ def test_lg009_is_a_remitted_reversal_not_covered() -> None:
     """M2c-7a (plan §3.1): I23 at commit — a reversal of a remitted entry without its advance."""
     mapped = from_db_error(_DbError("LG009"))  # type: ignore[arg-type]
     assert isinstance(mapped, RemittedReversalUncoveredError)
+
+
+def test_lg010_is_the_engine_guard() -> None:
+    """M3a-3 (design §3.3, §5.3): an engine amount the law or the vocabulary refuses (the design's
+    « LG009 »)."""
+    mapped = from_db_error(_DbError("LG010"))  # type: ignore[arg-type]
+    assert isinstance(mapped, EngineGuardError)
+
+
+@given(drafts())
+def test_engine_entries_touch_the_claim_books_and_wait_for_m3c(draft: EntryDraft) -> None:
+    """M3a-3 (design §5.3): accrual, charge and capitalisation post on 1100 / 3100 only, never
+    through the API, and the payment path does not take them (their checks come with M3c-1)."""
+    assert {EntryType(t) for t in ("accrual", "charge", "capitalisation")} == ENGINE_ENTRY_TYPES
+    assert all(ALLOWED_BOOKS[t] == CLAIM_BOOKS for t in ENGINE_ENTRY_TYPES)
+    assert not ENGINE_ENTRY_TYPES & (PAYMENT_ENTRY_TYPES | FUND_ENTRY_TYPES)
+    for t in ENGINE_ENTRY_TYPES:
+        engine = replace(draft, entry_type=t)
+        with pytest.raises(InvalidRequestError, match="not posted through the API"):
+            engine.validate()
+        with pytest.raises(InvalidRequestError, match="not posted as payment entries"):
+            engine.validate_set()
 
 
 # --- M2c: the funds (design m2c-remittances §5) -------------------------------------------------
