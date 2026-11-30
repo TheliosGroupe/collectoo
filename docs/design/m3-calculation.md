@@ -255,10 +255,10 @@ Immutable tables carry `ENABLE ALWAYS` append-only triggers (ADR-0012 pattern). 
 
 ```
 public.rate_index(code pk, label_fr, kind legal_rate|ecb_mro, creditor_category consumer_creditor|other|null,
-                  periodicity semester|on_change, legal_basis text)
+                  periodicity semester|observation, legal_basis text)   -- as built in M3a-1
   rows: legal_rate_consumer_creditor, legal_rate_other, ecb_mro
 
-public.rate_value(id, rate_index, valid_from date, valid_to date null (exclusive),
+public.rate_value(id, rate_index, valid_from date, valid_to date not null (exclusive; an observation lasts one day),
                   rate_percent numeric(9,6) not null,        -- as published: « 2,75 % » → 2.750000
                   source_title, source_url (https), source_quote (verbatim sentence), published_on, read_on,
                   recorded_at, supersedes_id null, reason null)
@@ -445,7 +445,7 @@ Engine entries carry `source_type = 'engine'`, so the triggers ignore them. Meas
    - Legal rates: every semester from 2015-H1 to 2026-H2, each read in full on LibreJustice during M3a-1. 2024-H1, 2025-H2, 2026-H1 and 2026-H2 are already read (§3.1). Search snippets are never a source.
    - Before 2015 the rate was a single one. Claims needing it are blocked (`rate_missing`).
 3. **ECB MRO (D5).**
-   - Stored per change date with its source.
+   - Stored as observations (as built in M3a-1): one row per day a notice gives the rate (« on 1 <month> »), with its source. The notices never give the ECB's own change date, so none is derived; only the 1 January and 1 July values feed L441-10.
    - Primary source: the Official Journal C notices of the rate applied by the ECB to its main refinancing operations, on EUR-Lex (`eur-lex.europa.eu`, already allowed). M3a-1 tries it.
    - If that does not cover every 1 January and 1 July since 2019, the founder allows `data-api.ecb.europa.eu` (ECB Data Portal) or sends the values with their ECB links. The host is never worked around.
    - Until loaded, the B2B `no_clause` and `unknown` paths report `blocked: rate_missing`; the `cgv_rate` path works.
