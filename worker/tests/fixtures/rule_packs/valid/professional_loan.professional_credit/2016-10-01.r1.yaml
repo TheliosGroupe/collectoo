@@ -1,0 +1,127 @@
+# TEST FIXTURE — not a rule pack (M3a-2, docs/design/m3a-2-plan.md). The shape of design §7.4, normalised to the closed
+# vocabulary (full input paths, `one_of` rates; the late stream's base also bears capitalised interest, §8.5). Never in
+# worker/rule_packs/, never in a migration, never activated: the professional_loan pack comes with M3b-3. Every
+# reference is quoted word for word as design §3.1 quotes it (read on LibreJustice on 2026-11-09). No limitation rule:
+# C. com. L110-4 has no quote in §3.1. The indemnity's base is read at the acceleration, where it is posted
+# (`at_date`, as D312-16's; review round 3).
+schema: rule-pack/1
+pack: professional_loan.professional_credit
+label_fr: "Prêt professionnel (fixture de test)"
+effective_from: 2016-10-01
+revision: 1
+applies_by: contract_date
+transitional_ref: ord_2016_131_art_9
+coverage:
+  contract_date_from: 2016-10-01
+legal_references:
+  ord_2016_131_art_9:
+    title: "Ord. n° 2016-131 du 10 février 2016, art. 9"
+    url: https://librejustice.fr/norm/fr/ordonnance-n-2016-131-du-10-fevrier-2016-portant-reforme-du-droit-des-contrats/9
+    read_on: 2026-11-09
+    quote: "Les contrats conclus avant cette date demeurent soumis à la loi ancienne, y compris pour leurs effets légaux et pour les dispositions d'ordre public."
+  c_civ_1343_1:
+    title: "C. civ. art. 1343-1"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    read_on: 2026-11-09
+    quote: "Le paiement partiel s'impute d'abord sur les intérêts."
+  c_civ_1343_1_rate:
+    title: "C. civ. art. 1343-1"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    read_on: 2026-11-09
+    quote: "Le taux de l'intérêt conventionnel doit être fixé par écrit. Il est réputé annuel par défaut."
+  c_civ_1343_2:
+    title: "C. civ. art. 1343-2"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-2
+    read_on: 2026-11-09
+    quote: "Les intérêts échus, dus au moins pour une année entière, produisent intérêt si le contrat l'a prévu ou si une décision de justice le précise."
+  c_civ_1231_5:
+    title: "C. civ. art. 1231-5 al. 5"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-5
+    read_on: 2026-11-09
+    quote: "Sauf inexécution définitive, la pénalité n'est encourue que lorsque le débiteur est mis en demeure."
+  c_civ_1231_6:
+    title: "C. civ. art. 1231-6"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-6
+    read_on: 2026-11-09
+    quote: "… consistent dans l'intérêt au taux légal, à compter de la mise en demeure."
+  l622_28:
+    title: "C. com. art. L622-28"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    read_on: 2026-11-09
+    quote: "Le jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous intérêts de retard et majorations, à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un an ou de contrats assortis d'un paiement différé d'un an ou plus."
+  l622_28_capitalisation:
+    title: "C. com. art. L622-28"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    read_on: 2026-11-09
+    quote: "… les intérêts échus de ces créances ne peuvent produire des intérêts."
+inputs:
+  contract_terms.contract_rate_percent: {type: rate, required: true}
+  contract_terms.rate_type: {type: enum, required: true, allowed: [fixed]}        # variable → hors calcul
+  contract_terms.term_months: {type: integer, required: true}                      # L622-28 exception
+  contract_terms.late_rate_percent: {type: rate, required: false}
+  contract_terms.late_margin_pp: {type: rate, required: false}
+  contract_terms.contractual_indemnity: {type: object, required: false}
+  contract_terms.capitalisation_clause: {type: boolean, required: false}
+conventions: {first_day_offset: 1, period: half_open, year: calendar, rounding: half_up_per_line}
+components:
+  contractual_interest: {family: interest, ref: c_civ_1343_1_rate}
+  late_interest: {family: interest, ref: c_civ_1343_1_rate}
+  legal_interest: {family: interest, ref: c_civ_1231_6}
+  capitalised_interest: {family: interest, ref: c_civ_1343_2}
+  contractual_indemnity: {family: indemnity, ref: c_civ_1231_5}
+streams:
+  - id: schedule_interest
+    component: contractual_interest
+    source: schedule
+    until: [{event: acceleration}]
+    ref: c_civ_1343_1_rate
+  - id: late
+    component: late_interest
+    items: [loan_principal, instalment]
+    base: [principal, capitalised_interest]
+    start: {event: acceleration}
+    requires_one_of: [contract_terms.late_rate_percent, contract_terms.late_margin_pp]
+    rate:
+      one_of:
+        - {term: contract_terms.late_rate_percent}
+        - {term: contract_terms.contract_rate_percent, plus_term_pp: contract_terms.late_margin_pp}
+    stop:
+      - event: collective_proceeding_opened
+        keep_if: {kinds: [sauvegarde, redressement], loan_term_ge: P1Y}
+        keep_rate: {term: contract_terms.contract_rate_percent}
+        ref: l622_28
+    ref: c_civ_1343_1_rate
+    open_questions: [OQ-58]
+  - id: legal_fallback
+    component: legal_interest
+    base: [principal]
+    start: {event: formal_notice, date: received_on, requires_evidence: true}
+    rate: {index: legal_rate, category: creditor, per: semester}
+    enabled_if_absent: [contract_terms.late_rate_percent, contract_terms.late_margin_pp]
+    stop: [{event: collective_proceeding_opened, ref: l622_28}]
+    ref: c_civ_1231_6
+charges:
+  - id: indemnity
+    component: contractual_indemnity
+    percent_of: {term: contract_terms.contractual_indemnity.percent, base: [principal, contractual_interest], at_date: acceleration}
+    at: {event: acceleration}
+    requires_term: contract_terms.contractual_indemnity
+    requires_event: [formal_notice]
+    bears_interest: false
+    ref: c_civ_1231_5
+    open_questions: [OQ-61]
+capitalisation:
+  source: contract_clause
+  requires_term: contract_terms.capitalisation_clause
+  period: P1Y
+  anchor: stream_start
+  moves: unpaid_interest_of_elapsed_year_and_interest_due_1y
+  never_after: [collective_proceeding_opened]
+  ref: [c_civ_1343_2, l622_28_capitalisation]
+  open_questions: [OQ-63]
+allocation:
+  accessory_rank: {default: before_principal, overridable: true}
+  unclassified: last
+  ref: c_civ_1343_1
+limitation: []
+hors_calcul_if: [{event: collective_proceeding_opened, kind: liquidation}, {event: judgment}]

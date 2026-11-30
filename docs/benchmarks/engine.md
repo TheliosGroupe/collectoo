@@ -30,3 +30,20 @@ Draws: random (index, day) pairs over the three indices and days 2013-01-01 → 
 - **What it means for the engine (§15).** The replay reads rates through the in-memory `RateBook` (≈ 1 µs a lookup; a
   file needs a few lookups per segment), loaded once per run from the 78 rows (< 1 ms). The SQL twin serves parity and
   set-based SQL readers (alerts, dirty marking in M3c), not the per-file hot path.
+
+## Rule-pack loading (M3-02, M3a-2)
+
+What is measured: the loader and validators of `collectoo_worker.engine.packs` on the four valid test fixtures
+(`worker/tests/fixtures/rule_packs/valid/`, the shapes of design §7.2–§7.5: 9 to 17 references each), and the CI check
+on the repository (no claim-type pack yet; every migration scanned for a version key).
+
+### Result (2026-11-30, cloud session VM: 4 vCPU x86_64)
+
+| Step | Time |
+|---|---|
+| Load and validate one fixture pack (YAML scan, JSON Schema, the §7.6 rules, hashes; mean of 80) | 20 ms |
+| `rule_packs.load_dir` of the four fixtures (file names, revision chains included) | 97 ms |
+| `python -m collectoo_worker.rule_packs check` on the repository (56 migrations scanned) | 37 ms |
+
+- Packs load at `make rule-packs`, in CI and in the tests, not on a hot path: the engine reads the stored canonical
+  content of `private.rule_pack_version` (M3a-4).

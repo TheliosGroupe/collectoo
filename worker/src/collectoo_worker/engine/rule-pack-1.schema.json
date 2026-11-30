@@ -1,0 +1,559 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://collectoo.invalid/schemas/rule-pack-1.schema.json",
+  "title": "rule-pack/1",
+  "description": "A Collectoo rule pack (design docs/design/m3-calculation.md §7; plan docs/design/m3a-2-plan.md). The closed vocabulary: an unknown key is an error, a new kind of rule is an engine change with tests (ADR-0005). Validated on the canonical parse (dates as ISO strings). The semantic rules of design §7.6 (references, bases, capitalisation, whitelists, the €40, allocation, L313-3, notices, forclusion, 360-day bases, indices, applies_by, status) are in collectoo_worker.engine.packs, each with its named error; this schema leaves them to it.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "pack",
+    "label_fr",
+    "effective_from",
+    "revision",
+    "legal_references",
+    "conventions",
+    "components",
+    "streams",
+    "charges",
+    "capitalisation",
+    "allocation",
+    "limitation"
+  ],
+  "properties": {
+    "schema": {"const": "rule-pack/1"},
+    "pack": {"type": "string", "pattern": "^[a-z0-9_]+\\.[a-z0-9_]+$"},
+    "label_fr": {"$ref": "#/$defs/text"},
+    "effective_from": {"$ref": "#/$defs/date"},
+    "revision": {"type": "integer", "minimum": 1, "maximum": 2147483647},
+    "applies_by": {"enum": ["accrual_day", "contract_date", "invoice_issue_date"]},
+    "transitional_ref": {"$ref": "#/$defs/refKey"},
+    "coverage": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "first_late_day_from": {"$ref": "#/$defs/date"},
+        "contract_date_from": {"$ref": "#/$defs/date"}
+      }
+    },
+    "legal_references": {
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/refKey"},
+      "additionalProperties": {"$ref": "#/$defs/legalReference"}
+    },
+    "inputs": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/inputPath"},
+      "additionalProperties": {"$ref": "#/$defs/input"}
+    },
+    "conventions": {"$ref": "#/$defs/conventions"},
+    "whitelist": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/componentCode"}
+    },
+    "components": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/componentCode"},
+      "additionalProperties": {"$ref": "#/$defs/component"}
+    },
+    "streams": {"type": "array", "items": {"$ref": "#/$defs/stream"}},
+    "charges": {"type": "array", "items": {"$ref": "#/$defs/charge"}},
+    "capitalisation": {"oneOf": [{"const": false}, {"$ref": "#/$defs/capitalisation"}]},
+    "pre_cutoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by_claim_policy", "base", "skip_if_seller_included"],
+      "properties": {
+        "by_claim_policy": {"type": "boolean"},
+        "base": {"const": "cutoff_principal"},
+        "skip_if_seller_included": {"type": "boolean"}
+      }
+    },
+    "allocation": {
+      "type": "object",
+      "description": "Open here on purpose: an unknown key is refused by the validator with its own error (allocation_order, design §7.6 rule 8).",
+      "properties": {
+        "accessory_rank": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["default", "overridable"],
+          "properties": {
+            "default": {"enum": ["before_principal", "after_principal"]},
+            "overridable": {"type": "boolean"}
+          }
+        },
+        "unclassified": {"enum": ["last", "held"]},
+        "not_yet_due_capital": {"enum": ["held_until_acceleration"]},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      }
+    },
+    "limitation": {"type": "array", "items": {"$ref": "#/$defs/limitation"}},
+    "hors_calcul_if": {"type": "array", "items": {"$ref": "#/$defs/horsCalcul"}},
+    "open_questions": {"$ref": "#/$defs/openQuestions"}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1, "pattern": "\\S"},
+    "date": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "format": "date"},
+    "pct": {
+      "description": "A rate or a number of percentage points, as a decimal string (no float anywhere).",
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,2})(\\.[0-9]{1,6})?$"
+    },
+    "duration": {"type": "string", "pattern": "^P[1-9][0-9]?Y$"},
+    "refKey": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+    "refSpec": {
+      "oneOf": [
+        {"$ref": "#/$defs/refKey"},
+        {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/refKey"}}
+      ]
+    },
+    "ruleId": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "componentCode": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "openQuestions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {"type": "string", "pattern": "^OQ-[1-9][0-9]*$"}
+    },
+    "eventKind": {
+      "description": "public.account_event kinds v1 (design §5.2).",
+      "enum": [
+        "formal_notice",
+        "acceleration",
+        "collective_proceeding_opened",
+        "collective_proceeding_closed",
+        "surendettement_admissible",
+        "surendettement_measures",
+        "judicial_delay",
+        "judgment",
+        "judgment_enforceable",
+        "jex_decision",
+        "interest_forfeiture",
+        "rescheduling",
+        "acknowledgement",
+        "court_claim_filed"
+      ]
+    },
+    "itemKind": {"enum": ["invoice", "instalment", "rent_period", "judgment_head", "loan_principal"]},
+    "proceedingKind": {"enum": ["sauvegarde", "redressement", "liquidation"]},
+    "holdKind": {"enum": ["dispute", "surendettement", "collective_proceeding", "recalled", "wrong_party"]},
+    "inputPath": {
+      "description": "The facts a pack reads (design §5.2: the item, creditor_terms, contract_terms terms-1).",
+      "enum": [
+        "item.due_date",
+        "item.issue_date",
+        "creditor_terms.penalty_clause",
+        "creditor_terms.cgv_rate_percent",
+        "contract_terms.contract_rate_percent",
+        "contract_terms.rate_type",
+        "contract_terms.day_count",
+        "contract_terms.payment_frequency",
+        "contract_terms.term_months",
+        "contract_terms.deferred_payment_months",
+        "contract_terms.first_due_date",
+        "contract_terms.instalment_minor",
+        "contract_terms.late_rate_percent",
+        "contract_terms.late_margin_pp",
+        "contract_terms.contractual_indemnity",
+        "contract_terms.contractual_indemnity.percent",
+        "contract_terms.capitalisation_clause",
+        "contract_terms.exigibility_is_notice",
+        "contract_terms.statutory_indemnity_clause",
+        "contract_terms.seller_included"
+      ]
+    },
+    "legalReference": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title"],
+      "properties": {
+        "title": {"$ref": "#/$defs/text"},
+        "article": {"$ref": "#/$defs/text"},
+        "url": {"type": "string", "pattern": "^https://\\S+$"},
+        "versions_read": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}/([0-9]{4}-[0-9]{2}-[0-9]{2})?$"}
+        },
+        "read_on": {"$ref": "#/$defs/date"},
+        "quote": {"$ref": "#/$defs/text"},
+        "note": {"$ref": "#/$defs/text"}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "required"],
+      "properties": {
+        "type": {"enum": ["date", "enum", "rate", "integer", "boolean", "object"]},
+        "required": {"type": "boolean"},
+        "values": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+        "allowed": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"type": "string"}},
+        "required_if": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"$ref": "#/$defs/inputPath"},
+          "additionalProperties": {"type": "string"}
+        }
+      }
+    },
+    "conventions": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["first_day_offset", "period", "year", "rounding"],
+      "properties": {
+        "first_day_offset": {"enum": [0, 1]},
+        "period": {"const": "half_open"},
+        "year": {"enum": ["calendar", "ACT/365F", "ACT/360", "30/360", "30E/360"]},
+        "rounding": {"const": "half_up_per_line"},
+        "refuse_day_counts": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": ["ACT/365F", "ACT/360", "30/360", "30E/360"]}
+        }
+      }
+    },
+    "component": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["family"],
+      "properties": {
+        "family": {"enum": ["interest", "indemnity", "charge", "cost"]},
+        "requires": {"const": "enforceable_title"},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      }
+    },
+    "rate": {
+      "oneOf": [
+        {"$ref": "#/$defs/termRate"},
+        {"$ref": "#/$defs/indexRate"},
+        {"$ref": "#/$defs/lowestOf"},
+        {"$ref": "#/$defs/oneOfRate"},
+        {"$ref": "#/$defs/byInput"}
+      ]
+    },
+    "termRate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["term"],
+      "properties": {
+        "term": {"$ref": "#/$defs/inputPath"},
+        "plus_term_pp": {"$ref": "#/$defs/inputPath"},
+        "plus_pp": {"$ref": "#/$defs/pct"},
+        "floor_check": {"$ref": "#/$defs/indexRate"},
+        "below_floor": {"enum": ["apply_as_written_flagged"]}
+      },
+      "dependentRequired": {"below_floor": ["floor_check"]}
+    },
+    "indexRate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["index"],
+      "properties": {
+        "index": {"type": "string", "pattern": "^[a-z0-9_]+$"},
+        "category": {"enum": ["creditor", "consumer_creditor", "other"]},
+        "fixing": {"enum": ["semester_start"]},
+        "per": {"enum": ["semester"]},
+        "times": {"$ref": "#/$defs/pct"},
+        "plus_pp": {"$ref": "#/$defs/pct"}
+      }
+    },
+    "lowestOf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["lowest_of"],
+      "properties": {"lowest_of": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/rate"}}}
+    },
+    "oneOfRate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["one_of"],
+      "properties": {"one_of": {"type": "array", "minItems": 2, "items": {"$ref": "#/$defs/rate"}}}
+    },
+    "byInput": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by_input", "cases"],
+      "properties": {
+        "by_input": {"$ref": "#/$defs/inputPath"},
+        "cases": {
+          "type": "object",
+          "minProperties": 1,
+          "propertyNames": {"pattern": "^[a-z][a-z0-9_]*$"},
+          "additionalProperties": {"$ref": "#/$defs/rate"}
+        }
+      }
+    },
+    "start": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["anchor"],
+          "properties": {"anchor": {"enum": ["item.due_date"]}, "ref": {"$ref": "#/$defs/refSpec"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event"],
+          "properties": {
+            "event": {"$ref": "#/$defs/eventKind"},
+            "date": {"enum": ["event_date", "sent_on", "received_on"]},
+            "requires_evidence": {"type": "boolean"},
+            "requires": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["notice_event", "with", "expired_before"],
+              "properties": {
+                "notice_event": {"const": "formal_notice"},
+                "with": {"const": "regularisation_days"},
+                "expired_before": {"$ref": "#/$defs/eventKind"}
+              }
+            },
+            "ref": {"$ref": "#/$defs/refSpec"}
+          }
+        }
+      ]
+    },
+    "until": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event"],
+      "properties": {"event": {"$ref": "#/$defs/eventKind"}, "ref": {"$ref": "#/$defs/refSpec"}}
+    },
+    "stop": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["event"],
+      "properties": {
+        "event": {"$ref": "#/$defs/eventKind"},
+        "mode": {"enum": ["stop", "suspend"]},
+        "keep_if": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["kinds", "loan_term_ge"],
+          "properties": {
+            "kinds": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/proceedingKind"}},
+            "loan_term_ge": {"$ref": "#/$defs/duration"}
+          }
+        },
+        "keep_rate": {"$ref": "#/$defs/rate"},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      },
+      "dependentRequired": {"keep_rate": ["keep_if"]}
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "properties": {"kind": {"const": "l313_3"}, "ref": {"$ref": "#/$defs/refSpec"}}
+    },
+    "stream": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "component"],
+      "properties": {
+        "id": {"$ref": "#/$defs/ruleId"},
+        "component": {"$ref": "#/$defs/componentCode"},
+        "items": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/itemKind"}},
+        "source": {"enum": ["schedule"]},
+        "base": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/componentCode"}},
+        "start": {"$ref": "#/$defs/start"},
+        "until": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/until"}},
+        "stop": {"type": "array", "items": {"$ref": "#/$defs/stop"}},
+        "rate": {"$ref": "#/$defs/rate"},
+        "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/step"}},
+        "requires_one_of": {"type": "array", "minItems": 2, "uniqueItems": true, "items": {"$ref": "#/$defs/inputPath"}},
+        "enabled_if_absent": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/inputPath"}},
+        "open_questions": {"$ref": "#/$defs/openQuestions"},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      },
+      "if": {"required": ["source"]},
+      "then": {
+        "required": ["until"],
+        "not": {"anyOf": [{"required": ["base"]}, {"required": ["rate"]}, {"required": ["start"]}]}
+      },
+      "else": {"required": ["base", "start", "rate"]}
+    },
+    "condition": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event", "on_or_before"],
+          "properties": {
+            "event": {"$ref": "#/$defs/eventKind"},
+            "on_or_before": {"enum": ["item.due_date", "acceleration"]},
+            "ref": {"$ref": "#/$defs/refSpec"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["seller_included"],
+          "properties": {"seller_included": {"$ref": "#/$defs/componentCode"}}
+        },
+        {"enum": ["acceleration_before_servicing_start"]}
+      ]
+    },
+    "charge": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "component", "at", "bears_interest"],
+      "properties": {
+        "id": {"$ref": "#/$defs/ruleId"},
+        "component": {"$ref": "#/$defs/componentCode"},
+        "items": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/itemKind"}},
+        "per": {"enum": ["claim_item", "account"]},
+        "when": {"enum": ["item_paid_or_open_after_due_date"]},
+        "at": {
+          "oneOf": [
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["anchor", "offset_days"],
+              "properties": {
+                "anchor": {"enum": ["item.due_date"]},
+                "offset_days": {"type": "integer", "minimum": 0, "maximum": 366}
+              }
+            },
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["event"],
+              "properties": {"event": {"$ref": "#/$defs/eventKind"}}
+            }
+          ]
+        },
+        "amount": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fixed_minor", "currency"],
+          "properties": {
+            "fixed_minor": {"type": "integer", "minimum": 0, "maximum": 9223372036854775807},
+            "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+          }
+        },
+        "percent_of": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["base"],
+          "properties": {
+            "percent": {"$ref": "#/$defs/pct"},
+            "term": {"$ref": "#/$defs/inputPath"},
+            "base": {
+              "oneOf": [
+                {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/componentCode"}},
+                {"enum": ["capital_after_last_due_instalment"]}
+              ]
+            },
+            "at_date": {"$ref": "#/$defs/eventKind"}
+          },
+          "oneOf": [{"required": ["percent"]}, {"required": ["term"]}]
+        },
+        "requires_term": {"$ref": "#/$defs/inputPath"},
+        "requires_claim_policy": {"type": "boolean"},
+        "requires_event": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/eventKind"}},
+        "unless": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/condition"}},
+        "hold_while": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["hold"],
+            "properties": {"hold": {"$ref": "#/$defs/holdKind"}}
+          }
+        },
+        "bears_interest": {"type": "boolean"},
+        "exclusive_group": {"$ref": "#/$defs/ruleId"},
+        "open_questions": {"$ref": "#/$defs/openQuestions"},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      },
+      "oneOf": [{"required": ["amount"]}, {"required": ["percent_of"]}]
+    },
+    "capitalisation": {
+      "description": "C. civ. 1343-2: interest due for at least a full year, by contract clause (judgments are hors calcul in M3); INT-04.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "period", "anchor", "moves", "never_after"],
+      "properties": {
+        "source": {"enum": ["contract_clause"]},
+        "requires_term": {"$ref": "#/$defs/inputPath"},
+        "period": {"const": "P1Y"},
+        "anchor": {"const": "stream_start"},
+        "moves": {"const": "unpaid_interest_of_elapsed_year_and_interest_due_1y"},
+        "never_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/eventKind"}},
+        "open_questions": {"$ref": "#/$defs/openQuestions"},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      }
+    },
+    "limitationAnchor": {
+      "enum": [
+        "item.due_date",
+        "acceleration",
+        "first_unregularised_incident_computed",
+        "non_payment_after_termination"
+      ]
+    },
+    "limitation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "period", "from"],
+      "properties": {
+        "kind": {"enum": ["prescription", "forclusion"]},
+        "period": {"$ref": "#/$defs/duration"},
+        "from": {
+          "oneOf": [
+            {"$ref": "#/$defs/limitationAnchor"},
+            {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/limitationAnchor"}}
+          ]
+        },
+        "interrupted_by": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"enum": ["acknowledgement", "court_claim_filed"]}
+        },
+        "restart_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/eventKind"}},
+        "ref": {"$ref": "#/$defs/refSpec"}
+      }
+    },
+    "horsCalcul": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["event"],
+          "properties": {
+            "event": {"$ref": "#/$defs/eventKind"},
+            "kind": {"$ref": "#/$defs/proceedingKind"},
+            "any": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"enum": ["reduced_rate", "capital_first"]}},
+            "ref": {"$ref": "#/$defs/refSpec"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["party"],
+          "properties": {"party": {"enum": ["public_body"]}, "ref": {"$ref": "#/$defs/refSpec"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["terms"],
+          "properties": {
+            "terms": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["rate_type"],
+              "properties": {"rate_type": {"enum": ["variable", "actuarial"]}}
+            },
+            "ref": {"$ref": "#/$defs/refSpec"}
+          }
+        }
+      ]
+    }
+  }
+}

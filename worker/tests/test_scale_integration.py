@@ -70,6 +70,14 @@ def test_board_a_50k_loan_tape(tmp_path: Path) -> None:
         f" accounts={accounts}, parties={parties}, openings={openings}, rows={counts},"
         f" RF references={references}; backfill of {backfilled} references {backfill_s:.1f}s"
     )
+    codes = _rule_pack_codes(batch)
+    print(
+        f"M3a-2 rule-pack codes: missing={codes['missing']}; backfill of {codes['backfilled']}"
+        f" accounts {codes['backfill_s']:.2f}s; the confirmation's account update"
+        f" {codes['with_s']:.2f}s with the code trigger, {codes['without_s']:.2f}s without"
+    )
+    assert codes["missing"] == 0  # M3a-2: every confirmed account carries its pack code
+    assert codes["backfilled"] == LOANS
     assert accounts == loans == LOANS
     assert parties == counts["t1_counterparty"]
     assert report["claim_types"] == {
@@ -142,3 +150,44 @@ def _time_backfill(batch: str) -> tuple[int, float]:
         backfill_s = time.monotonic() - backfill_started
         raise psycopg.Rollback  # nothing of this measurement stays
     return backfilled, backfill_s
+
+
+def _rule_pack_codes(batch: str) -> dict[str, Any]:
+    """M3a-2 (plan docs/design/m3a-2-plan.md §5): every confirmed account of the batch carries its
+    pack code; the migration's back-fill timed on the batch's accounts; the confirmation job's
+    account update (staged → awaiting_first_letter) timed with and without the trigger that sets
+    the code, twice each, alternated (the best of each). All rolled back: the guard and the
+    invariant are lifted inside the transaction only, to recreate accounts confirmed before the
+    migration."""
+    out: dict[str, Any] = {}
+    with psycopg.connect(DB) as conn:
+        out["missing"] = one(
+            conn,
+            """select count(*) from public.account where boarding_batch_id = %s
+               and rule_pack_code is distinct from claim_type_code || '.' || legal_regime""",
+            (batch,),
+        )
+    reset = """update public.account set status = %s, rule_pack_code = null
+               where boarding_batch_id = %s"""
+    confirm = """update public.account set status = 'awaiting_first_letter'
+                 where boarding_batch_id = %s and status = 'staged'"""
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute("alter table public.account drop constraint account_rule_pack_code_workable")
+        conn.execute("alter table public.account disable trigger account_rule_pack_code_fixed")
+        conn.execute(reset, ("awaiting_first_letter", batch))
+        started = time.monotonic()
+        out["backfilled"] = one(conn, "select private.backfill_account_rule_pack_codes()")
+        out["backfill_s"] = time.monotonic() - started
+        timings: dict[bool, list[float]] = {True: [], False: []}
+        for with_trigger in (True, False, True, False):
+            conn.execute(reset, ("staged", batch))
+            state = "enable always" if with_trigger else "disable"
+            conn.execute(
+                f"alter table public.account {state} trigger account_rule_pack_code_on_confirm"
+            )
+            started = time.monotonic()
+            conn.execute(confirm, (batch,))
+            timings[with_trigger].append(time.monotonic() - started)
+        out["with_s"], out["without_s"] = min(timings[True]), min(timings[False])
+        raise psycopg.Rollback  # nothing of this measurement stays
+    return out

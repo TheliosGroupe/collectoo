@@ -56,6 +56,13 @@ jobs:
         run: |
           uv run python -m collectoo_worker.rate_tables write
           git diff --exit-code -- ../supabase/migrations
+      # M3a-2 (plan docs/design/m3a-2-plan.md §1): every rule-pack version under worker/rule_packs/ has exactly one
+      # migration, identical to its rendering (`make rule-packs` writes one per new version and never rewrites one).
+      # Refused: a version without its migration, a committed version's YAML or migration edited, a version deleted, a
+      # version in two migrations; every file must also pass the §7.6 validators. A committed version never changes: a
+      # correction is a new revision (the db job's migration check also refuses any edit of a migration on main)
+      - name: The rule packs' generated migrations are up to date (make rule-packs)
+        run: uv run python -m collectoo_worker.rule_packs check
 
   web:
     name: Web (eslint, tsc, vitest, build)

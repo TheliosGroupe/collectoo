@@ -65,6 +65,29 @@ Two traps found on the way, both fixed:
 Since M2a-3 the commit runs as a background job, like the confirmation: the request (checks
 only) fits the API's 8 s limit, and the job takes ~21 s at 50k loans.
 
+### The account's rule-pack code (M3a-2)
+
+M3a-2 adds `account.rule_pack_code`, set by a trigger when an account leaves `staged`: the confirmation job's one
+account update calls it once per account. The boarding commit inserts staged accounts, so the trigger's WHEN is false
+there and no function is called. `test_scale_integration.py` now also checks every confirmed account's code. It times
+the migration's back-fill on the batch, and the confirmation's account update with and without the trigger (two runs
+each, alternated, best of each). Everything is rolled back.
+
+Local run, 2026-11-30 (cloud session VM, 4 vCPU, fresh `supabase db reset`):
+
+| Step | Time |
+|---|---|
+| 50k boarding end to end (budget 300 s) | 89 s (commit 25.5 s, confirmation job 24.7 s) |
+| Every confirmed account carries `claim_type.legal_regime` | 50,000 of 50,000 |
+| The confirmation's account update (50k rows), with the code trigger | 5.75 s |
+| The same, without it | 6.38 s |
+| `private.backfill_account_rule_pack_codes()` on 50,000 accounts (the change log writes one row each) | 5.89 s |
+
+- The trigger's cost is within the run-to-run noise: the run with it was the faster one. The update's time is the
+  change log and the row rewrite, not the code.
+- The back-fill runs once, in the migration, on every account past `staged` (none in a fresh local database: the
+  seed runs after the migrations and its workable accounts get their code at insert).
+
 ## Reproduce
 
 ```bash

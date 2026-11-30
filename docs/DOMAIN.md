@@ -114,9 +114,15 @@ Contents: [1. Glossary](#1-glossary-fr--en) · [2. Conventions](#2-modelling-con
 | Indemnité forfaitaire de 40 € | €40 flat recovery indemnity | component `b2b_flat_indemnity` | D441-5 |
 | Indemnité de défaillance | Default indemnity (consumer credit) | component `statutory_indemnity` | D312-16 / D312-17 |
 | Accessoires | Accessories (interest, fees, costs) | — | R124-4 breakdown |
-| Frais de recouvrement | Recovery fees | component `recovery_fee` | Never debtor-chargeable without a title (CPCE-09) |
+| Frais de recouvrement | Recovery fees | — (no component) | Never debtor-chargeable without a title (CPCE-09): no `recovery_fee` component exists and a rule pack naming one is refused (M3a-2, design §3.3 #4). No pack rule posts a cost: a cost component (`procedure_cost`, `enforcement_cost`) is declared only with `requires: enforceable_title`, and is posted only from an act with its evidence (M3a-3), never from a pack amount |
 | Dépens / frais taxables | Taxable legal costs | component `procedure_cost` | |
-| Anatocisme / capitalisation | Capitalisation of interest | rule-pack `capitalisation` | INT-04, INT-06 |
+| Anatocisme / capitalisation | Capitalisation of interest | rule-pack `capitalisation` | INT-04, INT-06; `false` forced for consumer credit and mortgage, and for B2B in v1 (M3a-2 validator) |
+| Barème (règles de calcul) | Rule pack | `private.rule_pack` (`<claim_type>.<legal_regime>`), file `worker/rule_packs/<pack>/<effective_from>.r<revision>.yaml`, schema `rule-pack/1` | Data, not code (ADR-0005, ADR-0015 « Rule packs »): a closed vocabulary, its rules citing quoted texts; refused at load and in CI by the §7.6 validators, each with a named error (M3a-2). Not every legal constraint is validated yet: what is not rests on each pack's golden cases (ADR-0015, M3b) |
+| Version de barème | Rule-pack version | `private.rule_pack_version` | One row per file, from the migration `make rule-packs` generates; never changed once inserted; a correction is a new revision; `compute_sha256` (what the engine computes from) and `document_sha256` (the file) |
+| Barème validé | Validated rule pack | `public.rule_pack_validation` | Only by the founder's signed golden cases, never by Claude; never in the YAML (M3a-2: none yet) |
+| Simulation d'un barème | Rule-pack dry run | `private.rule_pack_dry_run`; `collectoo_worker.jobs.engine.dry_run` | A replay of a servicer's files without posting (design §7.7.3); until the engine exists the stub records « no engine yet » (`no_engine`) |
+| Mise en service d'un barème | Rule-pack activation | `private.rule_pack_activation`; `public.activate_rule_pack_version` | Per servicer, by its admin at aal2, after a completed dry run and the founder's validation; once; idempotent |
+| Barème du dossier | Account's rule pack | `public.account.rule_pack_code` | `<claim_type>.<legal_regime>`, set when the account leaves `staged` (confirmation), never changed (the regime never changes, CCD-01) |
 | Décompte | Itemised statement of account | `statement` (engine output) | Used in letters, portal, bailiff files |
 | Imputation des paiements | Payment allocation | `allocation_order` (rule pack), `ledger_entry(entry_type = allocation)`, one entry per (payment, account) | INT-09; ADR-0013 |
 | Quittance | Receipt | `receipt` | CPCE-07; template `quittance-fr-3` (M2c-2) adds the issuer block (SIREN, RCS, registered office, legal form and capital; C. com. R123-237/238); a stored receipt keeps its template and bytes |
@@ -489,8 +495,10 @@ erDiagram
     claim_type ||--o{ account : types
     claim_type ||--o{ rule_pack : "governed by"
     rule_pack ||--o{ rule_pack_version : versions
-    account ||--o{ account_rule_pack : "assigned"
-    rule_pack_version ||--o{ account_rule_pack : "applies"
+    rule_pack ||--o{ account : "rule_pack_code (set at confirmation)"
+    rule_pack_version ||--o{ rule_pack_validation : "validated by the founder"
+    rule_pack_version ||--o{ rule_pack_dry_run : "dry run per servicer"
+    rule_pack_version ||--o{ rule_pack_activation : "active per servicer"
     account ||--o{ account_event : "has"
     account ||--o{ claim_ownership_period : "owned over time"
     portfolio_transfer ||--o{ claim_ownership_period : "creates"
@@ -509,6 +517,7 @@ erDiagram
         text status "see state machine"
         uuid boarding_batch_id FK
         date seller_limitation_date "template 3.29"
+        text rule_pack_code "claim_type.legal_regime, set at confirmation (M3a-2)"
     }
     account_party {
         uuid account_id FK
@@ -555,21 +564,37 @@ erDiagram
         text family "bank_credit|civil_commercial"
     }
     rule_pack {
-        uuid id PK
-        text code
+        text code PK "claim_type.legal_regime (private)"
+        text claim_type_code FK
+        text legal_regime
     }
     rule_pack_version {
-        uuid id PK
-        uuid rule_pack_id FK
-        date effective_from
-        date effective_to
-        text yaml_sha256
-        jsonb legal_references
+        uuid id PK "uuid5 of pack, effective_from, revision (private)"
+        text pack_code FK
+        date effective_from "law time"
+        int revision "knowledge time"
+        text applies_by "accrual_day|contract_date|invoice_issue_date"
+        jsonb content "canonical parse"
+        text compute_sha256
+        text document_sha256
     }
-    account_rule_pack {
-        uuid account_id FK
-        uuid rule_pack_version_id FK
-        date valid_from
+    rule_pack_validation {
+        uuid id PK
+        uuid version_id FK
+        text golden_set_sha256
+        text validated_by "the founder, never Claude"
+    }
+    rule_pack_dry_run {
+        uuid id PK "private"
+        uuid organization_id FK
+        uuid version_id FK
+        text outcome "no_engine|completed|failed"
+    }
+    rule_pack_activation {
+        uuid organization_id FK "private; PK with version_id"
+        uuid version_id FK
+        uuid dry_run_id FK "completed"
+        uuid validation_id FK
     }
     account_event {
         uuid id PK
@@ -861,6 +886,8 @@ erDiagram
 ```
 
 **Rate tables (M3a-1, ADR-0015 « Rates », design §6).** `rate_index` holds the three indices the engine reads: the two legal rates (CMF L313-2), one `rate_value` row per semester (1 January or 1 July, six months), and the ECB main refinancing operations rate, held as one-day **observations** (each Official Journal C notice gives the rate « on 1 <month> », never the ECB's change date, so nothing is derived between two notices). Each row carries its source (the arrêté on LibreJustice, or the OJ notice on EUR-Lex and its corrigendum where one corrected it), the verbatim quote, the publication date where the JORF notice was opened and the day it was read. Rows come only from `worker/rate_tables/*.yaml` through `make rates` (a generated block per migration; CI fails on any difference); never typed in the UI. Append-only: a correction is a new row of the same index and period at the next `revision`, with a `reason`, superseding the old one once; `recorded_at` (the inserting transaction's time) is the « as known at » axis. A lookup (`RateBook.value`, SQL twin `private.rate_at`) returns, for a day, the current row covering the first day of its semester — the arrêté's value for a legal rate, the 1 January / 1 July observation for the ECB rate (L441-10 II) — or `Missing(index, semester)`: before 2015 for the legal rates (a single rate then, not loaded), before 2019 for the ECB rate, and any semester not yet loaded (from 1 June / 1 December the nightly checks raise `rate_next_semester_missing`, P0 from the semester's first day). « Taux » (back office, read-only) lists them with their sources.
+
+**Rule packs (M3a-2, ADR-0015 « Rule packs », design §7).** A rule pack is versioned YAML, `worker/rule_packs/<claim_type>.<legal_regime>/<effective_from>.r<revision>.yaml` (schema `rule-pack/1`): its vocabulary is code (`collectoo_worker.engine.packs` and its JSON Schema); every stream, stop, charge, limitation, allocation, capitalisation, component, L313-3 step and event condition of a charge cites a text read and quoted (not yet the `until`, `start` and `hors_calcul_if` entries: ADR-0015). A file is refused, with every reason under a named error, unless it passes the §7.6 validators (no float, sexagesimal number, unquoted rate, anchor, alias, merge key or foreign tag; references resolved and quoted; no interest on interest; no capitalisation for consumer credit, mortgage or B2B v1, and elsewhere only by the contract's clause, never after an opening judgment, for contracts from 2016-10-01; components in the regime's whitelist; no recovery fee; no pack rule posting a cost; the €40 only B2B, 4 000 minor units in EUR, once per late claim item; the D312-16 indemnity only as 8 % of the capital at the acceleration, once; one charge per indemnity and one stream per interest component; a contractual indemnity only by the contract's clause, at its own percentage of principal and échu interest, once at the acceleration; interest always first; the L313-3 step on legal-rate streams only; indemnities only after a notice; no acknowledgement interrupting or restarting a forclusion, which restarts only after a rescheduling, measures or a court claim; a prescription restarting only after an acknowledgement or a court claim; no 360-day year for a consumer; known indices; `applies_by` with its transitional reference; no status in the YAML). Per-regime constraints beyond these (the opening and L722-14 stops on every stream, the consumer late rate and base, the B2C notice start, the consumer calendar year), the charges' legal bars and the statutory constants (the B2B first day, the €40's date, the limitation periods) are not validated yet: they rest on each pack's golden cases (ADR-0015 « Rule packs », left open). `make rule-packs` writes one migration per new version into `private.rule_pack_version`; CI fails unless each version has exactly its migration, flags another migration whose text writes one (a reminder against a mistake; code review and the immutable rows are the guard), and a committed version never changes (a correction is a new revision). A version computes nothing for a servicer until its admin activates it (`activate_rule_pack_version`, aal2) after a completed dry run and the founder's validation (`public.rule_pack_validation`, never Claude); until the engine exists the dry run is a stub reporting « no engine yet », so nothing is activated. Each account carries its pack code from its confirmation (`account.rule_pack_code`, never changed). No pack ships in M3a-2 (the first, `b2b_invoice.commercial_b2b`, with M3b-1).
 
 **Bank statements (M2b-2, ADR-0013).** A statement of a `client_funds` account is uploaded by an admin or ops manager (« Relevés »), then imported by the worker in one transaction. Each line is kept as the bank reported it (`bank_transaction`, append-only), once per bank account: the same file, or the lines an overlapping statement repeats, add nothing; a known bank reference reported with another amount, direction or date refuses the file. A camt.053 entry is booked once at the level of detail of its first import: the same entry coming back split another way (unsplit, then with its details, or the reverse) refuses the file. A file, or a CSV bank operation (same id, day, amount and direction), already imported for another bank account of the servicer is refused; a CSV line whose fingerprint is on another account is held. Every credit a debtor paid (`debtor_credit`, and an unsplit batch credit) becomes one `payment` (`unmatched`), and each booking day of the statement is booked by one `cash_in` entry (5120 / 4710 pool). Debits (`other_debit`, `refund_out`), `return` lines and CSV `suspected_duplicate` lines are recorded but not booked (M2b-3, M2b-6); the page shows the gap they explain between the bank's closing balance and the ledger cash (I9).
 

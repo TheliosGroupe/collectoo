@@ -7,14 +7,14 @@ export type Database = {
           Tables: {
             "account": {
                   Row: {
-                    "boarding_batch_id": string | null,"claim_type_code": string,"client_organization_id": string,"contract_date": string | null,"created_at": string,"currency": string,"external_ref": string,"id": string,"legal_regime": string,"organization_id": string,"portfolio_id": string,"seller_limitation_date": string | null,"source_attributes": NonNullable<Json>,"status": string,"updated_at": string
+                    "boarding_batch_id": string | null,"claim_type_code": string,"client_organization_id": string,"contract_date": string | null,"created_at": string,"currency": string,"external_ref": string,"id": string,"legal_regime": string,"organization_id": string,"portfolio_id": string,"rule_pack_code": string | null,"seller_limitation_date": string | null,"source_attributes": NonNullable<Json>,"status": string,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "boarding_batch_id"?: string | null,"claim_type_code": string,"client_organization_id": string,"contract_date"?: string | null,"created_at"?: string,"currency"?: string,"external_ref": string,"id"?: string,"legal_regime": string,"organization_id": string,"portfolio_id": string,"seller_limitation_date"?: string | null,"source_attributes"?: NonNullable<Json>,"status"?: string,"updated_at"?: string
+                    "boarding_batch_id"?: string | null,"claim_type_code": string,"client_organization_id": string,"contract_date"?: string | null,"created_at"?: string,"currency"?: string,"external_ref": string,"id"?: string,"legal_regime": string,"organization_id": string,"portfolio_id": string,"rule_pack_code"?: string | null,"seller_limitation_date"?: string | null,"source_attributes"?: NonNullable<Json>,"status"?: string,"updated_at"?: string
                   }
                   Update: {
-                    "boarding_batch_id"?: string | null,"claim_type_code"?: string,"client_organization_id"?: string,"contract_date"?: string | null,"created_at"?: string,"currency"?: string,"external_ref"?: string,"id"?: string,"legal_regime"?: string,"organization_id"?: string,"portfolio_id"?: string,"seller_limitation_date"?: string | null,"source_attributes"?: NonNullable<Json>,"status"?: string,"updated_at"?: string
+                    "boarding_batch_id"?: string | null,"claim_type_code"?: string,"client_organization_id"?: string,"contract_date"?: string | null,"created_at"?: string,"currency"?: string,"external_ref"?: string,"id"?: string,"legal_regime"?: string,"organization_id"?: string,"portfolio_id"?: string,"rule_pack_code"?: string | null,"seller_limitation_date"?: string | null,"source_attributes"?: NonNullable<Json>,"status"?: string,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2835,6 +2835,20 @@ isOneToOne: true
       referencedColumns: ["id"]
     }
                   ]
+                },"rule_pack_validation": {
+                  Row: {
+                    "cases": number,"golden_set_sha256": string,"id": string,"note": string | null,"recorded_at": string,"validated_by": string,"validated_on": string,"version_id": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "cases": number,"golden_set_sha256": string,"id"?: string,"note"?: string | null,"recorded_at"?: string,"validated_by": string,"validated_on": string,"version_id": string
+                  }
+                  Update: {
+                    "cases"?: number,"golden_set_sha256"?: string,"id"?: string,"note"?: string | null,"recorded_at"?: string,"validated_by"?: string,"validated_on"?: string,"version_id"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
                 },"servicer_billing_settings": {
                   Row: {
                     "bank_cutoff": NonNullable<Json>,"created_at": string,"invoice_prefix": string,"organization_id": string,"own_bank_account_id": string | null,"penalty_text": string,"updated_at": string,"updated_by": string | null,"vat_on_debits": boolean,"version": number
@@ -3138,6 +3152,9 @@ isOneToOne: false
 { Args: { "p_after"?: string,"p_from": string,"p_limit"?: number,"p_to": string }; Returns: {
               "account_number": string,"book": string,"client_name": string,"credit_minor": number,"currency": string,"debit_minor": number,"effective_date": string,"entry_id": string,"entry_type": string,"page_key": string,"posted_at": string,"source_ref": string,"source_type": string
             }[]
+                           },
+"activate_rule_pack_version":
+{ Args: { "p_dry_run_id": string,"p_idempotency_key": string,"p_organization_id": string,"p_pack_code": string,"p_reason": string,"p_version_id": string }; Returns: Json
                            },
 "add_boarding_file":
 { Args: { "p_batch_id": string,"p_file_name": string,"p_sha256": string,"p_size_bytes": number }; Returns: Json
