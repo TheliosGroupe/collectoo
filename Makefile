@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 export SUPABASE_INTERNAL_IMAGE_REGISTRY ?= docker.io
 
-.PHONY: setup up down reset seed synth worker test-integration bench-boarding eval types test test-py test-web test-db e2e lint lint-py lint-web typecheck build catalogue rates rule-packs
+.PHONY: setup up down reset seed synth worker test-integration bench-boarding bench-engine eval golden types test test-py test-web test-db e2e lint lint-py lint-web typecheck build catalogue rates rule-packs
 
 setup:            ## Install all dependencies
 	cd worker && uv sync --frozen
@@ -49,6 +49,12 @@ test-db:          ## pgTAP (needs `make up`)
 
 bench-boarding:   ## 1M-loan boarding benchmark (time + peak memory); results: docs/benchmarks/boarding.md
 	cd worker && uv run python -m collectoo_worker.bench --loans 1000000 --out ../tmp/bench
+
+bench-engine:     ## Replay timings (one 200-invoice file; the 50k nightly estimate); results: docs/benchmarks/engine.md
+	cd worker && uv run python -m collectoo_worker.engine_bench
+
+golden:           ## Golden cases to the cent (line diff, count to validate) and the SIGNOFF tie of validation migrations
+	cd worker && uv run python -m collectoo_worker.golden run && uv run python -m collectoo_worker.golden check
 
 eval:             ## Eval suites: AI mapping (golden datasets) and reconciliation (synthetic statement, ≥ 95 %, 0 wrong)
 	cd worker && uv run python -m collectoo_worker.ai.evals mapping

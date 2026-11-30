@@ -1,0 +1,47 @@
+# Example 1's loan accelerated on 2025-12-05, the day instalment #33 falls due (notice received 2025-11-10 with 15 days to
+# regularise, expired 2025-11-25). Review round 1 (MATH-LAW-5, ENG-3): the day order (schedule interest due on D before
+# the events of D, plan §2) makes #33 échu at the acceleration, so its interest is claimed (L312-39 « … majoré des
+# intérêts échus mais non payés ») and D312-16's base is the capital after it — one rule for both. TO VALIDATE (founder
+# question 1 of the plan: moving example 1's acceleration onto an instalment date hits this case).
+# By hand (exact integers, half-up per line):
+#   schedule interest #30 … #33: 21,23 + 20,17 + 19,09 + 18,01 = 78,50;
+#   D312-16 3 385,76 (capital after #33) × 8 % = 270,86 at 2025-12-05;
+#   late interest 4 246,66 × 6 % × 94/365 = 65,62 (2025-12-06 → 2026-03-10).
+#   Total 4 246,66 + 78,50 + 65,62 + 270,86 = 4 661,64 €.
+schema: golden-case/1
+case: acceleration-on-a-due-date
+status: TO_VALIDATE
+source: "docs/design/m3a-4-plan.md §2 (day order), §7 F1; example 1 inputs; review round 1"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-10, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9E, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-11-10, details: {sent_on: "2025-11-07", received_on: "2025-11-10", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-12-05, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  schedule_interest:
+    - {item: L-2023-001, seq: 30, date: 2025-09-05, amount: "21.23"}
+    - {item: L-2023-001, seq: 31, date: 2025-10-05, amount: "20.17"}
+    - {item: L-2023-001, seq: 32, date: 2025-11-05, amount: "19.09"}
+    - {item: L-2023-001, seq: 33, date: 2025-12-05, amount: "18.01"}
+  lines:
+    - {item: L-2023-001, component: late_interest, from: 2025-12-06, to: 2026-03-10, days: 94, base: "4246.66", rate: "6", amount: "65.62"}
+  charges:
+    - {item: L-2023-001, component: statutory_indemnity, date: 2025-12-05, base: "3385.76", percent: "8", amount: "270.86"}
+  totals: {principal: "4246.66", interest: "144.12", indemnity: "270.86", total: "4661.64"}
+  statuses: []

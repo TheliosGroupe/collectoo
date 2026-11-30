@@ -1,0 +1,84 @@
+"""Indicative prescription and forclusion dates (ROADMAP M3-06; design §3.1, §7.2-§7.5, OQ-67).
+Back-office only: never a debtor-facing statement.
+
+Texts quoted in design §3.1 and ADR-0015 « Rule packs » round 2: C. civ. 2240 « La reconnaissance
+par le débiteur … interrompt le délai de prescription. », 2241 « La demande en justice, même en
+référé, interrompt le délai de prescription ainsi que le délai de forclusion. », 2231 «
+L'interruption efface le délai de prescription acquis. Elle fait courir un nouveau délai de même
+durée que l'ancien. », 2220 « Les délais de forclusion ne sont pas, sauf dispositions contraires …
+régis par le présent titre. » (so an acknowledgement never touches a forclusion: the pack lists what
+interrupts it, the validator refuses an acknowledgement there, and this module only reads the pack's
+list), C. conso R312-35 (« … le premier incident de paiement non régularisé … le premier incident
+non régularisé intervenu après le premier aménagement ou rééchelonnement … »).
+
+A period is added as CPC 641 adds months (indicative, design §3.5). An interruption on or before the
+end of the running period starts a new period from its date (2231); a later one changes nothing.
+Alerts read the uninterrupted date (OQ-67 default), so both are returned."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from collectoo_worker.engine.daycount import add_years
+from collectoo_worker.engine.facts import Day, Event, Item
+
+
+@dataclass(frozen=True, slots=True)
+class LimitationDate:
+    item_id: str | None
+    kind: str  # prescription | forclusion
+    start: date
+    date: Day
+    uninterrupted: Day
+    refs: tuple[str, ...]
+
+
+def add_period(day: date, period: str) -> date:
+    """« P2Y » → two years later (CPC 641 al. 2: 29 February → 28 February)."""
+    if not (period.startswith("P") and period.endswith("Y") and period[1:-1].isdigit()):
+        raise ValueError(f"a limitation period in years: {period!r}")
+    return add_years(day, int(period[1:-1]))
+
+
+def _concerns(event: Event, item: Item) -> bool:
+    return event.item_id is None or event.item_id == item.id
+
+
+#: Resolves an anchor of the vocabulary for an item, counting only what happened after `after` (a
+#: restart), or None when the date is unknown.
+Anchor = Callable[[str, Item, date | None], date | None]
+
+
+def dates(
+    rules: Sequence[Mapping[str, Any]],
+    items: Sequence[Item],
+    events: Sequence[Event],
+    anchor: Anchor,
+    refs: Callable[[Any], tuple[str, ...]],
+) -> list[LimitationDate]:
+    """The limitation dates of every rule and item (live events only, up to the replay's date)."""
+    out: list[LimitationDate] = []
+    for rule in rules:
+        froms = rule["from"] if isinstance(rule["from"], list) else [rule["from"]]
+        restarts = [e for e in events if e.kind in rule.get("restart_after", ())]
+        interrupts = rule.get("interrupted_by", ())
+        for item in items:
+            after = max((e.date for e in restarts if _concerns(e, item)), default=None)
+            starts = [d for d in (anchor(a, item, after) for a in froms) if d is not None]
+            if not starts:
+                continue
+            start = min(starts)
+            uninterrupted = add_period(start, rule["period"])
+            end = uninterrupted
+            for e in sorted(events, key=lambda e: (e.date, e.id)):
+                if e.kind in interrupts and _concerns(e, item) and start <= e.date <= end:
+                    end = add_period(e.date, rule["period"])
+            out.append(
+                LimitationDate(
+                    item.id, rule["kind"], start, end, uninterrupted, refs(rule.get("ref"))
+                )
+            )
+    return out

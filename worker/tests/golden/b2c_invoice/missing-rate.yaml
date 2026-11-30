@@ -1,0 +1,29 @@
+# A missing rate (design §6.5, D5): the 2027-H1 legal rate is not in this synthetic table, so the stream stops at the
+# last known day and the file is provisional from 2027-01-01 (never guessed). 480,00 × 2,75 % × 51/365 = 1,8443… →
+# 1,84. Synthetic rates (a case with a rate override is never validated: it stays TO VALIDATE).
+schema: golden-case/1
+case: missing-rate
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2027-02-01
+inputs:
+  account: {id: E-480B, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-10-01, contract_date: 2026-08-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-B, kind: invoice, issue_date: 2026-08-10, due_date: 2026-09-10}
+  openings:
+    - {item: FAC-B, component: principal, date: 2026-10-01, amount: "480.00"}
+  events:
+    - {id: MED, kind: formal_notice, date: 2026-11-10, details: {sent_on: "2026-11-06", received_on: "2026-11-10", method: lrar}}
+  claim_policy:
+    - {from: 2026-10-01, claimed: [legal_interest]}
+  rates:
+    - {index: legal_rate_other, from: 2026-07-01, percent: "2.75"}
+expected:
+  lines:
+    - {item: FAC-B, component: legal_interest, from: 2026-11-11, to: 2027-01-01, days: 51, base: "480.00", rate: "2.75", amount: "1.84"}
+  totals: {principal: "480.00", interest: "1.84", total: "481.84"}
+  statuses:
+    - {state: provisional, reason: rate_missing, item: FAC-B, component: legal_interest, since: 2027-01-01}

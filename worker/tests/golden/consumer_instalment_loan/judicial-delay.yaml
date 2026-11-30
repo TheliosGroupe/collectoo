@@ -1,0 +1,49 @@
+# Worked example 1 (example-1.d1) with a judge's delay (C. civ. 1343-5 al. 4) from 2026-01-10 to 2026-02-10. Review round 1
+# (MATH-LAW-1): « Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le
+# délai fixé par le juge. » OQ-59 default (design §3.1, §19): every stream is suspended but legal interest at the base rate,
+# so L312-39's late interest at the loan rate is, whatever the pack lists; the schedule's contract interest is not (it is
+# no « majoration »). TO VALIDATE.
+# By hand (exact integers, half-up per line):
+#   late interest 4 246,66 × 6 % × 30/365 = 20,94 (2025-12-11 → 2026-01-10), then 4 246,66 × 6 % × 27/365 = 18,85
+#   (2026-02-11 → 2026-03-10): the 32 days of the delay, its bounds included, bear nothing;
+#   schedule interest #30 … #33 78,50 and D312-16 270,86 as example-1.d1.
+#   Total 4 246,66 + 78,50 + 20,94 + 18,85 + 270,86 = 4 635,81 €.
+schema: golden-case/1
+case: judicial-delay
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §3.1 (C. civ. 1343-5), §19 OQ-59; example 1 inputs; review round 1"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-10, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9D, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-11-20, details: {sent_on: "2025-11-17", received_on: "2025-11-20", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-12-10, details: {notice_event_id: MED-1}}
+    - {id: JD-1, kind: judicial_delay, date: 2026-01-10, details: {from: "2026-01-10", to: "2026-02-10", reduced_rate: false, capital_first: false}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  schedule_interest:
+    - {item: L-2023-001, seq: 30, date: 2025-09-05, amount: "21.23"}
+    - {item: L-2023-001, seq: 31, date: 2025-10-05, amount: "20.17"}
+    - {item: L-2023-001, seq: 32, date: 2025-11-05, amount: "19.09"}
+    - {item: L-2023-001, seq: 33, date: 2025-12-05, amount: "18.01"}
+  lines:
+    - {item: L-2023-001, component: late_interest, from: 2025-12-11, to: 2026-01-10, days: 30, base: "4246.66", rate: "6", amount: "20.94"}
+    - {item: L-2023-001, component: late_interest, from: 2026-02-11, to: 2026-03-10, days: 27, base: "4246.66", rate: "6", amount: "18.85"}
+  charges:
+    - {item: L-2023-001, component: statutory_indemnity, date: 2025-12-10, base: "3385.76", percent: "8", amount: "270.86"}
+  totals: {principal: "4246.66", interest: "118.29", indemnity: "270.86", total: "4635.81"}
+  statuses: []

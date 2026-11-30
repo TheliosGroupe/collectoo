@@ -1,0 +1,29 @@
+# A segment in a leap year under D2 (design §8.3: the calendar year, 366 days in 2024): 1 000,00 × 5,07 % × 60/366 =
+# 8,3114… → 8,31 (under ACT/365F, leap-2024.act365f.yaml: 60/365 → 8,33). 2023-H2 (« autres cas » 4,22 %, arrêté du
+# 27 juin 2023) and 2024-H1 (5,07 %, arrêté du 21 décembre 2023) split at 1 January: 46 days → 5,32. TO VALIDATE.
+schema: golden-case/1
+case: leap-2024.d1
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2024-03-01
+inputs:
+  account: {id: E-1000, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2023-11-01, contract_date: 2023-10-01}
+  owners: [{from: 2023-01-01, category: other}]
+  items:
+    - {id: FAC-2023-1000, kind: invoice, issue_date: 2023-10-01, due_date: 2023-10-31}
+  openings:
+    - {item: FAC-2023-1000, component: principal, date: 2023-11-01, amount: "1000.00"}
+  events:
+    - {id: MED, kind: formal_notice, date: 2023-11-15, details: {sent_on: "2023-11-13", received_on: "2023-11-15", method: lrar}}
+  claim_policy:
+    - {from: 2023-11-01, claimed: [legal_interest]}
+expected:
+  lines:
+    - {item: FAC-2023-1000, component: legal_interest, from: 2023-11-16, to: 2024-01-01, days: 46, base: "1000.00", rate: "4.22", amount: "5.32"}
+    - {item: FAC-2023-1000, component: legal_interest, from: 2024-01-01, to: 2024-03-01, days: 60, base: "1000.00", rate: "5.07", amount: "8.31"}
+  totals: {principal: "1000.00", interest: "13.63", total: "1013.63"}
+  statuses: []
+  limitation:
+    - {item: FAC-2023-1000, kind: prescription, from: 2023-10-31, date: 2025-10-31, uninterrupted: 2025-10-31}

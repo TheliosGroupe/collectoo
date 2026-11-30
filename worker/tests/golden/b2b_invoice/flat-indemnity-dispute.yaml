@@ -1,0 +1,31 @@
+# The €40 held while a dispute hold is active (CJUE C-370/21 pt 26 « … à moins que le débiteur ne soit pas
+# responsable de ces retards », OQ-56 default; the pack's `hold_while`): not in the balance, posted at its own date
+# once the hold is lifted. Penalties run (the hold changes no interest, design §2.2 #11): 12,92 + 20,57.
+schema: golden-case/1
+case: flat-indemnity-dispute
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-1000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-1000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-1000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  creditor_terms: {penalty_clause: unknown}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  events: []
+  holds:
+    - {id: H, kind: dispute, placed_on: 2026-05-20}
+expected:
+  lines:
+    - {item: F-1000, component: late_penalty, from: 2026-05-02, to: 2026-07-01, days: 60, base: "1000.00", rate: "7.86", amount: "12.92"}
+    - {item: F-1000, component: late_penalty, from: 2026-07-01, to: 2026-09-30, days: 91, base: "1000.00", rate: "8.25", amount: "20.57"}
+  charges:
+    - {item: F-1000, component: b2b_flat_indemnity, date: 2026-05-02, amount: "40.00", held: true}
+  totals: {principal: "1000.00", interest: "33.49", indemnity: "0.00", total: "1033.49"}
+  statuses: []

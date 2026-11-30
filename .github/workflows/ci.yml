@@ -63,6 +63,13 @@ jobs:
       # correction is a new revision (the db job's migration check also refuses any edit of a migration on main)
       - name: The rule packs' generated migrations are up to date (make rule-packs)
         run: uv run python -m collectoo_worker.rule_packs check
+      # M3a-4 (plan docs/design/m3a-4-plan.md §4, §5): every golden case replays to the cent, and every migration writing
+      # public.rule_pack_validation is exactly the rendering of an entry the founder signed in a SIGNOFF.yaml (a VALIDATED
+      # case's expected values cannot change unless it is set back to TO_VALIDATE). Claude never signs: SIGNOFF ships unsigned
+      - name: Golden cases and their SIGNOFF (validation migrations tied to a signed SIGNOFF.yaml)
+        run: |
+          uv run python -m collectoo_worker.golden run
+          uv run python -m collectoo_worker.golden check
 
   web:
     name: Web (eslint, tsc, vitest, build)

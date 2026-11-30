@@ -1,0 +1,24 @@
+# SIGNOFF — the golden cases of consumer_instalment_loan the founder validated (design §7.7.5, §14.1; plan docs/design/m3a-4-plan.md §5).
+#
+# Signed by the FOUNDER ONLY, never by Claude. Shipped unsigned: `signoffs: []`. To validate a pack version:
+#   1. set each case reviewed to `status: {VALIDATED: {by: <your name>, date: <date>, source: <your décompte>}}`;
+#   2. `cd worker && uv run python -m collectoo_worker.golden draft consumer_instalment_loan <pack> <effective_from> <revision>` prints
+#      the entry below with every case file's sha256 and the golden-set sha256 (the case files must be the pack's own,
+#      under worker/rule_packs/, not test fixtures);
+#   3. add it here and sign it: `signed_by` (your name) and `signed_on`;
+#   4. `uv run python -m collectoo_worker.golden validation-sql consumer_instalment_loan <index>` renders the migration inserting the
+#      public.rule_pack_validation row; CI (`python -m collectoo_worker.golden check`) refuses any migration writing
+#      that table unless it is exactly such a rendering of a signed entry.
+#
+# Entry format:
+#   - pack: <claim_type>.<legal_regime>
+#     effective_from: <date>
+#     revision: <n>
+#     cases: [{file: <case>.yaml, sha256: <hex>}, …]
+#     golden_set_sha256: <sha256 of the canonical JSON of the sorted [file, sha256] pairs>
+#     signed_by: <the founder's name>
+#     signed_on: <date>
+#     note: <optional>
+schema: golden-signoff/1
+claim_type: consumer_instalment_loan
+signoffs: []

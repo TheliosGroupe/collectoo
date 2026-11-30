@@ -1,0 +1,47 @@
+# Example 2's loan without a late clause (no late rate or margin, no indemnity, no capitalisation clause) and without an
+# acceleration: a notice received 2025-09-15 starts the pack's `legal_fallback` (C. civ. 1231-6; design §3.2, §7.4).
+# Review round 1 (MATH-LAW-3 b): only the capital due when the notice was received is late — #39's 856,89 €, due
+# 2025-09-10; the rest is not yet due and bears the schedule's contract interest (design §2.2 #17), so legal interest on it
+# would charge it twice. A later notice would cover what fell due before it. TO VALIDATE.
+# By hand (exact integers, half-up per line):
+#   schedule interest #39 … #44 (2025-09-10 … 2026-02-10): 68,46 + 65,46 + 62,45 + 59,43 + 56,40 + 53,36 = 365,56;
+#   legal interest 856,89 × 2,76 % × 107/365 = 6,93 (2025-09-16 → 2026-01-01) and × 2,62 % × 59/365 = 3,63 (→ 2026-03-01).
+#   Total 19 560,47 + 365,56 + 6,93 + 3,63 = 19 936,59 €.
+schema: golden-case/1
+case: legal-interest-before-acceleration
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §2.2 #17, §3.2, §7.4; C. civ. 1231-6; review round 1"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-01
+inputs:
+  account: {id: PRO-7L, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, legal_interest]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+    - {item: PRO-2022-7, seq: 40, date: 2025-10-10, amount: "65.46"}
+    - {item: PRO-2022-7, seq: 41, date: 2025-11-10, amount: "62.45"}
+    - {item: PRO-2022-7, seq: 42, date: 2025-12-10, amount: "59.43"}
+    - {item: PRO-2022-7, seq: 43, date: 2026-01-10, amount: "56.40"}
+    - {item: PRO-2022-7, seq: 44, date: 2026-02-10, amount: "53.36"}
+  lines:
+    - {item: PRO-2022-7, component: legal_interest, from: 2025-09-16, to: 2026-01-01, days: 107, base: "856.89", rate: "2.76", amount: "6.93"}
+    - {item: PRO-2022-7, component: legal_interest, from: 2026-01-01, to: 2026-03-01, days: 59, base: "856.89", rate: "2.62", amount: "3.63"}
+  charges: []
+  capitalisations: []
+  totals: {principal: "19560.47", interest: "376.12", indemnity: "0.00", total: "19936.59"}
+  statuses: []

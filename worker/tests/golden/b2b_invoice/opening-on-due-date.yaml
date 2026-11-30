@@ -1,0 +1,28 @@
+# An opening judgment on the due date: no €40 (C. com. L441-10 II « … ne peut invoquer le bénéfice de ces indemnités
+# lorsque l'ouverture … interdit le paiement à son échéance … », design §3.3 #5) and no penalty (L622-28: the opening
+# stops every stream; the first late day, 2026-05-02, is after it).
+schema: golden-case/1
+case: opening-on-due-date
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-1000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-1000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-1000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  creditor_terms: {penalty_clause: unknown}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  events:
+    - {id: OPEN, kind: collective_proceeding_opened, date: 2026-05-01, details: {kind: sauvegarde}}
+  holds: []
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "1000.00", interest: "0.00", indemnity: "0.00", total: "1000.00"}
+  statuses: []

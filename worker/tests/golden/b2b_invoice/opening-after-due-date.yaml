@@ -1,0 +1,30 @@
+# An opening judgment after the due date: the €40 is due (the opening did not bar the payment at its due date) and the
+# penalties stop at the opening (C. com. L622-28 « Le jugement d'ouverture arrête le cours … de tous intérêts de
+# retard »). 1 000,00 × 7,86 % × 30/365 = 6,4602… → 6,46.
+schema: golden-case/1
+case: opening-after-due-date
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-1000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-1000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-1000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  creditor_terms: {penalty_clause: unknown}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  events:
+    - {id: OPEN, kind: collective_proceeding_opened, date: 2026-06-01, details: {kind: redressement}}
+  holds: []
+expected:
+  lines:
+    - {item: F-1000, component: late_penalty, from: 2026-05-02, to: 2026-06-01, days: 30, base: "1000.00", rate: "7.86", amount: "6.46"}
+  charges:
+    - {item: F-1000, component: b2b_flat_indemnity, date: 2026-05-02, amount: "40.00"}
+  totals: {principal: "1000.00", interest: "6.46", indemnity: "40.00", total: "1046.46"}
+  statuses: []

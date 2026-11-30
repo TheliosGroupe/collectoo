@@ -1,0 +1,25 @@
+# A notice with no proof of receipt starts nothing (the pack: `date: received_on`; design §14.1 « notice without proof
+# of receipt → 0, flagged »).
+schema: golden-case/1
+case: notice-without-receipt
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480D, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-D, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-D, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED, kind: formal_notice, date: 2026-03-17, details: {sent_on: "2026-03-17", method: letter}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+expected:
+  lines: []
+  totals: {principal: "480.00", interest: "0.00", total: "480.00"}
+  statuses:
+    - {state: blocked, reason: notice_without_receipt, item: FAC-D, component: legal_interest}

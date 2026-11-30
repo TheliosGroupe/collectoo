@@ -1,0 +1,52 @@
+# Example 2's loan, no event, and a payment of 3 000,00 € on 2025-10-20 while #39 and #40 are unpaid (1 850,70 €). Review
+# round 1 (MATH-LAW-4): design §8.6 step 1 and §2.2 #17 hold a loan's capital not yet due out of the waterfall before an
+# acceleration — for every loan, the professional fixture setting no `not_yet_due_capital` — « Otherwise a payment prepays
+# capital while schedule interest keeps running ». The rest of the payment is not allocated. TO VALIDATE.
+# By hand:
+#   allocation: interest #39 + #40 = 68,46 + 65,46 = 133,92, then their capital 856,89 + 859,89 = 1 716,78; the
+#   remaining 1 149,30 € stays unallocated;
+#   schedule interest #39 … #43 (to 2026-01-10) = 312,20, of which 133,92 paid.
+#   Balances at 2026-01-31: principal 19 560,47 − 1 716,78 = 17 843,69; interest 178,28. Total 18 021,97 €.
+schema: golden-case/1
+case: payment-before-acceleration
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §2.2 #17, §8.6 step 1; review round 1"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-01-31
+inputs:
+  account: {id: PRO-7P, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: VIR-1, date: 2025-10-20, amount: "3000.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+    - {item: PRO-2022-7, seq: 40, date: 2025-10-10, amount: "65.46"}
+    - {item: PRO-2022-7, seq: 41, date: 2025-11-10, amount: "62.45"}
+    - {item: PRO-2022-7, seq: 42, date: 2025-12-10, amount: "59.43"}
+    - {item: PRO-2022-7, seq: 43, date: 2026-01-10, amount: "56.40"}
+  lines: []
+  charges: []
+  allocations:
+    - cash: VIR-1
+      lines:
+        - {item: PRO-2022-7, component: contractual_interest, amount: "133.92"}
+        - {item: PRO-2022-7, component: principal, amount: "1716.78"}
+      remainder: "1149.30"
+  totals: {principal: "17843.69", interest: "178.28", indemnity: "0.00", total: "18021.97"}
+  statuses: []

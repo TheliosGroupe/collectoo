@@ -1,0 +1,764 @@
+"""The golden harness, pure part (ROADMAP M3-12; design §14.1; plan docs/design/m3a-4-plan.md §4).
+
+A golden case (`worker/tests/golden/<claim_type>/<case>.yaml`, schema `golden-case/1`) holds a
+file's inputs, the conventions it is computed under, the date of the décompte and the expected lines
+— as text euros and text percent, so a case is read without a float. `parse_case` turns the parsed
+YAML into the replay's facts; `compare` gives the differences, one French line each, to the cent: «
+F-2026-118 late_penalty 2026-06-15→2026-07-01 : attendu 24,93, obtenu 24,92 ».
+
+Status: `TO_VALIDATE`, or `{VALIDATED: {by, date, source}}` — the founder's only (SIGNOFF.yaml;
+Claude never validates). Design §14.1 writes `{by, on, source}`: YAML 1.1 reads a plain `on` key as
+a boolean, which the scan refuses, so the date's key is `date`. A case with synthetic rates (a rate
+override) is never validated."""
+
+from __future__ import annotations
+
+import uuid
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import date
+from typing import Any
+
+from collectoo_worker.engine import facts as f
+from collectoo_worker.engine import schedule as sched
+from collectoo_worker.engine.daycount import Conventions
+from collectoo_worker.engine.numbers import euros_minor, micro_text, minor_fr, percent_micro
+from collectoo_worker.engine.rates import INDICES, RateBook, RateRow, semester_end, semester_start
+from collectoo_worker.engine.replay import Replay
+from collectoo_worker.engine.terms import terms_errors
+
+SCHEMA = "golden-case/1"
+_TOP = {
+    "schema",
+    "case",
+    "status",
+    "title",
+    "source",
+    "pack",
+    "conventions",
+    "as_of",
+    "inputs",
+    "expected",
+}
+_INPUTS = {
+    "account",
+    "owners",
+    "items",
+    "openings",
+    "cash",
+    "events",
+    "holds",
+    "contract_terms",
+    "creditor_terms",
+    "claim_policy",
+    "schedule",
+    "close_dates",
+    "rates",
+    "allocation_policy",
+}
+_EXPECTED = {
+    "lines",
+    "schedule_interest",
+    "charges",
+    "capitalisations",
+    "allocations",
+    "totals",
+    "statuses",
+    "limitation",
+}
+OVERRIDE_NAMESPACE = uuid.UUID("5b0c7f8e-4a1d-5e3c-9b2a-0d6e1f7a8c91")
+
+
+class CaseInvalid(ValueError):  # noqa: N818 - as RulePackInvalid
+    def __init__(self, errors: Sequence[str]) -> None:
+        self.errors = list(errors)
+        super().__init__("\n".join(self.errors))
+
+
+@dataclass(frozen=True, slots=True)
+class PackRef:
+    code: str
+    effective_from: date
+    revision: int
+    source: str  # fixture | rule_packs
+
+
+@dataclass(frozen=True)
+class Case:
+    name: str
+    claim_type: str
+    status: str
+    validated_by: str | None
+    validated_on: date | None
+    source: str
+    pack: PackRef
+    conventions: Conventions
+    as_of: date
+    facts: f.Facts
+    rates: tuple[RateRow, ...] | None  # None: the rate tables
+    expected: Mapping[str, Any]
+
+
+# -- reading ---------------------------------------------------------------------------------------
+
+
+class _Reader:
+    def __init__(self, name: str) -> None:
+        self.name = name
+        self.errors: list[str] = []
+
+    def fail(self, where: str, why: str) -> None:
+        self.errors.append(f"{self.name}: {where}: {why}")
+
+    def keys(
+        self, value: Any, where: str, allowed: set[str], required: Sequence[str] = ()
+    ) -> dict[str, Any]:
+        if not isinstance(value, Mapping):
+            self.fail(where, "a mapping")
+            return {}
+        for k in value:
+            if k not in allowed:
+                self.fail(f"{where}.{k}", "unknown key")
+        for k in required:
+            if k not in value:
+                self.fail(f"{where}.{k}", "missing")
+        return dict(value)
+
+    def day(self, value: Any, where: str) -> date:
+        if isinstance(value, date):
+            return value
+        try:
+            return date.fromisoformat(str(value))
+        except ValueError:
+            self.fail(where, f"an ISO date, not {value!r}")
+            return date.min
+
+    def opt_day(self, value: Any, where: str) -> date | None:
+        return None if value is None else self.day(value, where)
+
+    def euros(self, value: Any, where: str) -> int:
+        try:
+            return euros_minor(value)
+        except ValueError as e:
+            self.fail(where, str(e))
+            return 0
+
+    def percent(self, value: Any, where: str) -> int:
+        try:
+            return percent_micro(value)
+        except ValueError as e:
+            self.fail(where, str(e))
+            return 0
+
+    def text(self, value: Any, where: str) -> str:
+        if not isinstance(value, str) or not value:
+            self.fail(where, "a text")
+            return ""
+        return value
+
+    def many(
+        self, value: Any, where: str, read: Callable[[Mapping[str, Any], str], Any]
+    ) -> tuple[Any, ...]:
+        if value is None:
+            return ()
+        if not isinstance(value, list):
+            self.fail(where, "a list")
+            return ()
+        return tuple(
+            read(v if isinstance(v, Mapping) else {}, f"{where}[{i}]") for i, v in enumerate(value)
+        )
+
+
+def _status(r: _Reader, value: Any, rates_overridden: bool) -> tuple[str, str | None, date | None]:
+    if value == "TO_VALIDATE":
+        return "TO_VALIDATE", None, None
+    v = r.keys(value, "status", {"VALIDATED"}, ["VALIDATED"]).get("VALIDATED")
+    v = r.keys(v, "status.VALIDATED", {"by", "date", "source"}, ["by", "date", "source"])
+    if rates_overridden:
+        r.fail("status", "a case with synthetic rates (a rate override) is never validated")
+    return (
+        "VALIDATED",
+        r.text(v.get("by"), "status.VALIDATED.by"),
+        r.day(v.get("date"), "status.VALIDATED.date"),
+    )
+
+
+def _schedule(r: _Reader, value: Any) -> tuple[f.ScheduleLine, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, Mapping):
+        s = r.keys(value, "inputs.schedule", {"rebuild"}, ["rebuild"])
+        b = r.keys(
+            s.get("rebuild"),
+            "inputs.schedule.rebuild",
+            {"item", "principal", "rate_percent", "months", "first_due_date"},
+            ["item", "principal", "rate_percent", "months", "first_due_date"],
+        )
+        if r.errors:
+            return ()
+        return tuple(
+            sched.rebuild(
+                b["item"],
+                principal_minor=r.euros(b["principal"], "inputs.schedule.rebuild.principal"),
+                rate_micro=r.percent(b["rate_percent"], "inputs.schedule.rebuild.rate_percent"),
+                months=int(b["months"]),
+                first_due=r.day(b["first_due_date"], "inputs.schedule.rebuild.first_due_date"),
+            )
+        )
+
+    def line(x: Mapping[str, Any], w: str) -> f.ScheduleLine:
+        r.keys(
+            x,
+            w,
+            {"item", "seq", "due_date", "capital", "interest", "crd_after"},
+            ["item", "seq", "due_date", "capital", "interest", "crd_after"],
+        )
+        return f.ScheduleLine(
+            str(x.get("item")),
+            int(x.get("seq", 0)),
+            r.day(x.get("due_date"), f"{w}.due_date"),
+            r.euros(x.get("capital"), f"{w}.capital"),
+            r.euros(x.get("interest"), f"{w}.interest"),
+            r.euros(x.get("crd_after"), f"{w}.crd_after"),
+        )
+
+    return r.many(value, "inputs.schedule", line)
+
+
+def _rates(r: _Reader, value: Any) -> tuple[RateRow, ...] | None:
+    if value is None or value == "tables":
+        return None
+
+    def row(x: Mapping[str, Any], w: str) -> RateRow:
+        r.keys(x, w, {"index", "from", "percent"}, ["index", "from", "percent"])
+        index = str(x.get("index"))
+        if index not in INDICES:
+            r.fail(f"{w}.index", f"an index of {sorted(INDICES)}")
+        start = semester_start(r.day(x.get("from"), f"{w}.from"))
+        end = (
+            semester_end(start)
+            if INDICES.get(index) == "semester"
+            else date.fromordinal(start.toordinal() + 1)
+        )
+        return RateRow(
+            uuid.uuid5(OVERRIDE_NAMESPACE, f"{index}:{start}"),
+            index,
+            start,
+            end,
+            1,
+            r.percent(x.get("percent"), f"{w}.percent"),
+            None,
+            None,
+        )
+
+    return r.many(value, "inputs.rates", row)
+
+
+def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
+    r = _Reader(name)
+    top = r.keys(
+        doc,
+        "",
+        _TOP,
+        [
+            "schema",
+            "case",
+            "status",
+            "source",
+            "pack",
+            "conventions",
+            "as_of",
+            "inputs",
+            "expected",
+        ],
+    )
+    if top.get("schema") != SCHEMA:
+        r.fail("schema", f"the schema is {SCHEMA}")
+    if top.get("case") != name:
+        r.fail("case", f"the case is named as its file name ({name})")
+    pk = r.keys(
+        top.get("pack"),
+        "pack",
+        {"code", "effective_from", "revision", "from"},
+        ["code", "effective_from", "revision", "from"],
+    )
+    if pk.get("from") not in ("fixture", "rule_packs"):
+        r.fail("pack.from", "fixture or rule_packs")
+    pack = PackRef(
+        str(pk.get("code")),
+        r.day(pk.get("effective_from"), "pack.effective_from"),
+        int(pk.get("revision") or 0),
+        str(pk.get("from")),
+    )
+    try:
+        conventions = Conventions.from_json(top.get("conventions") or {})
+    except ValueError as e:
+        r.fail("conventions", str(e))
+        conventions = Conventions()
+    as_of = r.day(top.get("as_of"), "as_of")
+    inp = r.keys(top.get("inputs"), "inputs", _INPUTS, ["account", "items"])
+    acc = r.keys(
+        inp.get("account"),
+        "inputs.account",
+        {
+            "id",
+            "legal_regime",
+            "currency",
+            "servicing_start",
+            "contract_date",
+            "servicing_end",
+            "public_body",
+        },
+        ["id", "legal_regime", "currency", "servicing_start"],
+    )
+    rates = _rates(r, inp.get("rates"))
+    status, by, on = _status(r, top.get("status"), rates is not None)
+    terms = dict(inp.get("contract_terms") or {})
+    for err in terms_errors(terms) if terms else ():
+        r.fail("inputs.contract_terms", err)
+    ct = inp.get("creditor_terms")
+    creditor = None
+    if ct is not None:
+        ct = r.keys(
+            ct, "inputs.creditor_terms", {"penalty_clause", "cgv_rate_percent"}, ["penalty_clause"]
+        )
+        creditor = f.CreditorTerms(str(ct.get("penalty_clause")), ct.get("cgv_rate_percent"))
+    facts = f.Facts(
+        account_id=str(acc.get("id")),
+        legal_regime=str(acc.get("legal_regime")),
+        currency=str(acc.get("currency")),
+        servicing_start=r.day(acc.get("servicing_start"), "inputs.account.servicing_start"),
+        contract_date=r.opt_day(acc.get("contract_date"), "inputs.account.contract_date"),
+        servicing_end=r.opt_day(acc.get("servicing_end"), "inputs.account.servicing_end"),
+        party_public_body=acc.get("public_body"),
+        owners=r.many(inp.get("owners"), "inputs.owners", lambda x, w: _owner(r, x, w)),
+        items=r.many(inp.get("items"), "inputs.items", lambda x, w: _item(r, x, w)),
+        deltas=r.many(inp.get("openings"), "inputs.openings", lambda x, w: _delta(r, x, w)),
+        cash=r.many(inp.get("cash"), "inputs.cash", lambda x, w: _cash(r, x, w)),
+        events=r.many(inp.get("events"), "inputs.events", lambda x, w: _event(r, x, w)),
+        holds=r.many(inp.get("holds"), "inputs.holds", lambda x, w: _hold(r, x, w)),
+        contract_terms=terms,
+        creditor_terms=creditor,
+        claim_policies=r.many(
+            inp.get("claim_policy"), "inputs.claim_policy", lambda x, w: _policy(r, x, w)
+        ),
+        schedule=_schedule(r, inp.get("schedule")),
+        close_dates=tuple(r.day(d, "inputs.close_dates") for d in inp.get("close_dates") or ()),
+        allocation_policy=inp.get("allocation_policy"),
+    )
+    expected = r.keys(top.get("expected"), "expected", _EXPECTED)
+    _check_expected(r, expected)
+    if r.errors:
+        raise CaseInvalid(r.errors)
+    return Case(
+        name,
+        claim_type,
+        status,
+        by,
+        on,
+        str(top.get("source")),
+        pack,
+        conventions,
+        as_of,
+        facts,
+        rates,
+        expected,
+    )
+
+
+def _owner(r: _Reader, x: Mapping[str, Any], w: str) -> f.OwnerPeriod:
+    r.keys(x, w, {"from", "category"}, ["from", "category"])
+    if x.get("category") not in f.OWNER_CATEGORIES:
+        r.fail(f"{w}.category", f"one of {sorted(f.OWNER_CATEGORIES)}")
+    return f.OwnerPeriod(r.day(x.get("from"), f"{w}.from"), str(x.get("category")))
+
+
+def _item(r: _Reader, x: Mapping[str, Any], w: str) -> f.Item:
+    r.keys(x, w, {"id", "kind", "issue_date", "due_date"}, ["id", "kind"])
+    return f.Item(
+        str(x.get("id")),
+        str(x.get("kind")),
+        r.opt_day(x.get("due_date"), f"{w}.due_date"),
+        r.opt_day(x.get("issue_date"), f"{w}.issue_date"),
+    )
+
+
+def _delta(r: _Reader, x: Mapping[str, Any], w: str) -> f.Delta:
+    r.keys(
+        x,
+        w,
+        {"item", "component", "date", "amount", "kind"},
+        ["item", "component", "date", "amount"],
+    )
+    return f.Delta(
+        str(x.get("item")),
+        str(x.get("component")),
+        r.day(x.get("date"), f"{w}.date"),
+        r.euros(x.get("amount"), f"{w}.amount"),
+        str(x.get("kind", "opening")),
+    )
+
+
+def _hold(r: _Reader, x: Mapping[str, Any], w: str) -> f.Hold:
+    r.keys(x, w, {"id", "kind", "placed_on", "lifted_on", "item"}, ["id", "kind", "placed_on"])
+    return f.Hold(
+        str(x.get("id")),
+        str(x.get("kind")),
+        r.day(x.get("placed_on"), f"{w}.placed_on"),
+        r.opt_day(x.get("lifted_on"), f"{w}.lifted_on"),
+        x.get("item"),
+    )
+
+
+def _policy(r: _Reader, x: Mapping[str, Any], w: str) -> f.ClaimPolicy:
+    r.keys(x, w, {"from", "claimed", "pre_cutoff", "waiver", "version"}, ["from", "claimed"])
+    version = x.get("version", 1)
+    if not isinstance(version, int) or isinstance(version, bool) or version < 1:
+        r.fail(f"{w}.version", "an integer, 1 or more")
+        version = 1
+    return f.ClaimPolicy(
+        r.day(x.get("from"), f"{w}.from"),
+        frozenset(x.get("claimed") or ()),
+        str(x.get("pre_cutoff", "from_servicing_start")),
+        x.get("waiver"),
+        version,
+    )
+
+
+def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
+    r.keys(
+        x,
+        w,
+        {
+            "id",
+            "date",
+            "amount",
+            "kind",
+            "designation",
+            "order",
+            "returned_on",
+            "lines",
+            "allocated",
+        },
+        ["id", "date", "amount"],
+    )
+    lines = tuple(
+        (str(y.get("item")), str(y.get("component")), r.euros(y.get("amount"), f"{w}.lines"))
+        for y in x.get("lines") or ()
+    )
+    allocated = x.get("allocated")
+    return f.CashEvent(
+        str(x.get("id")),
+        r.day(x.get("date"), f"{w}.date"),
+        r.euros(x.get("amount"), f"{w}.amount"),
+        kind=str(x.get("kind", "payment")),
+        designation=tuple(x.get("designation") or ()),
+        order=str(x.get("order", "")),
+        returned_on=r.opt_day(x.get("returned_on"), f"{w}.returned_on"),
+        lines=lines,
+        allocated_minor=None if allocated is None else r.euros(allocated, f"{w}.allocated"),
+    )
+
+
+def _event(r: _Reader, x: Mapping[str, Any], w: str) -> f.Event:
+    r.keys(
+        x, w, {"id", "kind", "date", "item", "details", "source", "voids"}, ["id", "kind", "date"]
+    )
+    if x.get("kind") not in f.EVENT_KINDS:
+        r.fail(f"{w}.kind", "an account_event kind (design §5.2)")
+    if x.get("source", "ops") not in f.SOURCES:
+        r.fail(f"{w}.source", f"one of {sorted(f.SOURCES)}")
+    details = {
+        k: (v.isoformat() if isinstance(v, date) else v)
+        for k, v in dict(x.get("details") or {}).items()
+    }
+    return f.Event(
+        str(x.get("id")),
+        str(x.get("kind")),
+        r.day(x.get("date"), f"{w}.date"),
+        x.get("item"),
+        details,
+        str(x.get("source", "ops")),
+        x.get("voids"),
+    )
+
+
+#: Per expected section, the keys the runner compares and those it needs: any other key is refused,
+#: never ignored (a mistyped key would compare nothing).
+_ENTRY_KEYS: Mapping[str, tuple[set[str], list[str]]] = {
+    "lines": (
+        {"item", "component", "from", "to", "days", "base", "rate", "amount"},
+        ["item", "component", "from", "to", "amount"],
+    ),
+    "schedule_interest": ({"item", "seq", "date", "amount"}, ["item", "seq", "date", "amount"]),
+    "charges": (
+        {"item", "component", "date", "amount", "base", "percent", "held"},
+        ["item", "component", "date", "amount"],
+    ),
+    "capitalisations": ({"item", "date", "amount", "moves"}, ["item", "date", "amount"]),
+    "allocations": ({"cash", "lines", "remainder"}, ["cash", "lines"]),
+    "statuses": ({"state", "reason", "item", "component", "since"}, ["state", "reason"]),
+    "limitation": (
+        {"item", "kind", "from", "date", "uninterrupted"},
+        ["kind", "from", "date", "uninterrupted"],
+    ),
+}
+_TOTALS = {"principal", "interest", "indemnity", "cost", "unclassified", "total"}
+
+
+def _check_expected(r: _Reader, e: Mapping[str, Any]) -> None:
+    """Every expected key, amount, rate and date is read once, so a malformed or mistyped one is
+    refused with the case."""
+    for k, v in r.keys(e.get("totals") or {}, "expected.totals", _TOTALS).items():
+        r.euros(v, f"expected.totals.{k}")
+    for key, (allowed, required) in _ENTRY_KEYS.items():
+        entries = e.get(key)
+        if entries is None:
+            continue
+        if not isinstance(entries, list):
+            r.fail(f"expected.{key}", "a list")
+            continue
+        for i, x in enumerate(entries):
+            _check_entry(
+                r, f"expected.{key}[{i}]", r.keys(x, f"expected.{key}[{i}]", allowed, required)
+            )
+
+
+def _check_entry(r: _Reader, w: str, x: Mapping[str, Any]) -> None:
+    for field in ("amount", "base", "remainder"):
+        if field in x:
+            r.euros(x[field], f"{w}.{field}")
+    for field in ("rate", "percent"):
+        if field in x:
+            r.percent(x[field], f"{w}.{field}")
+    for field in ("from", "to", "date", "since", "uninterrupted"):
+        if field in x:
+            r.day(x[field], f"{w}.{field}")
+    for j, y in enumerate(x.get("lines") or ()):
+        line = r.keys(
+            y, f"{w}.lines[{j}]", {"item", "component", "amount"}, ["item", "component", "amount"]
+        )
+        r.euros(line.get("amount"), f"{w}.lines[{j}].amount")
+    for amount in (x.get("moves") or {}).values():
+        r.euros(amount, f"{w}.moves")
+
+
+def override_book(rows: Sequence[RateRow]) -> RateBook:
+    return RateBook(rows)
+
+
+# -- comparing ----------------------------------------------------------------------------------
+
+
+def _fr(minor: int | None) -> str:
+    return "rien" if minor is None else minor_fr(minor)
+
+
+def _day(value: Any) -> date:
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
+
+
+def _span(a: date, b: date) -> str:
+    return f"{a.isoformat()}→{b.isoformat()}"
+
+
+def _lines(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    out: list[str] = []
+    actual = {(x.item_id, x.component, x.start): x for x in result.lines}
+    for x in want:
+        start, end = _day(x["from"]), _day(x["to"])
+        key = (x["item"], x["component"], start)
+        label = f"{x['item']} {x['component']} {_span(start, end)}"
+        amount = euros_minor(x["amount"])
+        got = actual.pop(key, None)
+        if got is None:
+            out.append(f"{label} : attendu {_fr(amount)}, absente")
+            continue
+        if got.end != end:
+            out.append(f"{label} : fin attendue {end.isoformat()}, obtenue {got.end.isoformat()}")
+        if "days" in x and got.days != int(x["days"]):
+            out.append(f"{label} : jours attendus {x['days']}, obtenus {got.days}")
+        if "base" in x and got.base_minor != euros_minor(x["base"]):
+            base = euros_minor(x["base"])
+            out.append(f"{label} : base attendue {_fr(base)}, obtenue {_fr(got.base_minor)}")
+        if "rate" in x and got.rate_micro != percent_micro(x["rate"]):
+            rate = micro_text(got.rate_micro)
+            out.append(f"{label} : taux attendu {x['rate']} %, obtenu {rate} %")
+        if got.amount_minor != amount:
+            out.append(f"{label} : attendu {_fr(amount)}, obtenu {_fr(got.amount_minor)}")
+    for line in actual.values():
+        label = f"{line.item_id} {line.component} {_span(line.start, line.end)}"
+        out.append(f"{label} : inattendue ({_fr(line.amount_minor)})")
+    return out
+
+
+def _schedule_interest(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    out: list[str] = []
+    actual = {(p.item_id, p.seq): p for p in result.schedule_interest}
+    for x in want:
+        key = (x["item"], int(x["seq"]))
+        label = f"{key[0]} échéance n° {key[1]}"
+        amount, day = euros_minor(x["amount"]), _day(x["date"])
+        got = actual.pop(key, None)
+        if got is None:
+            out.append(f"{label} : attendu {_fr(amount)}, absente")
+        elif (got.amount_minor, got.date) != (amount, day):
+            out.append(
+                f"{label} : attendu {_fr(amount)} le {day.isoformat()}, "
+                f"obtenu {_fr(got.amount_minor)} le {got.date.isoformat()}"
+            )
+    out += [
+        f"{k[0]} échéance n° {k[1]} : inattendue ({_fr(p.amount_minor)})" for k, p in actual.items()
+    ]
+    return out
+
+
+def _charges(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    out: list[str] = []
+    actual = {(c.item_id, c.component, c.date): c for c in result.charges}
+    for x in want:
+        key = (x["item"], x["component"], _day(x["date"]))
+        label = f"{key[0]} {key[1]} {key[2].isoformat()}"
+        amount = euros_minor(x["amount"])
+        got = actual.pop(key, None)
+        if got is None:
+            out.append(f"{label} : attendu {_fr(amount)}, absente")
+            continue
+        if got.amount_minor != amount:
+            out.append(f"{label} : attendu {_fr(amount)}, obtenu {_fr(got.amount_minor)}")
+        if "base" in x and got.base_minor != euros_minor(x["base"]):
+            base = euros_minor(x["base"])
+            out.append(f"{label} : base attendue {_fr(base)}, obtenue {_fr(got.base_minor)}")
+        if "percent" in x and got.percent_micro != percent_micro(x["percent"]):
+            pct = micro_text(got.percent_micro or 0)
+            out.append(f"{label} : pourcentage attendu {x['percent']} %, obtenu {pct} %")
+        if bool(x.get("held", False)) != got.held:
+            state = {True: "en attente", False: "comptée"}
+            out.append(
+                f"{label} : {state[bool(x.get('held'))]} attendue, {state[got.held]} obtenue"
+            )
+    out += [
+        f"{k[0]} {k[1]} {k[2].isoformat()} : inattendue ({_fr(c.amount_minor)})"
+        for k, c in actual.items()
+    ]
+    return out
+
+
+def _capitalisations(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    out: list[str] = []
+    actual = {(k.item_id, k.date): k for k in result.capitalisations}
+    for x in want:
+        key = (x["item"], _day(x["date"]))
+        label = f"{key[0]} capitalisation {key[1].isoformat()}"
+        amount = euros_minor(x["amount"])
+        moves = {c: euros_minor(a) for c, a in (x.get("moves") or {}).items()}
+        got = actual.pop(key, None)
+        if got is None:
+            out.append(f"{label} : attendu {_fr(amount)}, absente")
+        elif got.amount_minor != amount or (moves and dict(got.moves) != moves):
+
+            def shown(pairs: Iterable[tuple[str, int]]) -> str:
+                return ", ".join(f"{c} {_fr(a)}" for c, a in sorted(pairs))
+
+            out.append(
+                f"{label} : attendu {_fr(amount)} ({shown(moves.items())}), "
+                f"obtenu {_fr(got.amount_minor)} ({shown(got.moves)})"
+            )
+    out += [f"{k[0]} capitalisation {k[1].isoformat()} : inattendue" for k in actual]
+    return out
+
+
+def _allocations(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    out: list[str] = []
+    actual = {c.cash_id: c for c in result.cash}
+    for x in want:
+        cash = x["cash"]
+        got = actual.pop(cash, None)
+        if got is None:
+            out.append(f"paiement {cash} : absent")
+            continue
+        wanted = {(y["item"], y["component"]): euros_minor(y["amount"]) for y in x["lines"]}
+        obtained = {(y.item_id, y.component): y.amount_minor for y in got.lines}
+        for (item, component), amount in sorted(wanted.items()):
+            if obtained.get((item, component)) != amount:
+                mine = _fr(obtained.get((item, component)))
+                label = f"paiement {cash} {item} {component}"
+                out.append(f"{label} : attendu {_fr(amount)}, obtenu {mine}")
+        for (item, component), amount in sorted(obtained.items()):
+            if (item, component) not in wanted:
+                out.append(f"paiement {cash} {item} {component} : inattendu ({_fr(amount)})")
+        if "remainder" in x and got.remainder_minor != euros_minor(x["remainder"]):
+            rest = euros_minor(x["remainder"])
+            out.append(
+                f"paiement {cash} reste non imputé : attendu {_fr(rest)}, "
+                f"obtenu {_fr(got.remainder_minor)}"
+            )
+    out += [f"paiement {cid} : inattendu" for cid in actual]
+    return out
+
+
+def _totals(want: Mapping[str, Any], result: Replay) -> list[str]:
+    totals = result.totals()
+    return [
+        f"{k} : attendu {_fr(euros_minor(v))}, obtenu {_fr(totals.get(k, 0))}"
+        for k, v in want.items()
+        if totals.get(k, 0) != euros_minor(v)
+    ]
+
+
+def _statuses(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    def label(k: tuple[Any, ...]) -> str:
+        return " ".join(str(p) for p in k if p)
+
+    wanted = {
+        (x["state"], x["reason"], x.get("item"), x.get("component")): x.get("since") for x in want
+    }
+    got = {(s.state, s.reason, s.item_id, s.component): s.since for s in result.statuses}
+    out = [f"statut attendu {label(k)} : absent" for k in sorted(set(wanted) - set(got), key=str)]
+    out += [f"statut inattendu {label(k)}" for k in sorted(set(got) - set(wanted), key=str)]
+    for k in sorted(set(wanted) & set(got), key=str):
+        since = wanted[k]
+        if since is not None and _day(since) != got[k]:
+            out.append(f"statut {label(k)} : depuis {since} attendu, obtenu {got[k]}")
+    return out
+
+
+def _limitation(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    out: list[str] = []
+    actual = {(x.item_id or "", x.kind): x for x in result.limitation}
+    for x in want:
+        key = (str(x.get("item") or ""), x["kind"])
+        expected = (_day(x["from"]), _day(x["date"]), _day(x["uninterrupted"]))
+        got = actual.pop(key, None)
+        label = f"{key[0]} {key[1]}"
+        if got is None:
+            out.append(f"{label} : attendue {expected[1].isoformat()}, absente")
+        elif (got.start, got.date, got.uninterrupted) != expected:
+            shown = " / ".join(d.isoformat() for d in expected)
+            obtained = " / ".join(d.isoformat() for d in (got.start, got.date, got.uninterrupted))
+            out.append(f"{label} : attendue {shown}, obtenue {obtained}")
+    out += [f"{k[0]} {k[1]} : inattendue ({g.date.isoformat()})" for k, g in actual.items()]
+    return out
+
+
+_COMPARE: Mapping[str, Callable[[Any, Replay], list[str]]] = {
+    "lines": _lines,
+    "schedule_interest": _schedule_interest,
+    "charges": _charges,
+    "capitalisations": _capitalisations,
+    "allocations": _allocations,
+    "totals": _totals,
+    "statuses": _statuses,
+    "limitation": _limitation,
+}
+
+
+def compare(case: Case, result: Replay) -> list[str]:
+    """The differences between a case's expected lines and the replay, one French line each, to the
+    cent; an expected key absent from the case is not compared, a present one (even empty) is in
+    full (an actual line no expected line names is reported too)."""
+    out: list[str] = []
+    for key, check in _COMPARE.items():
+        if key in case.expected:
+            out += check(case.expected[key] or ({} if key == "totals" else []), result)
+    return out

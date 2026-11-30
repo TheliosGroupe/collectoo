@@ -556,6 +556,23 @@ def _scan_scalar(node: yaml.ScalarNode, path: Path_, errors: _Errors) -> None:
         errors.add("unquoted_percent", path, f"{value!r}: a rate is a quoted string, without « % »")
 
 
+def yaml_scan(text: str, file: str) -> list[PackError]:
+    """Rule 2's scan on any YAML document of the engine (a pack, a golden case, a SIGNOFF): no
+    float, sexagesimal or non-decimal integer, unquoted rate, YAML 1.1 boolean word, non-ISO date,
+    duplicate key, anchor, merge key or foreign tag. Empty: the text may be read."""
+    errors = _Errors(file)
+    try:
+        node, anchored = _compose(text)
+    except (yaml.YAMLError, RecursionError) as exc:
+        errors.add("yaml_syntax", (), f"not YAML ({exc})")
+        return errors.items
+    if node is None:
+        errors.add("yaml_syntax", (), "empty")
+        return errors.items
+    _Scan(errors, anchored).node(node, ())
+    return errors.items
+
+
 # -- 2. the semantic rules (rules 3-15) -----------------------------------------------------------
 
 
