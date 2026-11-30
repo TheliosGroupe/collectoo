@@ -11,6 +11,7 @@ import {
   notificationState,
 } from "@/lib/payments/allocation";
 import { frenchDate } from "@/lib/payments/bank-accounts";
+import { rateMissingCheck } from "@/lib/rates";
 import { type Tone, money } from "@/lib/payments/statements";
 import {
   claimsToDeclareHelp,
@@ -1519,6 +1520,12 @@ export const CHECK_LABEL: Record<string, { label: string; help: string }> = {
     label: "Calendrier des jours ouvrés à prolonger",
     help: "Moins de 12 mois de jours ouvrés sont renseignés : les délais de reversement ne pourront plus être calculés.",
   },
+  // M3a-1 (design §6.5): a rate not loaded for the next semester (from 1 June / 1 December), P0 once it has begun;
+  // worded from the row's details by rateMissingCheck
+  rate_next_semester_missing: {
+    label: "Taux du semestre non chargé",
+    help: "Un taux de l'intérêt légal ou le taux de la BCE n'est pas chargé pour un semestre : les intérêts qui en dépendent ne peuvent pas être calculés au-delà du dernier jour connu. La valeur publiée est chargée par une modification relue de Collectoo : prévenez le support.",
+  },
   cash_in_statement: {
     label: "Encaissement d'un jour ≠ ses paiements",
     help: "L'encaissement comptabilisé pour un jour de relevé ne vaut pas la somme de ses paiements (I11).",
@@ -1884,6 +1891,8 @@ export function checkLabel(
     return { label: l.label, help: payoutAfterLiquidationHelp(opts.details) };
   // M2c-7e-2 review round 1 (MB-4, TUI-6): « prioritaire » when the label cites the payout of a booked run (details.p0)
   if (code === "label_reference_waiting" && opts?.details) return labelReferenceWaiting(opts.details);
+  // M3a-1: the semester, the index and P0 from the row's details
+  if (code === "rate_next_semester_missing" && opts?.details) return rateMissingCheck(opts.details) ?? l;
   const on = opts?.cancellationAfterDownload ? checkHelpOn(code, opts.details) : null;
   return on ? { label: l.label, help: on } : l;
 }
@@ -1969,6 +1978,8 @@ export function checkSubjectLink(r: {
   // on « Virements » (the hourly orders, the own account's file); no own account chosen, to « Facturation »
   if (TOP_UP_CHECKS.has(r.code)) return "/backoffice/reversements/virements#approvisionnements";
   if (r.code === "top_up_account_missing") return "/backoffice/parametres/facturation";
+  // M3a-1: a missing rate leads to « Taux »
+  if (r.code === "rate_next_semester_missing") return "/backoffice/taux";
   if (
     client &&
     ((r.code === "claims_to_declare" && r.subject_type === "client_advance") ||

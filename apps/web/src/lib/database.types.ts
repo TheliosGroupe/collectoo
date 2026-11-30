@@ -2333,6 +2333,52 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"rate_index": {
+                  Row: {
+                    "code": string,"creditor_category": string | null,"kind": string,"label_fr": string,"legal_basis": string,"legal_url": string,"periodicity": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "code": string,"creditor_category"?: string | null,"kind": string,"label_fr": string,"legal_basis": string,"legal_url": string,"periodicity": string
+                  }
+                  Update: {
+                    "code"?: string,"creditor_category"?: string | null,"kind"?: string,"label_fr"?: string,"legal_basis"?: string,"legal_url"?: string,"periodicity"?: string
+                  }
+                  Relationships: [
+                    
+                  ]
+                },"rate_value": {
+                  Row: {
+                    "corrigendum_published_on": string | null,"corrigendum_quote": string | null,"corrigendum_reference": string | null,"corrigendum_title": string | null,"corrigendum_url": string | null,"id": string,"note": string | null,"periodicity": string,"rate_index": string,"rate_micro": number | null,"rate_percent": number,"read_on": string,"reason": string | null,"recorded_at": string,"revision": number,"source_article": string | null,"source_published_on": string | null,"source_quote": string,"source_reference": string | null,"source_title": string,"source_url": string,"supersedes_id": string | null,"valid_from": string,"valid_to": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "corrigendum_published_on"?: string | null,"corrigendum_quote"?: string | null,"corrigendum_reference"?: string | null,"corrigendum_title"?: string | null,"corrigendum_url"?: string | null,"id": string,"note"?: string | null,"periodicity": string,"rate_index": string,"rate_micro"?: never,"rate_percent": number,"read_on": string,"reason"?: string | null,"recorded_at"?: string,"revision": number,"source_article"?: string | null,"source_published_on"?: string | null,"source_quote": string,"source_reference"?: string | null,"source_title": string,"source_url": string,"supersedes_id"?: string | null,"valid_from": string,"valid_to": string
+                  }
+                  Update: {
+                    "corrigendum_published_on"?: string | null,"corrigendum_quote"?: string | null,"corrigendum_reference"?: string | null,"corrigendum_title"?: string | null,"corrigendum_url"?: string | null,"id"?: string,"note"?: string | null,"periodicity"?: string,"rate_index"?: string,"rate_micro"?: never,"rate_percent"?: number,"read_on"?: string,"reason"?: string | null,"recorded_at"?: string,"revision"?: number,"source_article"?: string | null,"source_published_on"?: string | null,"source_quote"?: string,"source_reference"?: string | null,"source_title"?: string,"source_url"?: string,"supersedes_id"?: string | null,"valid_from"?: string,"valid_to"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "rate_value_rate_index_fkey"
+      columns: ["rate_index"]
+isOneToOne: false
+      referencedRelation: "rate_index"
+      referencedColumns: ["code"]
+    },{
+      foreignKeyName: "rate_value_rate_index_periodicity_fkey"
+      columns: ["rate_index","periodicity"]
+isOneToOne: false
+      referencedRelation: "rate_index"
+      referencedColumns: ["code","periodicity"]
+    },{
+      foreignKeyName: "rate_value_supersedes_id_fkey"
+      columns: ["supersedes_id"]
+isOneToOne: true
+      referencedRelation: "rate_value"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"receipt": {
                   Row: {
                     "account_id": string,"client_organization_id": string,"document_id": string,"id": string,"issued_at": string,"kind": string,"known_at": string,"number": string,"organization_id": string,"payload": NonNullable<Json>,"payload_sha256": string,"payment_id": string,"pdf_sha256": string,"portfolio_id": string,"recipient_party_id": string | null,"renderer_version": string,"template_version": string,"version": number
@@ -3303,6 +3349,11 @@ isOneToOne: false
                            },
 "qualify_protection_event":
 { Args: { "p_event_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_kind": string }; Returns: Json
+                           },
+"rate_semesters_missing":
+{ Args: { "p_today"?: string }; Returns: {
+              "first_day": string,"p0": boolean,"rate_index": string,"semester": string
+            }[]
                            },
 "receipt_job_pending":
 { Args: { "p_payment_id": string }; Returns: boolean

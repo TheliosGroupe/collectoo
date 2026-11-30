@@ -218,7 +218,7 @@ No single base. The synthesis takes:
 
 ### 3.5 Not verified
 
-- **ECB MRO values.** LibreJustice does not carry them; the panel found the ECB hosts blocked (`www.ecb.europa.eu`, `data-api.ecb.europa.eu`, `data.ecb.europa.eu`). Nothing is seeded from memory (D5).
+- **ECB MRO values.** LibreJustice does not carry them; the panel found the ECB hosts blocked (`www.ecb.europa.eu`, `data-api.ecb.europa.eu`, `data.ecb.europa.eu`). Nothing is seeded from memory (D5). *(M3a-1: loaded from the Official Journal C notices on EUR-Lex, each quoted; §6.)*
 - **CPC 641/642 applied to L313-3** is an analogy (OQ-60).
 - For the Cour de cassation decisions above, the full judgments were read. Their current authority under renumbered articles is for counsel (INT-06 note).
 
@@ -255,10 +255,10 @@ Immutable tables carry `ENABLE ALWAYS` append-only triggers (ADR-0012 pattern). 
 
 ```
 public.rate_index(code pk, label_fr, kind legal_rate|ecb_mro, creditor_category consumer_creditor|other|null,
-                  periodicity semester|on_change, legal_basis text)
+                  periodicity semester|observation, legal_basis text)   -- as built in M3a-1
   rows: legal_rate_consumer_creditor, legal_rate_other, ecb_mro
 
-public.rate_value(id, rate_index, valid_from date, valid_to date null (exclusive),
+public.rate_value(id, rate_index, valid_from date, valid_to date not null (exclusive; an observation lasts one day),
                   rate_percent numeric(9,6) not null,        -- as published: « 2,75 % » → 2.750000
                   source_title, source_url (https), source_quote (verbatim sentence), published_on, read_on,
                   recorded_at, supersedes_id null, reason null)
@@ -438,12 +438,14 @@ Engine entries carry `source_type = 'engine'`, so the triggers ignore them. Meas
 
 ## 6. Rate tables (M3-01)
 
+> **As built (M3a-1, 2026-11-30):** `docs/design/m3a-1-plan.md`, ADR-0015 « Rates ». Every legal-rate semester 2015-H1 → 2026-H2 was read on its arrêté and loaded. The ECB rate was loaded from the Official Journal C notices on EUR-Lex (D5's default; every 1 January / 1 July 2019 → 2026): the notices give the rate on the first day of a month, never the ECB's change date, so the `ecb_mro` index holds one-day **observations**, not change-date intervals (item 3 below), and the lookup reads the 1 January / 1 July observation.
+
 1. **Authoring.** `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` hold one entry per value: index, valid_from, `rate_percent` as a quoted string, the arrêté or notice title, URL, verbatim sentence, published_on, read_on. The loader refuses float scalars.
 2. **Seed.**
    - Legal rates: every semester from 2015-H1 to 2026-H2, each read in full on LibreJustice during M3a-1. 2024-H1, 2025-H2, 2026-H1 and 2026-H2 are already read (§3.1). Search snippets are never a source.
    - Before 2015 the rate was a single one. Claims needing it are blocked (`rate_missing`).
 3. **ECB MRO (D5).**
-   - Stored per change date with its source.
+   - Stored as observations (as built in M3a-1): one row per day a notice gives the rate (« on 1 <month> »), with its source. The notices never give the ECB's own change date, so none is derived; only the 1 January and 1 July values feed L441-10.
    - Primary source: the Official Journal C notices of the rate applied by the ECB to its main refinancing operations, on EUR-Lex (`eur-lex.europa.eu`, already allowed). M3a-1 tries it.
    - If that does not cover every 1 January and 1 July since 2019, the founder allows `data-api.ecb.europa.eu` (ECB Data Portal) or sends the values with their ECB links. The host is never worked around.
    - Until loaded, the B2B `no_clause` and `unknown` paths report `blocked: rate_missing`; the `cgv_rate` path works.
@@ -1165,7 +1167,7 @@ After each step:
   - A result-changing `engine-2` is shadow-run against `engine-1` on all files, then activated like a pack revision.
 - **R7 Touching merged M2b code** (`post_allocations`, `ledger_post_set`, `place_account_hold`, `receipt_payload`, the notification guard). Mitigation: redefinitions only; the M2b and M2c suites and 50k runs in M3a-3 and M3c-2.
 - **R8 Hors calcul files get no R124-4 letter in M4** (block 3° comes only from a décompte). This is a product impact the founder should know.
-- **R9 ECB values unverified:** the B2B `no_clause` and `unknown` paths are blocked until D5.
+- **R9 ECB values unverified:** the B2B `no_clause` and `unknown` paths are blocked until D5. *(M3a-1: loaded for 2019-H1 → 2026-H2 from the OJ C notices; each later semester is `Missing` until its 1 January / 1 July notice is loaded.)*
 - **R10 1342-10 « plus d'intérêt d'acquitter »** (OQ-21) becomes material once debts bear different interest. Counsel should answer before go-live; the M2b order is kept meanwhile.
 - **R11 Hold migration.** Existing surendettement and collective-proceeding holds have no legal date. The migration marks those files `blocked: date légale à saisir` until ops record the event.
 - **Dated:**

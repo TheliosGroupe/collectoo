@@ -1,0 +1,429 @@
+# The ECB's main refinancing operations rate (C. com. L441-10 II: the default B2B late-payment rate is this rate
+# « majoré de 10 points », the one « en vigueur au 1er janvier » for the first semester and « au 1er juillet » for
+# the second) — M3a-1, ROADMAP M3-01, founder decision D5.
+# One entry per value, from the Official Journal C notice « Interest rate applied by the European Central Bank to
+# its main refinancing operations: X % on 1 <month> » (English HTML on eur-lex.europa.eu), quoted with its
+# footnote. Each notice gives the rate on the first day of a month, never the day the ECB changed it: an entry is
+# an OBSERVATION of that one day (valid_from), not an interval, and nothing is derived between two notices. The
+# engine reads only the 1 January and 1 July observations; the other months are kept with their sources. Where a
+# corrigendum corrected the notice, both texts are quoted and the corrected value is loaded.
+# The loader refuses a float anywhere and an unquoted rate_percent, and checks each value against its quote.
+# Generated into supabase/migrations by `make rates`; CI fails on any difference. Append-only (see legal_rate.yaml).
+schema: rate-table/1
+table: ecb_mro
+entries:
+  - index: ecb_mro
+    valid_from: 2019-01-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 January 2019 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2019/002/01"
+      article: null
+      reference: "OJ C 2/1 of 2019-01-04 (2019/C 2/01)"
+      published_on: 2019-01-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 January 2019
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2019-07-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 July 2019 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2019/221/01"
+      article: null
+      reference: "OJ C 221/1 of 2019-07-02 (2019/C 221/01)"
+      published_on: 2019-07-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 July 2019
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2020-01-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 January 2020 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2020/002/01"
+      article: null
+      reference: "OJ C 2/1 of 2020-01-06 (2020/C 2/01)"
+      published_on: 2020-01-06
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 January 2020
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2020-07-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 July 2020 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2020/218/04"
+      article: null
+      reference: "OJ C 218/9 of 2020-07-02 (2020/C 218/04)"
+      published_on: 2020-07-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 July 2020
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2021-01-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 January 2021 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2021/002/01"
+      article: null
+      reference: "OJ C 2/1 of 2021-01-05 (2021/C 2/01)"
+      published_on: 2021-01-05
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 January 2021
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2021-07-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 July 2021 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2021/258/04"
+      article: null
+      reference: "OJ C 258/4 of 2021-07-02 (2021/C 258/04)"
+      published_on: 2021-07-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 July 2021
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2022-01-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 January 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/003/01"
+      article: null
+      reference: "OJ C 3/1 of 2022-01-04 (2022/C 3/01)"
+      published_on: 2022-01-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 January 2022
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2022-07-01
+    rate_percent: "0.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 July 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/255/05"
+      article: null
+      reference: "OJ C 255/5 of 2022-07-04 (2022/C 255/05)"
+      published_on: 2022-07-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 July 2022
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2022-08-01
+    rate_percent: "0.50"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,00 % on 1 August 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/295/04"
+      article: null
+      reference: "OJ C 295/4 of 2022-08-02 (2022/C 295/04)"
+      published_on: 2022-08-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,00 % on 1 August 2022
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    corrigendum:
+      title: "Corrigendum to Interest rate applied by the European Central Bank to its main refinancing operations: — 0,00 % on 1 August 2022 — Euro exchange rates (2022/C 295/04)"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/325/05"
+      reference: "OJ C 325/6 of 2022-08-29 (2022/C 325/05)"
+      published_on: 2022-08-29
+      quote: "(Official Journal of the European Union C 295 of 2 August 2022) (2022/C 325/05) In the title: for ‘0,00 % on 1 August 2022’, read ‘0,50 % on 1 August 2022’."
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2022-10-01
+    rate_percent: "1.25"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 0,50 % on 1 October 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/381/04"
+      article: null
+      reference: "OJ C 381/4 of 2022-10-04 (2022/C 381/04)"
+      published_on: 2022-10-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 0,50 % on 1 October 2022
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    corrigendum:
+      title: "Corrigendum to Interest rate applied by the European Central Bank to its main refinancing operations: — 0,50 % on 1 October 2022 — Euro exchange rates (2022/C 381/04)"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/385/14"
+      reference: "OJ C 385/69 of 2022-10-06 (2022/C 385/14)"
+      published_on: 2022-10-06
+      quote: "(Official Journal of the European Union C 381 of 4 October 2022) (2022/C 385/14) On the cover, and page 4, in the title: for: ‘0,50 % on 1 October 2022’, read: ‘1,25 % on 1 October 2022’"
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2022-11-01
+    rate_percent: "1.25"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,00 % on 1 November 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/421/04"
+      article: null
+      reference: "OJ C 421/52 of 2022-11-04 (2022/C 421/04)"
+      published_on: 2022-11-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,00 % on 1 November 2022
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    corrigendum:
+      title: "Corrigendum to Interest rate applied by the European Central Bank to its main refinancing operations: — 2,00 % on 1 November 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/426/12"
+      reference: "OJ C 426/50 of 2022-11-09 (2022/C 426/12)"
+      published_on: 2022-11-09
+      quote: "(Official Journal of the European Union C 421 of 4 November 2022) (2022/C 426/12) On the cover, and page 52, in the title: for: ‘2,00 % on 1 November 2022’, read: ‘1,25 % on 1 November 2022’."
+    note: "La valeur corrigée est celle du 1er octobre 2022 (pas de changement) ; relevée parce que l'avis a d'abord imprimé 2,00 %."
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2022-12-01
+    rate_percent: "2.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,00 % on 1 December 2022 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/459/03"
+      article: null
+      reference: "OJ C 459/3 of 2022-12-02 (2022/C 459/03)"
+      published_on: 2022-12-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,00 % on 1 December 2022
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-01-01
+    rate_percent: "2.50"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,50 % on 1 January 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/002/03"
+      article: null
+      reference: "OJ C 2/18 of 2023-01-04 (2023/C 2/03)"
+      published_on: 2023-01-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,50 % on 1 January 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-03-01
+    rate_percent: "3.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,50 % on 1 March 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/078/05"
+      article: null
+      reference: "OJ C 78/5 of 2023-03-02 (2023/C 78/05)"
+      published_on: 2023-03-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,50 % on 1 March 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    corrigendum:
+      title: "Corrigendum to Interest rate applied by the European Central Bank to its main refinancing operations: 2,50 % on 1 March 2023 – Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/080/14"
+      reference: "OJ C 80/88 of 2023-03-03 (2023/C 80/14)"
+      published_on: 2023-03-03
+      quote: "(Official Journal of the European Union C 78 of 2 March 2023) (2023/C 80/14) On the cover and on page 5, in the title: for: ‘… 2,50 % on 1 March 2023 …’, read: ‘… 3,00 % on 1 March 2023 …’."
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-04-01
+    rate_percent: "3.50"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 3,50 % on 1 April 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/122/01"
+      article: null
+      reference: "OJ C 122/1 of 2023-04-04 (2023/C 122/01)"
+      published_on: 2023-04-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 3,50 % on 1 April 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-06-01
+    rate_percent: "3.75"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 3,75 % on 1 June 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/198/06"
+      article: null
+      reference: "OJ C 198/7 of 2023-06-06 (2023/C 198/06)"
+      published_on: 2023-06-06
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 3,75 % on 1 June 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-07-01
+    rate_percent: "4.00"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 4,00 % on 1 July 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/236/01"
+      article: null
+      reference: "OJ C 236/1 of 2023-07-04 (2023/C 236/01)"
+      published_on: 2023-07-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 4,00 % on 1 July 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-09-01
+    rate_percent: "4.25"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 4,25 % on 1 September 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/313/03"
+      article: null
+      reference: "OJ C 313/3 of 2023-09-04 (2023/C 313/03)"
+      published_on: 2023-09-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 4,25 % on 1 September 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2023-10-01
+    rate_percent: "4.50"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 4,50 % on 1 October 2023 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2023/00075"
+      article: null
+      reference: "OJ C, C/2023/75 of 2023-10-03 (ELI http://data.europa.eu/eli/C/2023/75/oj)"
+      published_on: 2023-10-03
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 4,50 % on 1 October 2023
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2024-01-01
+    rate_percent: "4.50"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 4,50 % on 1 January 2024 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/00571"
+      article: null
+      reference: "OJ C, C/2024/571 of 2024-01-04 (ELI http://data.europa.eu/eli/C/2024/571/oj)"
+      published_on: 2024-01-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 4,50 % on 1 January 2024
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2024-07-01
+    rate_percent: "4.25"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 4,25 % on 1 July 2024 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/04113"
+      article: null
+      reference: "OJ C, C/2024/4113 of 2024-07-02 (ELI http://data.europa.eu/eli/C/2024/4113/oj)"
+      published_on: 2024-07-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 4,25 % on 1 July 2024
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2024-10-01
+    rate_percent: "3.65"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 3,65 % on 1 October 2024 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/05884"
+      article: null
+      reference: "OJ C, C/2024/5884 of 2024-10-02 (ELI http://data.europa.eu/eli/C/2024/5884/oj)"
+      published_on: 2024-10-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 3,65 % on 1 October 2024
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2024-11-01
+    rate_percent: "3.40"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 3,40 % on 1 November 2024 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/06690"
+      article: null
+      reference: "OJ C, C/2024/6690 of 2024-11-05 (ELI http://data.europa.eu/eli/C/2024/6690/oj)"
+      published_on: 2024-11-05
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 3,40 % on 1 November 2024
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2025-01-01
+    rate_percent: "3.15"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 3,15 % on 1 January 2025 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/00011"
+      article: null
+      reference: "OJ C, C/2025/11 of 2025-01-06 (ELI http://data.europa.eu/eli/C/2025/11/oj)"
+      published_on: 2025-01-06
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 3,15 % on 1 January 2025
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2025-03-01
+    rate_percent: "2.90"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,90 % on 1 March 2025 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/01156"
+      article: null
+      reference: "OJ C, C/2025/1156 of 2025-03-04 (ELI http://data.europa.eu/eli/C/2025/1156/oj)"
+      published_on: 2025-03-04
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,90 % on 1 March 2025
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2025-04-01
+    rate_percent: "2.65"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,65 % on 1 April 2025 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/01935"
+      article: null
+      reference: "OJ C, C/2025/1935 of 2025-04-02 (ELI http://data.europa.eu/eli/C/2025/1935/oj)"
+      published_on: 2025-04-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,65 % on 1 April 2025
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2025-07-01
+    rate_percent: "2.15"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,15 % on 1 July 2025 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/03610"
+      article: null
+      reference: "OJ C, C/2025/3610 of 2025-07-02 (ELI http://data.europa.eu/eli/C/2025/3610/oj)"
+      published_on: 2025-07-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,15 % on 1 July 2025
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2026-01-01
+    rate_percent: "2.15"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,15 % on 1 January 2026 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/00046"
+      article: null
+      reference: "OJ C, C/2026/46 of 2026-01-06 (ELI http://data.europa.eu/eli/C/2026/46/oj)"
+      published_on: 2026-01-06
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,15 % on 1 January 2026
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2026-07-01
+    rate_percent: "2.40"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,40 % on 1 July 2026 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/03581"
+      article: null
+      reference: "OJ C, C/2026/3581 of 2026-07-02 (ELI http://data.europa.eu/eli/C/2026/3581/oj)"
+      published_on: 2026-07-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,40 % on 1 July 2026
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
+  - index: ecb_mro
+    valid_from: 2026-10-01
+    rate_percent: "2.65"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,65 % on 1 October 2026 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/05148"
+      article: null
+      reference: "OJ C, C/2026/5148 of 2026-10-02 (ELI http://data.europa.eu/eli/C/2026/5148/oj)"
+      published_on: 2026-10-02
+      quote: |-
+        Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,65 % on 1 October 2026
+        (1) Rate applied to the most recent operation carried out before the indicated day. In the case of a variable rate tender, the interest rate is the marginal rate.
+    read_on: 2026-11-29
