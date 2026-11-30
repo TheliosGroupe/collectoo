@@ -2,7 +2,7 @@
 SHELL := /bin/bash
 export SUPABASE_INTERNAL_IMAGE_REGISTRY ?= docker.io
 
-.PHONY: setup up down reset seed synth worker test-integration bench-boarding eval types test test-py test-web test-db e2e lint lint-py lint-web typecheck build catalogue
+.PHONY: setup up down reset seed synth worker test-integration bench-boarding eval types test test-py test-web test-db e2e lint lint-py lint-web typecheck build catalogue rates
 
 setup:            ## Install all dependencies
 	cd worker && uv sync --frozen
@@ -72,3 +72,6 @@ catalogue:        ## Regenerate the EU NPL template catalogue from the committed
 	python3 -I tools/eba_catalogue/gen_sql.py .
 	cp docs/reference/eba_field_catalogue.csv worker/src/collectoo_worker/eba/field_catalogue.csv
 	cp docs/reference/eba_template.schema.json worker/src/collectoo_worker/eba/template.schema.json
+
+rates:            ## Render worker/rate_tables/*.yaml into the migrations' generated blocks (new entries: INTO=<migration>)
+	cd worker && uv run python -m collectoo_worker.rate_tables write $(if $(INTO),--into ../$(INTO))

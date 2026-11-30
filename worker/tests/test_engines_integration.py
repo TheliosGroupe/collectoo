@@ -8,8 +8,8 @@ engine.
   collectoo_worker.remittance.deadline on 10,000 generated (encaissement, delay) pairs — short
   delays of 1 to 6 days among them —, its default margins are the pack's, and both refuse the same
   out-of-horizon dates; the 10,000 calls read the calendar by index only (ARCHITECTURE §4);
-* `private.reference_data_alerts` raises what the Python tripwires say, and the seeded horizon
-  covers the next 12 months (CI fails otherwise)."""
+* `private.reference_data_alerts` raises what the Python tripwires say (M3a-1: the missing rates
+  too), and the seeded horizon covers the next 12 months (CI fails otherwise)."""
 
 import random
 from datetime import UTC, date, datetime, timedelta
@@ -20,6 +20,8 @@ import psycopg
 import pytest
 from integration_helpers import DB, one
 
+from collectoo_worker import rate_tables
+from collectoo_worker.engine.rates import RateBook, missing_semesters
 from collectoo_worker.payments.receipts import paris_date
 from collectoo_worker.remittance.calendar import CalendarHorizonError, conservative, horizon_alert
 from collectoo_worker.remittance.deadline import (
@@ -205,10 +207,36 @@ def test_reference_data_alerts_are_the_tripwires(today: date) -> None:
             r[0]
             for r in conn.execute("select code from private.reference_data_alerts(%s)", (today,))
         )
-    expected = (["calendar_horizon"] if horizon_alert(today) else []) + (
-        ["vat_pack_review"] * len(reviews_due(today))
+        # M3a-1 (design §6.5): one rate_next_semester_missing per (index, semester) the rates
+        # tripwire names (collectoo_worker.engine.rates.missing_semesters, on the database's rows)
+        rates_due = missing_semesters(RateBook(rate_tables.fetch_rows(conn)), today)
+    expected = (
+        (["calendar_horizon"] if horizon_alert(today) else [])
+        + (["vat_pack_review"] * len(reviews_due(today)))
+        + (["rate_next_semester_missing"] * len(rates_due))
     )
     assert codes == sorted(expected)
+
+
+def test_reference_data_alerts_name_the_missing_rates() -> None:
+    """M3a-1: the alert's details — the index, the semester, its first day and whether it is P0
+    (the semester has begun) — for the 2027-H1 rates on 1 December 2026 and 1 January 2027."""
+    with psycopg.connect(DB) as conn:
+        book = RateBook(rate_tables.fetch_rows(conn))
+        for today in (date(2026, 12, 1), date(2027, 1, 1)):
+            got = sorted(
+                (d["index"], d["semester"], d["first_day"], d["p0"])
+                for (d,) in conn.execute(
+                    "select details from private.reference_data_alerts(%s)"
+                    " where code = 'rate_next_semester_missing'",
+                    (today,),
+                )
+            )
+            assert got == [
+                (m.index, m.semester, m.first_day.isoformat(), m.p0)
+                for m in missing_semesters(book, today)
+            ]
+            assert len(got) == 3
 
 
 def test_the_seeded_horizon_covers_the_next_12_months() -> None:

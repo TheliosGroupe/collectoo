@@ -54,23 +54,90 @@ Legend: ✅ = text verified; ⚖️ = interpretation to validate; ❓ = not veri
 | **Insolvency of debtor** | interest stops; €40 not claimable when payment barred ✅ [L622-28](https://librejustice.fr/norm/fr/code-de-commerce/l622-28), L441-10 | n/a (consumer → surendettement hold) | surendettement exception for rent with court-granted delays ✅ [L722-5](https://librejustice.fr/norm/fr/code-de-la-consommation/l722-5) al. 3 | — | — |
 | **Allocation order** | interest first ✅ 1343-1; €40 position ⚖️ OQ-7 | interest first ✅ | ⚖️ | interest first ✅ | per judgment / 1343-1 |
 
-## 4. Rate tables (verified values only)
+## 4. Rate tables (M3a-1: loaded from the texts, one value per source)
+
+Source of truth: `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` — one entry per value with its source title, URL, verbatim quote, publication date where the Journal officiel notice was opened, and the day it was read (2026-11-29). `make rates` generates the rows of `public.rate_value` (migration `20261205090000_rates.sql`; CI fails on any difference). The tables below are rendered from those files. The engine reads them through `RateBook` (`collectoo_worker.engine.rates`) or its SQL twin `private.rate_at`, in integer micro-percent: a day's rate is the value of its semester; a semester with no row is `Missing`, never guessed nor derived (ADR-0015 « Rates »; design §6).
 
 ### 4.1 Legal interest rate ([CMF L313-2](https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-2))
 
-| Semester | Creditor = natural person, non-professional | All other cases | Source (arrêté) |
+Two rates per semester, each read on its arrêté in full on LibreJustice (article 1 quoted verbatim; 2024-H2 was published as an extract with no numbered article, so its whole published text is quoted). The engine never computes a legal rate from [D313-1-A](https://librejustice.fr/norm/fr/code-monetaire-et-financier/d313-1-a)'s formula. Before 2015-H1 the legal rate was a single one: not loaded, so a claim needing it is blocked (`rate_missing`).
+
+| Semester | Creditor = natural person not acting for professional needs | All other cases | Source (arrêté, art. 1 unless stated) |
 |---|---|---|---|
-| 2025 H1 | 7.21 % | 3.71 % | [Arrêté du 17 déc. 2024, art. 1](https://librejustice.fr/norm/fr/arrete-du-17-decembre-2024-relatif-a-la-fixation-du-taux-de-l-interet-legal/1) |
-| 2025 H2 | 6.65 % | 2.76 % | [Arrêté du 19 juin 2025, art. 1](https://librejustice.fr/norm/fr/arrete-du-19-juin-2025-relatif-a-la-fixation-du-taux-de-l-interet-legal/1) |
-| 2026 H1 | 6.67 % | 2.62 % | [Arrêté du 15 déc. 2025, art. 1](https://librejustice.fr/norm/fr/arrete-du-15-decembre-2025-relatif-a-la-fixation-du-taux-de-l-interet-legal/1) |
-| 2026 H2 | 6.84 % | 2.75 % | [Arrêté du 26 juin 2026, art. 1](https://librejustice.fr/norm/fr/arrete-du-26-juin-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal/1) |
-| Earlier semesters | *to load from the arrêtés (2015 H1 onward = two-rate system)* | | TODO M3 |
+| 2026-H2 | 6,84 % | 2,75 % | [Arrêté du 26 juin 2026](https://librejustice.fr/norm/fr/arrete-du-26-juin-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0151 du 30 juin 2026, NOR ECOT2616798A |
+| 2026-H1 | 6,67 % | 2,62 % | [Arrêté du 15 décembre 2025](https://librejustice.fr/norm/fr/arrete-du-15-decembre-2025-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0302 du 26 décembre 2025, NOR ECOT2535152A |
+| 2025-H2 | 6,65 % | 2,76 % | [Arrêté du 19 juin 2025](https://librejustice.fr/norm/fr/arrete-du-19-juin-2025-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0145 du 24 juin 2025 |
+| 2025-H1 | 7,21 % | 3,71 % | [Arrêté du 17 décembre 2024](https://librejustice.fr/norm/fr/arrete-du-17-decembre-2024-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0299 du 19 décembre 2024 |
+| 2024-H2 | 8,16 % | 4,92 % | [Arrêté du 26 juin 2024](https://librejustice.fr/norm/fr/arrete-du-26-juin-2024-relatif-a-la-fixation-du-taux-de-l-interet-legal) (published as an extract); JORF n°0151 du 28 juin 2024 |
+| 2024-H1 | 8,01 % | 5,07 % | [Arrêté du 21 décembre 2023](https://librejustice.fr/norm/fr/arrete-du-21-decembre-2023-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2023-H2 | 6,82 % | 4,22 % | [Arrêté du 27 juin 2023](https://librejustice.fr/norm/fr/arrete-du-27-juin-2023-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2023-H1 | 4,47 % | 2,06 % | [Arrêté du 26 décembre 2022](https://librejustice.fr/norm/fr/arrete-du-26-decembre-2022-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2022-H2 | 3,15 % | 0,77 % | [Arrêté du 27 juin 2022](https://librejustice.fr/norm/fr/arrete-du-27-juin-2022-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2022-H1 | 3,13 % | 0,76 % | [Arrêté du 26 décembre 2021](https://librejustice.fr/norm/fr/arrete-du-26-decembre-2021-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2021-H2 | 3,12 % | 0,76 % | [Arrêté du 16 juin 2021](https://librejustice.fr/norm/fr/arrete-du-16-juin-2021-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2021-H1 | 3,14 % | 0,79 % | [Arrêté du 21 décembre 2020](https://librejustice.fr/norm/fr/arrete-du-21-decembre-2020-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2020-H2 | 3,11 % | 0,84 % | [Arrêté du 15 juin 2020](https://librejustice.fr/norm/fr/arrete-du-15-juin-2020-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2020-H1 | 3,15 % | 0,87 % | [Arrêté du 23 décembre 2019](https://librejustice.fr/norm/fr/arrete-du-23-decembre-2019-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2019-H2 | 3,26 % | 0,87 % | [Arrêté du 26 juin 2019](https://librejustice.fr/norm/fr/arrete-du-26-juin-2019-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2019-H1 | 3,40 % | 0,86 % | [Arrêté du 21 décembre 2018](https://librejustice.fr/norm/fr/arrete-du-21-decembre-2018-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2018-H2 | 3,60 % | 0,88 % | [Arrêté du 27 juin 2018](https://librejustice.fr/norm/fr/arrete-du-27-juin-2018-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2018-H1 | 3,73 % | 0,89 % | [Arrêté du 28 décembre 2017](https://librejustice.fr/norm/fr/arrete-du-28-decembre-2017-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2017-H2 | 3,94 % | 0,90 % | [Arrêté du 26 juin 2017](https://librejustice.fr/norm/fr/arrete-du-26-juin-2017-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2017-H1 | 4,16 % | 0,90 % | [Arrêté du 29 décembre 2016](https://librejustice.fr/norm/fr/arrete-du-29-decembre-2016-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2016-H2 | 4,35 % | 0,93 % | [Arrêté du 24 juin 2016](https://librejustice.fr/norm/fr/arrete-du-24-juin-2016-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2016-H1 | 4,54 % | 1,01 % | [Arrêté du 23 décembre 2015](https://librejustice.fr/norm/fr/arrete-du-23-decembre-2015-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2015-H2 | 4,29 % | 0,99 % | [Arrêté du 24 juin 2015](https://librejustice.fr/norm/fr/arrete-du-24-juin-2015-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
+| 2015-H1 | 4,06 % | 0,93 % | [Arrêté du 23 décembre 2014](https://librejustice.fr/norm/fr/arrete-du-23-decembre-2014-relatif-a-la-fixation-du-taux-de-l-interet-legal) |
 
-The 2025 H2 "other cases" figure (2.76 %) was read from a search snippet; re-check against the full arrêté when loading the table.
+The 2025-H2 « all other cases » rate of 2,76 % is now read on the arrêté du 19 juin 2025 in full (article 1 quoted, JORF n°0145 du 24 juin 2025): the caveat this section carried (a value read from a search snippet) is cleared.
 
-### 4.2 ECB main refinancing operations rate (for L441-10)
+### 4.2 ECB main refinancing operations rate (for [C. com. L441-10](https://librejustice.fr/norm/fr/code-de-commerce/l441-10) II)
 
-**Not verified** (the ECB site is outside the current network allowlist). Values for 1 Jan and 1 Jul of each year must be loaded from the ECB with source links before the B2B rule pack ships. Worked example 3 avoids this by using a contractual rate.
+L441-10 II (version 2026-09-01 → 2026-12-31, re-read on LibreJustice 2026-11-30; the design read II word for word the same in the versions before and after): unless agreed otherwise, the late-payment rate « est égal au taux d'intérêt appliqué par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10 points de pourcentage. Dans ce cas, le taux applicable pendant le premier semestre de l'année concernée est le taux en vigueur au 1er janvier de l'année en question. Pour le second semestre de l'année concernée, il est le taux en vigueur au 1er juillet de l'année en question. » The values come from the Official Journal C notices « Interest rate applied by the European Central Bank to its main refinancing operations » (English HTML on EUR-Lex), each quoted with its footnote (1) « Rate applied to the most recent operation carried out before the indicated day ». A notice gives the rate « on 1 <month> », never the day the ECB changed it: each value is stored as an observation of that one day, and nothing is derived between two notices. The engine reads only the 1 January and 1 July observations.
+
+| Semester | Rate in force on 1 January / 1 July | Official Journal C notice |
+|---|---|---|
+| 2026-H2 | 2,40 % | [OJ C, C/2026/3581 of 2026-07-02](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/03581) |
+| 2026-H1 | 2,15 % | [OJ C, C/2026/46 of 2026-01-06](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/00046) |
+| 2025-H2 | 2,15 % | [OJ C, C/2025/3610 of 2025-07-02](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/03610) |
+| 2025-H1 | 3,15 % | [OJ C, C/2025/11 of 2025-01-06](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/00011) |
+| 2024-H2 | 4,25 % | [OJ C, C/2024/4113 of 2024-07-02](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/04113) |
+| 2024-H1 | 4,50 % | [OJ C, C/2024/571 of 2024-01-04](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/00571) |
+| 2023-H2 | 4,00 % | [OJ C 236/1 of 2023-07-04 (2023/C 236/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/236/01) |
+| 2023-H1 | 2,50 % | [OJ C 2/18 of 2023-01-04 (2023/C 2/03)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/002/03) |
+| 2022-H2 | 0,00 % | [OJ C 255/5 of 2022-07-04 (2022/C 255/05)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/255/05) |
+| 2022-H1 | 0,00 % | [OJ C 3/1 of 2022-01-04 (2022/C 3/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/003/01) |
+| 2021-H2 | 0,00 % | [OJ C 258/4 of 2021-07-02 (2021/C 258/04)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2021/258/04) |
+| 2021-H1 | 0,00 % | [OJ C 2/1 of 2021-01-05 (2021/C 2/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2021/002/01) |
+| 2020-H2 | 0,00 % | [OJ C 218/9 of 2020-07-02 (2020/C 218/04)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2020/218/04) |
+| 2020-H1 | 0,00 % | [OJ C 2/1 of 2020-01-06 (2020/C 2/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2020/002/01) |
+| 2019-H2 | 0,00 % | [OJ C 221/1 of 2019-07-02 (2019/C 221/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2019/221/01) |
+| 2019-H1 | 0,00 % | [OJ C 2/1 of 2019-01-04 (2019/C 2/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2019/002/01) |
+
+Before 2019-H1: not loaded (`Missing`). No corrigendum concerns a 1 January or 1 July notice.
+
+Other monthly notices loaded (not read for L441-10):
+- 1 August 2022: 0,50 % ([OJ C 295/4 of 2022-08-02 (2022/C 295/04)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/295/04), corrected by [OJ C 325/6 of 2022-08-29 (2022/C 325/05)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/325/05))
+- 1 October 2022: 1,25 % ([OJ C 381/4 of 2022-10-04 (2022/C 381/04)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/381/04), corrected by [OJ C 385/69 of 2022-10-06 (2022/C 385/14)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/385/14))
+- 1 November 2022: 1,25 % ([OJ C 421/52 of 2022-11-04 (2022/C 421/04)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/421/04), corrected by [OJ C 426/50 of 2022-11-09 (2022/C 426/12)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/426/12))
+- 1 December 2022: 2,00 % ([OJ C 459/3 of 2022-12-02 (2022/C 459/03)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/459/03))
+- 1 March 2023: 3,00 % ([OJ C 78/5 of 2023-03-02 (2023/C 78/05)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/078/05), corrected by [OJ C 80/88 of 2023-03-03 (2023/C 80/14)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/080/14))
+- 1 April 2023: 3,50 % ([OJ C 122/1 of 2023-04-04 (2023/C 122/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/122/01))
+- 1 June 2023: 3,75 % ([OJ C 198/7 of 2023-06-06 (2023/C 198/06)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/198/06))
+- 1 September 2023: 4,25 % ([OJ C 313/3 of 2023-09-04 (2023/C 313/03)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2023/313/03))
+- 1 October 2023: 4,50 % ([OJ C, C/2023/75 of 2023-10-03](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2023/00075))
+- 1 October 2024: 3,65 % ([OJ C, C/2024/5884 of 2024-10-02](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/05884))
+- 1 November 2024: 3,40 % ([OJ C, C/2024/6690 of 2024-11-05](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2024/06690))
+- 1 March 2025: 2,90 % ([OJ C, C/2025/1156 of 2025-03-04](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/01156))
+- 1 April 2025: 2,65 % ([OJ C, C/2025/1935 of 2025-04-02](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2025/01935))
+- 1 October 2026: 2,65 % ([OJ C, C/2026/5148 of 2026-10-02](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/05148))
+
+
+Four monthly notices were corrected by a corrigendum (1 August, 1 October and 1 November 2022; 1 March 2023): both texts are quoted and the corrected value is loaded.
+
+### 4.3 Missing semesters
+
+From 1 June and from 1 December, while the next semester's value of an index is not loaded, the nightly checks raise `rate_next_semester_missing` (« Contrôles », and a banner on « Taux »); from the semester's first day it is P0. The arrêté of the next semester and the 1 January / 1 July OJ notice are loaded by a reviewed change (YAML entry, then `make rates INTO=<new migration>`), never typed in the UI.
 
 ## 5. Rule-pack schema (sketch)
 

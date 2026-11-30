@@ -136,7 +136,7 @@ _Phase 0 draft, 2026-11-07. Each task fits in under one day. 🔒 = blocked on f
 
 | ID | Task | Acceptance criteria | Deps |
 |---|---|---|---|
-| M3-01 | Rate tables: `rate_table` + `rate_value` (effective-dated, source reference), seeded with the verified French legal rates (both categories) and the ECB MRO rate history | Lookup at any date returns the right rate; values have a source link; 🔒 ECB values to verify (`CALCULATION_RULES.md` §4.2) | M0-14 |
+| M3-01 | Rate tables: `rate_index` + `rate_value` (effective-dated, source reference and verbatim quote), seeded with the French legal rates (both categories) and the ECB MRO rate. **Built in M3a-1** (plan `docs/design/m3a-1-plan.md`, ADR-0015 « Rates »): legal rates 2015-H1 → 2026-H2 from each arrêté; the ECB rate as the Official Journal C notices' observations, every 1 January / 1 July 2019 → 2026 (EUR-Lex); `make rates`; `RateBook` + SQL twin `private.rate_at`; alert `rate_next_semester_missing`; read-only « Taux » | Lookup at any covered date returns the arrêté's value with its row id (table test against the YAML); `Missing(index, semester)` outside the span; parity with the SQL twin on 10,000 draws; append-only and supersede-only (pgTAP `049`); values have a source link and quote — ✅ M3a-1 | M0-14 |
 | M3-02 | Rule-pack format: YAML in `worker/src/collectoo_worker/engine/rule_packs/<claim_type>/<effective_from>.yaml`, JSON Schema, loader with load-time validation (legal reference required on each rule), loaded into `rule_pack` / `rule_pack_version` tables | Invalid packs fail CI; a pack version is immutable once used by a posting | M3-01 |
 | M3-03 | Engine core: segment builder (split at rate changes, events, payments), day-count conventions (ACT/365 default, ACT/360, 30/360), Decimal arithmetic, half-up rounding to the cent per segment | Property tests: splitting a period anywhere doesn't change the total by more than the rounding bound; zero rate ⇒ zero interest | M3-02 |
 | M3-04 | Start events and state: due date, *mise en demeure*, acceleration (*déchéance du terme*), judgment (+5 pts after 2 months, L313-3), insolvency stop (L622-28), holds | Unit tests per event using the `CALCULATION_RULES.md` examples | M3-03 |
@@ -173,7 +173,7 @@ _Phase 0 draft, 2026-11-07. Each task fits in under one day. 🔒 = blocked on f
 |---|---|---|
 | Golden calculation cases (2–3 per claim type) | M3-08 … M3-12 become "validated" instead of "TO VALIDATE" | Before M3 is called done (founder: "later") |
 | Counsel answers OQ-3 … OQ-7, OQ-10, OQ-16 | Rule packs ship with conservative defaults until answered | M3 / M2-14 |
-| Confirm the ECB MRO rate values for L441-10 | M3-01, M3-08 | M3 |
+| ~~Confirm the ECB MRO rate values for L441-10~~ Loaded in M3a-1 from the OJ C notices on EUR-Lex (1 January / 1 July 2019 → 2026, quoted); the founder confirms D5's source (default: yes) | M3-08 | M3 |
 | Sample anonymised SMB accounting exports (Pennylane, Sage, QuickBooks, Excel…) | Improves M1-09 eval realism (synthetic dialects are used meanwhile) | M1 (nice to have) |
 | Brevo use-case declaration + standby provider choice | M4 channel go-live | M4 |
 | Hosted Supabase project (Paris) linked via GitHub integration | Deployment of merged migrations | After PR-2 |

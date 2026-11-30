@@ -66,6 +66,13 @@ export default async function BackofficePage() {
         Comptes bancaires
       </Link>
       <Link
+        href="/backoffice/taux"
+        className="w-full rounded-md border border-zinc-300 px-4 py-2 text-center font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
+        data-testid="rates-link"
+      >
+        Taux
+      </Link>
+      <Link
         href="/backoffice/parametres/facturation"
         className="w-full rounded-md border border-zinc-300 px-4 py-2 text-center font-medium hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-900"
         data-testid="billing-settings-link"

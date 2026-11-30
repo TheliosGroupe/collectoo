@@ -48,6 +48,14 @@ jobs:
         run: |
           uv run synth seed-sql > ../supabase/seed.sql
           git diff --exit-code -- ../supabase/seed.sql
+      # M3a-1 (plan docs/design/m3a-1-plan.md §2.3): every rate-table entry is in exactly one migration, as rendered from
+      # the YAML (an entry deleted, left without a migration or with a hand-edited row fails here). A committed entry
+      # edited re-renders its migration, already applied in production: the db job's migration check refuses that
+      # (scripts/check-migration-order.sh: a migration on main never changes)
+      - name: The rate tables' generated migration rows are up to date (make rates)
+        run: |
+          uv run python -m collectoo_worker.rate_tables write
+          git diff --exit-code -- ../supabase/migrations
 
   web:
     name: Web (eslint, tsc, vitest, build)
@@ -84,8 +92,9 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       # M2c-6b-2a (critic2 CSO2-5): production applies migrations in merge order and refuses one older than the last
-      # applied — a migration this branch adds must sort after the latest on main
-      - name: New migrations sort after the latest on main
+      # applied — a migration this branch adds must sort after the latest on main. M3a-1 review (CDU-1): production
+      # never re-applies an applied version, so a migration on main is never changed, renamed or removed here either
+      - name: New migrations sort after the latest on main, and main's migrations are unchanged
         run: |
           git fetch --no-tags --depth=1 origin main
           ./scripts/check-migration-order.sh origin/main

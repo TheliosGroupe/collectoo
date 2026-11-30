@@ -8,7 +8,7 @@ Package registries (npm, PyPI, …) are allowed by default. Extra hosts:
 
 | Host | Why |
 |---|---|
-| `eur-lex.europa.eu` | Regulation (EU) 2023/2083 (EU NPL template), legal texts |
+| `eur-lex.europa.eu` | Regulation (EU) 2023/2083 (EU NPL template), legal texts; the Official Journal C notices of the ECB rate (M3a-1, every 1 January / 1 July value). Not refused by the proxy, but its own AWS WAF often answers scripted requests with a challenge (HTTP 202, `x-amzn-waf-action: challenge`, empty body): fetch slowly, one at a time, and retry; the WebFetch tool could not resolve it, `curl` through the proxy works |
 | `www.eba.europa.eu` | EBA Excel annexes of the NPL ITS |
 | `ec.europa.eu` | Commission documents register (fallback only; timed out on 2026-11-07) |
 | `api-adresse.data.gouv.fr` | BAN address normalisation (M1 boarding) |

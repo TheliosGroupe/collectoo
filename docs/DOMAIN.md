@@ -104,7 +104,11 @@ Contents: [1. Glossary](#1-glossary-fr--en) · [2. Conventions](#2-modelling-con
 | Principal / capital | Principal | component `principal` | |
 | Intérêts conventionnels | Contractual interest | component `contractual_interest` | |
 | Intérêts moratoires / de retard | Late-payment interest | component `late_interest` | |
-| Taux d'intérêt légal | Legal interest rate | `rate_index = legal_rate_consumer_creditor \| legal_rate_other` | Two rates per semester (INT-02) |
+| Taux d'intérêt légal | Legal interest rate | `public.rate_value` of `rate_index = legal_rate_consumer_creditor \| legal_rate_other` | Two rates per semester (INT-02, CMF L313-2): one row per semester from its arrêté, quoted (M3a-1, 2015-H1 → 2026-H2) |
+| Taux de la BCE (opérations principales de refinancement) | ECB main refinancing operations rate (MRO) | `public.rate_value` of `rate_index = ecb_mro` | Observations: the rate an Official Journal C notice gives « on 1 <month> » (one-day rows, never an interval); L441-10 II reads the 1 January / 1 July one (M3a-1, 2019-H1 → 2026-H2) |
+| Indice de taux / valeur de taux | Rate index / rate value | `public.rate_index` / `public.rate_value` | Reference data, read by every signed-in user, written by migrations only (`make rates` from `worker/rate_tables/*.yaml`); append-only, a correction supersedes a row (`revision`, `supersedes_id`, `reason`); `rate_micro` = integer micro-percent; `recorded_at` = when it became known |
+| Barème des taux (lecture) | RateBook | `collectoo_worker.engine.rates.RateBook`; SQL twin `private.rate_at` | `value(index, day, known_at)`: the current row covering the first day of the day's semester, or `Missing(index, semester)` — never a guess (ADR-0015) |
+| Taux du semestre non chargé | Missing semester rate | alert `rate_next_semester_missing`; `public.rate_semesters_missing` | From 1 June / 1 December for the next semester; P0 from the semester's first day (design §6.5) |
 | Majoration de 5 points | +5-point increase | rule `l313_3_increase` | 2 months after the judgment is enforceable (INT-03) |
 | Pénalités de retard (B2B) | Late-payment penalties | component `late_penalty` | INT-08 |
 | Indemnité forfaitaire de 40 € | €40 flat recovery indemnity | component `b2b_flat_indemnity` | D441-5 |
@@ -838,15 +842,25 @@ erDiagram
         bigint net_minor
     }
     rate_index {
-        text code PK "legal_rate_consumer_creditor|legal_rate_other|ecb_mro|euribor_3m"
+        text code PK "legal_rate_consumer_creditor|legal_rate_other|ecb_mro"
+        text periodicity "semester|observation"
     }
     rate_value {
+        uuid id PK "uuid5 of index, valid_from, revision"
         text rate_index FK
         date valid_from
-        numeric rate
-        text source_ref "arrete or ECB link"
+        date valid_to "exclusive"
+        int revision
+        numeric rate_percent "as published"
+        bigint rate_micro "integer micro-percent"
+        text source_url "arrete or OJ C notice"
+        text source_quote "verbatim"
+        uuid supersedes_id FK "a correction"
+        timestamptz recorded_at "known at"
     }
 ```
+
+**Rate tables (M3a-1, ADR-0015 « Rates », design §6).** `rate_index` holds the three indices the engine reads: the two legal rates (CMF L313-2), one `rate_value` row per semester (1 January or 1 July, six months), and the ECB main refinancing operations rate, held as one-day **observations** (each Official Journal C notice gives the rate « on 1 <month> », never the ECB's change date, so nothing is derived between two notices). Each row carries its source (the arrêté on LibreJustice, or the OJ notice on EUR-Lex and its corrigendum where one corrected it), the verbatim quote, the publication date where the JORF notice was opened and the day it was read. Rows come only from `worker/rate_tables/*.yaml` through `make rates` (a generated block per migration; CI fails on any difference); never typed in the UI. Append-only: a correction is a new row of the same index and period at the next `revision`, with a `reason`, superseding the old one once; `recorded_at` (the inserting transaction's time) is the « as known at » axis. A lookup (`RateBook.value`, SQL twin `private.rate_at`) returns, for a day, the current row covering the first day of its semester — the arrêté's value for a legal rate, the 1 January / 1 July observation for the ECB rate (L441-10 II) — or `Missing(index, semester)`: before 2015 for the legal rates (a single rate then, not loaded), before 2019 for the ECB rate, and any semester not yet loaded (from 1 June / 1 December the nightly checks raise `rate_next_semester_missing`, P0 from the semester's first day). « Taux » (back office, read-only) lists them with their sources.
 
 **Bank statements (M2b-2, ADR-0013).** A statement of a `client_funds` account is uploaded by an admin or ops manager (« Relevés »), then imported by the worker in one transaction. Each line is kept as the bank reported it (`bank_transaction`, append-only), once per bank account: the same file, or the lines an overlapping statement repeats, add nothing; a known bank reference reported with another amount, direction or date refuses the file. A camt.053 entry is booked once at the level of detail of its first import: the same entry coming back split another way (unsplit, then with its details, or the reverse) refuses the file. A file, or a CSV bank operation (same id, day, amount and direction), already imported for another bank account of the servicer is refused; a CSV line whose fingerprint is on another account is held. Every credit a debtor paid (`debtor_credit`, and an unsplit batch credit) becomes one `payment` (`unmatched`), and each booking day of the statement is booked by one `cash_in` entry (5120 / 4710 pool). Debits (`other_debit`, `refund_out`), `return` lines and CSV `suspected_duplicate` lines are recorded but not booked (M2b-3, M2b-6); the page shows the gap they explain between the bank's closing balance and the ledger cash (I9).
 
