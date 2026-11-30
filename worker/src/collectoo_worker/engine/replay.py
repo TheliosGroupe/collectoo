@@ -22,7 +22,14 @@ from typing import Any
 
 from collectoo_worker.engine import hashing, l313_3, limitation, rules
 from collectoo_worker.engine import schedule as sched
-from collectoo_worker.engine.daycount import Conventions, add_years, basis, basis_changes, day_count
+from collectoo_worker.engine.daycount import (
+    Conventions,
+    a_year_after,
+    add_years,
+    basis,
+    basis_changes,
+    day_count,
+)
 from collectoo_worker.engine.facts import (
     CashEvent,
     Day,
@@ -668,15 +675,22 @@ class _Run:
         for rule in self.content["streams"]:
             if rule.get("source") != "schedule":
                 continue
-            until = [
-                e.date
-                for u in rule.get("until", ())
-                for e in rules.of_kind(self.events, u["event"])
-            ]
-            limit = min(until, default=None)
+            limits: dict[str, date | None] = {}
             for line in sorted(self.facts.schedule, key=lambda x: (x.item_id, x.seq)):
                 if line.due_date < self.start or line.due_date > self.through:
                     continue
+                if line.item_id not in limits:
+                    # the events of the instalment's loan and the file's (an acceleration of
+                    # another loan ends nothing here)
+                    limits[line.item_id] = min(
+                        (
+                            e.date
+                            for u in rule.get("until", ())
+                            for e in rules.of_kind(self.events, u["event"], line.item_id)
+                        ),
+                        default=None,
+                    )
+                limit = limits[line.item_id]
                 if limit is not None and line.due_date > limit:
                     continue  # due on the day of the event: échu before it (day order, §8.2)
                 out.setdefault(line.due_date, []).append((rule, line))
@@ -908,18 +922,20 @@ class _Run:
             self.facts.contract_date is None or self.facts.contract_date < date.fromisoformat(since)
         ):
             return out
-        never = [e.date for k in cap["never_after"] for e in rules.of_kind(self.events, k)]
         for s in streams:
             if "capitalised_interest" not in s.base:
                 continue
-            k = 1
-            # a full year (C. civ. 1343-2) counted from the day before the first day, CPC 641: a
-            # first day of 29 February capitalises on 1 March
-            while (c := add_years(s.begin - ONE_DAY, k) + ONE_DAY) <= self.through:
+            never = [
+                e.date for k in cap["never_after"] for e in rules.of_kind(self.events, k, s.item.id)
+            ]
+            # a whole year (C. civ. 1343-2) from the first day, then from each capitalisation: the
+            # same day and month, a 29 February's on 1 March (the later count, claiming less)
+            c = a_year_after(s.begin)
+            while c <= self.through:
                 if any(n <= c for n in never):
                     break
                 out.setdefault(c, []).append(s)
-                k += 1
+                c = a_year_after(c)
         return out
 
     def _capitalise(self, streams: Sequence[_Stream], day: date, anchor: _Stream) -> None:
@@ -1154,13 +1170,16 @@ class _Run:
     # -- limitation (M3-06) ------------------------------------------------------------------------
 
     def _limitation(self) -> list[limitation.LimitationDate]:
-        accelerations = rules.of_kind(self.events, "acceleration")
-
         def anchor(name: str, item: Item, after: date | None) -> date | None:
             if name == "item.due_date":
                 return item.due_date
             if name in ("acceleration", "non_payment_after_termination"):
-                found = [e.date for e in accelerations if after is None or e.date > after]
+                # the loan's own acceleration, or the file's: never another loan's
+                found = [
+                    e.date
+                    for e in rules.of_kind(self.events, "acceleration", item.id)
+                    if after is None or e.date > after
+                ]
                 return min(found, default=None)
             if name == "first_unregularised_incident_computed":
                 return self._first_incident(item, after)

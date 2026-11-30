@@ -37,6 +37,11 @@ BANNED_MODULES = (
     "random",
     "secrets",
     "importlib",
+    # floats through a module: math.pow, math.sqrt, cmath, statistics.mean, operator.truediv …
+    "math",
+    "cmath",
+    "statistics",
+    "operator",
     "collectoo_worker.ai",
     "collectoo_worker.jobs",
     "collectoo_worker.runtime",
@@ -56,7 +61,10 @@ BANNED_CALLS = {
     "compile",
     "__import__",
     "breakpoint",
+    "pow",  # pow(x, -n) is a float
 }
+#: True division by its method name, read on anything (`x.__truediv__(y)`, `getattr(x, "…")`).
+TRUE_DIVISION = {"__truediv__", "__rtruediv__", "__itruediv__"}
 #: A clock under any name (`datetime.now`, `dt.datetime.now`, `date.today`, `time.time` …): an
 #: attribute of these names, whatever it is read on.
 CLOCK_ATTRIBUTES = {"now", "utcnow", "today", "time", "monotonic", "perf_counter", "time_ns"}
@@ -68,7 +76,7 @@ def _modules() -> list[Path]:
     return files
 
 
-def _faults(tree: ast.AST, name: str) -> list[str]:
+def _faults(tree: ast.AST, name: str) -> list[str]:  # noqa: PLR0912 - one check per construct
     out: list[str] = []
     for node in ast.walk(tree):
         where = f"{name}:{getattr(node, 'lineno', '?')}"
@@ -95,6 +103,12 @@ def _faults(tree: ast.AST, name: str) -> list[str]:
             and isinstance(node.right.op, ast.USub)
         ):
             out.append(f"{where} negative power")
+        if (
+            (isinstance(node, ast.Attribute) and node.attr in TRUE_DIVISION)
+            or (isinstance(node, ast.Name) and node.id in TRUE_DIVISION)
+            or (isinstance(node, ast.Constant) and node.value in TRUE_DIVISION)
+        ):
+            out.append(f"{where} true division {ast.unparse(node)}")
         if isinstance(node, ast.Global | ast.Nonlocal):
             out.append(f"{where} global state")
         names: list[str] = []
@@ -174,3 +188,39 @@ def test_the_static_test_catches_true_division_and_a_qualified_clock() -> None:
     assert any("negative power" in f and ":4" in f for f in found), found
     assert any("clock" in f and ":5" in f for f in found), found
     assert not any(f.startswith(("sample:6 ", "sample:7 ")) for f in found), found
+
+
+def test_the_static_test_catches_float_functions() -> None:
+    """Verifier lows of review round 1: a float through a module (`math`, `cmath`, `statistics`,
+    `operator.truediv`), the builtin `pow` (`pow(x, -n)` is a float) or true division by its
+    method name, whatever it is read on."""
+    sample = "\n".join(
+        [
+            "import math",
+            "import cmath",
+            "import statistics",
+            "import operator",
+            "from math import floor",
+            "from operator import truediv",
+            "a = pow(x, -n)",
+            "b = x.__truediv__(y)",
+            "c = y.__rtruediv__(x)",
+            "d = getattr(x, '__truediv__')(y)",
+            "x.__itruediv__(y)",
+        ]
+    )
+    found = _faults(ast.parse(sample), "sample")
+    for line, word in (
+        (1, "import math"),
+        (2, "import cmath"),
+        (3, "import statistics"),
+        (4, "import operator"),
+        (5, "import math"),
+        (6, "import operator"),
+        (7, "call pow"),
+        (8, "true division"),
+        (9, "true division"),
+        (10, "true division"),
+        (11, "true division"),
+    ):
+        assert any(f.startswith(f"sample:{line} ") and word in f for f in found), (line, found)

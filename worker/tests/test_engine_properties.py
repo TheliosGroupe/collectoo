@@ -34,7 +34,7 @@ from collectoo_worker.engine import facts as f
 from collectoo_worker.engine import l313_3, rules
 from collectoo_worker.engine import plan as pl
 from collectoo_worker.engine import schedule as sched
-from collectoo_worker.engine.daycount import add_years
+from collectoo_worker.engine.daycount import Conventions, a_year_after
 from collectoo_worker.engine.numbers import segment_amount
 from collectoo_worker.engine.packs import REGIME_WHITELIST
 from collectoo_worker.engine.rates import RateBook, RateRow
@@ -211,7 +211,8 @@ def pro_files(draw: st.DrawFn) -> f.Facts:
         kind = draw(st.sampled_from(["sauvegarde", "redressement", "liquidation"]))
         # the late stream's anniversaries (capitalisation day) and the days before the acceleration
         # are the edges L622-28 is tested on (review round 1, ENG-5)
-        anniversaries = [add_years(acc, k) + ONE for k in (1, 2)]
+        first = a_year_after(acc + ONE)
+        anniversaries = [first, a_year_after(first)]
         opened = draw(
             st.one_of(
                 days(start, date(2027, 6, 30)),
@@ -821,3 +822,57 @@ def test_a_judgment_freezes_every_file_from_its_date(
     assert all(x.end <= day for x in r.lines)
     assert all(c.date < day for c in r.charges)
     assert all(p.date < day for p in r.schedule_interest)
+
+
+# -- verifier lows of review round 1: the 1343-2 year around 29 February --------------------------
+
+#: Triggers at the edges of the year's count: 28 February, 29 February and 1 March, before, in and
+#: after a leap year.
+LEAP_EDGES = (
+    date(2023, 2, 28),
+    date(2023, 3, 1),
+    date(2024, 2, 28),
+    date(2024, 2, 29),
+    date(2024, 3, 1),
+    date(2027, 2, 28),
+    date(2027, 3, 1),
+)
+
+
+def _whole_years(first: date, through: date) -> list[date]:
+    """Each day a whole year is over, from `first` then from each other: the same day and month,
+    1 March for a 29 February in a year without one (the later reading, founder question)."""
+    out: list[date] = []
+    day = first
+    while True:
+        try:
+            day = day.replace(year=day.year + 1)
+        except ValueError:
+            day = date(day.year + 1, 3, 1)
+        if day > through:
+            return out
+        out.append(day)
+
+
+@PROPS
+@given(
+    st.one_of(st.sampled_from(LEAP_EDGES), days(date(2023, 2, 1), date(2027, 3, 31))),
+    st.sampled_from([0, 1]),
+    st.integers(10_000, 3_000_000),
+    st.data(),
+)
+def test_capitalisation_comes_a_whole_year_after_the_first_day_under_both_offsets(
+    trigger: date, offset: int, principal: int, data: st.DataObject
+) -> None:
+    """C. civ. 1343-2 « … dus au moins pour une année entière … »: the late stream capitalises a
+    whole year after its first day (the acceleration, plus the offset), then a whole year after
+    each capitalisation — never a day early under either offset."""
+    facts = pro(
+        start=date(2023, 1, 15),
+        principal=principal,
+        events=loan_events(trigger - timedelta(days=18), trigger, days=8),
+    )
+    through = data.draw(days(trigger, date(2028, 6, 30)))
+    r = _run(PRO, facts, through, conventions=Conventions(first_day_offset=offset))
+    first = trigger + timedelta(days=offset)
+    assert [c.date for c in r.capitalisations] == _whole_years(first, through)

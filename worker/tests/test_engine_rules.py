@@ -7,7 +7,7 @@ worked examples in the golden cases."""
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from engine_helpers import (
@@ -1123,3 +1123,141 @@ def test_two_owner_periods_from_one_day_are_refused() -> None:
     )
     with pytest.raises(ValueError, match="owner"):
         run(with_(b2c(), owners=owners), B2C, date(2026, 9, 30))
+
+
+# -- verifier lows of review round 1 ---------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("acceleration", "conventions"),
+    [(date(2023, 2, 28), Conventions()), (date(2023, 3, 1), Conventions(first_day_offset=0))],
+    ids=["offset-1", "offset-0"],
+)
+def test_capitalisation_after_a_1_march_first_day_before_a_leap_year_falls_on_1_march(
+    acceleration: date, conventions: Conventions
+) -> None:
+    """C. civ. 1343-2 « … dus au moins pour une année entière … »: interest running from 1 March
+    2023 is a whole year's only once 29 February 2024 is over (the round-1 count from the day before
+    the first day capitalised it on 29 February). Late interest at 4,20 + 3 = 7,20 %: 306 days of
+    2023 over 365 and 60 days of 2024 over 366, plus #8's contract interest (due 2023-02-10)."""
+    facts = pro(
+        start=date(2023, 1, 15),
+        principal=1_000_000,
+        events=loan_events(acceleration - timedelta(days=18), acceleration, days=8),
+    )
+    r = run(facts, PRO, date(2026, 3, 15), conventions=conventions)
+    assert [c.date for c in r.capitalisations] == [
+        date(2024, 3, 1),
+        date(2025, 3, 1),
+        date(2026, 3, 1),
+    ]
+    first = r.capitalisations[0]
+    late = seg(1_000_000, 7_200_000, 306, 365) + seg(1_000_000, 7_200_000, 60, 366)
+    assert late == 60_362 + 11_803
+    assert dict(first.moves) == {"contractual_interest": 15_642, "late_interest": late}
+    assert first.amount_minor == 87_807
+
+
+@pytest.mark.parametrize(
+    ("acceleration", "conventions"),
+    [(date(2024, 2, 28), Conventions()), (date(2024, 2, 29), Conventions(first_day_offset=0))],
+    ids=["offset-1", "offset-0"],
+)
+def test_a_29_february_first_day_capitalises_on_1_march_every_year(
+    acceleration: date, conventions: Conventions
+) -> None:
+    """The later reading where the texts leave a day open (founder question, verifier lows): in a
+    year without 29 February, a 29 February first day's year ends on 28 February (CPC 641 « … le
+    dernier jour du mois »), so it capitalises on 1 March, never on 28 February; each later year
+    counts from that capitalisation, so 2028's falls on 1 March too, not on 29 February."""
+    facts = pro(
+        start=date(2024, 1, 15),
+        principal=1_000_000,
+        events=loan_events(acceleration - timedelta(days=18), acceleration, days=8),
+    )
+    r = run(facts, PRO, date(2028, 3, 15), conventions=conventions)
+    assert [c.date for c in r.capitalisations] == [
+        date(2025, 3, 1),
+        date(2026, 3, 1),
+        date(2027, 3, 1),
+        date(2028, 3, 1),
+    ]
+
+
+def _two_loans(facts: f.Facts, second: str) -> f.Facts:
+    """`facts` with a second loan: a copy of the first (its principal and schedule) as `second`."""
+    (loan,) = facts.items
+    return with_(
+        facts,
+        items=(*facts.items, replace(loan, id=second)),
+        deltas=(*facts.deltas, *(replace(d, item_id=second) for d in facts.deltas)),
+        schedule=(*facts.schedule, *(replace(x, item_id=second) for x in facts.schedule)),
+    )
+
+
+def _of(item: str, events: tuple[f.Event, ...]) -> tuple[f.Event, ...]:
+    return tuple(replace(e, item_id=item) for e in events)
+
+
+def test_an_acceleration_of_one_loan_keeps_the_other_loans_schedule_interest() -> None:
+    """A pack's `until` (the acceleration that ends the schedule's interest) reads the events of the
+    instalment's loan, and the file's: L-2, never accelerated, keeps #34-#36 (verifier low)."""
+
+    def seqs(r: Replay) -> dict[str, list[int]]:
+        return {i: [x.seq for x in r.schedule_interest if x.item_id == i] for i in ("L-1", "L-2")}
+
+    events = _of("L-1", loan_events(date(2025, 11, 20), date(2025, 12, 10)))
+    r = run(_two_loans(consumer(events=events), "L-2"), CONSUMER, date(2026, 3, 10))
+    assert seqs(r) == {"L-1": [30, 31, 32, 33], "L-2": [30, 31, 32, 33, 34, 35, 36]}
+    # a file-level acceleration (no item) still ends both
+    file_level = loan_events(date(2025, 11, 20), date(2025, 12, 10))
+    both = run(_two_loans(consumer(events=file_level), "L-2"), CONSUMER, date(2026, 3, 10))
+    assert seqs(both) == {"L-1": [30, 31, 32, 33], "L-2": [30, 31, 32, 33]}
+
+
+def test_an_opening_recorded_on_one_loan_leaves_the_other_loans_capitalisation() -> None:
+    """The capitalisation's `never_after` reads the anchor's loan and the file, as the stops do
+    (an opening recorded on P-2 stops P-2's streams only; verifier low)."""
+    events = (
+        *loan_events(date(2025, 9, 15), date(2025, 9, 30), days=8),
+        replace(_opening(date(2026, 5, 1)), item_id="P-2"),
+    )
+    r = run(_two_loans(pro(events=events), "P-2"), PRO, date(2026, 10, 31))
+    assert [(c.item_id, c.date) for c in r.capitalisations] == [("P-1", date(2026, 10, 1))]
+    file_level = (
+        *loan_events(date(2025, 9, 15), date(2025, 9, 30), days=8),
+        _opening(date(2026, 5, 1)),
+    )
+    both = run(_two_loans(pro(events=file_level), "P-2"), PRO, date(2026, 10, 31))
+    assert both.capitalisations == ()
+
+
+def test_the_forclusion_of_a_loan_never_runs_from_another_loans_acceleration() -> None:
+    """R312-35's « … non-paiement … après résiliation … » anchor (`non_payment_after_termination`)
+    reads the loan's own acceleration, or the file's (verifier low)."""
+    events = _of("L-1", loan_events(date(2025, 8, 1), date(2025, 8, 25)))
+    r = run(_two_loans(consumer(events=events), "L-2"), CONSUMER, date(2026, 3, 10))
+    alone = run(consumer(events=()), CONSUMER, date(2026, 3, 10))
+    (unaccelerated,) = [x.start for x in alone.limitation if x.kind == "forclusion"]
+    assert unaccelerated == date(2025, 9, 5)  # #30 unpaid, the first incident
+    starts = {(x.item_id, x.kind): x.start for x in r.limitation}
+    assert starts[("L-1", "forclusion")] == date(2025, 8, 25)
+    assert starts[("L-2", "forclusion")] == unaccelerated
+
+
+def test_a_payment_on_the_acceleration_day_pays_all_the_capital() -> None:
+    """Design §8.6 step 1: the capital not yet due is held before an effective acceleration, not on
+    its day — the acceleration (an event of the day) makes it all due before the day's cash."""
+    pay = f.CashEvent("P", date(2025, 12, 10), 1_000_000)
+    r = run(consumer(cash=(pay,)), CONSUMER, date(2026, 3, 10))
+    (alloc,) = r.cash
+    assert dict((x.component, x.amount_minor) for x in alloc.lines)["principal"] == 424_666
+
+
+def test_a_tape_notice_before_the_ops_notice_starts_nothing() -> None:
+    """A notice known only from the tape is no notice (design §5.2, D8): legal interest runs from
+    the day after the recorded notice's receipt (2026-03-20), not the tape's (2026-02-20)."""
+    tape = notice(date(2026, 2, 20), source="tape", id="TAPE")
+    events = (tape, notice(date(2026, 3, 20), sent=date(2026, 3, 17)))
+    r = run(b2c(events=events, start=date(2026, 2, 15)), B2C, date(2026, 6, 1))
+    assert [x[0] for x in spans(r, "legal_interest")] == [date(2026, 3, 21)]

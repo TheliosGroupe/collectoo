@@ -728,9 +728,11 @@ hors_calcul_if: [{event: surendettement_measures}, {event: interest_forfeiture},
 > actuarial rate make every file hors calcul (§1, D11); a loan's capital not yet due is held before an effective
 > acceleration (§8.6 step 1) and, from a notice, legal interest bears only on what was due before its receipt (an invoice
 > due on or after it, nothing: OQ-102); an instalment due on the acceleration day is échu (its interest claimed, D312-16 on
-> the capital after it); capitalisation anniversaries count the year from the trigger (a 29 February first day →
-> 1 March); a pack's `refuse_day_counts` refuses the conventions too; two claim-policy versions of one day go by their
-> `version` (the same day and number, or two owner periods from one day, are an input error).
+> the capital after it); capitalisation comes a whole year after the first day, then after each capitalisation, the later
+> of the counts from the first day and from the trigger (a 29 February or a 1 March first day → 1 March; OQ-63); a
+> pack's `until`, the capitalisation's `never_after` and the limitation's acceleration anchor read the loan's events and
+> the file's, never another loan's; a pack's `refuse_day_counts` refuses the conventions too; two claim-policy versions
+> of one day go by their `version` (the same day and number, or two owner periods from one day, are an input error).
 
 ### 8.1 Inputs and outputs
 

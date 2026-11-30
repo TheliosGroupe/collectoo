@@ -1,6 +1,7 @@
 """Hypothesis strategies for the engine's properties (design §14.2 #24): the date generators reach
-29 February, semester edges (31 December, 1 January, 30 June, 1 July), month-end clamping (31st of a
-month followed by a shorter one) and an event and a payment on the same day."""
+29 February and the days around it (1 March of a year before a leap year), semester edges (31
+December, 1 January, 30 June, 1 July), month-end clamping (31st of a month followed by a shorter
+one) and an event and a payment on the same day."""
 
 from __future__ import annotations
 
@@ -14,6 +15,9 @@ EDGE_DAYS = (
     date(2028, 2, 29),
     date(2023, 2, 28),
     date(2024, 2, 28),
+    date(2023, 3, 1),
+    date(2027, 3, 1),
+    date(2024, 3, 1),
     date(2025, 12, 31),
     date(2026, 1, 1),
     date(2026, 6, 30),

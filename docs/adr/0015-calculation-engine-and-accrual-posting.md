@@ -363,10 +363,12 @@ engine computes and plans; it never reads or writes the database (posting is M3c
   - charges dated `max(trigger, servicing start)`, before the cut-off only with the policy's `from_legal_start`; dropped
     in a stop or a delay; `hold_while` holds a charge while the hold is active at `through`; `unless`, `requires_term`,
     `requires_event` (a non-tape event on or before the charge), one charge per `exclusive_group`;
-  - capitalisation at each anniversary of the first day of the stream whose base holds `capitalised_interest` (the year
-    counted from the day before the first day, CPC 641: a 29 February first day capitalises on 1 March): that
+  - capitalisation a whole year after the first day of the stream whose base holds `capitalised_interest`, then a
+    whole year after each capitalisation: the same day and month, a 29 February's on 1 March (`daycount.a_year_after`,
+    the later of the counts from the first day and from the day before it; verifier lows): that
     stream's unpaid interest plus every other unpaid interest due for a year or more (payments take a component's oldest
-    first), never on or after an opening, never without the clause, never for consumer credit or B2B;
+    first), never on or after an opening of its loan or the file, never without the clause, never for consumer credit
+    or B2B;
   - claimed components: the claim-policy version in force on the day (prospective; of two from one day, the higher
     `version`; a waiver from origin removes a component from every earlier version); no policy, nothing;
   - limitation: indicative dates per pack rule, interrupted (a new period from an interruption on or before the end) and
@@ -627,8 +629,32 @@ golden cases added, each failing on 0d04606 and computed by hand in exact fracti
   bans `/` and a negative power (the schedule's instalment is now `Fraction(numerator, denominator)`) and a clock under
   any module name (ENG-9). Design §12's table marks F1 and F2 beside the first-written figures (MATH-LAW-9: the hand
   recomputation confirms both; the founder's answers to plan §9 questions 1 and 2 decide the corrections).
+- **Verifier lows** (the adversarial verifier of round 1, all low; tests first, each seen failing on 8986a10 or killing
+  its mutant, 15 mutants planted and killed): (1) a regression of the MATH-LAW-6 fix: counting the year from the day
+  before the first day capitalised a 1 March first day (an acceleration on 28 February 2023 under D1, or on 1 March
+  under offset 0) on 29 February 2024, a day early (876,11 € instead of 878,07 € on a 10 000 € loan; 1343-2 « … dus au
+  moins pour une année entière … »). The verifier's suggested count from the trigger gives the same 29 February under
+  D1, so neither is built: `daycount.a_year_after` takes the later of the two counts — the same day and month a year
+  later, a 29 February's on 1 March (CPC 641 ends that year on 28 February) — from the first day, then from each
+  capitalisation, so a 29 February first day capitalises on 1 March every year, 2028 included (the claiming-less
+  reading; founder question, plan §9 question 8, OQ-63). Unit tests under both offsets with the repro, property 23
+  (against a reference, both offsets' trigger counts), property 24 (the date generators reach 1 March before a leap
+  year) and a file property under both offsets. (2) A pack's `until` (the event that ends the schedule's interest) was
+  read across the file: an acceleration of loan L-1 dropped L-2's #34-#36; it now reads the instalment's loan's events
+  and the file's (`rules.of_kind` with the item). Two more reads of the same kind: the capitalisation's `never_after`
+  and the limitation's acceleration anchor (`non_payment_after_termination`) now read the loan's events and the
+  file's; the hors-calcul causes stay file-wide by design (D11: they freeze the file). (3) The static test also bans
+  `math`, `cmath`, `statistics`, `operator`, the builtin `pow` and true division by its method name
+  (`__truediv__`, `__rtruediv__`, `__itruediv__`, read on anything or named in a string), each in its self-control.
+  (4) Two boundaries tested: a payment on the acceleration day takes the whole capital (`_not_yet_due`'s `acc <= day`),
+  and a tape notice before the recorded one starts nothing (`notice_receipts` skips the tape). No golden figure
+  changes (25 cases, 0 diffs). Left open: an event-anchored charge of a file with several loans (below).
 
 ## Left open
+- M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
+  computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
+  (claiming less, never more). Default: per loan, each with its own acceleration and exclusive group, in the slice that
+  boards a file with several loans (M3b-3 instalment items, M3b-4 consumer pack), with a two-loan golden case.
 - M3a-4 review round 1 (ENG-7 1): a signed entry whose listed cases are missing or changed is history, so `golden check`
   accepts it and its rendered migration although no VALIDATED case backs the new row. Default: with M3b-1 (the first
   signed pack), `check` compares the migrations new against the base branch with the entry's cases, every one present,

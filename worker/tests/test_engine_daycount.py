@@ -45,9 +45,68 @@ def test_property_23_month_ends_and_29_february() -> None:
     assert dc.add_years(date(2026, 2, 10), 2) == date(2028, 2, 10)
 
 
+def _reference_a_year_after(day: date) -> date:
+    """C. civ. 1343-2 « … pour une année entière … »: the same day and month a year later; from a
+    29 February, in a year without one, 1 March (the later reading: founder question, verifier
+    lows). Written differently from the engine: by trying the date."""
+    try:
+        return day.replace(year=day.year + 1)
+    except ValueError:
+        return date(day.year + 1, 3, 1)
+
+
+@settings(max_examples=1000, deadline=None)
+@given(day=days())
+def test_property_23_a_whole_year_from_any_day(day: date) -> None:
+    after = dc.a_year_after(day)
+    assert after == _reference_a_year_after(day)
+    assert (after - day).days in (365, 366)
+    # never before the end of the year counted from the trigger (CPC 641), under either offset:
+    # the trigger is the first day (offset 0) or the day before (offset 1)
+    assert after >= dc.add_years(day, 1)
+    assert after >= dc.add_years(day - timedelta(days=1), 1) + timedelta(days=1)
+
+
+#: From a 29 February first day: 1 March each year, 2028's included (each year counts from the
+#: previous capitalisation).
+_FOUR_FIRSTS_OF_MARCH = [date(2025, 3, 1), date(2026, 3, 1), date(2027, 3, 1), date(2028, 3, 1)]
+
+
+@pytest.mark.parametrize(
+    ("trigger", "offset", "expected"),
+    [
+        (date(2023, 2, 28), 1, [date(2024, 3, 1), date(2025, 3, 1)]),
+        (date(2023, 3, 1), 0, [date(2024, 3, 1), date(2025, 3, 1)]),
+        (date(2024, 2, 28), 1, _FOUR_FIRSTS_OF_MARCH),
+        (date(2024, 2, 29), 0, _FOUR_FIRSTS_OF_MARCH),
+        (date(2024, 2, 29), 1, [date(2025, 3, 1), date(2026, 3, 1)]),
+        (date(2024, 3, 1), 0, [date(2025, 3, 1), date(2026, 3, 1)]),
+        (date(2027, 2, 28), 1, [date(2028, 3, 1), date(2029, 3, 1)]),
+        (date(2027, 3, 1), 0, [date(2028, 3, 1), date(2029, 3, 1)]),
+        (date(2028, 2, 27), 1, [date(2029, 2, 28), date(2030, 2, 28)]),
+        (date(2028, 2, 28), 0, [date(2029, 2, 28), date(2030, 2, 28)]),
+    ],
+)
+def test_property_23_1_march_and_29_february_first_days_under_both_offsets(
+    trigger: date, offset: int, expected: list[date]
+) -> None:
+    """Each capitalisation a whole year after the first day (the trigger plus the offset), then
+    after the previous one."""
+    out: list[date] = []
+    day = trigger + timedelta(days=offset)
+    for _ in expected:
+        day = dc.a_year_after(day)
+        out.append(day)
+    assert out == expected
+
+
 def test_property_24_the_date_generator_reaches_every_edge() -> None:
     strategy = days()
     assert find(strategy, lambda d: (d.month, d.day) == (2, 29)) is not None
+    # 1 March of a year before a leap year, and 28 February of a leap year (verifier lows)
+    found = find(strategy, lambda d: (d.month, d.day) == (3, 1) and calendar.isleap(d.year + 1))
+    assert found is not None
+    assert find(strategy, lambda d: (d.month, d.day) == (2, 28) and calendar.isleap(d.year))
     assert find(strategy, lambda d: (d.month, d.day) in ((1, 1), (7, 1))) is not None
     assert find(strategy, lambda d: (d.month, d.day) in ((12, 31), (6, 30))) is not None
     clamped = find(strategy, lambda d: d.day == 31 and dc.add_months(d, 1).day < 31)

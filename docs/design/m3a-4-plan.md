@@ -227,6 +227,12 @@ day counts, rating, timeline, schedule, plan) and M3a-4b (rules, replay, harness
    Default: as built.
 7. **Several pack versions with different rules over one file's period:** the file is blocked until M3b handles
    version changes (equal rules: one version, so a no-op version restates nothing). Default: as built.
+8. **The 1343-2 year around 29 February (verifier lows, OQ-63).** Interest « dus au moins pour une année entière »:
+   a year counted from the first day (1 March 2023 → 1 March 2024) or, by CPC 641, from the trigger (an acceleration
+   on 28 February 2023 → 28 February 2024, so 29 February 2024)? And a 29 February first day in a year without one:
+   28 February or 1 March? Default built: the later count each time — 1 March 2024 in the first case, 1 March in the
+   second, and each later year from the previous capitalisation (a 29 February first day capitalises on 1 March every
+   year, 2028 included). One day of interest on interest less than the other readings.
 
 ## 10. As built (differences from this plan)
 
@@ -240,6 +246,9 @@ day counts, rating, timeline, schedule, plan) and M3a-4b (rules, replay, harness
   two thirds is the unchanged M2b waterfall run per payment. The nightly estimate (≈ 27 s for 50,000 files) is met.
 - **Golden cases.** 18 cases, every one `TO VALIDATE` (25 after review round 1, §11); the four `SIGNOFF.yaml` are unsigned
   templates (`signoffs: []`).
+- **Several loans in one file** (verifier lows, §11): the schedule's `until`, the capitalisation's `never_after` and
+  the limitation's acceleration anchor read the loan's events and the file's; an event-anchored charge (D312-16, the
+  contractual indemnity) is still computed on the first loan only (claiming less; ADR-0015 « Left open »).
 
 ## 11. Review round 1 (2026-11-30; ADR-0015 « M3a-4 review round 1 »)
 
@@ -253,13 +262,19 @@ What changed against §2, each tests first and with a mutant:
   then; OQ-102).
 - **Allocation**: a loan's capital not yet due is held before an effective acceleration whatever the pack says (§8.6
   step 1).
-- **Capitalisation**: the year counted from the day before the first day (CPC 641; 29 February → 1 March).
+- **Capitalisation**: the year counted from the day before the first day (CPC 641; 29 February → 1 March). Verifier
+  lows: that count put a 1 March first day's capitalisation on 29 February of a leap year, a day early; built
+  `daycount.a_year_after`, the later of the counts from the first day and from the day before it, from the first day
+  then from each capitalisation (§9 question 8).
 - **Inputs**: `ClaimPolicy.version` orders two versions of one day; the same day and version, or two owner periods from one
   day, are refused; a pack's `refuse_day_counts` refuses the conventions too.
 - **Plan**: a restated allocation the target empties is a cash-total change (`review`).
 - **Harness and SIGNOFF**: closed expected keys per section; a capitalisation diff in euros; the SIGNOFF tie looks for a
   rendering outside comments and refuses a quoted date or revision; the static test bans `/`, a negative power and a clock
-  under any module name.
+  under any module name (verifier lows: also `math`, `cmath`, `statistics`, `operator`, `pow` and `__truediv__`).
+- **Verifier lows, per loan**: the schedule's `until`, the capitalisation's `never_after` and the limitation's
+  acceleration anchor read the loan's events and the file's (an acceleration of L-1 no longer drops L-2's schedule
+  interest); two boundary tests (a payment on the acceleration day, a tape notice before the recorded one).
 - **Golden cases**: seven more (25), each computed by hand in exact fractions and failing on the build commit:
   `judicial-delay`, `acceleration-on-a-due-date` (consumer loan), `judgment`, `notice-before-due-date` (B2C),
   `legal-interest-before-acceleration`, `payment-before-acceleration`, `capital-first-order` (professional loan).

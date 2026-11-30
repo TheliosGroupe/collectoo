@@ -114,3 +114,14 @@ def add_months(day: date, months: int) -> date:
 
 def add_years(day: date, years: int) -> date:
     return add_months(day, 12 * years)
+
+
+def a_year_after(day: date) -> date:
+    """The day a whole year from `day` is over (C. civ. 1343-2 « … dus au moins pour une année
+    entière … »): the same day and month a year later. From 29 February, in a year without one, 1
+    March: CPC 641 ends that year on the last day of February (« … le dernier jour du mois »), so
+    28 February is still inside it. This is the later of the two counts (from the first day, or
+    from the trigger the day before it): it claims less (founder question, ADR-0015 « Verifier
+    lows »)."""
+    after = add_years(day, 1)
+    return after + ONE_DAY if after.day != day.day else after
