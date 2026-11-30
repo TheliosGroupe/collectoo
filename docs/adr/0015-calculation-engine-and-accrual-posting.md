@@ -1,7 +1,7 @@
 # ADR-0015: Calculation engine and accrual posting (amends ADR-0005)
 
-- Status: Started — the rates part is accepted with M3a-1 (2026-11-30), the rule-pack format with M3a-2; the engine,
-  posting and décompte parts land with M3a-3 … M3c-3 (`docs/design/m3-calculation.md` §17) and are recorded here as
+- Status: Started — the rates part is accepted with M3a-1 (2026-11-30), the rule-pack format with M3a-2, the facts and
+  the ledger vocabulary with M3a-3; the engine, posting and décompte parts land with M3a-4 … M3c-3 (`docs/design/m3-calculation.md` §17) and are recorded here as
   they are built.
 - Date: 2026-11-30
 - Design: `docs/design/m3-calculation.md` (three-design panel and judge), §5.1, §6, §7, §13, §14; plans
@@ -233,6 +233,85 @@ migration, never activated, each reference quoted word for word from design §3.
 - A timed path changed: the confirmation job's account update calls the trigger once per account (measured on the 50k
   boarding test, `docs/benchmarks/boarding.md`); the boarding commit inserts staged rows and calls nothing.
 
+## Decision — Facts and ledger vocabulary (M3a-3)
+
+Plan `docs/design/m3a-3-plan.md`; design §3.3, §5.2–§5.4, §9.4, §13; migration `20261207090000_calc_facts.sql`. Nothing
+posts an engine entry yet (the engine comes with M3a-4, posting with M3c-1): this slice builds the facts the engine will
+read and the walls its postings will meet.
+
+### Facts per file (design §5.2)
+- `public.account_event` (14 kinds, details per kind in `private.account_event_details_ok`), `contract_terms` (schema
+  terms-1 in `private.contract_terms_ok`, the Python twin `collectoo_worker.engine.terms`, a property test compares them),
+  `creditor_terms` (the client's CGV clause by invoice issue date), `claim_policy` (the accessories a mandate claims),
+  `enforceable_title`, `schedule_line`, `party.public_body`. Each: tenant columns copied from the file by an ALWAYS trigger
+  (never trusted), the file confirmed, the author and time forced, evidence (a document of the file's client, or a tape's
+  batch and row), append-only (ALWAYS), the change log, RLS read by the portfolio's staff and the client's members, no
+  write privilege for any API role. A correction is a void (events) or a superseding row (terms), with a reason.
+- **The file by its primary key** (deviation): the fact tables reference `account (id)`, not its tenant key: the tenant
+  columns come from the file (trigger), and the composite key's check was planned on `account_client_idx` in the reads
+  test — a read of the client's files per inserted row, quadratic at a 50k confirmation.
+- Commands at aal2 with an idempotency key, a request hash and compare and set (`record_account_event`,
+  `void_account_event`, `record_hold_legal_date`, `record_contract_terms`, `record_enforceable_title`,
+  `set_party_public_body` for admins and ops managers; `record_creditor_terms`, `set_claim_policy` for admins). An
+  admissibility or an opening is never recorded without its hold (`record_account_event` refuses them), so a legal stop
+  always comes with the hold that blocks allocation (L722-5, L622-7).
+- **Claim policy** (R124-3 1°; D3): versions per scope, prospective (from tomorrow at the earliest: never re-allocating an
+  earlier payment); a waiver from origin is the only retroactive instruction, dated from the scope's first version and
+  claiming a subset of every earlier version. No row: principal and the seller's figures only.
+- **CGV as a mandate document** (deviation, plan founder question 3): the evidence of `creditor_terms` is a client document
+  of kind `mandate_document` (the mandate or an annex).
+- **Tape facts at confirmation** (design §5.2 « Boarding »): new mapping targets `event.formal_notice.sent_on`,
+  `.received_on`, `event.acceleration.date`, `terms.contract_rate_percent`, `terms.late_rate_percent` (type `rate`, a
+  percentage as written). Validation refuses a date in the future, a receipt before the sending, a bad rate and two values
+  for one account; staging keeps one `account_fact` row per account; `private.board_tape_facts` writes the facts when the
+  batch is confirmed (`complete_batch_confirmation`, redefined), once the batch can no longer be undone by its hard delete.
+  A tape's date alone adds no charge and no late interest (design §7.5, D8). The EU tape's terms (3.14 …) stay in
+  `eba.t3_loan` until the loan packs read them (M3b-3, M3b-4).
+
+### Holds and their legal dates (§2.2 #11, R11)
+- `account_event.account_hold_id` ties a `surendettement_admissible` or `collective_proceeding_opened` event to its hold.
+  `place_account_hold` takes `p_legal_date` and `p_event_details` (defaults: dropped and re-created, every six-argument
+  call unchanged, the request hash of such a call unchanged) and writes the event with the hold.
+- `private.engine_state` (design §5.4) carries one status here: `blocked` with `legal_date_missing` (the holds of those two
+  kinds, active or lifted, without a live event), kept true by statement triggers on `account_hold` and `account_event`
+  (`private.refresh_legal_dates`). The migration marks every such hold recorded before (R11). Dirty marking (§5.5) comes
+  with M3c-1, as §17 lists it.
+
+### Ledger vocabulary and `LG010`
+- The ten components and three entry types of §5.3; `private.component_regime` = `engine.packs.REGIME_WHITELIST` (a test
+  compares them); `ledger_entry_engine_meta` (an engine entry has its engine version, inputs hash, rule-pack version, source
+  `engine` and file).
+- **`LG010`, not the design's `LG009`** (deviation): M2c-7a took `LG009` for the remitted-reversal cover. Python
+  `EngineGuardError`. The guard is the posting guard's (`private.ledger_posting_guard`, redefined: its one join, the same
+  LG002 refusals, and whether the statement holds a receivable line of an engine entry or a correction); when it does, the
+  engine pass `private.ledger_engine_faults` (every read by its key, `enable_seqscan` off, voids and supersedes probed
+  through non-inlined functions — an anti-join was planned over the whole of `account_event` per line in the reads test)
+  refuses, with its text: a version of another pack; a capitalisation on a consumer file or after an opening; a charge on
+  or after an admissibility or an opening, or inside a judge's delay; a component outside the regime's whitelist; an
+  engine component raised outside an engine entry (deviation: a correction may lower one — a direct payment — never raise
+  one); the shapes of the three types; a cost without an enforceable title on or before the entry and the act as its
+  source; the €40 off its rules (euros, 4 000, a due date, once per item net of reversals, no opening on or before the due
+  date, no dispute hold, not seller-included). COMPLIANCE CPCE-09, INT-04, INT-05, INT-06, INT-08, INT-10, INT-11, INT-12.
+- **Stops for accruals with M3c-1** (deviation): an accrual dated p covers the days before p (§9.1), so its date proves
+  nothing; the stop guard on accruals reads the `accrual_segment` rows that come with posting.
+- `ledger_post` still posts corrections only (pgTAP asserts it refuses the three engine types).
+- **`ledger_post_set` takes reversal rows** (§9.4 d): a row of type `reversal` names the entry it reverses and nothing
+  else; `private.ledger_post_set_reversals` (keyed, `enable_seqscan` off) derives its scope and its lines, negated, on the
+  same ledger accounts, with `ledger_reverse`'s refusals. Engine entries and reversal rows take the allocation lock. A
+  restatement set (allocation reversed, accrual reversed and re-posted, allocation re-posted) passes in one call; the
+  accrual's reversal alone fails with LG007 (I6) — the order the design documents. The request hash gains the two new
+  columns only when set, so every earlier request keeps its hash.
+- **`private.check_allocation_lines()`** (§9.4 c): the item as a whole (LG007) and C. civ. 1343-1 (LG006), moved verbatim
+  from `post_allocations` (redefined: it fills `pg_temp._cal_line` where it ran them), plus the line's file, currency and
+  servicing start (`private.allocation_lines_scope_check`, keyed). A Hypothesis test compares it with the inline code on
+  random files and plans: the same accept or refuse, SQLSTATE and message.
+
+### « Accessoires réclamés » (§13)
+- On the client page, per mandate: the policy in words and, for an admin, a form with one explicit choice per component
+  (« Réclamé » / « Non réclamé », nothing pre-selected), the treatment before our cut-off, the clause and its document,
+  from tomorrow; and the client's « Taux des pénalités (CGV) » (a CGV rate as written, « pas de clause », « inconnue »).
+  Rates are read as text (`::text`), never a JS number. Screenshots `m3-mandate-accessories` (mobile + desktop).
+
 ## Consequences
 - Every rate the engine will post from is traceable to a quoted text and reproducible as known at any past moment.
 - A rule pack reaches the database through its generated migration, rendered from a file the validators passed (CI
@@ -335,13 +414,77 @@ No text read beyond round 2's: C. civ. 1231-5 al. 1 (quoted above) and design §
   or unclassified, or skipping its first entry, the date check removed or accepting none, D312-16 without `when`,
   the contractual indemnity's `at` and `per` skipped) are each killed by their fixture. No SQL changed.
 
+### M3a-3 review round 1 (2026-11-30)
+Text read on LibreJustice for this round, beyond design §3.1: C. com. L441-10 II, version 2026-09-01 → 2026-12-31 (§3.1
+says II is the same word for word in the three versions): « … le montant de l'indemnité forfaitaire pour frais de
+recouvrement due au créancier dans le cas où les sommes dues sont réglées après cette date. » Every change is in the
+slice's own migration (`20261207090000_calc_facts.sql`), tests first, each seen failing on c0d6617.
+- **Capitalised interest from interest not due** (money/law, medium; ML-1, LAW-1): the shape guard only checked the
+  family, the sign and Σ1100 per item, and I6 skipped capitalisations, so interest an allocation had paid, or never owed,
+  became interest-bearing capitalised interest, leaving a negative interest component (and ranking principal as
+  interest for 1343-1). Now (1) the engine pass refuses a capitalisation that takes a credited receivable below zero
+  from its date on (`private.receivable_low`, the low I6 computes; `LG010`, C. civ. 1343-2 « Les intérêts échus … »);
+  (2) `private.ledger_entry_verify` (redefined from `20261203090000_close_out_fixes.sql:219`, whole) checks I6 for a
+  capitalisation and counts its credit among those I6 keeps at or above zero from their date on, so the reversal of
+  the accrual it capitalised, a later correction or allocation cannot undo it (`LG007`). Accruals and charges only
+  debit interest, indemnity or cost components that no netting moves, so I6 holds for them unchecked (not added: a read
+  per entry at the monthly close for nothing). The mutant that drops the capitalisation from I6's checked types (keeping
+  its credit counted) survives the suites and is equivalent: the engine pass checks the same low from the entry's date,
+  and any lower balance before that date comes from another entry of the set, itself I6-checked with the same date.
+  pgTAP 052: over-capitalisation, interest never owed, more of the seller's declared interest than declared, interest a
+  payment paid (`LG010`); exactly the interest due accepted; the capitalised accrual's reversal refused (`LG007`).
+- **Quadratic reads** (performance, medium; DBP-1, DBP-2, DBP-3): `board_tape_facts` found each acceleration's notice
+  by a probe planned on `account_event_batch_idx` under empty statistics (every notice of the batch per acceleration):
+  it now gives each notice its id in `_tape_fact` and names it, reading no `account_event`. The capitalisation shape
+  summed its item's lines by a scan of `_lg10_x` per line: a window over the lines now. The reversal rows' « named
+  twice » check counted `_lps_entry` per row: the entries named twice are grouped once. The reads test now bounds the
+  working tables too (`pg_temp._lg10_x`, `pg_temp._lps_entry`), at 200 capitalisations and 2,000 reversal rows, and
+  the tape-facts test plants statistics and stages accelerations; each mutant restoring the old code fails it. Timings
+  in the plan §11 (linear now).
+- **The €40 and penalties before the invoice is late** (law, low; LAW-2): the €40 is refused on or before the due date
+  (L441-10 II « … dans le cas où les sommes dues sont réglées après cette date »), and a `late_penalty` accrual dated on
+  or before the day after it (it covers the days before its date: « … exigibles le jour suivant la date de règlement … »).
+- **Enforcement costs on consumer credit** (law, low; LAW-3): out of `consumer_credit_*`'s whitelists, Python
+  (`engine.packs.REGIME_WHITELIST`) and SQL (`private.component_regime`), as design §7.5 had it: L312-38 allows « … le
+  remboursement des frais taxables … » (`procedure_cost`) and no quoted text makes enforcement costs « frais taxables ».
+  Counsel question OQ-100; default: as built.
+- **The cost's act** (law, low; LAW-4 b): the act is a document of the file that is not a title's own evidence. The
+  cost rule applies to charges only (performance/law, low; DBP-4): a reversal restoring a cost restores what a charge
+  the pass passed put there, so a restatement set holding one passes.
+- **Acceleration and notice** (law, low; LAW-5): DOMAIN, design §3.1 and the error message (« on or before ») say what
+  the database checks — a notice an acceleration names is a live notice of the file dated on or before it — and that
+  requiring one is the pack's (§7.5; §7.4 is OQ-101, default: required as in §7.5).
+- **A file blocked for its legal date** (law, low; LAW-6): the engine pass refuses every engine entry of a file whose
+  `private.engine_state` holds `legal_date_missing` (one probe of its key per line), so the L722-14 and L622-28 walls
+  are never bypassed for want of the date; COMPLIANCE INT-10, INT-11.
+- **Words on « Accessoires réclamés »** (law, low; LAW-7): « Calcul avant la date de reprise » states what each kind
+  of claim gets (design §8.5: business invoices from the legal start, consumers' invoices from a proven notice, loans the
+  seller's amounts); « pas de clause » says « taux prévu par la loi à défaut de clause (C. com. L441-10 II) », never
+  « taux légal ». vitest; screenshots re-taken.
+- **Policies and CGV scoped to a portfolio** (tenancy, low; DBP-5): read through `readable_portfolio_ids()` as the
+  ledger's pooled rows; client-level rows as before. pgTAP 051: a collector without access to the portfolio reads none.
+- **Grants** (low; DBP-6): `place_account_hold` is granted to `authenticated` only, as before; `contract_terms_ok` and
+  `account_event_details_ok` to no API role (the tables' constraints and the definer commands run them).
+- **Guards no test pinned** (low; DBP-7): one refusal per guard in 051 and 052 (each command's roles, cross-file and
+  cross-tenant evidence, foreign portfolio, mandate and supersede targets, the event guard's void, hold and notice
+  rules, the reversal rows' refusals pinned to their own message, a lifted hold that still blocks — refreshed as the
+  migration does —, the last day of a judge's delay, the allocation scope's amounts). 53 mutants planted (the review's
+  33 survivors, the new guards, the medium fixes), 52 killed, the one above equivalent.
+- Recorded, not built (« Left open »): the evidence of a file's fact may still be a client-level document (LAW-4 a), and
+  a title is never voided (LAW-4 c: « live » is gone from CPCE-09 and the ROADMAP).
+
 ## Left open
 - Public buyers (R2192-31) and any rule needing the ECB rate on another day: hors calcul (design §1).
 - Pre-2015 legal rates and pre-2019 ECB rates: not loaded; a claim needing them is blocked.
-- M3a-2: the DB side of the whitelist, the capitalisation refusal and the cost-title guard (`private.component_regime`,
-  `LG009`) and the engine components in `public.ledger_component` come with M3a-3; the `rule_pack_version_id` of an
-  engine entry belonging to the account's pack too. An index on `account.rule_pack_code` comes with the first read
-  that needs it (the dry run). The fixtures' open questions are not re-checked against counsel's answers.
+- M3a-2: ~~the DB side of the whitelist, the capitalisation refusal and the cost-title guard and the engine components~~
+  built with M3a-3 (`LG010`, above). An index on `account.rule_pack_code` comes with the first read that needs it (the
+  dry run). The fixtures' open questions are not re-checked against counsel's answers.
+- M3a-3: the stop guard on accruals (with `accrual_segment`, M3c-1); the dirty marking of §5.5 (M3c-1); the EU tape's
+  terms into `contract_terms` (M3b-3, M3b-4); a schedule file and its import (M3b-3); the INSEE legal category of a
+  public body (a text to read first; ops set `party.public_body` meanwhile); voiding or superseding an enforceable title
+  (none needed while nothing posts a cost; default: built with M3c-1, before the first cost posting, a void with a
+  reason ending the title's effect from its record); « Faits de calcul » and « Conditions » on the file page (M3b-1). A hold placed by mistake
+  keeps its file blocked until ops record a date (plan founder question 1).
 - M3a-2 (LR-6, rest): a `ref` is not yet required on the entries of `until` (the L722-14 end of schedule interest), `start` and
   `hors_calcul_if` (the schema now accepts one on every form), nor `versions_read` on a reference (only the fixtures'
   L441-10 and L722-14 carry it). Default: required with M3b-1, whose pack is the first committed, each reference read
@@ -372,3 +515,9 @@ No text read beyond round 2's: C. civ. 1231-5 al. 1 (quoted above) and design §
   a B2B penalties base naming `b2b_flat_indemnity` although its charge says `bears_interest: false`. Default: each
   checked against its quoted text, with its named error and failing fixture, in the slice that ships the pack it binds
   (M3b-1 B2B, M3b-2 B2C, M3b-4 consumer), before that pack is committed.
+- M3a-3 review round 1 (LAW-4 a): the evidence of a file's fact (`account_event`, `contract_terms`, `enforceable_title`)
+  may be a client-level document of the file's client (`account_id` null), so a mandate could stand as a notice's
+  proof. Tightening it changes the hold path too (a hold's evidence may be client-level; `place_account_hold` writes it
+  on the event). Default: with M3b-1, the first pack that reads a notice, a `formal_notice`, `acceleration`, `judgment`,
+  `judgment_enforceable` or `enforceable_title` needs a document of the file (the hold's legal-date event keeps the
+  hold's evidence); client-level documents stay for `creditor_terms` and `claim_policy`.

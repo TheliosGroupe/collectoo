@@ -49,6 +49,56 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"account_event": {
+                  Row: {
+                    "account_hold_id": string | null,"account_id": string,"boarding_batch_id": string | null,"claim_item_id": string | null,"client_organization_id": string,"details": NonNullable<Json>,"event_date": string,"evidence_document_id": string | null,"id": string,"kind": string,"organization_id": string,"portfolio_id": string,"reason": string | null,"recorded_at": string,"recorded_by": string | null,"source": string,"source_row_ref": string | null,"voids_event_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_hold_id"?: string | null,"account_id": string,"boarding_batch_id"?: string | null,"claim_item_id"?: string | null,"client_organization_id": string,"details"?: NonNullable<Json>,"event_date": string,"evidence_document_id"?: string | null,"id"?: string,"kind": string,"organization_id": string,"portfolio_id": string,"reason"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"source": string,"source_row_ref"?: string | null,"voids_event_id"?: string | null
+                  }
+                  Update: {
+                    "account_hold_id"?: string | null,"account_id"?: string,"boarding_batch_id"?: string | null,"claim_item_id"?: string | null,"client_organization_id"?: string,"details"?: NonNullable<Json>,"event_date"?: string,"evidence_document_id"?: string | null,"id"?: string,"kind"?: string,"organization_id"?: string,"portfolio_id"?: string,"reason"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"source"?: string,"source_row_ref"?: string | null,"voids_event_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "account_event_account_fk"
+      columns: ["account_id"]
+isOneToOne: false
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "account_event_account_hold_id_fkey"
+      columns: ["account_hold_id"]
+isOneToOne: false
+      referencedRelation: "account_hold"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "account_event_boarding_batch_id_fkey"
+      columns: ["boarding_batch_id"]
+isOneToOne: false
+      referencedRelation: "boarding_batch"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "account_event_evidence_document_id_fkey"
+      columns: ["evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "document"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "account_event_item_fk"
+      columns: ["claim_item_id","account_id"]
+isOneToOne: false
+      referencedRelation: "claim_item"
+      referencedColumns: ["id","account_id"]
+    },{
+      foreignKeyName: "account_event_voids_event_id_fkey"
+      columns: ["voids_event_id"]
+isOneToOne: false
+      referencedRelation: "account_event"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"account_hold": {
                   Row: {
                     "account_id": string,"client_organization_id": string,"created_at": string,"decided_by": string | null,"end_reason": string | null,"ended_at": string | null,"ended_by": string | null,"evidence_document_id": string | null,"id": string,"kind": string,"legal_basis": string | null,"organization_id": string,"portfolio_id": string,"reason": string,"scope": (string)[],"started_at": string
@@ -805,6 +855,56 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"claim_policy": {
+                  Row: {
+                    "account_id": string | null,"claim_item_id": string | null,"claimed_components": (string)[],"client_organization_id": string,"effective_from": string,"evidence_document_id": string,"id": string,"mandate_clause_ref": string,"mandate_id": string,"organization_id": string,"portfolio_id": string | null,"pre_cutoff": string,"reason": string,"recorded_at": string,"recorded_by": string | null,"version": number,"waiver_scope": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id"?: string | null,"claim_item_id"?: string | null,"claimed_components": (string)[],"client_organization_id": string,"effective_from": string,"evidence_document_id": string,"id"?: string,"mandate_clause_ref": string,"mandate_id": string,"organization_id": string,"portfolio_id"?: string | null,"pre_cutoff": string,"reason": string,"recorded_at"?: string,"recorded_by"?: string | null,"version": number,"waiver_scope"?: string | null
+                  }
+                  Update: {
+                    "account_id"?: string | null,"claim_item_id"?: string | null,"claimed_components"?: (string)[],"client_organization_id"?: string,"effective_from"?: string,"evidence_document_id"?: string,"id"?: string,"mandate_clause_ref"?: string,"mandate_id"?: string,"organization_id"?: string,"portfolio_id"?: string | null,"pre_cutoff"?: string,"reason"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"version"?: number,"waiver_scope"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "claim_policy_account_id_fkey"
+      columns: ["account_id"]
+isOneToOne: false
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "claim_policy_claim_item_id_fkey"
+      columns: ["claim_item_id"]
+isOneToOne: false
+      referencedRelation: "claim_item"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "claim_policy_client_organization_id_fkey"
+      columns: ["client_organization_id"]
+isOneToOne: false
+      referencedRelation: "organization"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "claim_policy_evidence_document_id_fkey"
+      columns: ["evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "document"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "claim_policy_mandate_id_fkey"
+      columns: ["mandate_id"]
+isOneToOne: false
+      referencedRelation: "mandate"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "claim_policy_portfolio_id_fkey"
+      columns: ["portfolio_id"]
+isOneToOne: false
+      referencedRelation: "portfolio"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"claim_type": {
                   Row: {
                     "code": string,"family": string,"label_fr": string
@@ -1491,6 +1591,88 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"contract_terms": {
+                  Row: {
+                    "account_id": string,"boarding_batch_id": string | null,"claim_item_id": string | null,"client_organization_id": string,"evidence_document_id": string | null,"id": string,"organization_id": string,"portfolio_id": string,"reason": string | null,"recorded_at": string,"recorded_by": string | null,"source": string,"source_row_ref": string | null,"supersedes_id": string | null,"terms": NonNullable<Json>
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id": string,"boarding_batch_id"?: string | null,"claim_item_id"?: string | null,"client_organization_id": string,"evidence_document_id"?: string | null,"id"?: string,"organization_id": string,"portfolio_id": string,"reason"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"source": string,"source_row_ref"?: string | null,"supersedes_id"?: string | null,"terms": NonNullable<Json>
+                  }
+                  Update: {
+                    "account_id"?: string,"boarding_batch_id"?: string | null,"claim_item_id"?: string | null,"client_organization_id"?: string,"evidence_document_id"?: string | null,"id"?: string,"organization_id"?: string,"portfolio_id"?: string,"reason"?: string | null,"recorded_at"?: string,"recorded_by"?: string | null,"source"?: string,"source_row_ref"?: string | null,"supersedes_id"?: string | null,"terms"?: NonNullable<Json>
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "contract_terms_account_fk"
+      columns: ["account_id"]
+isOneToOne: false
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "contract_terms_boarding_batch_id_fkey"
+      columns: ["boarding_batch_id"]
+isOneToOne: false
+      referencedRelation: "boarding_batch"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "contract_terms_evidence_document_id_fkey"
+      columns: ["evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "document"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "contract_terms_item_fk"
+      columns: ["claim_item_id","account_id"]
+isOneToOne: false
+      referencedRelation: "claim_item"
+      referencedColumns: ["id","account_id"]
+    },{
+      foreignKeyName: "contract_terms_supersedes_id_fkey"
+      columns: ["supersedes_id"]
+isOneToOne: false
+      referencedRelation: "contract_terms"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"creditor_terms": {
+                  Row: {
+                    "applies_to_invoices_issued_from": string,"cgv_rate_percent": number | null,"client_organization_id": string,"evidence_document_id": string | null,"id": string,"organization_id": string,"penalty_clause": string,"portfolio_id": string | null,"reason": string,"recorded_at": string,"recorded_by": string | null,"supersedes_id": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "applies_to_invoices_issued_from": string,"cgv_rate_percent"?: number | null,"client_organization_id": string,"evidence_document_id"?: string | null,"id"?: string,"organization_id": string,"penalty_clause": string,"portfolio_id"?: string | null,"reason": string,"recorded_at"?: string,"recorded_by"?: string | null,"supersedes_id"?: string | null
+                  }
+                  Update: {
+                    "applies_to_invoices_issued_from"?: string,"cgv_rate_percent"?: number | null,"client_organization_id"?: string,"evidence_document_id"?: string | null,"id"?: string,"organization_id"?: string,"penalty_clause"?: string,"portfolio_id"?: string | null,"reason"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"supersedes_id"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "creditor_terms_client_organization_id_fkey"
+      columns: ["client_organization_id"]
+isOneToOne: false
+      referencedRelation: "organization"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "creditor_terms_evidence_document_id_fkey"
+      columns: ["evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "document"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "creditor_terms_portfolio_id_fkey"
+      columns: ["portfolio_id"]
+isOneToOne: false
+      referencedRelation: "portfolio"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "creditor_terms_supersedes_id_fkey"
+      columns: ["supersedes_id"]
+isOneToOne: false
+      referencedRelation: "creditor_terms"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"currency": {
                   Row: {
                     "code": string,"label_fr": string,"minor_exponent": number
@@ -1590,6 +1772,32 @@ isOneToOne: false
       columns: ["party_id"]
 isOneToOne: false
       referencedRelation: "party"
+      referencedColumns: ["id"]
+    }
+                  ]
+                },"enforceable_title": {
+                  Row: {
+                    "account_id": string,"basis": string,"client_organization_id": string,"decision_date": string,"enforceable_on": string,"evidence_document_id": string,"id": string,"kind": string,"organization_id": string,"portfolio_id": string,"recorded_at": string,"recorded_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id": string,"basis": string,"client_organization_id": string,"decision_date": string,"enforceable_on": string,"evidence_document_id": string,"id"?: string,"kind": string,"organization_id": string,"portfolio_id": string,"recorded_at"?: string,"recorded_by"?: string | null
+                  }
+                  Update: {
+                    "account_id"?: string,"basis"?: string,"client_organization_id"?: string,"decision_date"?: string,"enforceable_on"?: string,"evidence_document_id"?: string,"id"?: string,"kind"?: string,"organization_id"?: string,"portfolio_id"?: string,"recorded_at"?: string,"recorded_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "enforceable_title_account_fk"
+      columns: ["account_id"]
+isOneToOne: false
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "enforceable_title_evidence_document_id_fkey"
+      columns: ["evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "document"
       referencedColumns: ["id"]
     }
                   ]
@@ -2007,14 +2215,14 @@ isOneToOne: false
                   ]
                 },"party": {
                   Row: {
-                    "birth_date": string | null,"boarding_batch_id": string | null,"client_organization_id": string,"created_at": string,"display_name": string,"first_name": string | null,"id": string,"kind": string,"last_name": string | null,"legal_form": string | null,"organization_id": string,"seller_ref": string | null,"source_attributes": NonNullable<Json>,"updated_at": string
+                    "birth_date": string | null,"boarding_batch_id": string | null,"client_organization_id": string,"created_at": string,"display_name": string,"first_name": string | null,"id": string,"kind": string,"last_name": string | null,"legal_form": string | null,"organization_id": string,"public_body": boolean | null,"seller_ref": string | null,"source_attributes": NonNullable<Json>,"updated_at": string
                   }
                   ComputedFields: never
                   Insert: {
-                    "birth_date"?: string | null,"boarding_batch_id"?: string | null,"client_organization_id": string,"created_at"?: string,"display_name": string,"first_name"?: string | null,"id"?: string,"kind": string,"last_name"?: string | null,"legal_form"?: string | null,"organization_id": string,"seller_ref"?: string | null,"source_attributes"?: NonNullable<Json>,"updated_at"?: string
+                    "birth_date"?: string | null,"boarding_batch_id"?: string | null,"client_organization_id": string,"created_at"?: string,"display_name": string,"first_name"?: string | null,"id"?: string,"kind": string,"last_name"?: string | null,"legal_form"?: string | null,"organization_id": string,"public_body"?: boolean | null,"seller_ref"?: string | null,"source_attributes"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Update: {
-                    "birth_date"?: string | null,"boarding_batch_id"?: string | null,"client_organization_id"?: string,"created_at"?: string,"display_name"?: string,"first_name"?: string | null,"id"?: string,"kind"?: string,"last_name"?: string | null,"legal_form"?: string | null,"organization_id"?: string,"seller_ref"?: string | null,"source_attributes"?: NonNullable<Json>,"updated_at"?: string
+                    "birth_date"?: string | null,"boarding_batch_id"?: string | null,"client_organization_id"?: string,"created_at"?: string,"display_name"?: string,"first_name"?: string | null,"id"?: string,"kind"?: string,"last_name"?: string | null,"legal_form"?: string | null,"organization_id"?: string,"public_body"?: boolean | null,"seller_ref"?: string | null,"source_attributes"?: NonNullable<Json>,"updated_at"?: string
                   }
                   Relationships: [
                     {
@@ -2849,6 +3057,44 @@ isOneToOne: true
                   Relationships: [
                     
                   ]
+                },"schedule_line": {
+                  Row: {
+                    "account_id": string,"boarding_batch_id": string | null,"capital_minor": number,"claim_item_id": string,"client_organization_id": string,"crd_after_minor": number,"due_date": string,"evidence_document_id": string | null,"insurance_minor": number,"interest_minor": number,"organization_id": string,"portfolio_id": string,"recorded_at": string,"recorded_by": string | null,"schedule_version": number,"seq": number,"source": string
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id": string,"boarding_batch_id"?: string | null,"capital_minor": number,"claim_item_id": string,"client_organization_id": string,"crd_after_minor": number,"due_date": string,"evidence_document_id"?: string | null,"insurance_minor": number,"interest_minor": number,"organization_id": string,"portfolio_id": string,"recorded_at"?: string,"recorded_by"?: string | null,"schedule_version": number,"seq": number,"source": string
+                  }
+                  Update: {
+                    "account_id"?: string,"boarding_batch_id"?: string | null,"capital_minor"?: number,"claim_item_id"?: string,"client_organization_id"?: string,"crd_after_minor"?: number,"due_date"?: string,"evidence_document_id"?: string | null,"insurance_minor"?: number,"interest_minor"?: number,"organization_id"?: string,"portfolio_id"?: string,"recorded_at"?: string,"recorded_by"?: string | null,"schedule_version"?: number,"seq"?: number,"source"?: string
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "schedule_line_account_fk"
+      columns: ["account_id"]
+isOneToOne: false
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "schedule_line_boarding_batch_id_fkey"
+      columns: ["boarding_batch_id"]
+isOneToOne: false
+      referencedRelation: "boarding_batch"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "schedule_line_evidence_document_id_fkey"
+      columns: ["evidence_document_id"]
+isOneToOne: false
+      referencedRelation: "document"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "schedule_line_item_fk"
+      columns: ["claim_item_id","account_id"]
+isOneToOne: false
+      referencedRelation: "claim_item"
+      referencedColumns: ["id","account_id"]
+    }
+                  ]
                 },"servicer_billing_settings": {
                   Row: {
                     "bank_cutoff": NonNullable<Json>,"created_at": string,"invoice_prefix": string,"organization_id": string,"own_bank_account_id": string | null,"penalty_text": string,"updated_at": string,"updated_by": string | null,"vat_on_debits": boolean,"version": number
@@ -3359,7 +3605,7 @@ isOneToOne: false
             }[]
                            },
 "place_account_hold":
-{ Args: { "p_account_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_kind": string,"p_legal_basis": string,"p_reason": string }; Returns: string
+{ Args: { "p_account_id": string,"p_event_details"?: Json,"p_evidence_document_id": string,"p_idempotency_key": string,"p_kind": string,"p_legal_basis": string,"p_legal_date"?: string,"p_reason": string }; Returns: string
                            },
 "propose_payout_account":
 { Args: { "p_authority_document_id"?: string,"p_bic": string,"p_client_organization_id": string,"p_currency": string,"p_evidence_document_id": string,"p_holder_attestation"?: string,"p_holder_name": string,"p_iban": string,"p_idempotency_key": string,"p_kind"?: string }; Returns: Json
@@ -3375,6 +3621,9 @@ isOneToOne: false
 "receipt_job_pending":
 { Args: { "p_payment_id": string }; Returns: boolean
                            },
+"record_account_event":
+{ Args: { "p_account_id": string,"p_details": Json,"p_event_date": string,"p_evidence_document_id": string,"p_expected_last_event_id": string,"p_idempotency_key": string,"p_kind": string,"p_reason": string }; Returns: string
+                           },
 "record_client_payment":
 { Args: { "p_amount_text": string,"p_client_organization_id": string,"p_currency": string,"p_designation_document_id": string,"p_documents": (string)[],"p_evidence_document_id": string,"p_expected_open_text": string,"p_idempotency_key": string,"p_reason": string,"p_recover_written_off": (string)[],"p_value_date": string }; Returns: Json
                            },
@@ -3384,8 +3633,20 @@ isOneToOne: false
 "record_client_status_event":
 { Args: { "p_client_organization_id": string,"p_declared"?: Json,"p_effective_date": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_kind": string,"p_note": string,"p_payout_account_id"?: string,"p_publication_date"?: string,"p_refers_to"?: string,"p_representative"?: Json }; Returns: Json
                            },
+"record_contract_terms":
+{ Args: { "p_account_id": string,"p_claim_item_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_reason": string,"p_supersedes_id": string,"p_terms": Json }; Returns: string
+                           },
+"record_creditor_terms":
+{ Args: { "p_applies_from": string,"p_cgv_rate_percent": string,"p_client_organization_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_penalty_clause": string,"p_portfolio_id": string,"p_reason": string,"p_supersedes_id": string }; Returns: string
+                           },
 "record_direct_payment":
 { Args: { "p_account_id": string,"p_amount_minor": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_item_ids": (string)[],"p_paid_on": string,"p_reason": string }; Returns: Json
+                           },
+"record_enforceable_title":
+{ Args: { "p_account_id": string,"p_basis": string,"p_decision_date": string,"p_enforceable_on": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_kind": string }; Returns: string
+                           },
+"record_hold_legal_date":
+{ Args: { "p_details": Json,"p_evidence_document_id": string,"p_hold_id": string,"p_idempotency_key": string,"p_legal_date": string }; Returns: string
                            },
 "record_liquidation_payout_disposition":
 { Args: { "p_evidence_document_id": string,"p_idempotency_key": string,"p_kind": string,"p_note"?: string,"p_transfer_id": string }; Returns: Json
@@ -3482,6 +3743,9 @@ isOneToOne: false
 "set_billing_identity":
 { Args: { "p_expected_version": number,"p_idempotency_key": string,"p_identity": Json,"p_organization_id": string }; Returns: Json
                            },
+"set_claim_policy":
+{ Args: { "p_account_id": string,"p_claim_item_id": string,"p_claimed_components": (string)[],"p_effective_from": string,"p_evidence_document_id": string,"p_expected_version": number,"p_idempotency_key": string,"p_mandate_clause_ref": string,"p_mandate_id": string,"p_portfolio_id": string,"p_pre_cutoff": string,"p_reason": string,"p_waiver_scope": string }; Returns: string
+                           },
 "set_client_representative":
 { Args: { "p_event_id": string,"p_evidence_document_id": string,"p_idempotency_key": string,"p_representative": Json }; Returns: Json
                            },
@@ -3493,6 +3757,9 @@ isOneToOne: false
                            },
 "set_mandate_terms":
 { Args: { "p_commission_clause_ref": string,"p_commission_schedule": Json,"p_document_id": string,"p_expected_latest_id": string,"p_idempotency_key": string,"p_mandate_id": string,"p_remittance_clause_ref": string,"p_remittance_max_days": number,"p_remittance_terms": Json,"p_valid_from": string }; Returns: Json
+                           },
+"set_party_public_body":
+{ Args: { "p_expected": boolean,"p_idempotency_key": string,"p_party_id": string,"p_public_body": boolean,"p_reason": string }; Returns: undefined
                            },
 "set_servicer_billing_settings":
 { Args: { "p_expected_version": number,"p_idempotency_key": string,"p_organization_id": string,"p_settings": Json }; Returns: Json
@@ -3536,6 +3803,9 @@ isOneToOne: false
                            },
 "unassign_payment":
 { Args: { "p_idempotency_key": string,"p_payment_id": string,"p_reason": string }; Returns: Json
+                           },
+"void_account_event":
+{ Args: { "p_event_id": string,"p_idempotency_key": string,"p_reason": string }; Returns: string
                            },
 "withdraw_advance_repayment_request":
 { Args: { "p_idempotency_key": string,"p_reason": string,"p_request_id": string }; Returns: Json

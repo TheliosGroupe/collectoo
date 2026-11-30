@@ -12,6 +12,7 @@ defaults:
   phone: [trim, {e164: {region: FR}}]
   postcode: [digits_only, {zero_pad: {width: 5}}, {check: postcode_fr}]
   currency: [trim, upper, {check: currency}]
+  rate: [trim, rate_percent]   # M3a-3: a percentage as written, « 8,5 % » -> "8.5" (0 to 100, 6 decimals)
   # EU-template field types (Annex III formats): kept as values, amounts stay in major units.
   alphanumeric: [trim]
   choice: [trim]

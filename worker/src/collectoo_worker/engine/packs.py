@@ -112,16 +112,17 @@ OPENING_COMPONENTS = frozenset(
     {"principal", "accrued_interest", "other_balances", "balancing_line"}
 )
 #: What the engine may post per regime (design §5.3; INT-05 for consumer credit: L312-38 allows only
-#: what L312-39 and L312-40 name, the taxable costs on a title). Regimes whose texts M3 has not read
-#: (mortgage L313-50/51, rents, private loans, judgments) get only the enforcement cost (on a
-#: title), the row every regime has.
+#: what L312-39 and L312-40 name, and « … le remboursement des frais taxables … », the taxable costs
+#: on a title — not the enforcement costs of CPCE L111-8 al. 1, which no quoted text makes « frais
+#: taxables »: design §7.5's whitelist, M3a-3 review round 1, COMPLIANCE OQ-100). Regimes whose
+#: texts M3 has not read (mortgage L313-50/51, rents, private loans, judgments) get only the
+#: enforcement cost (on a title), the row every other regime has.
 _CONSUMER_CREDIT_POSTS = frozenset(
     {
         "contractual_interest",
         "late_interest",
         "statutory_indemnity",
         "procedure_cost",
-        "enforcement_cost",
     }
 )
 REGIME_WHITELIST: Mapping[str, frozenset[str]] = {

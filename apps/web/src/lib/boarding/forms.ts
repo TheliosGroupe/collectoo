@@ -160,6 +160,14 @@ export type ErrorCode =
   | "booking_refused"
   // M2c-2: identities, payout accounts, client documents and events, money terms, the confirmation gate
   | "changed_since_read"
+  | "accessories_choice_missing"
+  | "accessories_stale"
+  | "accessories_prospective"
+  | "accessories_lower_only"
+  | "accessories_invalid"
+  | "creditor_terms_invalid"
+  | "creditor_terms_stale"
+  | "creditor_terms_evidence"
   | "legal_name_required"
   | "siren_invalid"
   | "address_invalid"
@@ -533,6 +541,16 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
     "Ce retour ne dépasse pas ce qui reste du paiement : liez-le au paiement (retour total ou partiel).",
   booking_refused:
     "Cette comptabilisation n'est pas possible pour cette ligne : vérifiez-la et rechargez la page.",
+  accessories_choice_missing: "Choisissez, pour chaque accessoire, « Réclamé » ou « Non réclamé » : aucun n'est coché d'avance.",
+  accessories_stale: "Les accessoires du mandat ont changé depuis l'ouverture de la page : rechargez-la.",
+  accessories_prospective:
+    "Un choix d'accessoires s'applique à partir de demain au plus tôt : il ne recalcule jamais les encaissements passés.",
+  accessories_lower_only: "Une renonciation depuis l'origine ne peut que retirer des accessoires réclamés.",
+  accessories_invalid: "La clause du mandat, le document et le choix avant la date de reprise sont requis.",
+  creditor_terms_invalid:
+    "Indiquez un taux de CGV (un pourcentage, 6 décimales au plus), « pas de clause » ou « clause inconnue » : le taux n'accompagne que le taux des CGV.",
+  creditor_terms_stale: "Les conditions de ce client ont changé depuis l'ouverture de la page : rechargez-la.",
+  creditor_terms_evidence: "Joignez les CGV (mandat ou avenant) : la pièce est requise, sauf si la clause est inconnue.",
   changed_since_read:
     "Les données ont changé depuis leur affichage : rechargez la page et recommencez.",
   legal_name_required:

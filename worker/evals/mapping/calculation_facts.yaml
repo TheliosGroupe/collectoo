@@ -1,0 +1,25 @@
+description: >
+  M3a-3 (design docs/design/m3-calculation.md §5.2 « Boarding »): civil files that also carry the facts the
+  calculation engine reads — when the mise en demeure was sent and received, the acceleration (déchéance du terme),
+  the contract and late rates. Headers in the style of French collection and loan-servicing exports, decided by
+  hand. null = no target.
+cases:
+- name: invoices_with_formal_notices
+  columns:
+  - {header: Compte client, samples: [CLI0042, CLI0107, CLI0311], expected: account.external_ref}
+  - {header: Raison sociale, samples: [BOULANGERIE DURAND, SARL MARTIN BTP, GARAGE DU PONT], expected: party.display_name}
+  - {header: N° de facture, samples: [FA-2026-0412, FA-2026-0513, FA-2026-0601], expected: claim_item.ref}
+  - {header: Date d'échéance, samples: [05/03/2026, 16/04/2026, 02/05/2026], expected: claim_item.due_date}
+  - {header: Montant TTC, samples: ['1 254,30', '480,00', '12 990,00'], expected: claim_item.amount}
+  - {header: Date d'envoi de la mise en demeure, samples: [12/05/2026, 20/05/2026, 03/06/2026], expected: event.formal_notice.sent_on}
+  - {header: Date de réception de la mise en demeure, samples: [15/05/2026, 22/05/2026, 05/06/2026], expected: event.formal_notice.received_on}
+  - {header: Relanceur, samples: [J. Morel, A. Petit, J. Morel], expected: null}
+- name: private_loans_with_acceleration
+  columns:
+  - {header: N° de prêt, samples: [PRT-0012, PRT-0158, PRT-0233], expected: account.external_ref}
+  - {header: Emprunteur, samples: [DUBOIS Marie, LEROY Karim, NGUYEN Lan], expected: party.display_name}
+  - {header: Montant dû, samples: ['8 120,40', '12 045,00', '3 690,00'], expected: claim_item.amount}
+  - {header: Taux contractuel, samples: ['4,50', '3,90', '5,25'], expected: terms.contract_rate_percent}
+  - {header: Taux de retard, samples: ['7,50', '6,90', '8,25'], expected: terms.late_rate_percent}
+  - {header: Date LRAR mise en demeure, samples: [02/02/2026, 10/02/2026, 17/02/2026], expected: event.formal_notice.sent_on}
+  - {header: Date de déchéance du terme, samples: [05/03/2026, 12/03/2026, 20/03/2026], expected: event.acceleration.date}

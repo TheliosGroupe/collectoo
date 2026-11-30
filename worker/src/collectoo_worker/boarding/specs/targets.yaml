@@ -8,7 +8,7 @@ targets:
     description: Debtor name (company name, or surname of a natural person).
     example: Durand SARL
     aliases: [raison sociale, raison sociale nom, nom, nom client, client, debiteur, tiers, locataire,
-              societe, debtor name, debtor, company, customer name, name, libelle tiers]
+              societe, debtor name, debtor, company, customer name, name, libelle tiers, emprunteur]
   party.first_name:
     type: text
     description: First name of a natural-person debtor.
@@ -65,7 +65,7 @@ targets:
     description: The client's reference for the debtor account or contract (customer account, lease, file).
     example: C1042
     aliases: [compte client, client ref, ref client, reference client, numero client, compte tiers,
-              bail, lease ref, lease, contrat, dossier, account ref, customer ref, customer account]
+              bail, lease ref, lease, contrat, dossier, account ref, customer ref, customer account, n de pret, numero de pret]
   claim_item.kind:
     type: text
     description: Kind of document (invoice, credit note).
@@ -75,7 +75,7 @@ targets:
     type: text
     description: Document number (invoice, credit note) or reference of the claim line.
     example: F2026-00042
-    aliases: [n piece, numero piece, piece, numero facture, n facture, facture, invoice number,
+    aliases: [n piece, numero piece, piece, numero facture, n facture, n de facture, facture, invoice number,
               document ref, document number, reference piece]
   claim_item.issue_date:
     type: date
@@ -111,3 +111,40 @@ targets:
     description: Period covered (e.g. rent month MM/YYYY).
     example: 03/2026
     aliases: [periode, period, mois, terme]
+  # M3a-3 (design docs/design/m3-calculation.md §5.2 « Boarding »): facts the calculation engine reads, written as
+  # facts from the tape (evidence: the batch and the row) when the batch is confirmed. A tape's date alone adds no charge
+  # and no late interest (design §7.5): the engine asks for more.
+  event.formal_notice.sent_on:
+    type: date
+    description: Date the formal notice (mise en demeure) was sent.
+    example: 12/05/2026
+    aliases: [date mise en demeure, date envoi mise en demeure, date d envoi de la mise en demeure, mise en demeure,
+              date lrar mise en demeure, date med, envoi med, formal notice date, notice sent]
+    value_types: [date_fr, date_iso, date_dotted]
+  event.formal_notice.received_on:
+    type: date
+    description: Date the debtor received the formal notice (acknowledgement of receipt).
+    example: 15/05/2026
+    aliases: [date reception mise en demeure, date de reception de la mise en demeure, date ar mise en demeure,
+              reception med, notice received, date accuse de reception]
+    value_types: [date_fr, date_iso, date_dotted]
+  event.acceleration.date:
+    type: date
+    description: Date the lender called in the whole loan (déchéance du terme).
+    example: 05/03/2026
+    aliases: [date de decheance du terme, decheance du terme, date decheance, ddt, date ddt, acceleration date,
+              date exigibilite anticipee]
+    value_types: [date_fr, date_iso, date_dotted]
+  terms.contract_rate_percent:
+    type: rate
+    description: Contractual interest rate of the loan or contract, in percent per year as written.
+    example: 4,50
+    aliases: [taux contractuel, taux nominal, taux d interet, taux du pret, taux conventionnel, contract rate,
+              interest rate, taux annuel]
+    value_types: [decimal_comma, decimal_dot, integer]
+  terms.late_rate_percent:
+    type: rate
+    description: Contractual late-payment rate, in percent per year as written.
+    example: 7,50
+    aliases: [taux de retard, taux d interet de retard, taux de penalite, taux majore, late rate, default rate]
+    value_types: [decimal_comma, decimal_dot, integer]

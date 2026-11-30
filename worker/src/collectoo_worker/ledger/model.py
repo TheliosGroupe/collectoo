@@ -79,6 +79,10 @@ class EntryType(StrEnum):
     CLIENT_PAYMENT_DEDICATED = "client_payment_dedicated"
     CLIENT_REFUND_OWN = "client_refund_own"
     ADVANCE_WRITE_OFF = "advance_write_off"
+    # M3a-3: the engine's entries (design m3-calculation §5.3; posted by M3c's accrual pass)
+    ACCRUAL = "accrual"
+    CHARGE = "charge"
+    CAPITALISATION = "capitalisation"
 
 
 @dataclass(frozen=True, slots=True)
@@ -212,6 +216,10 @@ ALLOWED_BOOKS: Mapping[EntryType, frozenset[Book]] = {
         {Book.COMMISSION_RECEIVABLE, Book.CLIENT_CREDIT_OWED, Book.OWN_CASH}
     ),
     EntryType.ADVANCE_WRITE_OFF: frozenset({Book.SERVICER_LOSSES, Book.CLIENT_ADVANCE_RECEIVABLE}),
+    # M3a-3: the engine's entries touch the claim books only (1100 / 3100, mirrored per component)
+    EntryType.ACCRUAL: CLAIM_BOOKS,
+    EntryType.CHARGE: CLAIM_BOOKS,
+    EntryType.CAPITALISATION: CLAIM_BOOKS,
 }
 # Posted only by private.ledger_post_set (from other definer functions), never by ledger_post.
 PAYMENT_ENTRY_TYPES = frozenset(
@@ -241,6 +249,11 @@ FUND_ENTRY_TYPES = frozenset(
         EntryType.ADVANCE_WRITE_OFF,
     }
 )
+# M3a-3: the engine's entries, posted only by private.ledger_post_set with the engine's metadata
+# (engine version, rule-pack version, inputs hash) and checked by its guard (SQLSTATE LG010); their
+# Python checks come with the accrual pass (M3c-1): neither `validate` nor `validate_set` accepts
+# them before that.
+ENGINE_ENTRY_TYPES = frozenset({EntryType.ACCRUAL, EntryType.CHARGE, EntryType.CAPITALISATION})
 # Each M2c entry names its document (C. com. R123-174): the source types each may name.
 FUND_SOURCE_TYPES: Mapping[EntryType, frozenset[str]] = {
     EntryType.COMMISSION_INVOICE: frozenset({"commission_invoice"}),
@@ -284,7 +297,7 @@ REQUIRES_REASON = frozenset(
 )
 
 
-# --- Errors (SQLSTATE LG000-LG009 in the database) -------------------------------------------
+# --- Errors (SQLSTATE LG000-LG010 in the database) -------------------------------------------
 
 
 class LedgerError(Exception):
@@ -348,6 +361,16 @@ class RemittedReversalUncoveredError(LedgerError):
     sqlstate = "LG009"
 
 
+class EngineGuardError(LedgerError):
+    """An engine amount the law or the engine's vocabulary refuses (M3a-3, design §3.3, §5.3): a
+    component outside the regime's whitelist, an engine amount raised outside an engine entry, an
+    entry of the wrong shape, a capitalisation on a consumer file or after an opening, a cost
+    without an enforceable title and its act, a €40 off its rules, a charge inside a stop, a
+    rule-pack version of another pack. (The design's « LG009 »: M2c-7a took that code.)"""
+
+    sqlstate = "LG010"
+
+
 ERRORS_BY_SQLSTATE: Mapping[str, type[LedgerError]] = {
     "LG000": AppendOnlyError,
     "LG001": UnbalancedEntryError,
@@ -359,6 +382,7 @@ ERRORS_BY_SQLSTATE: Mapping[str, type[LedgerError]] = {
     "LG007": OverdrawnError,
     "LG008": ClientMoneyShortError,
     "LG009": RemittedReversalUncoveredError,
+    "LG010": EngineGuardError,
 }
 
 

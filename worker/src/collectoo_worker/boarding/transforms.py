@@ -193,12 +193,29 @@ def no_spaces(v: Any) -> Any:
     return _SPACES.sub("", v) if isinstance(v, str) else v
 
 
+_RATE = re.compile(r"(0|[1-9][0-9]{0,2})(\.[0-9]{1,6})?")
+
+
+def rate_percent(v: Any) -> Any:
+    """A percentage as written (M3a-3): « 8,5 % », « 8.50 » -> "8.5", "8.50" (text, never a float);
+    0 to 100, six decimals at most (private.json_percent_ok)."""
+    if not isinstance(v, str):
+        return v
+    s = _SPACES.sub("", v).removesuffix("%").replace(",", ".")
+    if not _RATE.fullmatch(s) or Decimal(s) > 100:
+        raise TransformError(
+            "bad_rate", f"{v!r} is not a rate in percent (0 to 100, 6 decimals at most)"
+        )
+    return s
+
+
 SIMPLE_STEPS: dict[str, Step] = {
     "trim": trim,
     "upper": upper,
     "lower": lower,
     "digits_only": digits_only,
     "no_spaces": no_spaces,
+    "rate_percent": rate_percent,
 }
 PARAM_STEPS: dict[str, Callable[..., Step]] = {
     "parse_date": parse_date,

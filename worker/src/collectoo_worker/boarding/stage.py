@@ -139,7 +139,42 @@ def _civil(f: FileResult) -> dict[str, pl.DataFrame]:
         .unique(maintain_order=True)
     )
     contact = _json(pl.concat(contacts), pl.col("party_key"), ["party_key", "type", "value"])
-    return {"party": party, "contact": contact, "account": account}
+    out = {"party": party, "contact": contact, "account": account}
+    facts = _account_facts(f)
+    if facts is not None:
+        out["account_fact"] = facts
+    return out
+
+
+# target -> staged key (M3a-3; private.board_tape_facts reads them at confirmation)
+_FACT_COLUMNS = {
+    "event.formal_notice.sent_on": "formal_notice_sent_on",
+    "event.formal_notice.received_on": "formal_notice_received_on",
+    "event.acceleration.date": "acceleration_on",
+    "terms.contract_rate_percent": "contract_rate_percent",
+    "terms.late_rate_percent": "late_rate_percent",
+}
+
+
+def _account_facts(f: FileResult) -> pl.DataFrame | None:
+    """One row per account carrying the tape's notice dates, acceleration and rates (the validation
+    made each account's rows agree), with the first row that gives one: the evidence of the facts
+    written at confirmation."""
+    mapped = {t: k for t, k in _FACT_COLUMNS.items() if t in f.values}
+    if not mapped:
+        return None
+    cols = [f.col("account.external_ref").rename("external_ref"),
+            pl.int_range(1, f.rows + 1, eager=True).alias("source_row")]  # fmt: skip
+    cols += [f.values[t].cast(pl.Utf8).rename(k) for t, k in mapped.items()]
+    df = pl.DataFrame(cols).filter(
+        pl.any_horizontal([pl.col(k).is_not_null() for k in mapped.values()])
+    )
+    if df.is_empty():
+        return None
+    rows = df.group_by("external_ref", maintain_order=True).agg(
+        pl.col("source_row").first(), *[pl.col(k).drop_nulls().first() for k in mapped.values()]
+    )
+    return _json(rows, pl.col("external_ref"), rows.columns)
 
 
 def _claim_items(items: pl.DataFrame) -> pl.DataFrame:
@@ -307,7 +342,12 @@ def stage_rows(files: list[FileResult], log: IssueLog) -> dict[str, pl.DataFrame
     return {entity: _concat(dfs) for entity, dfs in staged.items()}
 
 
-SKIPPABLE = ("account", "claim_item", "account_party")  # rows keyed by the account reference
+SKIPPABLE = (
+    "account",
+    "claim_item",
+    "account_party",
+    "account_fact",
+)  # rows keyed by the account reference
 
 
 def split_skipped(
