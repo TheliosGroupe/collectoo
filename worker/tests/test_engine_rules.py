@@ -1215,21 +1215,28 @@ def test_an_acceleration_of_one_loan_keeps_the_other_loans_schedule_interest() -
     assert seqs(both) == {"L-1": [30, 31, 32, 33], "L-2": [30, 31, 32, 33]}
 
 
-def test_an_opening_recorded_on_one_loan_leaves_the_other_loans_capitalisation() -> None:
-    """The capitalisation's `never_after` reads the anchor's loan and the file, as the stops do
-    (an opening recorded on P-2 stops P-2's streams only; verifier low)."""
+def test_an_opening_is_never_tagged_to_one_loan() -> None:
+    """An opening stops the interest « de toutes créances » (C. com. L622-28 al. 1): an opening
+    tagged to P-2 is refused (it would let P-1 capitalise after it; verifier low NEW-1), and a
+    file-level opening stops both loans' capitalisation."""
     events = (
         *loan_events(date(2025, 9, 15), date(2025, 9, 30), days=8),
         replace(_opening(date(2026, 5, 1)), item_id="P-2"),
     )
-    r = run(_two_loans(pro(events=events), "P-2"), PRO, date(2026, 10, 31))
-    assert [(c.item_id, c.date) for c in r.capitalisations] == [("P-1", date(2026, 10, 1))]
+    with pytest.raises(ValueError, match="debtor's event tagged to one claim: OPEN"):
+        run(_two_loans(pro(events=events), "P-2"), PRO, date(2026, 10, 31))
+    adm = f.Event("ADM", "surendettement_admissible", date(2026, 5, 15), item_id="L-1")
+    with pytest.raises(ValueError, match="debtor's event tagged to one claim: ADM"):
+        run(consumer(events=(adm,)), CONSUMER, date(2026, 9, 30))
     file_level = (
         *loan_events(date(2025, 9, 15), date(2025, 9, 30), days=8),
         _opening(date(2026, 5, 1)),
     )
     both = run(_two_loans(pro(events=file_level), "P-2"), PRO, date(2026, 10, 31))
     assert both.capitalisations == ()
+    before = (*loan_events(date(2025, 9, 15), date(2025, 9, 30), days=8),)
+    alone = run(_two_loans(pro(events=before), "P-2"), PRO, date(2026, 10, 31))
+    assert {c.item_id for c in alone.capitalisations} == {"P-1", "P-2"}  # the opening stops both
 
 
 def test_the_forclusion_of_a_loan_never_runs_from_another_loans_acceleration() -> None:
@@ -1243,6 +1250,16 @@ def test_the_forclusion_of_a_loan_never_runs_from_another_loans_acceleration() -
     starts = {(x.item_id, x.kind): x.start for x in r.limitation}
     assert starts[("L-1", "forclusion")] == date(2025, 8, 25)
     assert starts[("L-2", "forclusion")] == unaccelerated
+    # a file-level acceleration (every DB event today) anchors both loans (verifier low NEW-2)
+    whole = run(
+        _two_loans(consumer(events=loan_events(date(2025, 8, 1), date(2025, 8, 25))), "L-2"),
+        CONSUMER,
+        date(2026, 3, 10),
+    )
+    assert {(x.item_id, x.start) for x in whole.limitation if x.kind == "forclusion"} == {
+        ("L-1", date(2025, 8, 25)),
+        ("L-2", date(2025, 8, 25)),
+    }
 
 
 def test_a_payment_on_the_acceleration_day_pays_all_the_capital() -> None:

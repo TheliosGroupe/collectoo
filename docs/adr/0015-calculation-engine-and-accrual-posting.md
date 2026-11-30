@@ -649,6 +649,14 @@ golden cases added, each failing on 0d04606 and computed by hand in exact fracti
   (4) Two boundaries tested: a payment on the acceleration day takes the whole capital (`_not_yet_due`'s `acc <= day`),
   and a tape notice before the recorded one starts nothing (`notice_receipts` skips the tape). No golden figure
   changes (25 cases, 0 diffs). Left open: an event-anchored charge of a file with several loans (below).
+- **Second verification** (three more lows, each with its mutant killed): (1) an opening stops the interest « de toutes
+  créances » (C. com. L622-28 al. 1) and an admissibility suspends every claim (C. conso L722-14), so
+  `facts.check` refuses a `collective_proceeding_opened` or `surendettement_admissible` tagged to one claim
+  (`DEBTOR_EVENTS`): read per loan, such an opening let another loan capitalise after it. The database already records
+  both on the file (`place_account_hold`, tape boarding) and LG010 refuses a capitalisation after any opening of the
+  account. (2) A file-level acceleration anchors every loan's forclusion (tested; the item-tagged half was). (3) The
+  static test also bans a complex literal or call, `__pow__`, `__rpow__`, `__ipow__`, `__float__`, `__complex__`,
+  `__builtins__`, the `builtins` module and array libraries; a method name assembled at run time is left to code review.
 
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is

@@ -42,6 +42,10 @@ BANNED_MODULES = (
     "cmath",
     "statistics",
     "operator",
+    "builtins",  # builtins.pow, builtins.float …
+    "numpy",
+    "pandas",
+    "polars",
     "collectoo_worker.ai",
     "collectoo_worker.jobs",
     "collectoo_worker.runtime",
@@ -62,9 +66,14 @@ BANNED_CALLS = {
     "__import__",
     "breakpoint",
     "pow",  # pow(x, -n) is a float
+    "complex",
 }
 #: True division by its method name, read on anything (`x.__truediv__(y)`, `getattr(x, "…")`).
 TRUE_DIVISION = {"__truediv__", "__rtruediv__", "__itruediv__"}
+#: A float or a complex by its method name (`x.__pow__(-1)` is a float; `__float__`), or through
+#: `__builtins__`. A name assembled at run time (`getattr(x, "__true" + "div__")`) is not read: code
+#: review is the guard there.
+FLOAT_NAMES = {"__pow__", "__rpow__", "__ipow__", "__float__", "__complex__", "__builtins__"}
 #: A clock under any name (`datetime.now`, `dt.datetime.now`, `date.today`, `time.time` …): an
 #: attribute of these names, whatever it is read on.
 CLOCK_ATTRIBUTES = {"now", "utcnow", "today", "time", "monotonic", "perf_counter", "time_ns"}
@@ -82,6 +91,14 @@ def _faults(tree: ast.AST, name: str) -> list[str]:  # noqa: PLR0912 - one check
         where = f"{name}:{getattr(node, 'lineno', '?')}"
         if isinstance(node, ast.Constant) and isinstance(node.value, float):
             out.append(f"{where} float literal")
+        if isinstance(node, ast.Constant) and isinstance(node.value, complex):
+            out.append(f"{where} complex literal")
+        if (
+            (isinstance(node, ast.Attribute) and node.attr in FLOAT_NAMES)
+            or (isinstance(node, ast.Name) and node.id in FLOAT_NAMES)
+            or (isinstance(node, ast.Constant) and node.value in FLOAT_NAMES)
+        ):
+            out.append(f"{where} float method {ast.unparse(node)}")
         if isinstance(node, ast.Name) and node.id == "float":
             out.append(f"{where} float")
         if (
@@ -222,5 +239,39 @@ def test_the_static_test_catches_float_functions() -> None:
         (9, "true division"),
         (10, "true division"),
         (11, "true division"),
+    ):
+        assert any(f.startswith(f"sample:{line} ") and word in f for f in found), (line, found)
+
+
+def test_the_static_test_catches_complex_numbers_and_float_methods() -> None:
+    """Verifier low NEW-3 of the M3a-4 follow-up: a complex literal or call, a power or a float by
+    its method name, the builtins module or `__builtins__`, an array library, and true division
+    by a bare name."""
+    sample = "\n".join(
+        [
+            "a = 1j",
+            "b = complex(1, 2)",
+            "c = x.__pow__(-1)",
+            "d = y.__rpow__(2)",
+            "e = Fraction(1, 3).__float__()",
+            "import builtins",
+            "f = __builtins__.pow(2, -1)",
+            "import numpy",
+            "g = __truediv__(x, y)",
+            "h = getattr(x, '__float__')()",
+        ]
+    )
+    found = _faults(ast.parse(sample), "sample")
+    for line, word in (
+        (1, "complex literal"),
+        (2, "call complex"),
+        (3, "float method"),
+        (4, "float method"),
+        (5, "float method"),
+        (6, "import builtins"),
+        (7, "float method"),
+        (8, "import numpy"),
+        (9, "true division"),
+        (10, "float method"),
     ):
         assert any(f.startswith(f"sample:{line} ") and word in f for f in found), (line, found)

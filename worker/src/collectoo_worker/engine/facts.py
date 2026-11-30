@@ -165,9 +165,19 @@ class Facts:
     allocation_policy: Mapping[str, Any] | None = None
 
 
+#: Events about the debtor, not about one claim: an opening judgment stops the interest « de toutes
+#: créances » (C. com. L622-28 al. 1) and an admissibility suspends every claim (C. conso L722-14),
+#: so each is recorded on the file (the DB records them so: `place_account_hold`, tape boarding).
+DEBTOR_EVENTS = frozenset({"collective_proceeding_opened", "surendettement_admissible"})
+
+
 def check(facts: Facts) -> None:
     """Refuse inputs whose order would decide the result (design §8.1: « their order never
-    matters »): two claim-policy versions of one day and number, two owner periods from one day."""
+    matters »): two claim-policy versions of one day and number, two owner periods from one day.
+    Refuse a debtor's event tagged to one claim (`DEBTOR_EVENTS`): it would stop that claim only."""
+    tagged = sorted(e.id for e in facts.events if e.kind in DEBTOR_EVENTS and e.item_id is not None)
+    if tagged:
+        raise ValueError(f"a debtor's event tagged to one claim: {', '.join(tagged)}")
     versions = [(p.effective_from, p.version) for p in facts.claim_policies]
     if len(set(versions)) != len(versions):
         raise ValueError("two claim-policy versions with the same effective_from and version")

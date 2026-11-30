@@ -247,7 +247,8 @@ day counts, rating, timeline, schedule, plan) and M3a-4b (rules, replay, harness
 - **Golden cases.** 18 cases, every one `TO VALIDATE` (25 after review round 1, §11); the four `SIGNOFF.yaml` are unsigned
   templates (`signoffs: []`).
 - **Several loans in one file** (verifier lows, §11): the schedule's `until`, the capitalisation's `never_after` and
-  the limitation's acceleration anchor read the loan's events and the file's; an event-anchored charge (D312-16, the
+  the limitation's acceleration anchor read the loan's events and the file's (an opening or an admissibility is the
+  debtor's: `facts.check` refuses one tagged to a claim); an event-anchored charge (D312-16, the
   contractual indemnity) is still computed on the first loan only (claiming less; ADR-0015 « Left open »).
 
 ## 11. Review round 1 (2026-11-30; ADR-0015 « M3a-4 review round 1 »)
