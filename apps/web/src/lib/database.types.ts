@@ -61,13 +61,7 @@ isOneToOne: false
                     "account_id"?: string,"as_of"?: string,"client_organization_id"?: string,"computable"?: boolean,"computed_at"?: string,"currency"?: string,"engine_version"?: string,"final"?: boolean,"frozen_from"?: string | null,"indemnity_minor"?: number | null,"inputs_hash"?: string | null,"interest_minor"?: number | null,"ledger_indemnity_minor"?: number,"ledger_interest_minor"?: number,"ledger_other_minor"?: number,"ledger_principal_minor"?: number,"ledger_total_minor"?: number,"notes"?: NonNullable<Json>,"organization_id"?: string,"other_minor"?: number | null,"pack_state"?: string | null,"pack_version_id"?: string | null,"pending_minor"?: number | null,"portfolio_id"?: string,"principal_minor"?: number | null,"reasons"?: NonNullable<Json>,"stamp"?: number,"status"?: string,"total_minor"?: number | null
                   }
                   Relationships: [
-                    {
-      foreignKeyName: "account_engine_summary_account_id_fkey"
-      columns: ["account_id"]
-isOneToOne: true
-      referencedRelation: "account"
-      referencedColumns: ["id"]
-    }
+                    
                   ]
                 },"account_event": {
                   Row: {
