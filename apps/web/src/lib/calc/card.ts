@@ -363,10 +363,17 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
   }
 }
 
+const LIMITATION_RECOMPUTED = "Dates indicatives de prescription et de forclusion : recalculées selon le barème du dossier.";
+
 /** What the fact does to the calculation of the file's pack (`pack`: the file's rule-pack code, null without one), said
  * before it is sent, as the engine computes it: a judgment, surendettement measures, an interest forfeiture and a
  * judge's delay with a reduced rate or payments on capital first make every file hors calcul from their date
- * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL). */
+ * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL). An acknowledgement and a court claim name the B2B pack's two
+ * prescriptions (M3b-1 review round 2): the acknowledgement interrupts C. com. L110-4's five years only, if they run
+ * that day (C. civ. 2240, 2231), never C. postes et comm. électr. L34-2's year (OQ-105); a court claim interrupts both
+ * until the proceedings end (C. civ. 2241, 2242), so no new period is said to run from its date (the engine's
+ * indicative date, the claim's date plus the period, is a lower bound of the law's unless C. civ. 2243 voids the
+ * interruption: COMPLIANCE INT-14). */
 export function eventEffect(kind: string, day: string, details: Record<string, unknown>, pack: string | null): string {
   const again = "Recalcul automatique.";
   if (!pack) return "Aucun barème pour ce type de créance : le fait est enregistré, rien n'est calculé.";
@@ -392,9 +399,13 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
         ? `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`
         : `Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. ${again}`;
     case "acknowledgement":
-      return `La date indicative de prescription repart du ${frDate(day)}. ${again}`;
+      return b2b
+        ? `Prescription de cinq ans (C. com. L110-4) : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). ${again}`
+        : `${LIMITATION_RECOMPUTED} ${again}`;
     case "court_claim_filed":
-      return `La date indicative de prescription est interrompue par la demande en justice du ${frDate(day)}. ${again}`;
+      return b2b
+        ? `Prescriptions de cinq ans (C. com. L110-4) et d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du ${frDate(day)} si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). ${again}`
+        : `${LIMITATION_RECOMPUTED} ${again}`;
     case "acceleration":
       return b2b
         ? `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`

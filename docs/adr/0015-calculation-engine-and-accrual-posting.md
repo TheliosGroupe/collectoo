@@ -863,6 +863,27 @@ fix, each killed.
   d'exécution in these docs; two harness and validator mutants (any reference rather than the first, a text matched
   inside a URL rather than at its end) survive here and on M3b-2; a B2B credit note with a due date gets both lines
   until M3b-2's `limitation.NOT_CLAIMS`. None changes a figure: no limitation date is displayed yet.
+- **The fact form's effect** (copy, medium; the verifier's first low above, taken here rather than left to M3b-2):
+  `eventEffect` said, for every pack, « La date indicative de prescription repart du … » on an acknowledgement —
+  false for C. postes et comm. électr. L34-2's year, which the pack does not interrupt by one (OQ-105) — and one date
+  « … interrompue par la demande en justice du … » on a court claim, where an invoice has two. On the B2B pack, the
+  only one on this branch, the acknowledgement now names C. com. L110-4's five years, interrupted if they run that day,
+  a new five-year period running from it (C. civ. 2240, 2231; the engine interrupts only a period that runs on the
+  fact's date), and L34-2's year left unchanged (OQ-105); the court claim names both, interrupted if they run that day,
+  « … jusqu'à l'extinction de l'instance. » (C. civ. 2241, 2242, read 2026-12-01), with no new period said to run from
+  its date; another pack's code gets a neutral sentence (« recalculées selon le barème du dossier »). The engine
+  (`limitation.dates`) still starts a new period on the claim's date: as the new period of 2231 cannot start before the
+  proceedings end, its interrupted date is a lower bound, earlier than the law's (the conservative side), unless C. civ.
+  2243 voids the interruption (« L'interruption est non avenue si le demandeur se désiste de sa demande ou laisse
+  périmer l'instance, ou si sa demande est définitivement rejetée. »), which no event records; the uninterrupted date,
+  which the alerts read (OQ-67), covers that case (COMPLIANCE INT-14). No engine change, no figure changes. Tests
+  first, each seen failing on the old copy: `card.test.ts` (both effects word for word, no « repart », no bare
+  « CPCE », no new period from a claim, another pack's neutral sentence) and the E2E `file-calculation.spec.ts` (both
+  facts selected on a B2B file); 8 mutants planted (the old copy, L34-2's year said interrupted by an acknowledgement,
+  « if they run that day » dropped, new periods from the claim's date, the B2B words on another pack's acknowledgement,
+  on its court claim and on every fact, a bare « CPCE »), all killed. M3b-2 replaces the function with copy worded
+  from the pack's lines (`limitationEffect`); its court-claim sentence (« de nouveaux délais courent du … ») must take
+  C. civ. 2242 on its rebase.
 
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is

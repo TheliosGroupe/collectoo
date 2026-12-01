@@ -224,12 +224,25 @@ describe("« Faits de calcul »", () => {
     expect(eventEffect("formal_notice", "2026-03-20", {}, "b2c_invoice.consumer_b2c")).toBe(
       "Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. Recalcul automatique.",
     );
+    // M3b-1 review round 2: a B2B invoice has two prescriptions (the pack's lines); an acknowledgement interrupts
+    // L110-4's five years only, if they run that day (C. civ. 2240, 2231), never L34-2's year (OQ-105); a court claim
+    // interrupts both until the proceedings end (C. civ. 2241, 2242): no new period is said to run from its date
     expect(eventEffect("acknowledgement", "2026-11-02", {}, b2b)).toBe(
-      "La date indicative de prescription repart du 02/11/2026. Recalcul automatique.",
+      "Prescription de cinq ans (C. com. L110-4) : interrompue par la reconnaissance du 02/11/2026 si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). Recalcul automatique.",
     );
     expect(eventEffect("court_claim_filed", "2026-11-02", {}, b2b)).toBe(
-      "La date indicative de prescription est interrompue par la demande en justice du 02/11/2026. Recalcul automatique.",
+      "Prescriptions de cinq ans (C. com. L110-4) et d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du 02/11/2026 si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). Recalcul automatique.",
     );
+    // a court claim's interruption lasts until the proceedings end (C. civ. 2242): no new period runs from its date
+    expect(eventEffect("court_claim_filed", "2026-11-02", {}, b2b)).not.toMatch(/nouveau délai|repart|court du/);
+    for (const kind of ["acknowledgement", "court_claim_filed"]) {
+      // never « repart », never the bare « CPCE » (the Code des procédures civiles d'exécution in this repository)
+      expect(eventEffect(kind, "2026-11-02", {}, b2b)).not.toMatch(/repart|CPCE/);
+      // another pack names no B2B text: its own lines decide (M3b-2 words the effect from them)
+      expect(eventEffect(kind, "2026-11-02", {}, "b2c_invoice.consumer_b2c")).toBe(
+        "Dates indicatives de prescription et de forclusion : recalculées selon le barème du dossier. Recalcul automatique.",
+      );
+    }
     expect(eventEffect("acceleration", "2026-11-02", {}, b2b)).toBe(
       "Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). Recalcul automatique.",
     );
