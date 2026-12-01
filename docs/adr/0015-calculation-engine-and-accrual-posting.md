@@ -913,7 +913,7 @@ on 99dbe79 — then a mutant per fix, each killed.
   schema fields, their validators and fixtures, the B2B lines (five years `basis: [l110_4, c_civ_2224]`; L34-2
   `scope_fr: des prestations de communications électroniques d'un opérateur`), the migration regenerated in place.
   `limitation_basis` refuses a basis not led by the line's first reference, naming a text the line does not cite, or
-  beside an empty or missing `ref` (an `IndexError` on cb9cb7b). `limitation_basis_period` refuses a basis text whose
+  beside an empty or missing `ref` (on cb9cb7b an empty one raised `IndexError`; a missing one was already refused). `limitation_basis_period` refuses a basis text whose
   quote does not state the line's period (its number in words or digits, then « an »/« ans », whole words): it reads
   the pack's own quotes of texts read on LibreJustice (L110-4 I, 2224 « … par cinq ans … », L34-2 « … d'un an … »,
   L218-2 « … par deux ans. »; 2240 states none), for every regime, where `statutory_constant` ties one text per period
@@ -924,6 +924,12 @@ on 99dbe79 — then a mutant per fix, each killed.
   among them cb9cb7b's validator, a case-folded 20-character prefix, prescription lines only, the first reference only.
   The fact form's copy on #59 stays hard-coded and B2B-gated (`card.ts`); M3b-2 makes it data-driven from these fields.
   No figure changes.
+  Verifier lows (2026-12-01): three fixtures close its test gaps, each seen failing on its mutant — a basis led by a
+  text that states no period (`basis[0]` was never tried), a two-word scope (« de l'événement »: the floor is three), a
+  scope opening with a word that only begins with « d » (« donné … »: not the elided « d' »). Both checks are lexical
+  and say so: `states_period` does not parse « vingt et un ans » or « 2,5 ans » (no quoted text words a period so), and
+  `limitation_scope` proves the scope is the text's words, not that it is the whole class (« pour les sommes dues »
+  would load on L34-2); the committed scope is pinned by `test_the_statutory_figures` and the pack is TO VALIDATE.
 
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is

@@ -556,8 +556,8 @@ allocation:
   unclassified: last
   ref: [c_civ_1343_1]
 limitation: [{kind: prescription, period: P5Y, from: item.due_date,
-              interrupted_by: [acknowledgement, court_claim_filed], ref: l110_4,
-              basis: [l110_4, c_civ_2224]},                         # what names it: the texts of its period (review round 2)
+              interrupted_by: [acknowledgement, court_claim_filed],
+              ref: [l110_4, c_civ_2224, c_civ_2240, c_civ_2241], basis: [l110_4, c_civ_2224]},   # what names it: the texts of its period (review round 2)
              {kind: prescription, period: P1Y, from: [item.due_date],   # an operator's electronic communications services: C. postes et comm. électr. L34-2
               interrupted_by: [court_claim_filed], ref: cpce_l34_2,     # (M3b-1 review round 2, OQ-105)
               scope_fr: des prestations de communications électroniques d'un opérateur}]   # its claims, in al. 2's words

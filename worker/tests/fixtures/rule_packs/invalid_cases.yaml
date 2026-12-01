@@ -595,6 +595,12 @@ cases:
     base: b2c
     replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    basis: [l218_2, c_civ_2240]\n"]]
     expect: {code: limitation_basis_period, path: "limitation[0].basis[1]", reason: "deux ans"}
+  # the first text of a basis states the period too (the verifier's test gap 1: only basis[1] was tried)
+  - id: r11_limitation_basis_led_by_a_text_that_states_no_period
+    rule: 11
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [c_civ_2240, l218_2, c_civ_2241]\n    basis: [c_civ_2240]\n"]]
+    expect: {code: limitation_basis_period, path: "limitation[0].basis[0]", reason: "deux ans"}
   - id: r11_forclusion_basis_names_a_text_that_states_no_period
     rule: 11
     base: consumer
@@ -627,10 +633,22 @@ cases:
     base: consumer
     replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: des\n"]]
     expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "three words"}
+  # two words, the text's own and opening right (the verifier's test gap 2: the floor is three)
+  - id: r11_limitation_scope_two_words
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: de l'événement\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "three words"}
   - id: r11_limitation_scope_not_a_complement
     rule: 11
     base: consumer
     replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: le non-paiement des sommes dues\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "opens with"}
+  # a word that begins with « d » is not the elided « d' » (the verifier's test gap 3)
+  - id: r11_limitation_scope_opens_with_a_d_word
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: donné naissance à peine de forclusion\n"]]
     expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "opens with"}
   # -- rule 12: consumer packs refuse 360-day bases (Cass. 1re civ. 19 juin 2013) -----------------------------------------
   - id: r12_consumer_360_year
