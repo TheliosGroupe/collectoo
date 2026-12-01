@@ -907,6 +907,23 @@ on 99dbe79 — then a mutant per fix, each killed.
   after, the start date — the same date by construction, a new period from the same day — and the day before) kills it.
   Each mutant survived the whole unit suite without its test and was killed with it; the new tests on the old wording
   (the title, the fixture reasons, the scan) were seen failing on 328c838. No engine change, no figure changes.
+- **What names a line: `basis` and `scope_fr`** (format; founder question, default a). M3b-2 words the fact form's
+  prescriptions from two optional rule-pack/1 fields on a `limitation:` line and sets them in this PR's pack; set there,
+  they would edit `20261208090100_…` after #59 merges, which the forward-only check refuses. So they land here: the
+  schema fields, their validators and fixtures, the B2B lines (five years `basis: [l110_4, c_civ_2224]`; L34-2
+  `scope_fr: des prestations de communications électroniques d'un opérateur`), the migration regenerated in place.
+  `limitation_basis` refuses a basis not led by the line's first reference, naming a text the line does not cite, or
+  beside an empty or missing `ref` (an `IndexError` on cb9cb7b). `limitation_basis_period` refuses a basis text whose
+  quote does not state the line's period (its number in words or digits, then « an »/« ans », whole words): it reads
+  the pack's own quotes of texts read on LibreJustice (L110-4 I, 2224 « … par cinq ans … », L34-2 « … d'un an … »,
+  L218-2 « … par deux ans. »; 2240 states none), for every regime, where `statutory_constant` ties one text per period
+  for B2B only. `limitation_scope` refuses a scope that is not a whole-word span of a quote of the basis (else the first
+  reference), does not open with de, des, du, d' or pour (it is printed after the period, as a complement), has fewer
+  than three words, or repeats the period; forclusion lines included. Both fields name, never compute: outside
+  `compute_sha256` (design §7.7.4), which stays `3f14ff5f…`. Tests first, seen failing on dc06db8; 31 mutants killed,
+  among them cb9cb7b's validator, a case-folded 20-character prefix, prescription lines only, the first reference only.
+  The fact form's copy on #59 stays hard-coded and B2B-gated (`card.ts`); M3b-2 makes it data-driven from these fields.
+  No figure changes.
 
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is

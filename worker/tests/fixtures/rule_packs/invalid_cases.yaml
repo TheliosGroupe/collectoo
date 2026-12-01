@@ -570,6 +570,68 @@ cases:
     base: b2c
     replace: [["    interrupted_by: [acknowledgement, court_claim_filed]\n", "    interrupted_by: [acknowledgement, court_claim_filed]\n    restart_after: [acknowledgement, judgment]\n"]]
     expect: {code: prescription_restart, path: "limitation[0].restart_after[1]", reason: "judgment"}
+  # M3b-1 review round 2 (carried from M3b-2's cb9cb7b so that PR #59's pack migration is final when it merges, with the
+  # verifier's lows on it fixed): a line is named, on the fact form, by the texts that state its period (`basis`,
+  # alternatives: C. com. L110-4 I or, between two non-commerçants, C. civ. 2224) and, when it covers only some claims,
+  # by those claims as one of those texts words them (`scope_fr`: C. postes et comm. électr. L34-2 al. 2 « … des
+  # prestations de communications électroniques d'un opérateur … »). The basis starts with the line's first reference
+  # (the key the golden harness matches a line by), cites nothing the line does not, and each of its texts states the
+  # line's period in its quote; the scope is a whole-word span of the quote of a text of the basis (else of the first
+  # reference), of three words or more, opening with de, des, du, d' or pour, the period not repeated.
+  - id: r11_limitation_basis_led_by_another_text
+    rule: 11
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [c_civ_2240, l218_2, c_civ_2241]\n    basis: [l218_2]\n"]]
+    expect: {code: limitation_basis, path: "limitation[0].basis", reason: "first reference"}
+  - id: r11_limitation_basis_names_a_text_the_line_does_not_cite
+    rule: 11
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    basis: [l218_2, c_civ_1231_6]\n"]]
+    expect: {code: limitation_basis, path: "limitation[0].basis[1]", reason: "c_civ_1231_6"}
+  # the verifier's low (a): C. civ. 2240 (« La reconnaissance … interrompt le délai de prescription. ») states no period;
+  # the form would print « prescription de 2 ans (C. conso L218-2 ou C. civ. 2240) »
+  - id: r11_limitation_basis_names_a_text_that_states_no_period
+    rule: 11
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    basis: [l218_2, c_civ_2240]\n"]]
+    expect: {code: limitation_basis_period, path: "limitation[0].basis[1]", reason: "deux ans"}
+  - id: r11_forclusion_basis_names_a_text_that_states_no_period
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    basis: [r312_35, c_civ_2241]\n"]]
+    expect: {code: limitation_basis_period, path: "limitation[0].basis[1]", reason: "c_civ_2241"}
+  - id: r11_limitation_scope_not_the_text_s_words
+    rule: 11
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    scope_fr: des services d'un opérateur\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "word for word"}
+  - id: r11_limitation_scope_quoted_from_a_text_outside_its_basis
+    rule: 11
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    scope_fr: de prescription ainsi que le délai de forclusion\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "l218_2"}
+  # the verifier's low (b), on a forclusion line (R312-35's quote): the scope's first twenty characters are the text's,
+  # not the rest; a span ending inside a word (« … dues »); one word; a span that is no complement of « forclusion »
+  - id: r11_limitation_scope_a_prefix_of_the_text_s_words
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: des sommes dues à la suite du contrat\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "word for word"}
+  - id: r11_limitation_scope_ends_inside_a_word
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: des sommes du\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "whole words"}
+  - id: r11_limitation_scope_one_word
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: des\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "three words"}
+  - id: r11_limitation_scope_not_a_complement
+    rule: 11
+    base: consumer
+    replace: [["    ref: [r312_35, c_civ_2220, c_civ_2241]\n", "    ref: [r312_35, c_civ_2220, c_civ_2241]\n    scope_fr: le non-paiement des sommes dues\n"]]
+    expect: {code: limitation_scope, path: "limitation[0].scope_fr", reason: "opens with"}
   # -- rule 12: consumer packs refuse 360-day bases (Cass. 1re civ. 19 juin 2013) -----------------------------------------
   - id: r12_consumer_360_year
     rule: 12

@@ -956,6 +956,140 @@ def test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads(tmp_path:
     ]
 
 
+# -- M3b-1 review round 2: what names a limitation line (`basis`, `scope_fr`; carried from M3b-2) --
+
+_CONSUMER_FORCLUSION_REF = "    ref: [r312_35, c_civ_2220, c_civ_2241]\n"
+_B2C_PRESCRIPTION_REF = "    ref: [l218_2, c_civ_2240, c_civ_2241]\n"
+
+
+def test_a_forclusion_line_named_by_its_text_and_scoped_by_its_words_loads(tmp_path: Path) -> None:
+    """`basis` and `scope_fr` are a limitation line's, a forclusion's too (the passing case of the
+    `r11_forclusion_*` and `r11_limitation_scope_*` fixtures on R312-35's line): its quote states
+    the two years (« … dans les deux ans … ») and « des sommes dues à la suite de la résiliation du
+    contrat » is a whole-word span of it, opening with « des »."""
+    scope = "des sommes dues à la suite de la résiliation du contrat"
+    named = f"{_CONSUMER_FORCLUSION_REF}    basis: [r312_35]\n    scope_fr: {scope}\n"
+    case = {"base": "consumer", "replace": [[_CONSUMER_FORCLUSION_REF, named]]}
+    pack = _load(_materialise(case, tmp_path))
+    [line] = pack.content["limitation"]
+    assert (line["kind"], line["basis"], line["scope_fr"]) == ("forclusion", ["r312_35"], scope)
+    # they name the line, the engine computes nothing from them: like `ref` and the labels, they
+    # never move compute_sha256 (design §7.7.4), only the document's
+    base = _load(VALID / BASES["consumer"])
+    assert pack.compute_sha256 == base.compute_sha256
+    assert pack.document_sha256 != base.document_sha256
+
+
+@pytest.mark.parametrize(
+    ("named", "expected", "other"),
+    [
+        # the verifier's low (c): `ref: []` beside a basis raised IndexError (the checker runs
+        # before the JSON Schema, which refuses an empty `ref`)
+        (
+            "    ref: []\n    basis: [l218_2]\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+            ],
+            "schema",
+        ),
+        (
+            "    ref: []\n    basis: [l218_2]\n    scope_fr: des sommes dues en paiement\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+                ("limitation_scope", "limitation[0].scope_fr"),
+            ],
+            "schema",
+        ),
+        # no `ref` at all
+        (
+            "    basis: [l218_2]\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+            ],
+            "reference_missing",
+        ),
+        # a basis entry that is no key (a list: never looked up as one)
+        (
+            "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    basis: [[l218_2]]\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+            ],
+            "schema",
+        ),
+    ],
+    ids=["empty-ref", "empty-ref-with-a-scope", "no-ref", "basis-entry-not-a-key"],
+)
+def test_a_basis_without_its_references_is_refused_by_name_never_a_crash(
+    named: str, expected: list[tuple[str, str]], other: str, tmp_path: Path
+) -> None:
+    case = {"base": "b2c", "replace": [[_B2C_PRESCRIPTION_REF, named]]}
+    errors = _errors(_materialise(case, tmp_path))
+    assert [(e.code, e.path) for e in errors if e.code.startswith("limitation_")] == expected
+    assert other in {e.code for e in errors}, [str(e) for e in errors]
+
+
+@pytest.mark.parametrize(
+    ("period", "text", "stated"),
+    [
+        ("P1Y", "… dans un délai d'un an courant à compter …", True),  # after an elision
+        ("P1Y", "Un an après la livraison", True),
+        ("P1Y", "dans le délai de 1 an", True),
+        ("P1Y", "aucun an", False),  # inside a word
+        ("P1Y", "un mois", False),
+        ("P2Y", "… se prescrit par deux ans.", True),
+        ("P2Y", "par vingt-deux ans", False),  # a compound number
+        ("P5Y", "se prescrivent par cinq ans à compter", True),
+        ("P5Y", "par 5 ans", True),
+        ("P5Y", "par 15 ans", False),
+        ("P5Y", "par trente-cinq ans", False),
+        ("P5Y", "La reconnaissance … interrompt le délai de prescription.", False),
+        ("P5Y", "se prescrivent par deux ans", False),
+        ("P10Y", "par dix ans", True),
+        ("P15Y", "par quinze ans", False),  # no words known for it: in digits only
+        ("P15Y", "par 15 ans", True),
+        ("5 ans", "par 5 ans", False),  # not a period of the schema
+    ],
+)
+def test_a_text_states_a_period_in_its_words_or_its_digits(
+    period: str, text: str, stated: bool
+) -> None:
+    """The verifier's low (a): a text of a line's basis states the line's period in its quote, at
+    word boundaries (packs.states_period)."""
+    assert packs.states_period(period, text) is stated
+
+
+_L34_2_QUOTE = (
+    "La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des"
+    " prestations de communications électroniques d'un opérateur appartenant aux catégories"
+    " visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an"
+    " courant à compter de la date de leur exigibilité."
+)
+
+
+@pytest.mark.parametrize(
+    ("span", "whole"),
+    [
+        ("des prestations de communications électroniques d'un opérateur", True),
+        ("un opérateur appartenant", True),  # a word starts after an elision
+        ("La prescription est", True),
+        ("es prestations de communications", False),  # starts inside « des »
+        ("des prestations de c", False),  # ends inside « communications »
+        ("de l'usager,", False),  # ends on a comma
+        ("des prestations de communications électroniques d'un fournisseur", False),
+        ("Des prestations de communications", False),
+        ("des  prestations de communications", False),
+    ],
+)
+def test_a_scope_is_a_whole_word_span_of_a_quote(span: str, whole: bool) -> None:
+    """The verifier's low (b): a scope is the quote's words, whole (packs.whole_word_span)."""
+    assert packs.whole_word_span(span, _L34_2_QUOTE) is whole
+    assert packs.whole_word_span("… se prescrit par", "… se prescrit par deux ans") is False
+
+
 #: « CPCE » abbreviates the Code des procédures civiles d'exécution in this repository (L111-8,
 #: CPCE-09); the Code des postes et des communications électroniques is « C. postes et comm.
 #: électr. » (M3b-1 review round 2, PR #59's verifier). Its articles have one or two digits before

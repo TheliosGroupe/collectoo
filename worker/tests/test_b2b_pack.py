@@ -12,6 +12,9 @@ committed rule pack, `worker/rule_packs/b2b_invoice.commercial_b2b/2019-04-26.r1
   date for the sums due for an operator's electronic communications services (C. postes et comm.
   électr. L34-2 al. 2, professional customers included: Cass. com. 4 déc. 2024, 23-18.743), the
   four rate cases.
+* What names its two prescriptions on the fact form (carried from M3b-2 so that its migration is
+  final when PR #59 merges): the five years' texts (`basis`: C. com. L110-4 I, C. civ. 2224, each
+  stating « cinq ans ») and L34-2's claims in al. 2's words (`scope_fr`).
 * It is TO VALIDATE: SIGNOFF.yaml is unsigned and no migration writes `rule_pack_validation`.
 """
 
@@ -104,6 +107,14 @@ def test_the_statutory_figures() -> None:
     )
     assert general["interrupted_by"] == ["acknowledgement", "court_claim_filed"]
     assert general["ref"][0] == "l110_4"
+    # carried from M3b-2 (its copy fixes, 328c838) so that this pack's migration is final when PR
+    # #59 merges: the five years are named with both their texts — C. com. L110-4 I « … entre
+    # commerçants ou entre commerçants et non-commerçants … », C. civ. 2224 between two
+    # non-commerçants, the same period from the same date — on every invoice, each stating it
+    assert general["basis"] == ["l110_4", "c_civ_2224"]
+    assert "scope_fr" not in general
+    refs = c["legal_references"]
+    assert all(packs.states_period("P5Y", refs[key]["quote"]) for key in general["basis"])
     # review round 2: the sums due for an operator's electronic communications services prescribe
     # in one year from their exigibility (C. postes et comm. électr. L34-2 al. 2), for its
     # professional customers too (Cass. com. 4 déc. 2024, 23-18.743), and no letter interrupts it
@@ -122,6 +133,12 @@ def test_the_statutory_figures() -> None:
         "c_civ_2241",
     ]
     assert "OQ-105" in c["legal_references"]["cpce_l34_2"]["note"]
+    # its scope, as al. 2 words it (never « an operator's services »), a whole-word span of its
+    # quote, and its one text, which states its year
+    assert operator["scope_fr"] == "des prestations de communications électroniques d'un opérateur"
+    assert packs.whole_word_span(operator["scope_fr"], refs["cpce_l34_2"]["quote"])
+    assert "basis" not in operator
+    assert packs.states_period("P1Y", refs["cpce_l34_2"]["quote"])
     # PR #59's verifier: « CPCE » is the Code des procédures civiles d'exécution in this
     # repository; the Code des postes et des communications électroniques is written out (the key
     # `cpce_l34_2` is an identifier and stays)
@@ -170,33 +187,131 @@ def _broken(tmp_path: Path, old: str, new: str) -> list[str]:
 
 
 _OPERATOR_REF = "ref: [cpce_l34_2, cass_com_2024_12_04, cass_2e_2009_05_14, c_civ_2241]"
+_OPERATOR_SCOPE = "scope_fr: des prestations de communications électroniques d'un opérateur"
+_GENERAL_BASIS = "basis: [l110_4, c_civ_2224]"
 
 
 @pytest.mark.parametrize(
     ("old", "new", "codes"),
     [
-        # one year is C. postes et comm. électr. L34-2's: citing L110-4 instead
-        (_OPERATOR_REF, "ref: [l110_4, c_civ_2241]", ["statutory_constant"]),
+        # one year is C. postes et comm. électr. L34-2's: citing L110-4 instead (its scope, al. 2's
+        # words, then quotes no text of the line: a second refusal)
+        (
+            _OPERATOR_REF,
+            "ref: [l110_4, c_civ_2241]",
+            ["statutory_constant", "limitation_scope"],
+        ),
         # « … à compter de la date de leur exigibilité. »: never from another anchor too
         (
             "    from: [item.due_date]\n",
             "    from: [item.due_date, acceleration]\n",
             ["statutory_constant"],
         ),
-        # five years is L110-4's: citing L34-2 instead
+        # five years is L110-4's: citing L34-2 instead (its basis is then led by another text than
+        # the first reference, and names L110-4, no longer cited)
         (
             "ref: [l110_4, c_civ_2224, c_civ_2240, c_civ_2241]",
             "ref: [cpce_l34_2, c_civ_2224, c_civ_2240, c_civ_2241]",
-            ["statutory_constant"],
+            ["statutory_constant", "limitation_basis", "limitation_basis"],
         ),
         # two years: neither text's
         ("    period: P1Y\n", "    period: P2Y\n", ["statutory_constant"]),
+        # the five years named by 2224 first: not the line's first reference (M3b-2 on PR #59)
+        (_GENERAL_BASIS, "basis: [c_civ_2224, l110_4]", ["limitation_basis"]),
+        # the verifier's low (a): a basis text that states no period (C. civ. 2240, an
+        # interruption), or another (C. civ. 2224's five years named beside L34-2's one)
+        (_GENERAL_BASIS, "basis: [l110_4, c_civ_2240]", ["limitation_basis_period"]),
+        (
+            _OPERATOR_REF,
+            "ref: [cpce_l34_2, c_civ_2224, cass_com_2024_12_04, cass_2e_2009_05_14, c_civ_2241]\n"
+            "    basis: [cpce_l34_2, c_civ_2224]",
+            ["limitation_basis_period"],
+        ),
+        # L34-2's scope other than al. 2's words: « an operator's services »
+        (_OPERATOR_SCOPE, "scope_fr: des services d'un opérateur", ["limitation_scope"]),
+        # the verifier's low (b) on L34-2's line: the period's words; a span that opens inside a
+        # word; the period repeated as if it were the claims; al. 2's words with a capital; al.
+        # 2's first twenty characters, then other words
+        (_OPERATOR_SCOPE, "scope_fr: un an", ["limitation_scope"]),
+        (
+            _OPERATOR_SCOPE,
+            "scope_fr: rofit de l'usager, pour les sommes dues",
+            ["limitation_scope"],
+        ),
+        (
+            _OPERATOR_SCOPE,
+            "scope_fr: d'un an courant à compter de la date de leur exigibilité",
+            ["limitation_scope"],
+        ),
+        (
+            _OPERATOR_SCOPE,
+            "scope_fr: Des prestations de communications électroniques d'un opérateur",
+            ["limitation_scope"],
+        ),
+        (
+            _OPERATOR_SCOPE,
+            "scope_fr: des prestations de communications électroniques d'un fournisseur",
+            ["limitation_scope"],
+        ),
+        # a scope quoted from a text the line cites but whose basis does not hold (C. civ. 2240)
+        (
+            _GENERAL_BASIS,
+            f"{_GENERAL_BASIS}\n    scope_fr: du droit de celui contre lequel il prescrivait",
+            ["limitation_scope"],
+        ),
     ],
-    ids=["l34-2-without-its-text", "l34-2-from-another-anchor", "l110-4-without-its-text", "p2y"],
+    ids=[
+        "l34-2-without-its-text",
+        "l34-2-from-another-anchor",
+        "l110-4-without-its-text",
+        "p2y",
+        "five-years-named-by-2224-first",
+        "five-years-named-by-2240-too",
+        "l34-2-named-by-2224-too",
+        "l34-2-scope-not-its-text-s",
+        "l34-2-scope-the-period-s-words",
+        "l34-2-scope-opens-inside-a-word",
+        "l34-2-scope-repeats-the-period",
+        "l34-2-scope-capitalised",
+        "l34-2-scope-a-prefix-of-its-text-s",
+        "five-years-scope-from-a-text-outside-its-basis",
+    ],
 )
 def test_each_prescription_broken_on_the_real_pack_is_refused(
     tmp_path: Path, old: str, new: str, codes: list[str]
 ) -> None:
     """M3b-1 review round 2: the B2B `statutory_constant` accepts each period only with its own
-    text, and L34-2's year only from the due date."""
+    text, and L34-2's year only from the due date; what names a line (`basis`, `scope_fr`,
+    carried from M3b-2) is its texts'."""
     assert _broken(tmp_path, old, new) == codes
+
+
+@pytest.mark.parametrize(
+    ("old", "scope", "line"),
+    [
+        # C. civ. 2224's words on the five years' line: a scope is checked against every text of
+        # the line's basis, not its first only
+        (_GENERAL_BASIS, "du jour où le titulaire d'un droit a connu", 0),
+        # al. 2's words opening with each other form a complement takes: « pour », « de », « d' »
+        (_OPERATOR_SCOPE, "pour les sommes dues en paiement des prestations", 1),
+        (_OPERATOR_SCOPE, "de communications électroniques d'un opérateur", 1),
+        (
+            _OPERATOR_SCOPE,
+            "d'un opérateur appartenant aux catégories visées au précédent alinéa",
+            1,
+        ),
+    ],
+    ids=["from-2224-the-second-text", "opens-with-pour", "opens-with-de", "opens-with-d-elided"],
+)
+def test_a_scope_of_its_texts_words_loads(tmp_path: Path, old: str, scope: str, line: int) -> None:
+    """The passing cases of `limitation_scope` on the committed pack (format cases, not scopes the
+    pack claims): a whole-word span of a quote of the line's basis, three words or more, opening
+    with « des » (the pack's own), « du », « pour », « de » or « d' », the period not repeated."""
+    text = PACK.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    new = f"{old}\n    scope_fr: {scope}" if old == _GENERAL_BASIS else f"scope_fr: {scope}"
+    path = tmp_path / PACK.parent.name / PACK.name
+    path.parent.mkdir(parents=True)
+    path.write_text(text.replace(old, new), encoding="utf-8")
+    loaded = rule_packs.load_file(path, root=tmp_path).content["limitation"][line]
+    assert loaded["scope_fr"] == scope

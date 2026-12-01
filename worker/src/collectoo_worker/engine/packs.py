@@ -164,6 +164,41 @@ CAPITALISATION_CONTRACTS_FROM = "2016-10-01"
 #: court claim (2241); an acknowledgement never touches it (C. civ. 2220).
 PRESCRIPTION_RESTARTS = frozenset({"acknowledgement", "court_claim_filed"})
 FORCLUSION_RESTARTS = frozenset({"rescheduling", "surendettement_measures", "court_claim_filed"})
+#: What names a limitation line (M3b-1 review round 2, carried from M3b-2 so that PR #59's pack
+#: migration is final when it merges; the verifier's lows on cb9cb7b fixed): `basis`, the texts that
+#: state its period, and `scope_fr`, the claims it covers when not all. A text of the basis states
+#: the line's period in its quote — « … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ.
+#: 2224), « … dans un délai d'un an … » (C. postes et comm. électr. L34-2 al. 2), « … se prescrit
+#: par deux ans. » (C. conso L218-2), « … dans les deux ans … » (C. conso R312-35), each read on
+#: LibreJustice 2026-12-01 — never an interruption's text (C. civ. 2240 « La reconnaissance …
+#: interrompt le délai de prescription. » states none). The schema's periods are whole years
+#: (`P<n>Y`); a text states one by its number, in words or digits, then « an » or « ans », at
+#: word boundaries (« vingt-deux ans » is not « deux ans »). The words below cover the periods the
+#: packs and fixtures use (one, two, five years) and the others to ten, twenty and thirty; any other
+#: period is matched in digits only, until its words are added here with a test.
+PERIOD_WORDS: Mapping[int, str] = {
+    1: "un",
+    2: "deux",
+    3: "trois",
+    4: "quatre",
+    5: "cinq",
+    6: "six",
+    7: "sept",
+    8: "huit",
+    9: "neuf",
+    10: "dix",
+    20: "vingt",
+    30: "trente",
+}
+#: A scope is printed after the period, as the complement of « prescription » or « forclusion »
+#: (« prescription d'un an des prestations de communications électroniques d'un opérateur »): it
+#: opens with the preposition that makes it one, « de » (or its forms « des », « du », « d' ») or
+#: « pour » (C. conso L218-2 « … pour les biens ou les services … »), and names a class of claims —
+#: a preposition or article, a noun and what qualifies it: three words or more (« des », « un an »
+#: name nothing) — never the period again (the line's `period`, printed before it).
+SCOPE_OPENERS = frozenset({"de", "des", "du", "pour"})
+SCOPE_ELIDED_OPENER = "d'"
+SCOPE_MIN_WORDS = 3
 #: The contract's indemnity clause and its percentage (design §7.4): « Lorsque le contrat stipule
 #: que celui qui manquera de l'exécuter paiera une certaine somme à titre de dommages et intérêts,
 #: il ne peut être alloué à l'autre partie une somme plus forte ni moindre. » (C. civ. 1231-5 al. 1,
@@ -339,6 +374,22 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         11,
         "a prescription restarting after an event that does not interrupt it (C. civ. 2240, 2241)",
     ),
+    "limitation_basis": (
+        11,
+        "a line's `basis` (the texts its name gives) not led by its first reference, or naming a"
+        " text it does not cite",
+    ),
+    "limitation_basis_period": (
+        11,
+        "a text of a line's `basis` whose quote does not state the line's period (« cinq ans »"
+        " for P5Y, « un an » for P1Y)",
+    ),
+    "limitation_scope": (
+        11,
+        "a line's `scope_fr` (the claims its name gives) other than a whole-word span of the quote"
+        " of a text of its basis (else its first reference), of three words or more, opening with"
+        " de, des, du, d' or pour, the period not repeated",
+    ),
     "consumer_360_basis": (12, "a 360-day basis for a consumer"),
     "index_unknown": (13, "a rate index that does not exist"),
     "revision_order": (13, "a revision whose predecessor is missing"),
@@ -452,9 +503,10 @@ def sha256(text: str | bytes) -> str:
 
 
 #: Not part of what the engine computes from (design §7.7.4): labels, references and their keys,
-#: open questions, notes, the revision (knowledge time).
+#: open questions, notes, the revision (knowledge time); a limitation line's name (`basis`, its
+#: texts' keys, and `scope_fr`, a label: M3b-1 review round 2).
 _NON_COMPUTE_TOP = frozenset({"revision", "label_fr", "legal_references", "transitional_ref"})
-_NON_COMPUTE_ANY = frozenset({"ref", "open_questions", "note"})
+_NON_COMPUTE_ANY = frozenset({"ref", "open_questions", "note", "basis", "scope_fr"})
 
 
 def compute_view(content: Mapping[str, Any]) -> dict[str, Any]:
@@ -671,6 +723,37 @@ def _refs(value: Any) -> list[tuple[int | None, Any]]:
     if isinstance(value, list):
         return [(i, v) for i, v in enumerate(value)]
     return [(None, value)]
+
+
+_PERIOD = re.compile(r"P([1-9][0-9]?)Y")
+#: Neither side of a word: a letter, a digit, « _ » or a hyphen (« vingt-deux », « non-paiement »);
+#: an apostrophe ends an elided word (« d'un »: « un » is a word).
+_NOT_AFTER_A_WORD = r"(?<![\w-])"
+_NOT_BEFORE_A_WORD = r"(?![\w-])"
+
+
+def states_period(period: str, text: str) -> bool:
+    """`text` states `period` (`P<n>Y`): its number, in words (PERIOD_WORDS) or digits, then « an »
+    or « ans », as whole words, case aside (M3b-1 review round 2, `limitation_basis_period`)."""
+    m = _PERIOD.fullmatch(period)
+    if m is None:
+        return False
+    n = int(m.group(1))
+    numbers = [str(n), *([PERIOD_WORDS[n]] if n in PERIOD_WORDS else [])]
+    pattern = (
+        rf"{_NOT_AFTER_A_WORD}(?:{'|'.join(map(re.escape, numbers))})\s+ans?{_NOT_BEFORE_A_WORD}"
+    )
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def whole_word_span(span: str, text: str) -> bool:
+    """`span` is `text`'s own words, whole: it occurs in it, case and spacing included, starting
+    and ending on a letter or digit, and no word goes on past either end (M3b-1 review round 2,
+    `limitation_scope`)."""
+    if not span or not (span[0].isalnum() and span[-1].isalnum()):
+        return False
+    pattern = rf"{_NOT_AFTER_A_WORD}{re.escape(span)}{_NOT_BEFORE_A_WORD}"
+    return re.search(pattern, text) is not None
 
 
 class _Checker:
@@ -1444,6 +1527,105 @@ class _Checker:
                             " restart is an interruption (C. civ. 2231 « … fait courir un nouveau"
                             " délai de même durée que l'ancien. »)",
                         )
+            self._limitation_name(i, r)
+
+    def _limitation_name(self, i: int, r: dict[str, Any]) -> None:
+        """What names a line on the fact form is the pack's (carried from M3b-2's cb9cb7b, PR #59's
+        copy fixes 328c838; the verifier's lows on it fixed): the texts that state its period
+        (`basis`, alternatives — C. com. L110-4 I « … entre commerçants ou entre commerçants et
+        non-commerçants … » or, between two non-commerçants, C. civ. 2224, the same five years)
+        and, when it covers only some claims, those claims as one of those texts words them
+        (`scope_fr`: C. postes et comm. électr. L34-2 al. 2 « … des prestations de communications
+        électroniques d'un opérateur … »). The basis is led by the line's first reference — the
+        key the golden harness matches a line by — cites nothing the line does not, and each of its
+        texts states the line's period; the scope is quoted, never paraphrased. A prescription's
+        and a forclusion's alike. Runs before the JSON Schema: any shape is refused by name, never
+        an exception."""
+        cited = [key for _, key in _refs(r.get("ref")) if isinstance(key, str)]
+        basis = r.get("basis")
+        texts = cited[:1]
+        if isinstance(basis, list) and basis:
+            if not cited:
+                self.add(
+                    "limitation_basis",
+                    ("limitation", i, "basis"),
+                    "a line is named by texts it cites, led by its first reference: it cites none"
+                    " (`ref`)",
+                )
+            elif basis[0] != cited[0]:
+                self.add(
+                    "limitation_basis",
+                    ("limitation", i, "basis"),
+                    f"a line is named first by its first reference ({cited[0]!r}, the text that"
+                    " states its period, which the golden harness matches it by), not"
+                    f" {basis[0]!r}",
+                )
+            texts = []
+            for j, key in enumerate(basis):
+                if key not in cited:
+                    self.add(
+                        "limitation_basis",
+                        ("limitation", i, "basis", j),
+                        f"{key!r}: a line is named only by texts it cites (`ref`: {cited})",
+                    )
+                    continue
+                texts.append(key)
+                self._basis_states_period(i, j, r.get("period"), key)
+        scope = r.get("scope_fr")
+        if isinstance(scope, str):
+            self._scope(i, scope, texts, r.get("period"))
+
+    def _basis_states_period(self, i: int, j: int, period: Any, key: str) -> None:
+        if not isinstance(period, str) or _PERIOD.fullmatch(period) is None:
+            return  # the schema names a period that is not P<n>Y
+        if not states_period(period, self._quote(key)):
+            n = int(period[1:-1])
+            words = f"{PERIOD_WORDS.get(n, n)} {'an' if n == 1 else 'ans'}"
+            self.add(
+                "limitation_basis_period",
+                ("limitation", i, "basis", j),
+                f"{key!r}: a line is named by texts that state its period, `{period}` (« {words} »"
+                " or its digits, in the text's quote), and this one does not (an interruption's"
+                " text, C. civ. 2240, states none; a text of another period names another line)",
+            )
+
+    def _scope(self, i: int, scope: str, texts: list[str], period: Any) -> None:
+        where: Path_ = ("limitation", i, "scope_fr")
+        words = scope.split()
+        first = words[0] if words else ""
+        if not any(whole_word_span(scope, self._quote(key)) for key in texts):
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a line's scope is word for word, in whole words, a span of the quote"
+                f" of a text of its basis ({', '.join(texts) or 'none cited'}; else its first"
+                " reference), never a paraphrase",
+            )
+        elif not (first in SCOPE_OPENERS or first.startswith(SCOPE_ELIDED_OPENER)):
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a scope is printed after the period, as the complement of"
+                " « prescription » or « forclusion » (« prescription d'un an des prestations … »):"
+                " it opens with « de », « des », « du », « d' » or « pour »",
+            )
+        elif len(words) < SCOPE_MIN_WORDS:
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a scope names a class of claims, three words or more (a preposition"
+                " or article, a noun and what qualifies it)",
+            )
+        elif isinstance(period, str) and states_period(period, scope):
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a scope names the claims, not the period (`{period}`, printed before"
+                " it)",
+            )
+
+    def _quote(self, key: str) -> str:
+        return str(_dict(self.references.get(key)).get("quote", ""))
 
     def _b2b_prescription(self, i: int, r: dict[str, Any]) -> None:
         """A B2B prescription is one of its texts', citing it (M3b-1 review round 2): « … se

@@ -250,9 +250,11 @@ limitation:
     from: item.due_date
     interrupted_by: [acknowledgement, court_claim_filed]
     ref: [l110_4, c_civ_2224, c_civ_2240, c_civ_2241]
+    basis: [l110_4, c_civ_2224]                         # L110-4 I, or 2224 between two non-commerçants: one period
   - kind: prescription                                  # an operator's electronic communications services (OQ-105)
     period: P1Y
     from: [item.due_date]
     interrupted_by: [court_claim_filed]
     ref: [cpce_l34_2, cass_com_2024_12_04, cass_2e_2009_05_14, c_civ_2241]
+    scope_fr: des prestations de communications électroniques d'un opérateur
 hors_calcul_if: [{party: public_body, ref: r2192_31}, {event: judgment, ref: c_civ_1231_7}]
