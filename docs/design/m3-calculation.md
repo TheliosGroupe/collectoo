@@ -195,7 +195,7 @@ No single base. The synthesis takes:
 | One-off | €40 per late item (§3.1) | none (L441-10 binds « Tout professionnel ») | contractual indemnity per the clause, after a notice (1231-5), base may include échu interest | D312-16 8 % per §7.5; nothing else (L312-38) |
 | Capitalisation | off (OQ-55) | off (judgments only, hors calcul) | clause + anniversary ≥ 1 year, unpaid interest only; never after an opening (L622-28) | forbidden (Cass. 2012) |
 | Stops | opening (L622-28); 1343-5 delay (suspend); dispute holds the €40 | L722-14 admissibility | opening (sauvegarde/redressement: contract rate continues for loans ≥ 1 year, margin stops; liquidation: all) | L722-14; L622-28 for an individual entrepreneur; forfeiture → hors calcul |
-| Limitation (indicative) | 5 y (L110-4); 1 y from the due date for an electronic communications operator's services (CPCE L34-2 al. 2, professional customers too; M3b-1 review round 2, OQ-105) | 2 y (L218-2); 1 y for an operator's services (CPCE L34-2, OQ-105) | 5 y | 2-year forclusion (R312-35) |
+| Limitation (indicative) | 5 y (L110-4); 1 y from the due date for the sums due for an operator's electronic communications services (C. postes et comm. électr. L34-2 al. 2, professional customers too; M3b-1 review round 2, OQ-105) | 2 y (L218-2); 1 y for the sums due for an operator's electronic communications services (C. postes et comm. électr. L34-2, OQ-105) | 5 y | 2-year forclusion (R312-35) |
 | Before our cut-off | from the legal start on the cut-off principal, only by claim policy and if not seller-included | only from a notice in evidence | the seller's 3.10 as declared; engine from the servicing start | the seller's 3.10 as declared; engine from the servicing start |
 
 ### 3.3 What the law forbids: validators and DB guards, not conventions
@@ -557,7 +557,7 @@ allocation:
   ref: [c_civ_1343_1]
 limitation: [{kind: prescription, period: P5Y, from: item.due_date,
               interrupted_by: [acknowledgement, court_claim_filed], ref: l110_4},
-             {kind: prescription, period: P1Y, from: [item.due_date],   # an operator's services: CPCE L34-2
+             {kind: prescription, period: P1Y, from: [item.due_date],   # an operator's electronic communications services: C. postes et comm. électr. L34-2
               interrupted_by: [court_claim_filed], ref: cpce_l34_2}]     # (M3b-1 review round 2, OQ-105)
 hors_calcul_if: [{party: public_body}, {event: judgment}]
 ```

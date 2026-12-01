@@ -916,7 +916,7 @@ _L110_4 = (
 )
 _L34_2 = (
     "  cpce_l34_2:\n"
-    '    title: "CPCE art. L34-2 al. 2"\n'
+    '    title: "C. postes et comm. électr. art. L34-2 al. 2"\n'
     "    url: https://librejustice.fr/norm/fr/"
     "code-des-postes-et-des-communications-electroniques/l34-2\n"
     '    versions_read: ["2004-07-10/"]\n'
@@ -937,11 +937,11 @@ _B2B_TWO_PRESCRIPTIONS = (
 
 def test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads(tmp_path: Path) -> None:
     """M3b-1 review round 2: C. com. L110-4 I's five years « … si elles ne sont pas soumises à
-    des prescriptions spéciales plus courtes. », and CPCE L34-2 al. 2's one year from the due date
-    for an electronic communications operator's services, its professional customers' too (Cass.
-    com. 4 déc. 2024, 23-18.743): a B2B pack states both, each citing its text (the passing case of
-    the failing fixtures `r07_b2b_one_year_is_l34_2s`, `r07_b2b_l34_2_from_the_due_date`,
-    `r07_b2b_five_years_is_l110_4s`)."""
+    des prescriptions spéciales plus courtes. », and C. postes et comm. électr. L34-2 al. 2's one
+    year from the due date for the sums due for an operator's electronic communications services,
+    its professional customers' too (Cass. com. 4 déc. 2024, 23-18.743): a B2B pack states both,
+    each citing its text (the passing case of the failing fixtures `r07_b2b_one_year_is_l34_2s`,
+    `r07_b2b_l34_2_from_the_due_date`, `r07_b2b_five_years_is_l110_4s`)."""
     case = {
         "base": "b2b",
         "replace": [
@@ -954,3 +954,33 @@ def test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads(tmp_path:
         ("P5Y", "l110_4"),
         ("P1Y", "cpce_l34_2"),
     ]
+
+
+#: « CPCE » abbreviates the Code des procédures civiles d'exécution in this repository (L111-8,
+#: CPCE-09); the Code des postes et des communications électroniques is « C. postes et comm.
+#: électr. » (M3b-1 review round 2, PR #59's verifier). Its articles have one or two digits before
+#: the hyphen (L33-1, L34-2), the Code des procédures civiles d'exécution's three (L111-8); a line
+#: break, a comment or quote mark between « CPCE » and the article does not hide it.
+_POSTES_AS_CPCE = re.compile(r"CPCE[\s#>\"'*]*(?:art\.\s*)?[LRD]\s*\d{1,2}-")
+
+
+def test_the_code_des_postes_is_never_abbreviated_cpce() -> None:
+    scanned = [
+        *(REPO / "worker" / "src").rglob("*.py"),
+        *(REPO / "worker" / "rule_packs").rglob("*.yaml"),
+        *(REPO / "worker" / "tests").rglob("*.py"),
+        *(REPO / "worker" / "tests").rglob("*.yaml"),
+        *(REPO / "supabase" / "migrations").glob("*.sql"),
+        *(REPO / "supabase" / "tests").glob("*.sql"),
+        *(REPO / "apps" / "web" / "src").rglob("*.ts"),
+        *(REPO / "apps" / "web" / "src").rglob("*.tsx"),
+        *(REPO / "apps" / "web" / "e2e").rglob("*.ts"),
+        *(p for p in (REPO / "docs").rglob("*.md") if p.name != "PROGRESS.md"),
+    ]
+    assert len(scanned) > 100
+    found = [
+        f"{p.relative_to(REPO)}: {m.group(0)!r}"
+        for p in scanned
+        for m in _POSTES_AS_CPCE.finditer(p.read_text(encoding="utf-8"))
+    ]
+    assert found == []

@@ -73,10 +73,11 @@ def test_a_missing_and_an_unexpected_line_are_named() -> None:
 
 
 def test_the_b2b_prescriptions_are_told_apart_by_their_reference() -> None:
-    """M3b-1 review round 2 (CPCE L34-2): example 3's invoice carries two prescriptions, C. com.
-    L110-4 I's five years and an electronic communications operator's one year (CPCE L34-2 al. 2).
-    Each expected line names its `ref`; one without it is refused as ambiguous, a wrong date is
-    named with its reference."""
+    """M3b-1 review round 2 (C. postes et comm. électr. L34-2): example 3's invoice carries two
+    prescriptions, C. com. L110-4 I's five years and the one year of the sums due for an operator's
+    electronic communications services (C. postes et comm. électr. L34-2 al. 2). Each expected
+    line names its `ref`; one without it is refused as ambiguous, a wrong date is named with its
+    reference."""
     result = golden.run_case(_example_3()).result
     assert [(x.kind, x.refs[0], x.date.isoformat()) for x in result.limitation] == [
         ("prescription", "l110_4", "2031-04-01"),
@@ -94,6 +95,30 @@ def test_the_b2b_prescriptions_are_told_apart_by_their_reference() -> None:
     vague = harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
     assert harness.compare(vague, result) == [
         "F-2026-118 prescription : 2 lignes, `ref` à préciser",
+        "F-2026-118 prescription l110_4 : inattendue (2031-04-01)",
+        "F-2026-118 prescription cpce_l34_2 : inattendue (2027-04-01)",
+    ]
+
+
+def test_a_limitation_line_is_named_by_its_first_reference_only() -> None:
+    """M3b-1 review round 2 (PR #59's verifier, a surviving mutant): an expected line's `ref` names
+    the line whose FIRST reference it is — the text that states the period — never one that merely
+    cites it further on. Example 3's five years cite C. civ. 2224 second, and both lines cite C.
+    civ. 2241: neither names a line."""
+    result = golden.run_case(_example_3()).result
+    doc = yaml.safe_load(_example_3().read_text(encoding="utf-8"))
+    del doc["expected"]["limitation"][1]
+    doc["expected"]["limitation"][0]["ref"] = "c_civ_2224"
+    second = harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
+    assert harness.compare(second, result) == [
+        "F-2026-118 prescription c_civ_2224 : attendue 2031-04-01, absente",
+        "F-2026-118 prescription l110_4 : inattendue (2031-04-01)",
+        "F-2026-118 prescription cpce_l34_2 : inattendue (2027-04-01)",
+    ]
+    doc["expected"]["limitation"][0]["ref"] = "c_civ_2241"
+    shared = harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
+    assert harness.compare(shared, result) == [
+        "F-2026-118 prescription c_civ_2241 : attendue 2031-04-01, absente",
         "F-2026-118 prescription l110_4 : inattendue (2031-04-01)",
         "F-2026-118 prescription cpce_l34_2 : inattendue (2027-04-01)",
     ]

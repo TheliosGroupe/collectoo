@@ -32,7 +32,7 @@ decision's one version is its date). The words the pack relies on:
 | stop at an admissibility (an individual trader) | C. conso L722-14 (from 2018-01-01) | « Les créances figurant dans l'état d'endettement du débiteur dressé par la commission ne peuvent produire d'intérêts ou générer de pénalités de retard à compter de la date de recevabilité … » |
 | suspended during a judge's delay | C. civ. 1343-5 al. 4 (from 2016-10-01) | « Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le délai fixé par le juge. » |
 | interest first | C. civ. 1343-1 (from 2016-10-01) | « Le paiement partiel s'impute d'abord sur les intérêts. » |
-| prescription, 5 years, from the due date (indicative, OQ-67; review round 2: beside an electronic communications operator's one year, CPCE L34-2, §12) | C. com. L110-4 I (from 2013-06-17); C. civ. 2224 (from 2008-06-19) | « Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans … » · « Les actions personnelles ou mobilières se prescrivent par cinq ans à compter du jour où le titulaire d'un droit a connu ou aurait dû connaître les faits lui permettant de l'exercer. » |
+| prescription, 5 years, from the due date (indicative, OQ-67; review round 2: beside the one year of the sums due for an operator's electronic communications services, C. postes et comm. électr. L34-2, §12) | C. com. L110-4 I (from 2013-06-17); C. civ. 2224 (from 2008-06-19) | « Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans … » · « Les actions personnelles ou mobilières se prescrivent par cinq ans à compter du jour où le titulaire d'un droit a connu ou aurait dû connaître les faits lui permettant de l'exercer. » |
 | interrupted by an acknowledgement, a court claim | C. civ. 2240, 2241 (from 2008-06-19) | « La reconnaissance par le débiteur du droit de celui contre lequel il prescrivait interrompt le délai de prescription. » · « La demande en justice, même en référé, interrompt le délai de prescription ainsi que le délai de forclusion. » |
 | hors calcul: a public buyer | Code de la commande publique R2192-31 (from 2019-04-01) | « … taux d'intérêt appliqué par la Banque centrale européenne à ses opérations principales de refinancement les plus récentes, en vigueur au premier jour du semestre … majoré de huit points de pourcentage. » (another regime, design §1) |
 | hors calcul: a judgment | C. civ. 1231-7 al. 1 (from 2016-10-01) | « En toute matière, la condamnation à une indemnité emporte intérêts au taux légal même en l'absence de demande ou de disposition spéciale du jugement. » (the judgment's own interest, design D11) |
@@ -44,8 +44,8 @@ conventions D1/D2; one stream `penalties` (`late_penalty`, base `[principal]`, s
 `suspend`); one charge `flat_indemnity` (4 000 EUR, `per: claim_item`, `when: item_paid_or_open_after_due_date`, `at:
 {anchor: item.due_date, offset_days: 1}`, `unless`: the opening bar and `seller_included`, `hold_while: dispute`,
 `bears_interest: false`); `capitalisation: false` (OQ-55); `pre_cutoff` by claim policy; allocation `before_principal`,
-overridable (OQ-7); prescription P5Y (review round 2: and CPCE L34-2's P1Y from the due date for an electronic
-communications operator's services, §12); `hors_calcul_if` public body and judgment.
+overridable (OQ-7); prescription P5Y (review round 2: and C. postes et comm. électr. L34-2's P1Y from the due date for
+the sums due for an operator's electronic communications services, §12); `hors_calcul_if` public body and judgment.
 
 **The rate cases.** `cgv_rate`: the clause's rate, floor-checked (below 3 × legal: applied as written, noted, §2.2 #5,
 OQ-54). `no_clause`: ECB at 1 January / 1 July + 10 points. `unknown`: the lower of the two. **New:**
@@ -68,7 +68,7 @@ answered by its default. Needs `creditor_terms.penalty_clause = 'legal_rate_mult
 | `flat_indemnity_opening_bar` | a €40 charge without `unless: {event: collective_proceeding_opened, on_or_before: item.due_date, ref}` | L441-10 II « Toutefois … » |
 | `flat_indemnity_seller_included` | a €40 charge without `unless: {seller_included: b2b_flat_indemnity}` | OQ-56; one €40 per late item |
 | `flat_indemnity_dispute_hold` | a €40 charge without `hold_while: [{hold: dispute}]` | C-370/21 pt 26 « … à moins que le débiteur ne soit pas responsable … » |
-| `statutory_constant` | for `commercial_b2b`: `first_day_offset` ≠ 1; the €40's `at.offset_days` ≠ 1; a prescription period ≠ P5Y (review round 2, §12: P5Y citing L110-4, or P1Y citing CPCE L34-2 and from the due date) | L441-10 II « le jour suivant »; L110-4 I « par cinq ans »; CPCE L34-2 al. 2 |
+| `statutory_constant` | for `commercial_b2b`: `first_day_offset` ≠ 1; the €40's `at.offset_days` ≠ 1; a prescription period ≠ P5Y (review round 2, §12: P5Y citing L110-4, or P1Y citing C. postes et comm. électr. L34-2 and from the due date) | L441-10 II « le jour suivant »; L110-4 I « par cinq ans »; C. postes et comm. électr. L34-2 al. 2 |
 | `base_bears_no_interest` | a stream base naming a component a charge posts with `bears_interest: false` | the charge's own declaration (the €40 bears no penalty) |
 
 The B2C, consumer and loan constants and bars (L218-2, R312-35, D312-16's L722-14 bar, L722-14 on every consumer stream,
@@ -250,17 +250,18 @@ Everything above is built, with these differences:
 8. **Size**: the slice is about 2,900 non-test lines, above the ~2,500 aimed at. Default: kept as one PR (splitting the
    page from the summary would ship a summary nobody reads); (b) split the page into its own PR.
 
-## 12. Review round 2 (2026-12-01): CPCE L34-2
+## 12. Review round 2 (2026-12-01): C. postes et comm. électr. L34-2
 
 Finding new:b2b-telecom-l34-2 (medium, from M3b-2's verifier): the pack gave every B2B invoice L110-4's five years only,
-and `statutory_constant` refused a second, one-year line, so the rule of an electronic communications operator's
-professional customer could not be written; the docs stated the B2B prescription as five years without exception.
+and `statutory_constant` refused a second, one-year line, so the rule of the sums due for an operator's electronic
+communications services by a professional customer could not be written; the docs stated the B2B prescription as five
+years without exception.
 Confirmed on the texts, read on LibreJustice on 2026-12-01 (ADR-0015 « M3b-1 review round 2 »):
 
 | Rule | Text (version read) | Quoted |
 |---|---|---|
 | five years, unless a shorter special prescription applies | C. com. L110-4 I (from 2013-06-17, the version in force; read again in full) | « Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans si elles ne sont pas soumises à des prescriptions spéciales plus courtes. » |
-| an electronic communications operator's invoices prescribe in one year from their exigibility, for « l'usager » | CPCE L34-2 al. 2 (from 2004-07-10, the version in force) | « La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des prestations de communications électroniques d'un opérateur appartenant aux catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an courant à compter de la date de leur exigibilité. » |
+| the sums due for an operator's electronic communications services prescribe in one year from their exigibility, for « l'usager » | C. postes et comm. électr. L34-2 al. 2 (from 2004-07-10, the version in force) | « La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des prestations de communications électroniques d'un opérateur appartenant aux catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an courant à compter de la date de leur exigibilité. » |
 | — a professional customer too; the year runs from the exigibility the contract sets | Cass. com. 4 déc. 2024, 23-18.743 (inédit; Orange against a SELARL subscribing fixed and mobile telephony and internet access), pt 7 | « … la date d'exigibilité, faisant courir le délai annal de prescription des sommes dues en paiement des prestations de communications électroniques, est, selon les conditions générales de vente applicables et sous réserve du respect par la société Orange de la fréquence d'émission des factures prévue à ces conditions générales, le onzième jour à compter de l'établissement de la facture … » |
 | — a registered letter does not interrupt that year | Cass. 2e civ. 14 mai 2009, 08-17.063 (publié; Orange's invoices against a consumer) | « … la prescription ainsi que le délai pour agir sont interrompus par une citation en justice, même en référé, un commandement ou une saisie signifiés à celui qu'on veut empêcher de prescrire et que cette énumération est limitative » |
 
@@ -270,11 +271,12 @@ Confirmed on the texts, read on LibreJustice on 2026-12-01 (ADR-0015 « M3b-1 re
   decisions and 2241. The file does not say whether the supplier is an operator of L33-1's categories (OQ-105): every
   B2B invoice carries both dates, the earlier being the conservative bound. Nothing displays a limitation date yet; the
   M3-06 alerts will, and must then know whether the creditor is an operator (ADR-0015 « Left open »).
-- **The validator**: the B2B `statutory_constant` accepts `P5Y` only citing C. com. L110-4 and `P1Y` only citing CPCE
-  L34-2 and from `[item.due_date]` (`packs.B2B_PRESCRIPTIONS`, the shape of M3b-2's `B2C_PRESCRIPTIONS`). Failing
-  fixtures `r07_b2b_one_year_is_l34_2s`, `r07_b2b_l34_2_from_the_due_date` (from an acceleration: the issue date is no
-  limitation anchor on this branch, M3b-2 adds it), `r07_b2b_five_years_is_l110_4s`, `r07_b2b_prescription_is_five_years`
-  (another period); the passing case `test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads`.
+- **The validator**: the B2B `statutory_constant` accepts `P5Y` only citing C. com. L110-4 and `P1Y` only citing C.
+  postes et comm. électr. L34-2 and from `[item.due_date]` (`packs.B2B_PRESCRIPTIONS`, the shape of M3b-2's
+  `B2C_PRESCRIPTIONS`). Failing fixtures `r07_b2b_one_year_is_l34_2s`, `r07_b2b_l34_2_from_the_due_date` (from an
+  acceleration: the issue date is no limitation anchor on this branch, M3b-2 adds it), `r07_b2b_five_years_is_l110_4s`,
+  `r07_b2b_prescription_is_five_years` (another period); the passing case
+  `test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads`.
 - **The golden harness** tells two lines of one kind apart by their first reference (`ref`, optional; ported verbatim
   from M3b-2 review round 1). Example 3.d1 gains both lines (2031-04-01 and 2027-04-01); a new case
   `prescriptions-interrupted` pins what interrupts each (an acknowledgement and a court claim).
@@ -282,6 +284,6 @@ Confirmed on the texts, read on LibreJustice on 2026-12-01 (ADR-0015 « M3b-1 re
   base 99dbe79 32.6 s on the same VM the same hour (round 1's 20.3 s was a faster day); a replay about 0.01 ms more
   (`docs/benchmarks/engine.md`).
 
-Founder question 9. **Telecom operators' customers (B2B and B2C)**: show CPCE L34-2's one year from the due date
-alongside the general period, because files do not say whether the client is an operator? Default: yes, both lines, the
-earlier binds; (b) add a client attribute « opérateur de communications électroniques » first.
+Founder question 9. **Telecom operators' customers (B2B and B2C)**: show C. postes et comm. électr. L34-2's one year
+from the due date alongside the general period, because files do not say whether the client is an operator? Default:
+yes, both lines, the earlier binds; (b) add a client attribute « opérateur de communications électroniques » first.

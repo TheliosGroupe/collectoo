@@ -507,9 +507,9 @@ _ENTRY_KEYS: Mapping[str, tuple[set[str], list[str]]] = {
     # M3b-1 (ADR-0015 « Left open », ENG-8): what the page shows without blocking (below the CGV
     # floor, a charge held, barred or seller-included, a tape event ignored, a stream stopped)
     "notes": ({"code", "item", "component", "date", "detail"}, ["code"]),
-    # `ref`: the rule's first reference, telling two lines of one kind apart (the B2C pack's
-    # L218-2 and CPCE L34-2 prescriptions: M3b-2 review round 1, LM-1; the B2B pack's L110-4 and
-    # CPCE L34-2 prescriptions: M3b-1 review round 2)
+    # `ref`: the rule's first reference, telling two lines of one kind apart (the B2C pack's L218-2
+    # and C. postes et comm. électr. L34-2 prescriptions: M3b-2 review round 1, LM-1; the B2B pack's
+    # L110-4 and C. postes et comm. électr. L34-2 prescriptions: M3b-1 review round 2)
     "limitation": (
         {"item", "kind", "ref", "from", "date", "uninterrupted"},
         ["kind", "from", "date", "uninterrupted"],

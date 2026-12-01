@@ -52,10 +52,10 @@ expected:
   totals: {principal: "7231.22", interest: "224.32", indemnity: "0.00", total: "7455.54"}
   statuses: []
   limitation:
-    # Indicative (back office). C. com. L110-4 I: five years from the due date, 2026-04-01 + 5 years = 2031-04-01. CPCE
-    # L34-2 al. 2: one year « … à compter de la date de leur exigibilité » for an electronic communications operator's
-    # services, its professional customers' too (Cass. com. 4 déc. 2024, 23-18.743), 2026-04-01 + 1 year = 2027-04-01.
-    # The file does not say whether the supplier is an operator (OQ-105): both are given, the earlier the conservative
-    # bound (M3b-1 review round 2).
+    # Indicative (back office). C. com. L110-4 I: five years from the due date, 2026-04-01 + 5 years = 2031-04-01. C.
+    # postes et comm. électr. L34-2 al. 2: one year « … à compter de la date de leur exigibilité » for the sums due for
+    # an operator's electronic communications services, its professional customers' too (Cass. com. 4 déc. 2024,
+    # 23-18.743), 2026-04-01 + 1 year = 2027-04-01. The file does not say whether the supplier is an operator (OQ-105):
+    # both are given, the earlier the conservative bound (M3b-1 review round 2).
     - {item: F-2026-118, kind: prescription, ref: l110_4, from: 2026-04-01, date: 2031-04-01, uninterrupted: 2031-04-01}
     - {item: F-2026-118, kind: prescription, ref: cpce_l34_2, from: 2026-04-01, date: 2027-04-01, uninterrupted: 2027-04-01}

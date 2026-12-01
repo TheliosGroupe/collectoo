@@ -105,13 +105,14 @@ loaded set-based by `collectoo_worker.engine_db`, one replay per file through to
 | Review round 1 (2026-12-01), the log analysed empty first (autovacuum off): confirmation / CGV and policy / 500 payments | 21.2 s / 0.5 s / 1.3 s |
 | **Review round 1: nightly of 50,000 files** (keyed chunk read, the log analysed by the nightly) | **20.3 s** (marking and analyse 0.20 s; 56 messages: one per servicer with open files in the database, the E2E's included, and the next-chunk messages) |
 | Review round 1: second nightly | 21.5 s (marking 0.27 s) |
-| **Review round 2 (2026-12-01, CPCE L34-2: two limitation lines per invoice): nightly of 50,000 files** | **33.2 s** and 32.1 s on two fresh resets (marking 0.29 s / 0.26 s; 27 messages); the base 99dbe79 (one line), on the same VM the same hour: **32.6 s** (marking 0.28 s). This VM was slower than the day before: confirmation 22.1–25.5 s (base 24.3 s) against 21.2 s |
+| **Review round 2 (2026-12-01, C. postes et comm. électr. L34-2: two limitation lines per invoice): nightly of 50,000 files** | **33.2 s** and 32.1 s on two fresh resets (marking 0.29 s / 0.26 s; 27 messages); the base 99dbe79 (one line), on the same VM the same hour: **32.6 s** (marking 0.28 s). This VM was slower than the day before: confirmation 22.1–25.5 s (base 24.3 s) against 21.2 s |
 | Review round 2: second nightly | 31.6 s and 32.7 s (base 30.2 s) |
 
-- **Review round 2 (CPCE L34-2)**: every B2B invoice now computes two limitation lines (L110-4's five years and an
-  operator's one year). The nightly's difference from the base on the same VM is within the run-to-run spread (33.2 s
-  and 32.1 s against 32.6 s); a replay of example 3 measured alone costs 0.48–0.49 ms with both lines against
-  0.47–0.49 ms with one (5,000 replays each, interleaved): about 0.01 ms a file, 0.5 s for 50,000. Budget 5 minutes.
+- **Review round 2 (C. postes et comm. électr. L34-2)**: every B2B invoice now computes two limitation lines (L110-4's
+  five years and L34-2's one year for the sums due for an operator's electronic communications services). The nightly's
+  difference from the base on the same VM is within the run-to-run spread (33.2 s and 32.1 s against 32.6 s); a replay
+  of example 3 measured alone costs 0.48–0.49 ms with both lines against 0.47–0.49 ms with one (5,000 replays each,
+  interleaved): about 0.01 ms a file, 0.5 s for 50,000. Budget 5 minutes.
 - The marks are a log (one row per marking, no unique key but its stamp): the first build, one row per file and a
   per-servicer marker, measured 22.1 s too, but made a marking wait for any open transaction that had marked the same
   file or servicer (ADR-0015 « B2B pack and live calculation »).

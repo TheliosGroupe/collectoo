@@ -8,9 +8,10 @@ committed rule pack, `worker/rule_packs/b2b_invoice.commercial_b2b/2019-04-26.r1
   record of what was read).
 * Its statutory figures are the texts': the day after the due date (L441-10 II « le jour suivant »),
   the €40 as 4 000 euro cents the day after (D441-5; « … réglées après cette date »), its bars, a
-  five-year prescription (L110-4 I, C. civ. 2224) and — review round 2 — an electronic
-  communications operator's one year from the due date (CPCE L34-2 al. 2, professional customers
-  included: Cass. com. 4 déc. 2024, 23-18.743), the four rate cases.
+  five-year prescription (L110-4 I, C. civ. 2224) and — review round 2 — one year from the due
+  date for the sums due for an operator's electronic communications services (C. postes et comm.
+  électr. L34-2 al. 2, professional customers included: Cass. com. 4 déc. 2024, 23-18.743), the
+  four rate cases.
 * It is TO VALIDATE: SIGNOFF.yaml is unsigned and no migration writes `rule_pack_validation`.
 """
 
@@ -61,8 +62,8 @@ def test_every_reference_was_read_in_its_versions_and_is_quoted_from_the_reading
     refs = _pack().content["legal_references"]
     assert len(refs) >= 15
     for key, ref in refs.items():
-        # review round 2 (CPCE L34-2): L110-4 read again in full, and three references, on
-        # 2026-12-01 (plan §12)
+        # review round 2 (C. postes et comm. électr. L34-2): L110-4 read again in full, and three
+        # references, on 2026-12-01 (plan §12)
         read_on = "2026-12-01" if key in ROUND_2_REFERENCES else "2026-11-30"
         assert ref["read_on"] == read_on, key
         assert ref.get("versions_read"), key
@@ -103,11 +104,11 @@ def test_the_statutory_figures() -> None:
     )
     assert general["interrupted_by"] == ["acknowledgement", "court_claim_filed"]
     assert general["ref"][0] == "l110_4"
-    # review round 2: an electronic communications operator's invoices prescribe in one year from
-    # their exigibility (CPCE L34-2 al. 2), for its professional customers too (Cass. com. 4 déc.
-    # 2024, 23-18.743), and no letter interrupts it (Cass. 2e civ. 14 mai 2009, 08-17.063); the file
-    # does not say whether its creditor is one (OQ-105), so every invoice carries both dates, the
-    # earlier the conservative bound
+    # review round 2: the sums due for an operator's electronic communications services prescribe
+    # in one year from their exigibility (C. postes et comm. électr. L34-2 al. 2), for its
+    # professional customers too (Cass. com. 4 déc. 2024, 23-18.743), and no letter interrupts it
+    # (Cass. 2e civ. 14 mai 2009, 08-17.063); the file does not say whether its creditor is an
+    # operator (OQ-105), so every invoice carries both dates, the earlier the conservative bound
     assert (operator["kind"], operator["period"], operator["from"]) == (
         "prescription",
         "P1Y",
@@ -121,6 +122,11 @@ def test_the_statutory_figures() -> None:
         "c_civ_2241",
     ]
     assert "OQ-105" in c["legal_references"]["cpce_l34_2"]["note"]
+    # PR #59's verifier: « CPCE » is the Code des procédures civiles d'exécution in this
+    # repository; the Code des postes et des communications électroniques is written out (the key
+    # `cpce_l34_2` is an identifier and stays)
+    title = c["legal_references"]["cpce_l34_2"]["title"]
+    assert title == "C. postes et comm. électr. art. L34-2 al. 2"
     assert c["inputs"]["item.due_date"]["required"] is True
     assert c["inputs"]["creditor_terms.penalty_clause"]["values"] == [
         "cgv_rate",
@@ -169,7 +175,7 @@ _OPERATOR_REF = "ref: [cpce_l34_2, cass_com_2024_12_04, cass_2e_2009_05_14, c_ci
 @pytest.mark.parametrize(
     ("old", "new", "codes"),
     [
-        # one year is CPCE L34-2's: citing L110-4 instead
+        # one year is C. postes et comm. électr. L34-2's: citing L110-4 instead
         (_OPERATOR_REF, "ref: [l110_4, c_civ_2241]", ["statutory_constant"]),
         # « … à compter de la date de leur exigibilité. »: never from another anchor too
         (
