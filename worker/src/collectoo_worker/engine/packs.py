@@ -194,6 +194,16 @@ OPENING_STOP_REGIMES = frozenset({"commercial_b2b", "professional_credit"})
 B2B_FIRST_DAY_OFFSET = 1
 B2B_FLAT_INDEMNITY_OFFSET_DAYS = 1
 B2B_PRESCRIPTION = "P5Y"
+#: The B2B prescriptions, each with its text (M3b-1 review round 2): period → (the path of the text
+#: that states it on LibreJustice, the anchors it runs from — None: any). L110-4 I's five years « …
+#: si elles ne sont pas soumises à des prescriptions spéciales plus courtes. »; CPCE L34-2 al. 2's
+#: one year for an electronic communications operator's services, « … au profit de l'usager … », its
+#: professional customers too (Cass. com. 4 déc. 2024, 23-18.743), « … dans un délai d'un an
+#: courant à compter de la date de leur exigibilité. »: from the due date.
+B2B_PRESCRIPTIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = {
+    B2B_PRESCRIPTION: ("code-de-commerce/l110-4", None),
+    "P1Y": ("code-des-postes-et-des-communications-electroniques/l34-2", ("item.due_date",)),
+}
 #: L441-10 II's rates (M3b-1 review round 1, LM-3): « … ce taux est égal au taux d'intérêt appliqué
 #: par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10
 #: points de pourcentage. … le taux en vigueur au 1er janvier … au 1er juillet … » (no clause);
@@ -299,8 +309,9 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     "statutory_constant": (
         7,
         "a B2B constant other than its text's: the first day, the €40's day, the prescription"
-        " period, the no-clause rate (ECB + 10), the floor (three times legal), the unknown"
-        " clause (the lower of both), the €40 bearing no penalty",
+        " (five years, L110-4, or an operator's one year from the due date, CPCE L34-2 — each"
+        " citing its text), the no-clause rate (ECB + 10), the floor (three times legal), the"
+        " unknown clause (the lower of both), the €40 bearing no penalty",
     ),
     "allocation_order": (8, "an allocation key that could order principal before interest"),
     "l313_3_scope": (9, "an L313-3 step on a stream whose rate is not the legal rate"),
@@ -1417,13 +1428,8 @@ class _Checker:
                             f" court claim ({_C_CIV_2241})",
                         )
             elif r.get("kind") == "prescription":
-                if self.regime == "commercial_b2b" and r.get("period") != B2B_PRESCRIPTION:
-                    self.add(
-                        "statutory_constant",
-                        ("limitation", i, "period"),
-                        "« … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ. 2224):"
-                        f" `period: {B2B_PRESCRIPTION}`, not {r.get('period')!r}",
-                    )
+                if self.regime == "commercial_b2b":
+                    self._b2b_prescription(i, r)
                 for j, what in enumerate(_list(r.get("restart_after"))):
                     if isinstance(what, str) and what not in PRESCRIPTION_RESTARTS:
                         self.add(
@@ -1436,6 +1442,46 @@ class _Checker:
                             " restart is an interruption (C. civ. 2231 « … fait courir un nouveau"
                             " délai de même durée que l'ancien. »)",
                         )
+
+    def _b2b_prescription(self, i: int, r: dict[str, Any]) -> None:
+        """A B2B prescription is one of its texts', citing it (M3b-1 review round 2): « … se
+        prescrivent par cinq ans … » (C. com. L110-4 I), or, for an electronic communications
+        operator's services, its professional customers' too (Cass. com. 4 déc. 2024, 23-18.743),
+        one year « … à compter de la date de leur exigibilité. » (CPCE L34-2 al. 2): from the due
+        date."""
+        period = r.get("period")
+        if not isinstance(period, str) or period not in B2B_PRESCRIPTIONS:
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "period"),
+                "« … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ. 2224); an"
+                " electronic communications operator's « … dans un délai d'un an courant à compter"
+                " de la date de leur exigibilité. » (CPCE L34-2 al. 2; its professional customers"
+                f" too: Cass. com. 4 déc. 2024, 23-18.743): `period: {B2B_PRESCRIPTION}` or `P1Y`,"
+                f" not {period!r}",
+            )
+            return
+        text, anchors = B2B_PRESCRIPTIONS[period]
+        urls = [
+            str(_dict(self.references.get(key)).get("url", "")).rstrip("/")
+            for _, key in _refs(r.get("ref"))
+            if isinstance(key, str)
+        ]
+        if not any(u.endswith(f"/{text}") for u in urls):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "ref"),
+                f"`period: {period}` is the text's at …/{text} (five years: C. com. L110-4 I; one"
+                " year: CPCE L34-2, an electronic communications operator's services): cite it",
+            )
+        froms = r.get("from") if isinstance(r.get("from"), list) else [r.get("from")]
+        if anchors is not None and froms != list(anchors):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "from"),
+                "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
+                f" (CPCE L34-2 al. 2): `from: {list(anchors)}`, not {r.get('from')!r}",
+            )
 
     # rule 12
     def conventions(self) -> None:

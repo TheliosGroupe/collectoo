@@ -6,14 +6,18 @@
 # it computes is « indicatif » (public.account_engine_summary.final is false).
 #
 # Every reference was read on LibreJustice on 2026-11-30, in the versions it lists (a decision's one version is its
-# date); every quote is word for word (the plan's reading table). The rules:
+# date); every quote is word for word (the plan's reading table). Review round 2 read C. com. L110-4 I in full, CPCE
+# L34-2 and two decisions on 2026-12-01 (the plan's §12). The rules:
 # - penalties from the day after the invoice's due date, without reminder, on the principal (TTC), at the clause's rate
 #   (CGV rate, a multiple of the legal rate, « pas de clause », « inconnue »), stopped by an opening judgment or an
 #   admissibility, suspended during a judge's delay;
 # - the €40 once per invoice paid or still open after its due date, the day after it, barred by an opening on or before
 #   the due date, skipped when the seller already invoiced it, held while the invoice is disputed;
-# - interest first (C. civ. 1343-1); a five-year prescription from the due date (indicative); public buyers and
-#   judgments out of the pack (hors calcul).
+# - interest first (C. civ. 1343-1); two prescriptions from the due date (indicative, back office): five years (C. com.
+#   L110-4 I) and, for an electronic communications operator's services, one year interrupted only by a court claim
+#   (CPCE L34-2 al. 2, its professional customers too: review round 2, OQ-105) — the file does not say whether the
+#   supplier is an operator, so every invoice carries both, the earlier the conservative bound;
+# - public buyers and judgments out of the pack (hors calcul).
 # A version never changes once committed: a correction is a revision (r2), in a new migration (`make rule-packs`).
 schema: rule-pack/1
 pack: b2b_invoice.commercial_b2b
@@ -115,8 +119,9 @@ legal_references:
     title: "C. com. art. L110-4 I"
     url: https://librejustice.fr/norm/fr/code-de-commerce/l110-4
     versions_read: ["2013-06-17/"]
-    read_on: 2026-11-30
-    quote: "Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans …"
+    read_on: 2026-12-01
+    quote: "Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans si elles ne sont pas soumises à des prescriptions spéciales plus courtes."
+    note: "Read again in full in review round 2: CPCE L34-2 al. 2's one year (cpce_l34_2) is such a shorter special prescription."
   c_civ_2224:
     title: "C. civ. art. 2224"
     url: https://librejustice.fr/norm/fr/code-civil/2224
@@ -135,6 +140,27 @@ legal_references:
     versions_read: ["2008-06-19/"]
     read_on: 2026-11-30
     quote: "La demande en justice, même en référé, interrompt le délai de prescription ainsi que le délai de forclusion."
+  cpce_l34_2:
+    title: "CPCE art. L34-2 al. 2"
+    url: https://librejustice.fr/norm/fr/code-des-postes-et-des-communications-electroniques/l34-2
+    versions_read: ["2004-07-10/"]
+    read_on: 2026-12-01
+    quote: "La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des prestations de communications électroniques d'un opérateur appartenant aux catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an courant à compter de la date de leur exigibilité."
+    note: "Only an operator of L33-1's categories (al. 1); « l'usager », a professional customer too (cass_com_2024_12_04). The file does not say whether its supplier is one (OQ-105): every invoice carries this one-year line beside L110-4's five years; the earlier is the conservative bound. Nothing shows these dates yet: the M3-06 alerts will, knowing whether the creditor is an operator (ADR-0015 « Left open »). Review round 2."
+  cass_com_2024_12_04:
+    title: "Cass. com. 4 déc. 2024, 23-18.743 (inédit), pt 7"
+    url: https://librejustice.fr/decision/Lx6vq_EP5ODw
+    versions_read: ["2024-12-04/"]
+    read_on: 2026-12-01
+    quote: "… la date d'exigibilité, faisant courir le délai annal de prescription des sommes dues en paiement des prestations de communications électroniques, est, selon les conditions générales de vente applicables et sous réserve du respect par la société Orange de la fréquence d'émission des factures prévue à ces conditions générales, le onzième jour à compter de l'établissement de la facture …"
+    note: "L34-2 al. 2 applied to a SELARL's subscription (fixed and mobile telephony, internet access): a professional customer. The year runs from the exigibility the contract sets — there the eleventh day from the invoice, the conditions giving ten days to pay: the due date or the day after it. The line counts from the due date the file holds, the earlier, conservative start; an invoice issued later than the contract's billing period (« sous réserve du respect … de la fréquence d'émission des factures … ») is OQ-105's sub-question."
+  cass_2e_2009_05_14:
+    title: "Cass. 2e civ. 14 mai 2009, 08-17.063 (publié)"
+    url: https://librejustice.fr/decision/la_J1STpuzFg
+    versions_read: ["2009-05-14/"]
+    read_on: 2026-12-01
+    quote: "… la prescription ainsi que le délai pour agir sont interrompus par une citation en justice, même en référé, un commandement ou une saisie signifiés à celui qu'on veut empêcher de prescrire et que cette énumération est limitative"
+    note: "Applied to an operator's invoices: a registered letter does not interrupt L34-2's year. The line counts only a court claim (C. civ. 2241); an acknowledgement is not counted, the conservative reading (OQ-105)."
   r2192_31:
     title: "C. commande publique art. R2192-31"
     url: https://librejustice.fr/norm/fr/code-de-la-commande-publique/r2192-31
@@ -222,4 +248,9 @@ limitation:
     from: item.due_date
     interrupted_by: [acknowledgement, court_claim_filed]
     ref: [l110_4, c_civ_2224, c_civ_2240, c_civ_2241]
+  - kind: prescription                                  # an electronic communications operator's services (OQ-105)
+    period: P1Y
+    from: [item.due_date]
+    interrupted_by: [court_claim_filed]
+    ref: [cpce_l34_2, cass_com_2024_12_04, cass_2e_2009_05_14, c_civ_2241]
 hors_calcul_if: [{party: public_body, ref: r2192_31}, {event: judgment, ref: c_civ_1231_7}]

@@ -700,6 +700,25 @@ cases:
     base: b2b
     replace: [["limitation: []", "limitation: [{kind: prescription, period: P3Y, from: item.due_date, ref: c_civ_1343_1}]"]]
     expect: {code: statutory_constant, path: "limitation[0].period", reason: "cinq ans"}
+  # M3b-1 review round 2 (CPCE L34-2): each B2B period with its own text — five years citing C. com. L110-4; one year
+  # citing CPCE L34-2 al. 2 (an electronic communications operator's customers, professionals too: Cass. com. 4 déc.
+  # 2024, 23-18.743), from the due date only (« … à compter de la date de leur exigibilité. »). The issue date is no
+  # limitation anchor on this branch (the schema refuses it), so the anchor checked here is another: an acceleration.
+  - id: r07_b2b_one_year_is_l34_2s
+    rule: 7
+    base: b2b
+    replace: [["limitation: []", "limitation: [{kind: prescription, period: P1Y, from: [item.due_date], interrupted_by: [court_claim_filed], ref: c_civ_1343_1}]"]]
+    expect: {code: statutory_constant, path: "limitation[0].ref", reason: "L34-2"}
+  - id: r07_b2b_l34_2_from_the_due_date
+    rule: 7
+    base: b2b
+    replace: [["legal_references:\n", "legal_references:\n  cpce_l34_2:\n    title: \"CPCE art. L34-2 al. 2\"\n    url: https://librejustice.fr/norm/fr/code-des-postes-et-des-communications-electroniques/l34-2\n    versions_read: [\"2004-07-10/\"]\n    read_on: 2026-12-01\n    quote: \"La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des prestations de communications électroniques d'un opérateur appartenant aux catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an courant à compter de la date de leur exigibilité.\"\n"], ["limitation: []", "limitation: [{kind: prescription, period: P1Y, from: acceleration, interrupted_by: [court_claim_filed], ref: cpce_l34_2}]"]]
+    expect: {code: statutory_constant, path: "limitation[0].from", reason: "date de leur exigibilité"}
+  - id: r07_b2b_five_years_is_l110_4s
+    rule: 7
+    base: b2b
+    replace: [["limitation: []", "limitation: [{kind: prescription, period: P5Y, from: item.due_date, ref: c_civ_1343_1}]"]]
+    expect: {code: statutory_constant, path: "limitation[0].ref", reason: "L110-4"}
   - id: r07_b2b_no_clause_is_ecb_plus_ten_points
     rule: 7
     base: b2b

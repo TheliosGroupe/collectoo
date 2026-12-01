@@ -900,3 +900,57 @@ def test_the_version_id_is_the_uuid5_of_its_key() -> None:
         packs.version_id("b2b_invoice.commercial_b2b", date(2019, 4, 26), 1)
     )
     assert packs.version_id("b2b_invoice.commercial_b2b", date(2019, 4, 26), 2) != pack.version_id
+
+
+# -- M3b-1 review round 2: a B2B pack's two prescriptions, each with its text ----------------------
+
+_L110_4 = (
+    "  l110_4:\n"
+    '    title: "C. com. art. L110-4 I"\n'
+    "    url: https://librejustice.fr/norm/fr/code-de-commerce/l110-4\n"
+    '    versions_read: ["2013-06-17/"]\n'
+    "    read_on: 2026-12-01\n"
+    "    quote: \"Les obligations nées à l'occasion de leur commerce entre commerçants ou"
+    " entre commerçants et non-commerçants se prescrivent par cinq ans si elles ne sont pas"
+    ' soumises à des prescriptions spéciales plus courtes."\n'
+)
+_L34_2 = (
+    "  cpce_l34_2:\n"
+    '    title: "CPCE art. L34-2 al. 2"\n'
+    "    url: https://librejustice.fr/norm/fr/"
+    "code-des-postes-et-des-communications-electroniques/l34-2\n"
+    '    versions_read: ["2004-07-10/"]\n'
+    "    read_on: 2026-12-01\n"
+    "    quote: \"La prescription est acquise, au profit de l'usager, pour les sommes dues en"
+    " paiement des prestations de communications électroniques d'un opérateur appartenant aux"
+    " catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un"
+    " délai d'un an courant à compter de la date de leur exigibilité.\"\n"
+)
+_B2B_TWO_PRESCRIPTIONS = (
+    "limitation:\n"
+    "  - {kind: prescription, period: P5Y, from: item.due_date,"
+    " interrupted_by: [acknowledgement, court_claim_filed], ref: [l110_4, c_civ_1343_1]}\n"
+    "  - {kind: prescription, period: P1Y, from: [item.due_date],"
+    " interrupted_by: [court_claim_filed], ref: [cpce_l34_2, c_civ_1343_1]}"
+)
+
+
+def test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads(tmp_path: Path) -> None:
+    """M3b-1 review round 2: C. com. L110-4 I's five years « … si elles ne sont pas soumises à
+    des prescriptions spéciales plus courtes. », and CPCE L34-2 al. 2's one year from the due date
+    for an electronic communications operator's services, its professional customers' too (Cass.
+    com. 4 déc. 2024, 23-18.743): a B2B pack states both, each citing its text (the passing case of
+    the failing fixtures `r07_b2b_one_year_is_l34_2s`, `r07_b2b_l34_2_from_the_due_date`,
+    `r07_b2b_five_years_is_l110_4s`)."""
+    case = {
+        "base": "b2b",
+        "replace": [
+            ["legal_references:\n", "legal_references:\n" + _L110_4 + _L34_2],
+            ["limitation: []", _B2B_TWO_PRESCRIPTIONS],
+        ],
+    }
+    pack = _load(_materialise(case, tmp_path))
+    assert [(x["period"], x["ref"][0]) for x in pack.content["limitation"]] == [
+        ("P5Y", "l110_4"),
+        ("P1Y", "cpce_l34_2"),
+    ]

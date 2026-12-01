@@ -72,6 +72,33 @@ def test_a_missing_and_an_unexpected_line_are_named() -> None:
     assert any("2026-07-01→2026-10-31 : inattendue" in d for d in diffs), diffs
 
 
+def test_the_b2b_prescriptions_are_told_apart_by_their_reference() -> None:
+    """M3b-1 review round 2 (CPCE L34-2): example 3's invoice carries two prescriptions, C. com.
+    L110-4 I's five years and an electronic communications operator's one year (CPCE L34-2 al. 2).
+    Each expected line names its `ref`; one without it is refused as ambiguous, a wrong date is
+    named with its reference."""
+    result = golden.run_case(_example_3()).result
+    assert [(x.kind, x.refs[0], x.date.isoformat()) for x in result.limitation] == [
+        ("prescription", "l110_4", "2031-04-01"),
+        ("prescription", "cpce_l34_2", "2027-04-01"),
+    ]
+    doc = yaml.safe_load(_example_3().read_text(encoding="utf-8"))
+    doc["expected"]["limitation"][1]["date"] = "2031-04-01"
+    wrong = harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
+    assert harness.compare(wrong, result) == [
+        "F-2026-118 prescription cpce_l34_2 : attendue 2026-04-01 / 2031-04-01 / 2027-04-01,"
+        " obtenue 2026-04-01 / 2027-04-01 / 2027-04-01"
+    ]
+    del doc["expected"]["limitation"][1]["ref"]
+    del doc["expected"]["limitation"][0]
+    vague = harness.parse_case(doc, name="example-3.d1", claim_type="b2b_invoice")
+    assert harness.compare(vague, result) == [
+        "F-2026-118 prescription : 2 lignes, `ref` à préciser",
+        "F-2026-118 prescription l110_4 : inattendue (2031-04-01)",
+        "F-2026-118 prescription cpce_l34_2 : inattendue (2027-04-01)",
+    ]
+
+
 def _tree(tmp_path: Path) -> Path:
     root = tmp_path / "golden"
     (root / "b2c_invoice").mkdir(parents=True)

@@ -56,7 +56,7 @@ Legend: ✅ = text verified; ⚖️ = interpretation to validate; ❓ = not veri
 | **Interest basis** | contract rate (≥ **3 × legal rate**) or ECB MRO **+10 pts** (rate at 1 Jan for H1, 1 Jul for H2) ✅ L441-10 II | **legal rate** "other cases" (creditor is a professional) ✅ [L313-2](https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-2) | legal rate ⚖️ | contract (written) or legal rate; consumer-creditor rate if the lender is a private individual ✅ L313-2 | legal rate (creditor-status dependent) **+5 pts** from 2 months after enforceability ✅ [L313-3](https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-3) |
 | **Start events** | day after the payment date on the invoice, **no reminder needed** ✅ | **mise en demeure** ✅ [1231-6](https://librejustice.fr/norm/fr/code-civil/1231-6), [1344](https://librejustice.fr/norm/fr/code-civil/1344) | mise en demeure ⚖️ | per contract / mise en demeure | judgment date / date set by the judgment; +5 pts trigger |
 | **Capitalisation** | if contract/judgment provides, ≥ 1 year ✅ 1343-2 | same ✅ (consumer-protection limits to check ⚖️) | same ⚖️ | same | if the judgment orders it |
-| **Limitation** | 5 years ✅ L110-4 / 2224 | **2 years** ✅ L218-2 | **3 years** ✅ [Loi 89-462 art. 7-1](https://librejustice.fr/norm/fr/loi-n-89-462-du-6-juillet-1989-tendant-a-ameliorer-les-rapports-locatifs-et/7-1) (residential lease) | 5 years ✅ 2224 | **10 years** for execution ✅ [CPCE L111-4](https://librejustice.fr/norm/fr/code-des-procedures-civiles-d-execution/l111-4) |
+| **Limitation** | 5 years ✅ L110-4 / 2224 (« … si elles ne sont pas soumises à des prescriptions spéciales plus courtes. »); **1 year** from the due date for an electronic communications operator's services, its professional customers too ✅ [CPCE L34-2](https://librejustice.fr/norm/fr/code-des-postes-et-des-communications-electroniques/l34-2) al. 2, Cass. com. 4 déc. 2024 (OQ-105) | **2 years** ✅ L218-2; **1 year** for an operator's services ✅ CPCE L34-2 al. 2 (OQ-105) | **3 years** ✅ [Loi 89-462 art. 7-1](https://librejustice.fr/norm/fr/loi-n-89-462-du-6-juillet-1989-tendant-a-ameliorer-les-rapports-locatifs-et/7-1) (residential lease) | 5 years ✅ 2224 | **10 years** for execution ✅ [CPCE L111-4](https://librejustice.fr/norm/fr/code-des-procedures-civiles-d-execution/l111-4) |
 | **Insolvency of debtor** | interest stops; €40 not claimable when payment barred ✅ [L622-28](https://librejustice.fr/norm/fr/code-de-commerce/l622-28), L441-10 | n/a (consumer → surendettement hold) | surendettement exception for rent with court-granted delays ✅ [L722-5](https://librejustice.fr/norm/fr/code-de-la-consommation/l722-5) al. 3 | — | — |
 | **Allocation order** | interest first ✅ 1343-1; €40 position ⚖️ OQ-7 | interest first ✅ | ⚖️ | interest first ✅ | per judgment / 1343-1 |
 
@@ -76,7 +76,7 @@ ordonnance's version of L441-10). Not validated: every figure it gives is « Cal
 | Stops | the opening judgment (sauvegarde, redressement, liquidation) stops the penalties; a judicial delay suspends them (with a reduced rate or payments on capital first: the file is hors calcul from its date); a dispute does not stop them (OQ-56, a question for counsel) | L622-28, L641-3; C. civ. 1343-5 |
 | Hors calcul | a public buyer; a judgment (its interest is the judgment's) | R2192-31; C. civ. 1231-7 |
 | Allocation | interest first, then the €40 (`before_principal`, overridable), then principal | C. civ. 1343-1; OQ-7 |
-| Prescription (indicative) | five years from the due date, interrupted by an acknowledgement or a claim in court | C. com. L110-4; C. civ. 2224, 2240, 2241 |
+| Prescription (indicative) | five years from the due date, interrupted by an acknowledgement or a claim in court. **And** one year from the due date for an electronic communications operator's services — its professional customers too — interrupted only by a claim in court (no letter interrupts it): the file does not say whether the supplier is an operator, so every invoice carries both dates, the earlier being the conservative bound (review round 2); nothing displays them yet (the M3-06 alerts will) | C. com. L110-4; C. civ. 2224, 2240, 2241; CPCE L34-2 al. 2; Cass. com. 4 déc. 2024, 23-18.743; Cass. 2e civ. 14 mai 2009, 08-17.063; OQ-105 |
 | Inputs | an invoice's due date and the client's clause are required: missing, the file is blocked (« Bloqué : … »), never a default (founder question 4) | design §3.3 #8 |
 
 The live calculation (« Solde et calcul » on the file page, `public.account_engine_summary`) computes each file through
@@ -209,6 +209,7 @@ capitalisation: {allowed: contract_or_judgment, min_period: P1Y}  # 1343-2
 allocation_order: [late_penalty, b2b_flat_indemnity, principal]   # 1343-1; OQ-7
 limitation:
   - {type: prescription, period: P5Y, from: due_date, ref: "L110-4"}
+  - {type: prescription, period: P1Y, from: due_date, ref: "CPCE L34-2"}   # an operator's services (M3b-1 review round 2)
 rounding: {mode: HALF_UP, at: segment_posting}
 ```
 

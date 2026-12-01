@@ -255,7 +255,7 @@ Contents: [1. Glossary](#1-glossary-fr--en) · [2. Conventions](#2-modelling-con
 | Procédure simplifiée de recouvrement des petites créances | Small-claims simplified procedure (< €5,000) | `legal_procedure(kind = small_claims)` | Later |
 | Juge de l'exécution (JEX) | Enforcement judge | — | Can waive the +5 pts (INT-03) |
 | Saisie-attribution / saisie des rémunérations | Bank attachment / wage attachment | `legal_procedure_event(kind = attachment)` | Bailiff acts |
-| Prescription | Limitation period | `rule_pack.limitation`, `limitation_event` | Can be interrupted/suspended |
+| Prescription | Limitation period | `rule_pack.limitation`, `limitation_event` | Can be interrupted/suspended. Indicative dates, back office only (M3a-4). A B2B invoice has two (M3b-1 review round 2): C. com. L110-4's five years and, for an electronic communications operator's services, CPCE L34-2's one year from the due date (« l'usager », a professional customer too), interrupted only by a court claim; the file does not say whether the creditor is an operator, so both are given, the earlier the conservative bound (OQ-105) |
 | Forclusion | Time bar (preclusion) | `rule_pack.limitation(type = forclusion)` | e.g. 2 years consumer credit (R312-35) |
 | Lettre simple | Standard letter | channel `letter` | |
 | LRAR | Registered letter with acknowledgement of receipt | channel `registered_letter` | |

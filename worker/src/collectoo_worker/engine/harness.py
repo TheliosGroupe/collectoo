@@ -507,8 +507,11 @@ _ENTRY_KEYS: Mapping[str, tuple[set[str], list[str]]] = {
     # M3b-1 (ADR-0015 « Left open », ENG-8): what the page shows without blocking (below the CGV
     # floor, a charge held, barred or seller-included, a tape event ignored, a stream stopped)
     "notes": ({"code", "item", "component", "date", "detail"}, ["code"]),
+    # `ref`: the rule's first reference, telling two lines of one kind apart (the B2C pack's
+    # L218-2 and CPCE L34-2 prescriptions: M3b-2 review round 1, LM-1; the B2B pack's L110-4 and
+    # CPCE L34-2 prescriptions: M3b-1 review round 2)
     "limitation": (
-        {"item", "kind", "from", "date", "uninterrupted"},
+        {"item", "kind", "ref", "from", "date", "uninterrupted"},
         ["kind", "from", "date", "uninterrupted"],
     ),
 }
@@ -759,20 +762,36 @@ def _notes(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
 
 
 def _limitation(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    """Each expected date against the line of its item, kind and — when given — first reference;
+    without `ref`, the item's only line of that kind (two of one kind need their `ref`)."""
     out: list[str] = []
-    actual = {(x.item_id or "", x.kind): x for x in result.limitation}
+    actual = list(result.limitation)
     for x in want:
-        key = (str(x.get("item") or ""), x["kind"])
+        item, kind, ref = str(x.get("item") or ""), x["kind"], x.get("ref")
         expected = (_day(x["from"]), _day(x["date"]), _day(x["uninterrupted"]))
-        got = actual.pop(key, None)
-        label = f"{key[0]} {key[1]}"
-        if got is None:
+        label = " ".join(str(p) for p in (item, kind, ref) if p)
+        found = [
+            g
+            for g in actual
+            if (g.item_id or "", g.kind) == (item, kind) and (ref is None or g.refs[:1] == (ref,))
+        ]
+        if len(found) > 1:
+            out.append(f"{label} : {len(found)} lignes, `ref` à préciser")
+            continue
+        if not found:
             out.append(f"{label} : attendue {expected[1].isoformat()}, absente")
-        elif (got.start, got.date, got.uninterrupted) != expected:
+            continue
+        got = found[0]
+        actual.remove(got)
+        if (got.start, got.date, got.uninterrupted) != expected:
             shown = " / ".join(d.isoformat() for d in expected)
             obtained = " / ".join(d.isoformat() for d in (got.start, got.date, got.uninterrupted))
             out.append(f"{label} : attendue {shown}, obtenue {obtained}")
-    out += [f"{k[0]} {k[1]} : inattendue ({g.date.isoformat()})" for k, g in actual.items()]
+    out += [
+        f"{g.item_id or ''} {g.kind} {g.refs[0] if g.refs else ''} : inattendue"
+        f" ({g.date.isoformat()})"
+        for g in actual
+    ]
     return out
 
 
