@@ -853,6 +853,16 @@ fix, each killed.
 - **Cost**: every B2B item now computes two limitation lines; the 50k nightly measured again: 33.2 s and 32.1 s,
   against 32.6 s for the base 99dbe79 on the same VM the same hour (20.3 s in round 1, on a faster day; a replay costs
   about 0.01 ms more, 0.5 s for 50,000; `docs/benchmarks/engine.md`); budget 5 minutes.
+- **Verifier** (independent, old 99dbe79 against the new commit): fixed, no medium open. Texts re-read word for word;
+  17 mutants planted on the validator, the harness and the pack, all killed. Lows: the docs said L34-2's year is
+  « interrupted only by a court claim » as if it were the law, although an enforcement measure (C. civ. 2244) also
+  interrupts it — corrected: that is what the engine counts (an enforcement measure is recorded by no event yet; an
+  acknowledgement is not counted, OQ-105), and COMPLIANCE INT-14 no longer says that no period is checked against its
+  text. Left to M3b-2, which carries the same items for the B2C pack: the card's acknowledgement copy names one date
+  restarting while the L34-2 line does not move; « CPCE » also abbreviates the Code des procédures civiles
+  d'exécution in these docs; two harness and validator mutants (any reference rather than the first, a text matched
+  inside a URL rather than at its end) survive here and on M3b-2; a B2B credit note with a due date gets both lines
+  until M3b-2's `limitation.NOT_CLAIMS`. None changes a figure: no limitation date is displayed yet.
 
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
