@@ -194,11 +194,11 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   await form.getByLabel("Fait").selectOption("acknowledgement");
   await form.getByLabel("Date de la reconnaissance").fill("2026-11-02");
   await expect(form.getByTestId("fact-effect")).toHaveText(
-    "Prescription de cinq ans (C. com. L110-4) : interrompue par la reconnaissance du 02/11/2026 si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). Recalcul automatique.",
+    "Prescription de cinq ans (C. com. L110-4 ou C. civ. 2224) : interrompue par la reconnaissance du 02/11/2026 si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). Recalcul automatique.",
   );
   await form.getByLabel("Fait").selectOption("court_claim_filed");
   await expect(form.getByTestId("fact-effect")).toHaveText(
-    "Prescriptions de cinq ans (C. com. L110-4) et d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du 02/11/2026 si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). Recalcul automatique.",
+    "Prescriptions de cinq ans (C. com. L110-4 ou C. civ. 2224) et d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du 02/11/2026 si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). Recalcul automatique.",
   );
   await form.getByLabel("Fait").selectOption("judgment");
   await form.getByLabel("Date du jugement").fill("2026-11-02");

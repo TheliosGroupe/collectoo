@@ -400,11 +400,11 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
         : `Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. ${again}`;
     case "acknowledgement":
       return b2b
-        ? `Prescription de cinq ans (C. com. L110-4) : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). ${again}`
+        ? `Prescription de cinq ans (C. com. L110-4 ou C. civ. 2224) : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). ${again}`
         : `${LIMITATION_RECOMPUTED} ${again}`;
     case "court_claim_filed":
       return b2b
-        ? `Prescriptions de cinq ans (C. com. L110-4) et d'un an des services d'un opérateur de communications électroniques (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du ${frDate(day)} si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). ${again}`
+        ? `Prescriptions de cinq ans (C. com. L110-4 ou C. civ. 2224) et d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du ${frDate(day)} si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). ${again}`
         : `${LIMITATION_RECOMPUTED} ${again}`;
     case "acceleration":
       return b2b
