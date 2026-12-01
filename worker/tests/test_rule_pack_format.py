@@ -960,8 +960,12 @@ def test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads(tmp_path:
 #: CPCE-09); the Code des postes et des communications électroniques is « C. postes et comm.
 #: électr. » (M3b-1 review round 2, PR #59's verifier). Its articles have one or two digits before
 #: the hyphen (L33-1, L34-2), the Code des procédures civiles d'exécution's three (L111-8); a line
-#: break, a comment or quote mark between « CPCE » and the article does not hide it.
-_POSTES_AS_CPCE = re.compile(r"CPCE[\s#>\"'*]*(?:art\.\s*)?[LRD]\s*\d{1,2}-")
+#: break, a comment, a quote mark or punctuation between « CPCE » and the article does not hide it,
+#: nor does the suffix form (the article, then the abbreviation) or a dotted article (« L. 34-2 »).
+_POSTES_AS_CPCE = re.compile(
+    r"CPCE[\s#>\"'*(),:]*(?:art(?:icle)?\.?\s*)?[LRD]\.?\s*\d{1,2}-"
+    r"|\b[LRD]\.?\s*\d{1,2}-\d+(?:\s*al\.\s*\d+)?[\s#>\"'*(),:]*CPCE\b"
+)
 
 
 def test_the_code_des_postes_is_never_abbreviated_cpce() -> None:
