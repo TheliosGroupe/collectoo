@@ -34,6 +34,11 @@ end $$;
 create function pg_temp.not_theirs(p_sql text) returns text language sql as $$
   select pg_temp.err_as('03', p_sql) || ' | ' || pg_temp.err_as('06', p_sql);
 $$;
+-- today as the guards read it (private.paris_today(): the Paris day, not pg_temp.today()'s UTC one, which is the day
+-- before from 22:00 or 23:00 UTC)
+create function pg_temp.today() returns date language sql stable as $$
+  select (now() at time zone 'Europe/Paris')::date;
+$$;
 grant execute on all functions in schema pg_temp to authenticated, anon;
 
 -- Fixtures: servicer A (clients A1, A2), servicer B (client B1); P1, P2 of A, PB of B -----------------------------
@@ -210,7 +215,7 @@ select matches(pg_temp.err($$select pg_temp.notice('ev-key-00021', '02', '2026-1
 select matches(pg_temp.err($$select pg_temp.notice('ev-key-00022', '02', '2026-10-01', null,
     '51d20000-0000-0000-0000-0000000000a2')$$),
   '^23514 .*evidence', 'nor another client''s document');
-select matches(pg_temp.err($$select pg_temp.notice('ev-key-00010', '02', (current_date + 10))$$), '^23514 .*future',
+select matches(pg_temp.err($$select pg_temp.notice('ev-key-00010', '02', (pg_temp.today() + 10))$$), '^23514 .*future',
   'a fact is never dated in the future');
 select matches(pg_temp.err($$select public.record_account_event('ev-key-00011', pg_temp.f('02'), 'formal_notice',
     '2026-10-01', '{"sent_on": "2026-09-28", "received_on": "2026-10-01", "method": "lrar", "rate": "8"}',
@@ -279,7 +284,7 @@ select matches(pg_temp.err($$insert into public.account_event (account_id, kind,
   '^23514 .*never a void', 'and never a void');
 select matches(pg_temp.err($$insert into public.account_event (account_id, kind, event_date, details, evidence_document_id,
                                 source, reason)
-    values (pg_temp.f('02'), 'judgment', current_date + 1, '{"court": "TJ", "case_ref": "9"}', pg_temp.doc('02'), 'ops',
+    values (pg_temp.f('02'), 'judgment', pg_temp.today() + 1, '{"court": "TJ", "case_ref": "9"}', pg_temp.doc('02'), 'ops',
             'x')$$),
   '^23514 .*future', 'a fact is never dated in the future, however written');
 select matches(pg_temp.err($$
@@ -386,35 +391,35 @@ create function pg_temp.policy(p_key text, p_components text[], p_from date, p_e
     'accessoires du mandat');
 $$;
 select pg_temp.as_user('02');
-select matches(pg_temp.err($$select pg_temp.policy('cp-key-0001', array['late_penalty'], current_date + 1, null)$$),
+select matches(pg_temp.err($$select pg_temp.policy('cp-key-0001', array['late_penalty'], pg_temp.today() + 1, null)$$),
   '^42501 ', 'the claim policy is an admin''s');
 select pg_temp.as_user('01');
-select lives_ok($$select pg_temp.policy('cp-key-0002', array['late_penalty', 'b2b_flat_indemnity'], current_date + 1,
+select lives_ok($$select pg_temp.policy('cp-key-0002', array['late_penalty', 'b2b_flat_indemnity'], pg_temp.today() + 1,
     null)$$, 'an admin sets the mandate''s accessories from tomorrow');
 select is((select version || ' ' || array_to_string(claimed_components, ',') from public.claim_policy
            where mandate_id = '51300000-0000-0000-0000-0000000000a1'), '1 late_penalty,b2b_flat_indemnity',
   'version 1, the components as chosen');
-select matches(pg_temp.err($$select pg_temp.policy('cp-key-0003', array['late_penalty'], current_date - 1, 1)$$),
+select matches(pg_temp.err($$select pg_temp.policy('cp-key-0003', array['late_penalty'], pg_temp.today() - 1, 1)$$),
   '^23514 .*prospective', 'a policy never starts in the past: it would re-allocate earlier payments');
-select matches(pg_temp.err($$select pg_temp.policy('cp-key-0004', array['recovery_fee'], current_date + 1, 1)$$),
+select matches(pg_temp.err($$select pg_temp.policy('cp-key-0004', array['recovery_fee'], pg_temp.today() + 1, 1)$$),
   '^23514 ', 'only engine components (no recovery fee: CPCE L111-8 al. 2)');
-select matches(pg_temp.err($$select pg_temp.policy('cp-key-0005', array['late_penalty'], current_date + 1, null)$$),
+select matches(pg_temp.err($$select pg_temp.policy('cp-key-0005', array['late_penalty'], pg_temp.today() + 1, null)$$),
   '^23514 .*(stale|version)', 'compare and set on the scope''s latest version');
 select matches(pg_temp.err($$select pg_temp.policy('cp-key-0006', array['late_penalty', 'late_interest'],
-    current_date + 5, 1, 'from_origin')$$),
+    pg_temp.today() + 5, 1, 'from_origin')$$),
   '^23514 .*lower', 'a waiver from origin only lowers what is claimed');
-select lives_ok($$select pg_temp.policy('cp-key-0007', array['late_penalty'], current_date + 5, 1, 'from_origin')$$,
+select lives_ok($$select pg_temp.policy('cp-key-0007', array['late_penalty'], pg_temp.today() + 5, 1, 'from_origin')$$,
   'a waiver from origin that lowers is recorded…');
 select is((select effective_from = (select min(effective_from) from public.claim_policy x
                                     where x.mandate_id = p.mandate_id and x.version = 1)
            from public.claim_policy p where p.mandate_id = '51300000-0000-0000-0000-0000000000a1' and p.version = 2),
   true, '… dated from the scope''s first version (the only retroactive instruction)');
-select lives_ok($$select pg_temp.policy('cp-key-0008', array[]::text[], current_date + 1, 2)$$,
+select lives_ok($$select pg_temp.policy('cp-key-0008', array[]::text[], pg_temp.today() + 1, 2)$$,
   'claiming no accessory is a choice too');
 create function pg_temp.scoped(p_key text, p_portfolio uuid, p_account uuid, p_item uuid, p_doc uuid) returns text
 language sql as $$
   select pg_temp.err(format($f$select public.set_claim_policy(%L, '51300000-0000-0000-0000-0000000000a1', %L, %L, %L,
-    array['late_penalty'], 'from_servicing_start', null, current_date + 1, 'art. 4.2', %L, null, 'x')$f$,
+    array['late_penalty'], 'from_servicing_start', null, pg_temp.today() + 1, 'art. 4.2', %L, null, 'x')$f$,
     p_key, p_portfolio, p_account, p_item, p_doc));
 $$;
 select matches(pg_temp.scoped('cp-key-0009', '51200000-0000-0000-0000-0000000000a2', null, null,
@@ -442,7 +447,7 @@ select matches(pg_temp.err($$select public.record_enforceable_title('ti-key-0002
 select matches(pg_temp.err($$select public.record_enforceable_title('ti-key-0003', pg_temp.f('01'), 'judgment',
     '2026-10-01', '2026-10-15', 'x', null)$$), '^23514 .*evidence', 'never without its evidence');
 select matches(pg_temp.err($$select public.record_enforceable_title('ti-key-0004', pg_temp.f('01'), 'judgment',
-    '2026-10-01', current_date + 1, 'x', pg_temp.doc('01'))$$), '^23514 .*future', 'never enforceable in the future');
+    '2026-10-01', pg_temp.today() + 1, 'x', pg_temp.doc('01'))$$), '^23514 .*future', 'never enforceable in the future');
 select is(pg_temp.not_theirs($$select public.record_enforceable_title('ti-key-0005', pg_temp.f('01'), 'judgment',
     '2026-10-01', '2026-10-15', 'x', pg_temp.doc('01'))$$),
   '42501 not allowed | 42501 not allowed', 'a title is not a collector''s to record, nor another servicer''s');
@@ -512,7 +517,7 @@ values (pg_temp.f('08'), '00000000-0000-0000-0000-0000000051aa', '00000000-0000-
 select pg_temp.as_user('01');
 select lives_ok($$select public.set_claim_policy('cp-key-0020', '51300000-0000-0000-0000-0000000000a1',
     '51200000-0000-0000-0000-0000000000a3', pg_temp.f('08'), null, array['late_penalty'], 'from_servicing_start', null,
-    current_date + 1, 'art. 4.2', '51d20000-0000-0000-0000-0000000000a1', null, 'dossier F-08')$$,
+    pg_temp.today() + 1, 'art. 4.2', '51d20000-0000-0000-0000-0000000000a1', null, 'dossier F-08')$$,
   'a policy for one file of P3');
 select lives_ok($$select public.record_creditor_terms('cr-key-0020', '00000000-0000-0000-0000-0000000051a1',
     '51200000-0000-0000-0000-0000000000a3', '2026-01-01', 'no_clause', null, '51d20000-0000-0000-0000-0000000000a1', null,

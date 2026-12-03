@@ -542,18 +542,32 @@ def drain_payments_queue() -> None:
 
 @contextmanager
 def vat_rate_from_today(rate: str) -> Iterator[None]:
-    """Another standard rate from today (a change of the reference data), restored afterwards."""
+    """Another standard rate from today to the end of the row in force today (a change of the
+    reference data; that row ends today, or makes way if it starts today), restored afterwards."""
     with psycopg.connect(DB) as conn, conn.transaction():
+        found = conn.execute(
+            """select to_jsonb(r)::text, r.valid_from, r.valid_to from public.vat_rate r
+               where r.code = 'standard' and r.territory = 'FR-metro'
+                 and daterange(r.valid_from, r.valid_to, '[)') @> private.paris_today()"""
+        ).fetchone()
+        assert found is not None  # the seeded rates cover every day
+        saved, valid_from, valid_to = found  # the row kept as text: restored as it was
         conn.execute("alter table public.vat_rate disable trigger vat_rate_guard")
         conn.execute(
-            "update public.vat_rate set valid_to = private.paris_today()"
-            " where valid_from = '2014-01-01'"
+            """update public.vat_rate set valid_to = private.paris_today()
+               where code = 'standard' and territory = 'FR-metro' and valid_from = %s::date
+                 and valid_from < private.paris_today()""",
+            (valid_from,),
+        )
+        conn.execute(
+            """delete from public.vat_rate where code = 'standard' and territory = 'FR-metro'
+                 and valid_from = private.paris_today()"""
         )
         conn.execute(
             """insert into public.vat_rate (code, territory, rate, valid_from, valid_to, legal_ref,
-                 legal_url) values ('standard', 'FR-metro', %s, private.paris_today(), '2027-01-01',
+                 legal_url) values ('standard', 'FR-metro', %s, private.paris_today(), %s::date,
                  'test', 'https://librejustice.fr/norm/fr/code-general-des-impots/278')""",
-            (rate,),
+            (rate, valid_to),
         )
         conn.execute("alter table public.vat_rate enable always trigger vat_rate_guard")
     try:
@@ -563,7 +577,11 @@ def vat_rate_from_today(rate: str) -> Iterator[None]:
             conn.execute("alter table public.vat_rate disable trigger vat_rate_guard")
             conn.execute("delete from public.vat_rate where legal_ref = 'test'")
             conn.execute(
-                "update public.vat_rate set valid_to = '2027-01-01' where valid_from = '2014-01-01'"
+                """insert into public.vat_rate
+                   select * from jsonb_populate_record(null::public.vat_rate, %s::jsonb)
+                   on conflict (code, territory, valid_from)
+                   do update set valid_to = excluded.valid_to""",
+                (saved,),
             )
             conn.execute("alter table public.vat_rate enable always trigger vat_rate_guard")
 

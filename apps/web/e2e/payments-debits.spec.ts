@@ -110,6 +110,28 @@ async function importStatement(page: Page, name: string, xml: string) {
   await expectOwnImport(page);
 }
 
+/**
+ * The first test's three statement days, never fixed dates (as remittances.spec.ts, review M2c-4 tests-ui#0): the third,
+ * fourth and fifth business days of `public.business_calendar` on or before today (Paris), oldest first. The last one is
+ * before the second business day on or before today, as `bank_line_unbooked` reads « more than a business day »; the
+ * first one's collections are then about four weeks from their latest execution date (one month on, R124-6), never past
+ * it — fixed November dates read as `remittance_deadline_breached` (a violation) from 3 December 2026 on.
+ */
+async function statementDays(): Promise<[string, string, string]> {
+  const { data, error } = await adminClient()
+    .from("business_calendar")
+    .select("day")
+    .eq("scope", "FR-conservative")
+    .eq("closed", false)
+    .lte("day", parisToday())
+    .order("day", { ascending: false })
+    .limit(5);
+  if (error) throw error;
+  if (data.length < 5) throw new Error("business_calendar: fewer than five business days on or before today");
+  const days = data.map((r) => r.day as string);
+  return [days[4], days[3], days[2]];
+}
+
 test("refund, bank return, lines to classify, direct payment and the checks", async ({ page }, testInfo) => {
   test.setTimeout(360_000);
   await loginAsStaff(page, await createMember(tenant.servicerId, "ops_manager"));
@@ -121,7 +143,8 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
     // Rivière pays in full; its bank will take the money back
     { ref: "DB-2", amountMinor: BigInt(100000), name: "RIVIERE ET FILS", iban: ibanFr(32), rf: f["C3945"].rf, e2e: "E2E-RIV-0001" },
   ];
-  await importStatement(page, "releve-debits-1.xml", camt053(BANK_IBAN, "2026-11-03", credits));
+  const [creditsDay, debitsDay, unknownDay] = await statementDays();
+  await importStatement(page, "releve-debits-1.xml", camt053(BANK_IBAN, creditsDay, credits));
 
   // Diallo: the overpayment is refunded to the payer's IBAN; nothing is booked until the bank's debit
   const diallo = await paymentOf("DB-1");
@@ -175,7 +198,7 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
     { ref: "DB-6", amountMinor: BigInt(5000), kind: "return", e2e: "E2E-INCONNU-01" },
     { ref: "DB-7", amountMinor: BigInt(1200), kind: "other" },
   ];
-  await importStatement(page, "releve-debits-2.xml", camt053Lines(BANK_IBAN, "2026-11-05", [], debits, BigInt(220000)));
+  await importStatement(page, "releve-debits-2.xml", camt053Lines(BANK_IBAN, debitsDay, [], debits, BigInt(220000)));
   const riviere = await paymentOf("DB-2");
   await expect.poll(() => statusOf(diallo), { timeout: 60_000 }).toBe("allocated");
   await expect.poll(() => statusOf(riviere), { timeout: 60_000 }).toBe("returned");
@@ -191,7 +214,7 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
   await expect(page.getByTestId("bank-line-row")).toContainText("Retour du paiement par la banque");
   await expect(page.getByTestId("bank-line-row")).toContainText("motif bancaire MD06");
   await expect(page.getByTestId("payment-entries")).toContainText("Imputation annulée");
-  await expect(page.getByTestId("payment-entries")).toContainText("au 05/11/2026");
+  await expect(page.getByTestId("payment-entries")).toContainText(`au ${debitsDay.split("-").reverse().join("/")}`);
   await expect(page.getByTestId("receipt-version")).toHaveCount(2, { timeout: 60_000 });
   await expect(page.getByTestId("receipt-version").first()).toContainText("Annulée");
   await expect(page.getByTestId("payment-notifications")).toContainText("Paiement retourné par la banque");
@@ -264,7 +287,7 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
     "releve-debits-3.xml",
     camt053Lines(
       BANK_IBAN,
-      "2026-11-06",
+      unknownDay,
       [],
       [{ ref: "DB-8", amountMinor: BigInt(4500), kind: "transfer", e2e: "RMT00000000E2E1", name: "INCONNU" }],
       BigInt(93510),
