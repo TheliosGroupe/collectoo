@@ -1514,7 +1514,7 @@ export const CHECK_LABEL: Record<string, { label: string; help: string }> = {
   },
   vat_pack_review: {
     label: "Taux de TVA à revoir",
-    help: "Le pack de TVA doit être relu avant la recodification du 1er janvier 2027 (CIBS).",
+    help: "Les textes de TVA sur lesquels s'appuie Collectoo, taux compris, ont été lus dans leur version du 1er janvier 2027 (recodification dans le CIBS) avant son entrée en vigueur : leur relecture est due et n'est pas encore enregistrée. Relisez-les et donnez votre accord ; Collectoo enregistre alors leur relecture par une modification relue.",
   },
   calendar_horizon: {
     label: "Calendrier des jours ouvrés à prolonger",

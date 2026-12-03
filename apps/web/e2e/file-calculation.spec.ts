@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { adminClient, createClientDocument, createMandate, createMember, createTenant, type Tenant } from "./support/admin";
+import { firstMissingSemester } from "./support/semesters";
 import { loginAsStaff } from "./support/session";
 import { reviewElementShot, reviewShot } from "./screenshot";
 
@@ -107,30 +108,40 @@ async function claimFromLegalStart(tenant: Tenant, mandate: string) {
   );
 }
 
+function addDays(iso: string, days: number): string {
+  const d = new Date(`${iso}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 /**
- * The card's status today. The figures run through today, its own day excluded: the penalties at 3 × the legal rate
- * (« autres cas », the client a professional) read, for their last day, yesterday's semester. While public.rate_value
- * holds that semester (the stack's reference data) the card is « Calcul à jour »; from 2 January or 2 July until the
- * semester's arrêté is published and loaded, the engine stops the penalties at the semester's first day and says so,
- * never with an earlier semester's rate.
+ * The card's status today, as the engine names it. The file's one invoice bears penalties at 3 × the legal rate
+ * (« autres cas », the client a professional; claimed from their legal start) from the day after its due date (the
+ * pack's first_day_offset, C. com. L441-10 II) through yesterday, today excluded. The engine reads the semesters' rates
+ * in day order and, at the first semester public.rate_value lacks, stops the penalties and names THAT semester, even
+ * with later semesters loaded (support/semesters.ts; never an earlier semester's rate). So the card is « Calcul à jour »
+ * only while every semester from the first day's through yesterday's is loaded (the stack's reference data).
  */
-async function expectedStatus(): Promise<string> {
-  const d = new Date(`${parisToday()}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() - 1);
-  const [year, month] = [d.getUTCFullYear(), d.getUTCMonth() + 1];
-  const { count, error } = await adminClient()
-    .from("rate_value")
-    .select("id", { count: "exact", head: true })
-    .eq("rate_index", "legal_rate_other")
-    .eq("valid_from", `${year}-${month <= 6 ? "01" : "07"}-01`);
+async function expectedStatus(fileId: string): Promise<string> {
+  const admin = adminClient();
+  const { data: items, error } = await admin.from("claim_item").select("kind, due_date").eq("account_id", fileId);
   if (error) throw error;
-  return count ? "Calcul à jour" : `Provisoire : taux d'intérêt légal du ${month <= 6 ? "1ᵉʳ" : "2ᵈ"} semestre ${year} non chargé`;
+  if (items.length !== 1 || items[0].kind !== "invoice" || !items[0].due_date)
+    throw new Error(`file-calculation.spec.ts expects one invoice with a due date on the file, not ${JSON.stringify(items)}`);
+  const { data: rates, error: e2 } = await admin.from("rate_value").select("valid_from").eq("rate_index", "legal_rate_other");
+  if (e2) throw e2;
+  const missing = firstMissingSemester(
+    addDays(items[0].due_date as string, 1),
+    addDays(parisToday(), -1),
+    rates.map((r) => r.valid_from as string),
+  );
+  if (missing === null) return "Calcul à jour";
+  const [year, half] = missing.split("-H");
+  return `Provisoire : taux d'intérêt légal du ${half === "1" ? "1ᵉʳ" : "2ᵈ"} semestre ${year} non chargé`;
 }
 
 function tomorrow(): string {
-  const d = new Date(`${parisToday()}T12:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + 1);
-  return d.toISOString().slice(0, 10);
+  return addDays(parisToday(), 1);
 }
 
 /** A claim-policy version 2 from tomorrow that claims nothing (the command's prospective rule), through psql. */
@@ -180,7 +191,7 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   // « Solde et calcul »: computed by the worker within seconds of the CGV, indicative while the pack is to validate
   await page.goto(`/backoffice/dossiers/${file.id}`);
   const card = page.getByTestId("calc-card");
-  const calcStatus = await expectedStatus();
+  const calcStatus = await expectedStatus(file.id);
   await expect(card.getByTestId("calc-status")).toHaveText(calcStatus, { timeout: 30_000 });
   await expect(card.getByTestId("calc-headline")).toHaveText(`Calcul indicatif au ${fr(parisToday())}`);
   await expect(card.getByTestId("calc-pack")).toContainText("à valider : ces montants sont indicatifs et ne sont pas un solde dû.");
