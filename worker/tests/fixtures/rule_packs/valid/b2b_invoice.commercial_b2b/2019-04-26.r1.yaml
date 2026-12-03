@@ -3,6 +3,8 @@
 # never in a migration and never activated: the b2b_invoice pack itself comes with M3b-1. Every reference below is
 # quoted word for word as design §3.1 quotes it (read on LibreJustice on 2026-11-09; test_rule_pack_format.py checks
 # each quote and URL against §3.1). No limitation rule: C. com. L110-4 has no quote in §3.1.
+# M3b-1 (ADR-0015 LR-6): every reference names the versions read (`versions_read`, the versions LibreJustice lists,
+# checked 2026-11-30), and every `until`, `start` and `hors_calcul_if` entry its reference.
 schema: rule-pack/1
 pack: b2b_invoice.commercial_b2b
 label_fr: "Facture entre professionnels (fixture de test)"
@@ -40,21 +42,25 @@ legal_references:
   d441_5:
     title: "C. com. art. D441-5"
     url: https://librejustice.fr/norm/fr/code-de-commerce/d441-5
+    versions_read: ["2013-01-01/2021-02-26", "2021-02-27/"]
     read_on: 2026-11-09
     quote: "… est fixé à 40 euros."
   cjue_c_370_21:
     title: "CJUE 1er déc. 2022, C-370/21, pt 26"
     url: https://librejustice.fr/decision/jj5vhyqjUk1b
+    versions_read: ["2022-12-01/"]
     read_on: 2026-11-09
     quote: "… est dû à un créancier qui a rempli ses obligations pour chaque paiement non effectué à l'échéance en rémunération d'une transaction commerciale, attestée dans une facture … à moins que le débiteur ne soit pas responsable de ces retards"
   cass_com_2009_03_03:
     title: "Cass. com. 3 mars 2009, 07-16.527"
     url: https://librejustice.fr/decision/7nnBK9Q9HZq0
+    versions_read: ["2009-03-03/"]
     read_on: 2026-11-09
     quote: "… les pénalités de retard pour non paiement des factures sont dues de plein droit, sans rappel et sans avoir à être indiquées dans les conditions générales des contrats"
   l622_28:
     title: "C. com. art. L622-28"
     url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Le jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous intérêts de retard et majorations, à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un an ou de contrats assortis d'un paiement différé d'un an ou plus."
   l722_14:
@@ -66,13 +72,21 @@ legal_references:
   c_civ_1343_1:
     title: "C. civ. art. 1343-1"
     url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Le paiement partiel s'impute d'abord sur les intérêts."
   c_civ_1343_5:
     title: "C. civ. art. 1343-5 al. 4"
     url: https://librejustice.fr/norm/fr/code-civil/1343-5
+    versions_read: ["2016-10-01/"]
     read_on: 2026-11-09
     quote: "Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le délai fixé par le juge."
+  c_civ_1231_7:
+    title: "C. civ. art. 1231-7"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-7
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-11-09
+    quote: "… la condamnation à une indemnité emporte intérêts au taux légal même en l'absence de demande …"
 inputs:
   item.due_date: {type: date, required: true}                  # L441-10 I default unknown → blocked
   creditor_terms.penalty_clause: {type: enum, values: [cgv_rate, no_clause, unknown], required: true}
@@ -130,4 +144,4 @@ allocation:
   unclassified: last
   ref: [c_civ_1343_1]
 limitation: []
-hors_calcul_if: [{party: public_body}, {event: judgment}]
+hors_calcul_if: [{event: judgment, ref: c_civ_1231_7}]

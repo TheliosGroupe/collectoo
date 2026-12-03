@@ -197,6 +197,9 @@ export function CreditorTermsBlock({
                 <input type="radio" name="penalty_clause" value="cgv_rate" required /> Taux des CGV
               </label>
               <label className="flex items-center gap-2">
+                <input type="radio" name="penalty_clause" value="legal_rate_multiple" required /> Multiple du taux légal (CGV)
+              </label>
+              <label className="flex items-center gap-2">
                 <input type="radio" name="penalty_clause" value="no_clause" required /> Pas de clause dans les CGV
               </label>
               <label className="flex items-center gap-2">
@@ -207,6 +210,10 @@ export function CreditorTermsBlock({
               <label className="flex flex-col gap-1">
                 Taux des CGV (% par an, tel qu&apos;écrit)
                 <input name="cgv_rate" inputMode="decimal" placeholder="10,00" className={inputClass} />
+              </label>
+              <label className="flex flex-col gap-1">
+                Multiple du taux d&apos;intérêt légal (tel qu&apos;écrit, ex. « 3 fois »)
+                <input name="cgv_legal_multiple" inputMode="decimal" placeholder="3" className={inputClass} />
               </label>
               <label className="flex flex-col gap-1">
                 Pour les factures émises à partir du

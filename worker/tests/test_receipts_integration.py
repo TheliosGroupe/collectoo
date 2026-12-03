@@ -17,6 +17,7 @@ import uuid
 from datetime import date
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
@@ -33,6 +34,7 @@ from collectoo_worker.synth.reconciliation import line_ref
 
 pytestmark = pytest.mark.integration
 DAY = date(2026, 10, 12)
+PARIS = ZoneInfo("Europe/Paris")
 REGENERATE = """
 import hashlib, json, sys
 from datetime import datetime
@@ -157,11 +159,12 @@ def test_each_payment_on_a_file_gets_one_receipt_from_the_ledger_and_regenerates
     (r2,) = _receipts(p2)
     for r in (r1, r2):
         assert (r["version"], r["kind"]) == (1, "original")
-        assert r["number"].startswith("Q-2026-") and len(r["number"]) == len("Q-2026-000001")
+        year = r["known_at"].astimezone(PARIS).year  # Q-AAAA-NNNNNN: the Paris year of its issue
+        assert r["number"].startswith(f"Q-{year}-") and len(r["number"]) == len(f"Q-{year}-000001")
         assert r["payload_sha256"] == r["recomputed"]  # sha256 of the canonical jsonb
         assert r["pdf_sha256"] == r["doc_sha"]
         assert r["storage_bucket"] == "documents"
-        assert r["storage_path"] == (f"receipts/{tenant['servicer']}/2026/{r['number']}-v1.pdf")
+        assert r["storage_path"] == (f"receipts/{tenant['servicer']}/{year}/{r['number']}-v1.pdf")
         # the stored object is the PDF the row names, and another process renders the same bytes
         with tempfile.TemporaryDirectory() as tmp:
             data = store.download("documents", r["storage_path"], Path(tmp) / "q.pdf").read_bytes()

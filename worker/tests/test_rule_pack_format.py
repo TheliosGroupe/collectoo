@@ -122,10 +122,14 @@ def test_every_fixture_reference_is_quoted_from_design_3_1(base: str) -> None:
 
 
 def test_the_fixtures_are_not_rule_packs() -> None:
-    """worker/rule_packs/ holds no claim-type pack in M3a-2: the b2b_invoice pack comes with M3b-1
-    (design §17)."""
-    assert rule_packs.load_dir(rule_packs.RULE_PACKS) == []
-    assert not [p for p in rule_packs.RULE_PACKS.iterdir() if "." in p.name and p.is_dir()]
+    """worker/rule_packs/ holds the packs committed slice by slice (design §17): since M3b-1 the
+    b2b_invoice pack only, never a fixture (whose label says so)."""
+    committed = rule_packs.load_dir(rule_packs.RULE_PACKS)
+    assert [p.code for p in committed] == ["b2b_invoice.commercial_b2b"]
+    assert all("fixture" not in p.label_fr for p in committed)
+    assert {p.document_sha256 for p in committed}.isdisjoint(
+        _load(VALID / path).document_sha256 for path in BASES.values()
+    )
 
 
 # -- one failing fixture per rule ------------------------------------------------------------------
@@ -766,11 +770,20 @@ def test_compute_sha256_ignores_labels_references_and_the_revision(tmp_path: Pat
 @pytest.mark.parametrize(
     "replace",
     [
-        [['plus_pp: "10"}\n        unknown', 'plus_pp: "11"}\n        unknown']],
-        [["offset_days: 1}", "offset_days: 2}"]],  # the €40 is fixed by D441-5: its day moves
-        [["first_day_offset: 1", "first_day_offset: 0"]],
+        # M3b-1: the €40's day, the B2B first day, the dispute hold and L441-10 II's rates are now
+        # fixed by their texts (statutory_constant, flat_indemnity_dispute_hold: their failing
+        # fixtures); what the engine computes from still moves the hash: the penalties and the €40
+        # on instalments too, another year, another hold
+        [["    items: [invoice]\n    base:", "    items: [invoice, instalment]\n    base:"]],
+        [["    items: [invoice]\n    when:", "    items: [invoice, instalment]\n    when:"]],
+        [["year: calendar", "year: ACT/365F"]],
         [["applies_by: accrual_day", "applies_by: invoice_issue_date"]],
-        [["hold_while: [{hold: dispute}]", "hold_while: []"]],
+        [
+            [
+                "hold_while: [{hold: dispute}]",
+                "hold_while: [{hold: dispute}, {hold: collective_proceeding}]",
+            ]
+        ],
     ],
 )
 def test_compute_sha256_follows_what_the_engine_computes(
@@ -887,3 +900,225 @@ def test_the_version_id_is_the_uuid5_of_its_key() -> None:
         packs.version_id("b2b_invoice.commercial_b2b", date(2019, 4, 26), 1)
     )
     assert packs.version_id("b2b_invoice.commercial_b2b", date(2019, 4, 26), 2) != pack.version_id
+
+
+# -- M3b-1 review round 2: a B2B pack's two prescriptions, each with its text ----------------------
+
+_L110_4 = (
+    "  l110_4:\n"
+    '    title: "C. com. art. L110-4 I"\n'
+    "    url: https://librejustice.fr/norm/fr/code-de-commerce/l110-4\n"
+    '    versions_read: ["2013-06-17/"]\n'
+    "    read_on: 2026-12-01\n"
+    "    quote: \"Les obligations nées à l'occasion de leur commerce entre commerçants ou"
+    " entre commerçants et non-commerçants se prescrivent par cinq ans si elles ne sont pas"
+    ' soumises à des prescriptions spéciales plus courtes."\n'
+)
+_L34_2 = (
+    "  cpce_l34_2:\n"
+    '    title: "C. postes et comm. électr. art. L34-2 al. 2"\n'
+    "    url: https://librejustice.fr/norm/fr/"
+    "code-des-postes-et-des-communications-electroniques/l34-2\n"
+    '    versions_read: ["2004-07-10/"]\n'
+    "    read_on: 2026-12-01\n"
+    "    quote: \"La prescription est acquise, au profit de l'usager, pour les sommes dues en"
+    " paiement des prestations de communications électroniques d'un opérateur appartenant aux"
+    " catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un"
+    " délai d'un an courant à compter de la date de leur exigibilité.\"\n"
+)
+_B2B_TWO_PRESCRIPTIONS = (
+    "limitation:\n"
+    "  - {kind: prescription, period: P5Y, from: item.due_date,"
+    " interrupted_by: [acknowledgement, court_claim_filed], ref: [l110_4, c_civ_1343_1]}\n"
+    "  - {kind: prescription, period: P1Y, from: [item.due_date],"
+    " interrupted_by: [court_claim_filed], ref: [cpce_l34_2, c_civ_1343_1]}"
+)
+
+
+def test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads(tmp_path: Path) -> None:
+    """M3b-1 review round 2: C. com. L110-4 I's five years « … si elles ne sont pas soumises à
+    des prescriptions spéciales plus courtes. », and C. postes et comm. électr. L34-2 al. 2's one
+    year from the due date for the sums due for an operator's electronic communications services,
+    its professional customers' too (Cass. com. 4 déc. 2024, 23-18.743): a B2B pack states both,
+    each citing its text (the passing case of the failing fixtures `r07_b2b_one_year_is_l34_2s`,
+    `r07_b2b_l34_2_from_the_due_date`, `r07_b2b_five_years_is_l110_4s`)."""
+    case = {
+        "base": "b2b",
+        "replace": [
+            ["legal_references:\n", "legal_references:\n" + _L110_4 + _L34_2],
+            ["limitation: []", _B2B_TWO_PRESCRIPTIONS],
+        ],
+    }
+    pack = _load(_materialise(case, tmp_path))
+    assert [(x["period"], x["ref"][0]) for x in pack.content["limitation"]] == [
+        ("P5Y", "l110_4"),
+        ("P1Y", "cpce_l34_2"),
+    ]
+
+
+# -- M3b-1 review round 2: what names a limitation line (`basis`, `scope_fr`; carried from M3b-2) --
+
+_CONSUMER_FORCLUSION_REF = "    ref: [r312_35, c_civ_2220, c_civ_2241]\n"
+_B2C_PRESCRIPTION_REF = "    ref: [l218_2, c_civ_2240, c_civ_2241]\n"
+
+
+def test_a_forclusion_line_named_by_its_text_and_scoped_by_its_words_loads(tmp_path: Path) -> None:
+    """`basis` and `scope_fr` are a limitation line's, a forclusion's too (the passing case of the
+    `r11_forclusion_*` and `r11_limitation_scope_*` fixtures on R312-35's line): its quote states
+    the two years (« … dans les deux ans … ») and « des sommes dues à la suite de la résiliation du
+    contrat » is a whole-word span of it, opening with « des »."""
+    scope = "des sommes dues à la suite de la résiliation du contrat"
+    named = f"{_CONSUMER_FORCLUSION_REF}    basis: [r312_35]\n    scope_fr: {scope}\n"
+    case = {"base": "consumer", "replace": [[_CONSUMER_FORCLUSION_REF, named]]}
+    pack = _load(_materialise(case, tmp_path))
+    [line] = pack.content["limitation"]
+    assert (line["kind"], line["basis"], line["scope_fr"]) == ("forclusion", ["r312_35"], scope)
+    # they name the line, the engine computes nothing from them: like `ref` and the labels, they
+    # never move compute_sha256 (design §7.7.4), only the document's
+    base = _load(VALID / BASES["consumer"])
+    assert pack.compute_sha256 == base.compute_sha256
+    assert pack.document_sha256 != base.document_sha256
+
+
+@pytest.mark.parametrize(
+    ("named", "expected", "other"),
+    [
+        # the verifier's low (c): `ref: []` beside a basis raised IndexError (the checker runs
+        # before the JSON Schema, which refuses an empty `ref`)
+        (
+            "    ref: []\n    basis: [l218_2]\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+            ],
+            "schema",
+        ),
+        (
+            "    ref: []\n    basis: [l218_2]\n    scope_fr: des sommes dues en paiement\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+                ("limitation_scope", "limitation[0].scope_fr"),
+            ],
+            "schema",
+        ),
+        # no `ref` at all
+        (
+            "    basis: [l218_2]\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+            ],
+            "reference_missing",
+        ),
+        # a basis entry that is no key (a list: never looked up as one)
+        (
+            "    ref: [l218_2, c_civ_2240, c_civ_2241]\n    basis: [[l218_2]]\n",
+            [
+                ("limitation_basis", "limitation[0].basis"),
+                ("limitation_basis", "limitation[0].basis[0]"),
+            ],
+            "schema",
+        ),
+    ],
+    ids=["empty-ref", "empty-ref-with-a-scope", "no-ref", "basis-entry-not-a-key"],
+)
+def test_a_basis_without_its_references_is_refused_by_name_never_a_crash(
+    named: str, expected: list[tuple[str, str]], other: str, tmp_path: Path
+) -> None:
+    case = {"base": "b2c", "replace": [[_B2C_PRESCRIPTION_REF, named]]}
+    errors = _errors(_materialise(case, tmp_path))
+    assert [(e.code, e.path) for e in errors if e.code.startswith("limitation_")] == expected
+    assert other in {e.code for e in errors}, [str(e) for e in errors]
+
+
+@pytest.mark.parametrize(
+    ("period", "text", "stated"),
+    [
+        ("P1Y", "… dans un délai d'un an courant à compter …", True),  # after an elision
+        ("P1Y", "Un an après la livraison", True),
+        ("P1Y", "dans le délai de 1 an", True),
+        ("P1Y", "aucun an", False),  # inside a word
+        ("P1Y", "un mois", False),
+        ("P2Y", "… se prescrit par deux ans.", True),
+        ("P2Y", "par vingt-deux ans", False),  # a compound number
+        ("P5Y", "se prescrivent par cinq ans à compter", True),
+        ("P5Y", "par 5 ans", True),
+        ("P5Y", "par 15 ans", False),
+        ("P5Y", "par trente-cinq ans", False),
+        ("P5Y", "La reconnaissance … interrompt le délai de prescription.", False),
+        ("P5Y", "se prescrivent par deux ans", False),
+        ("P10Y", "par dix ans", True),
+        ("P15Y", "par quinze ans", False),  # no words known for it: in digits only
+        ("P15Y", "par 15 ans", True),
+        ("5 ans", "par 5 ans", False),  # not a period of the schema
+    ],
+)
+def test_a_text_states_a_period_in_its_words_or_its_digits(
+    period: str, text: str, stated: bool
+) -> None:
+    """The verifier's low (a): a text of a line's basis states the line's period in its quote, at
+    word boundaries (packs.states_period)."""
+    assert packs.states_period(period, text) is stated
+
+
+_L34_2_QUOTE = (
+    "La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des"
+    " prestations de communications électroniques d'un opérateur appartenant aux catégories"
+    " visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an"
+    " courant à compter de la date de leur exigibilité."
+)
+
+
+@pytest.mark.parametrize(
+    ("span", "whole"),
+    [
+        ("des prestations de communications électroniques d'un opérateur", True),
+        ("un opérateur appartenant", True),  # a word starts after an elision
+        ("La prescription est", True),
+        ("es prestations de communications", False),  # starts inside « des »
+        ("des prestations de c", False),  # ends inside « communications »
+        ("de l'usager,", False),  # ends on a comma
+        ("des prestations de communications électroniques d'un fournisseur", False),
+        ("Des prestations de communications", False),
+        ("des  prestations de communications", False),
+    ],
+)
+def test_a_scope_is_a_whole_word_span_of_a_quote(span: str, whole: bool) -> None:
+    """The verifier's low (b): a scope is the quote's words, whole (packs.whole_word_span)."""
+    assert packs.whole_word_span(span, _L34_2_QUOTE) is whole
+    assert packs.whole_word_span("… se prescrit par", "… se prescrit par deux ans") is False
+
+
+#: « CPCE » abbreviates the Code des procédures civiles d'exécution in this repository (L111-8,
+#: CPCE-09); the Code des postes et des communications électroniques is « C. postes et comm.
+#: électr. » (M3b-1 review round 2, PR #59's verifier). Its articles have one or two digits before
+#: the hyphen (L33-1, L34-2), the Code des procédures civiles d'exécution's three (L111-8); a line
+#: break, a comment, a quote mark or punctuation between « CPCE » and the article does not hide it,
+#: nor does the suffix form (the article, then the abbreviation) or a dotted article (« L. 34-2 »).
+_POSTES_AS_CPCE = re.compile(
+    r"CPCE[\s#>\"'*(),:]*(?:art(?:icle)?\.?\s*)?[LRD]\.?\s*\d{1,2}-"
+    r"|\b[LRD]\.?\s*\d{1,2}-\d+(?:\s*al\.\s*\d+)?[\s#>\"'*(),:]*CPCE\b"
+)
+
+
+def test_the_code_des_postes_is_never_abbreviated_cpce() -> None:
+    scanned = [
+        *(REPO / "worker" / "src").rglob("*.py"),
+        *(REPO / "worker" / "rule_packs").rglob("*.yaml"),
+        *(REPO / "worker" / "tests").rglob("*.py"),
+        *(REPO / "worker" / "tests").rglob("*.yaml"),
+        *(REPO / "supabase" / "migrations").glob("*.sql"),
+        *(REPO / "supabase" / "tests").glob("*.sql"),
+        *(REPO / "apps" / "web" / "src").rglob("*.ts"),
+        *(REPO / "apps" / "web" / "src").rglob("*.tsx"),
+        *(REPO / "apps" / "web" / "e2e").rglob("*.ts"),
+        *(p for p in (REPO / "docs").rglob("*.md") if p.name != "PROGRESS.md"),
+    ]
+    assert len(scanned) > 100
+    found = [
+        f"{p.relative_to(REPO)}: {m.group(0)!r}"
+        for p in scanned
+        for m in _POSTES_AS_CPCE.finditer(p.read_text(encoding="utf-8"))
+    ]
+    assert found == []

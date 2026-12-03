@@ -17,14 +17,16 @@ test.beforeAll(async () => {
 
 /**
  * The semesters « Taux » must show as « Non chargé » today (public.rate_semesters_missing's rule on the loaded rows,
- * 2015-H1 → 2026-H2): today's semester once it is past 2026-H2, and the next one from 1 June / 1 December.
+ * 2015-H1 → 2026-H2): every semester after 2026-H2 through today's, and the next one from 1 June / 1 December.
  */
 function missingToday(): number {
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(new Date());
-  const month = today.slice(5, 7);
-  const current = today >= "2027-01-01" ? 1 : 0;
-  const next = month === "06" || month === "12" ? 1 : 0;
-  return current + next;
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const index = (y: number, half: number) => y * 2 + half; // half 0 = H1, 1 = H2
+  const current = index(year, month <= 6 ? 0 : 1);
+  const shown = month === 6 || month === 12 ? current + 1 : current;
+  return Math.max(0, shown - index(2026, 1));
 }
 
 test("a collector reads the legal and ECB rates with their sources", async ({ page }, testInfo) => {
@@ -37,6 +39,11 @@ test("a collector reads the legal and ECB rates with their sources", async ({ pa
   const consumer = page.getByTestId("rates-legal_rate_consumer_creditor");
   const other = page.getByTestId("rates-legal_rate_other");
   const ecb = page.getByTestId("rates-ecb_mro");
+  // the latest four semesters are shown, the earlier ones folded: with two semesters or more « Non chargé » above
+  // 2026-H2 and 2026-H1, 2025-H2 is folded (and 2026-H2 with four), so they are opened first
+  const folded = missingToday() >= 2;
+  await expect(other.getByTestId("rates-older").locator('[data-semester="2025-H2"]')).toHaveCount(folded ? 1 : 0);
+  if (folded) await other.getByTestId("rates-older-toggle").click();
 
   const h2026 = other.locator('[data-testid="rate-semester"][data-semester="2026-H2"]');
   await expect(h2026.getByTestId("rate-value")).toHaveText("2,75 %");
@@ -61,7 +68,7 @@ test("a collector reads the legal and ECB rates with their sources", async ({ pa
   await reviewShot(page, testInfo, "m3-rates");
 
   // the earlier semesters are folded: open them
-  await other.getByTestId("rates-older-toggle").click();
+  if (!folded) await other.getByTestId("rates-older-toggle").click();
   await consumer.getByTestId("rates-older-toggle").click();
   const h2015 = other.locator('[data-testid="rate-semester"][data-semester="2015-H1"]');
   await expect(h2015.getByTestId("rate-value")).toHaveText("0,93 %");

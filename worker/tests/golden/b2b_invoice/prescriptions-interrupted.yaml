@@ -1,0 +1,50 @@
+# M3b-1 review round 2 (C. postes et comm. électr. L34-2; ADR-0015 « M3b-1 review round 2 »): a B2B invoice's two
+# indicative prescriptions and what interrupts each. C. com. L110-4 I: five years from the due date, interrupted by an
+# acknowledgement (C. civ. 2240) and a court claim (2241), each starting a new period of the same length (2231). C.
+# postes et comm. électr. L34-2 al. 2: one year « … à compter de la date de leur exigibilité » for the sums due for an
+# operator's electronic communications services, its professional customers' too (Cass. com. 4 déc. 2024, 23-18.743),
+# interrupted, as the engine counts it, only by a court claim — no registered letter interrupts it (Cass. 2e civ. 14 mai
+# 2009, 08-17.063), an enforcement measure (C. civ. 2244) is recorded by no event yet, and an
+# acknowledgement is not counted (the conservative reading, OQ-105). The file does not say whether the supplier is an
+# operator: both dates are given, the earlier the bound.
+# Computed by hand (CPC 641: the same day N years later); both events concern every item (no item named):
+#   F-2024-031, due 2024-03-15:
+#     L110-4: 2024-03-15 + 5 y = 2029-03-15 (uninterrupted); the acknowledgement of 2025-01-10 → 2030-01-10; the court
+#     claim of 2025-04-10 (before 2030-01-10) → 2030-04-10.
+#     L34-2: 2024-03-15 + 1 y = 2025-03-15 (uninterrupted); the acknowledgement not counted; the court claim of
+#     2025-04-10 comes after 2025-03-15 and changes nothing: 2025-03-15 (counting the acknowledgement would give
+#     2026-01-10, then 2026-04-10).
+#   F-2024-077, due 2024-06-14:
+#     L110-4: 2029-06-14 (uninterrupted); the acknowledgement → 2030-01-10; the court claim → 2030-04-10.
+#     L34-2: 2025-06-14 (uninterrupted); the court claim of 2025-04-10, within the year → 2026-04-10.
+# The mandate claims nothing beyond the principal (no claim policy): no line, no charge. Synthetic; TO VALIDATE.
+schema: golden-case/1
+case: prescriptions-interrupted
+status: TO_VALIDATE
+source: "C. postes et comm. électr. L34-2 al. 2; C. com. L110-4 I; C. civ. 2231, 2240, 2241; docs/design/m3b-1-plan.md §12; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-06-30
+inputs:
+  account: {id: M-0105, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2024-04-02}
+  owners: [{from: 2024-01-01, category: other}]
+  items:
+    - {id: F-2024-031, kind: invoice, issue_date: 2024-02-14, due_date: 2024-03-15}
+    - {id: F-2024-077, kind: invoice, issue_date: 2024-05-15, due_date: 2024-06-14}
+  openings:
+    - {item: F-2024-031, component: principal, date: 2024-04-02, amount: "1500.00"}
+    - {item: F-2024-077, component: principal, date: 2024-04-02, amount: "900.00"}
+  creditor_terms: {penalty_clause: no_clause}
+  events:
+    - {id: ACK-1, kind: acknowledgement, date: 2025-01-10}
+    - {id: CLAIM-1, kind: court_claim_filed, date: 2025-04-10}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "2400.00", interest: "0.00", indemnity: "0.00", total: "2400.00"}
+  statuses: []
+  limitation:
+    - {item: F-2024-031, kind: prescription, ref: l110_4, from: 2024-03-15, date: 2030-04-10, uninterrupted: 2029-03-15}
+    - {item: F-2024-077, kind: prescription, ref: l110_4, from: 2024-06-14, date: 2030-04-10, uninterrupted: 2029-06-14}
+    - {item: F-2024-031, kind: prescription, ref: cpce_l34_2, from: 2024-03-15, date: 2025-03-15, uninterrupted: 2025-03-15}
+    - {item: F-2024-077, kind: prescription, ref: cpce_l34_2, from: 2024-06-14, date: 2026-04-10, uninterrupted: 2025-06-14}

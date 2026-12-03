@@ -1,0 +1,48 @@
+# The €40 once per invoice paid or still open after its due date (C. com. L441-10 II « … due au créancier dans le cas où
+# les sommes dues sont réglées après cette date »; D441-5 « … est fixé à 40 euros »; CJUE C-370/21 pt 26 « … pour chaque
+# paiement non effectué à l'échéance … »), dated the day after the due date:
+#   F-A (due 2026-05-01) and F-B (due 2026-05-15) are late: 40,00 € each, on 2026-05-02 and 2026-05-16;
+#   F-C (due 2026-06-01) is paid on its due date (300,00 €, designated): no €40 and no penalty.
+# Penalties at 3 × the legal rate (clause « multiple du taux légal » 3): 7,86 % then 8,25 %:
+#   F-A: 1 000,00 × 7,86 % × 60/365 = 12,9205… → 12,92; × 8,25 % × 30/365 = 6,7808… → 6,78;
+#   F-B:   500,00 × 7,86 % × 46/365 = 4,9528… → 4,95;   × 8,25 % × 30/365 = 3,3904… → 3,39.
+# TO VALIDATE; synthetic.
+schema: golden-case/1
+case: flat-indemnity-per-invoice
+status: TO_VALIDATE
+source: "docs/design/m3b-1-plan.md §7; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-07-31
+inputs:
+  account: {id: M-4000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-A, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+    - {id: F-B, kind: invoice, issue_date: 2026-04-15, due_date: 2026-05-15}
+    - {id: F-C, kind: invoice, issue_date: 2026-05-02, due_date: 2026-06-01}
+  openings:
+    - {item: F-A, component: principal, date: 2026-04-20, amount: "1000.00"}
+    - {item: F-B, component: principal, date: 2026-04-20, amount: "500.00"}
+    - {item: F-C, component: principal, date: 2026-04-20, amount: "300.00"}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  cash:
+    - {id: P-C, date: 2026-06-01, amount: "300.00", designation: [F-C]}
+expected:
+  lines:
+    - {item: F-A, component: late_penalty, from: 2026-05-02, to: 2026-07-01, days: 60, base: "1000.00", rate: "7.86", amount: "12.92"}
+    - {item: F-A, component: late_penalty, from: 2026-07-01, to: 2026-07-31, days: 30, base: "1000.00", rate: "8.25", amount: "6.78"}
+    - {item: F-B, component: late_penalty, from: 2026-05-16, to: 2026-07-01, days: 46, base: "500.00", rate: "7.86", amount: "4.95"}
+    - {item: F-B, component: late_penalty, from: 2026-07-01, to: 2026-07-31, days: 30, base: "500.00", rate: "8.25", amount: "3.39"}
+  charges:
+    - {item: F-A, component: b2b_flat_indemnity, date: 2026-05-02, amount: "40.00"}
+    - {item: F-B, component: b2b_flat_indemnity, date: 2026-05-16, amount: "40.00"}
+  allocations:
+    - cash: P-C
+      lines:
+        - {item: F-C, component: principal, amount: "300.00"}
+      remainder: "0.00"
+  totals: {principal: "1500.00", interest: "28.04", indemnity: "80.00", total: "1608.04"}
+  statuses: []

@@ -296,12 +296,17 @@ class _Run:
         if self.conventions.year in refused:
             # e.g. the consumer packs (Cass. 1re civ. 19 juin 2013; design §7.5, §8.3)
             raise ValueError(f"the pack refuses the day count {self.conventions.year}")
+        faults = rules.input_faults(self.content, facts, self.rater.input)
+        if any(x.state == "blocked" for x in faults):
+            # a required input missing or invalid blocks the file as a whole (M3b-1, MATH-LAW-2)
+            for x in faults:
+                if x.state == "blocked":
+                    self._status("blocked", x.reason, x.item_id, None, self.start, x.path)
+            self.blocked, self.pack = True, None
+            return
         self.requires = rules.acceleration_requires(self.content)
         self.schedule_of, self.accelerated = self._loans()
-        hc = rules.hors_calcul(self.content, facts, self.events)
-        self.frozen = hc[0] if hc else None
-        if hc:
-            self.statuses.append(Status("hors_calcul", hc[1], since=hc[0]))
+        self.frozen = self._hors_calcul(faults)
         seller = term(facts.contract_terms, "contract_terms.seller_included") or ()
         self.seller_included: tuple[str, ...] = tuple(seller)
         self.claimed = rules.claims(
@@ -313,6 +318,18 @@ class _Run:
         self.end = min([through, *stops])
 
     # -- helpers -----------------------------------------------------------------------------------
+
+    def _hors_calcul(self, faults: Sequence[rules.InputFault]) -> date | None:
+        """The day the file is hors calcul from, if any: the pack's or the universal causes, or
+        an input outside the pack's `allowed` values (M3b-1) from the servicing start; the
+        earliest, the pack's causes first on a tie."""
+        found = rules.hors_calcul(self.content, self.facts, self.events)
+        causes = [(found[0], found[1], "")] if found else []
+        causes += [(self.start, x.reason, x.path) for x in faults if x.state == "hors_calcul"]
+        hc = min(causes, key=lambda c: c[0], default=None)
+        if hc:
+            self.statuses.append(Status("hors_calcul", hc[1], since=hc[0], detail=hc[2]))
+        return hc[0] if hc else None
 
     def _loans(self) -> tuple[dict[str, list[ScheduleLine]], dict[str, date]]:
         """Each loan's schedule and the date of its effective acceleration (design §2.2 #17, §8.6
@@ -830,7 +847,10 @@ class _Run:
             and h.active_at(self.through)
             for h in self.facts.holds
         )
-        if not held:
+        if held:
+            # the page says why the €40 is not in the balance (M3b-1 review round 1, LM-2)
+            self._note("charge_held", item.id, component, day)
+        else:
             self._move((item.id, component), day, amount)
         self.charges.append(
             ChargeLine(

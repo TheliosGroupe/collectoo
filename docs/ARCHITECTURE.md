@@ -123,7 +123,7 @@ Two layers (ADR-0009, details in `docs/DOMAIN.md`):
 | `public` | Yes | Business tables the UI reads; RPCs the UI calls. | Worker (service role) and `SECURITY DEFINER` RPCs. Direct RLS writes only on a short allow-list of low-risk tables (ADR-0011). |
 | `private` | No | RLS helper functions, flow runtime (`flow_run`, `flow_step_log`), rule-pack internals, `change_log`, `ai_call_log`, retention policies, job runs, idempotency keys. | Worker, triggers, cron. |
 | `eba` | No | Layer-1 staging (`eba.t1_counterparty` … `eba.t5_collection`), export views. | Worker (boarding). |
-| `pgmq` | No | Queues: `flow_steps`, `outbound`, `boarding`, `webhooks_retry`. | Cron, worker. |
+| `pgmq` | No | Queues: `flow_steps`, `outbound`, `boarding`, `webhooks_retry`; since M2b–M3b-1 also `payments`, `remittances` and `engine` (each with its `_dlq`). | Cron, worker. |
 
 Conventions:
 - Every tenant-scoped table carries `client_org_id` (denormalised) and, when relevant, `portfolio_id`, so RLS predicates stay cheap and indexable.
@@ -234,6 +234,7 @@ flowchart LR
 - **Statement of account (décompte)** lines: component, base, rate, period, days, day count, amount, legal/contract reference, rule-pack version. When a statement goes into a communication it is frozen as `statement_snapshot` (JSON + hash), and the message references it (CPCE-04).
 - **Allocation** of a payment is computed by the engine (rule-pack waterfall, with Code civil 1343-1 "interest first" checks, INT-09), because it depends on accrued interest at the payment's value date.
 - **Rule packs** are YAML in `worker/rule_packs/`, validated at load (schema + semantic rules from `CALCULATION_RULES.md` §5), loaded into `private.rule_pack_version` with a content hash. An account pins its pack id; versions apply by effective date (ADR-0005).
+- **Live calculation (M3b-1, ADR-0015 « B2B pack and live calculation »):** `public.account_engine_summary` holds each confirmed file's figures through today beside the ledger's, its status and its pack's state (final only for a validated, activated pack and a file `ok`). A fact, a hold, a ledger entry, the client's CGV or claim policy, a confirmation, the debtor's public-body flag, the owner's billing identity, an ownership period, a rate in force and a pack's version, validation or activation mark their files (`private.engine_summary_dirty`, statement triggers) and send one `summary` message per transaction and servicer on the **`engine` queue** (1 s delay; a run drops its servicer's other waiting messages); pg_cron `engine-summary-nightly` marks every open file at 02:13 UTC. The worker's `engine` consumer (`collectoo-worker consume … engine`) reads up to 2,000 dirty files without a lock, loads them set-based (`collectoo_worker.engine_db`), replays them and writes the summaries through `private.engine_summary_write` (service role); it never takes the allocation lock. The file page reads it through `public.account_calc_card` and reloads while the file is dirty. 50,000 files: 22 s (`docs/benchmarks/engine.md`).
 - **Tests:** golden cases per claim type (founder-validated), Hypothesis property tests (no negative balances from allocation, interest monotonic in time without payments, segment split invariance, allocation never pays principal before interest unless designated).
 
 ## 8. Ledger

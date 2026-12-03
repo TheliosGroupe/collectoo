@@ -1,0 +1,34 @@
+# The boundary of the €40 and an opening (M3b-1 review round 1, LM-4): an opening judgment the day after the due date.
+# L441-10 II bars the €40 only when the opening « interdit le paiement à son échéance »; here it came after the due
+# date, so the text alone would not bar it. The engine charges no €40 dated on or after a live opening (design §3.3 #6,
+# M3a-3's LG010: « Any accrual or charge dated inside a stop interval »), and the €40 is dated the day after the due
+# date: none is counted, note `charge_in_stop` — the conservative reading (it claims less), OQ-56's sub-question for
+# counsel. The penalties' first day is the opening day: none (C. com. L622-28).
+schema: golden-case/1
+case: opening-day-after-due-date
+status: TO_VALIDATE
+source: "M3b-1 review round 1 (LM-4); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-1000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-1000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-1000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  creditor_terms: {penalty_clause: unknown}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  events:
+    - {id: OPEN, kind: collective_proceeding_opened, date: 2026-05-02, details: {kind: redressement}}
+  holds: []
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "1000.00", interest: "0.00", indemnity: "0.00", total: "1000.00"}
+  statuses: []
+  notes:
+    - {code: charge_in_stop, item: F-1000, component: b2b_flat_indemnity, date: 2026-05-02}
+    - {code: stopped, item: F-1000, component: late_penalty, date: 2026-05-02, detail: collective_proceeding_opened}

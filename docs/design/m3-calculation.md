@@ -195,7 +195,7 @@ No single base. The synthesis takes:
 | One-off | €40 per late item (§3.1) | none (L441-10 binds « Tout professionnel ») | contractual indemnity per the clause, after a notice (1231-5), base may include échu interest | D312-16 8 % per §7.5; nothing else (L312-38) |
 | Capitalisation | off (OQ-55) | off (judgments only, hors calcul) | clause + anniversary ≥ 1 year, unpaid interest only; never after an opening (L622-28) | forbidden (Cass. 2012) |
 | Stops | opening (L622-28); 1343-5 delay (suspend); dispute holds the €40 | L722-14 admissibility | opening (sauvegarde/redressement: contract rate continues for loans ≥ 1 year, margin stops; liquidation: all) | L722-14; L622-28 for an individual entrepreneur; forfeiture → hors calcul |
-| Limitation (indicative) | 5 y (L110-4) | 2 y (L218-2) | 5 y | 2-year forclusion (R312-35) |
+| Limitation (indicative) | 5 y (L110-4); 1 y from the due date for the sums due for an operator's electronic communications services (C. postes et comm. électr. L34-2 al. 2, professional customers too; M3b-1 review round 2, OQ-105) | 2 y (L218-2); 1 y for the sums due for an operator's electronic communications services (C. postes et comm. électr. L34-2, OQ-105) | 5 y | 2-year forclusion (R312-35) |
 | Before our cut-off | from the legal start on the cut-off principal, only by claim policy and if not seller-included | only from a notice in evidence | the seller's 3.10 as declared; engine from the servicing start | the seller's 3.10 as declared; engine from the servicing start |
 
 ### 3.3 What the law forbids: validators and DB guards, not conventions
@@ -448,7 +448,7 @@ Engine entries carry `source_type = 'engine'`, so the triggers ignore them. Meas
    - Stored as observations (as built in M3a-1): one row per day a notice gives the rate (« on 1 <month> »), with its source. The notices never give the ECB's own change date, so none is derived; only the 1 January and 1 July values feed L441-10.
    - Primary source: the Official Journal C notices of the rate applied by the ECB to its main refinancing operations, on EUR-Lex (`eur-lex.europa.eu`, already allowed). M3a-1 tries it.
    - If that does not cover every 1 January and 1 July since 2019, the founder allows `data-api.ecb.europa.eu` (ECB Data Portal) or sends the values with their ECB links. The host is never worked around.
-   - Until loaded, the B2B `no_clause` and `unknown` paths report `blocked: rate_missing`; the `cgv_rate` path works.
+   - Until loaded, the B2B `no_clause` and `unknown` paths are provisional from the missing semester (`rate_missing`), never guessed (as built, M3b-1: item 5 below); the `cgv_rate` path works.
 4. **Lookup.**
    - `RateBook.value(index, day, known_at)` returns a `Rate` (integer micro-percent + row id) or `Missing(index, semester)`, never a guess. A SQL twin is parity-tested on 10k dates.
    - Legal rate: the semester containing the day.
@@ -473,7 +473,7 @@ Engine entries carry `source_type = 'engine'`, so the triggers ignore them. Meas
   - Anchors: `item.due_date`, `event:<kind>`, `schedule`.
   - Stops: `stop` / `suspend` / `hors_calcul`.
   - Amounts: `fixed_minor`, `percent_of`.
-  - Also `capitalisation`, `limitation` and `allocation`.
+  - Also `capitalisation`, `limitation` (a line may be named by `basis` and `scope_fr`, §7.6 rule 11) and `allocation`.
 - **Two time axes.**
   - `effective_from` + `applies_by` is **law time**. `applies_by` is one of `accrual_day`, `contract_date` or `invoice_issue_date`, and must cite its transitional reference.
   - `revision` is **knowledge time**: a correction of our encoding. It is applied only by activation, after a dry run, and marks files dirty from `effective_from`.
@@ -556,7 +556,11 @@ allocation:
   unclassified: last
   ref: [c_civ_1343_1]
 limitation: [{kind: prescription, period: P5Y, from: item.due_date,
-              interrupted_by: [acknowledgement, court_claim_filed], ref: l110_4}]
+              interrupted_by: [acknowledgement, court_claim_filed],
+              ref: [l110_4, c_civ_2224, c_civ_2240, c_civ_2241], basis: [l110_4, c_civ_2224]},   # what names it: the texts of its period (review round 2)
+             {kind: prescription, period: P1Y, from: [item.due_date],   # an operator's electronic communications services: C. postes et comm. électr. L34-2
+              interrupted_by: [court_claim_filed], ref: cpce_l34_2,     # (M3b-1 review round 2, OQ-105)
+              scope_fr: des prestations de communications électroniques d'un opérateur}]   # its claims, in al. 2's words
 hors_calcul_if: [{party: public_body}, {event: judgment}]
 ```
 
@@ -695,7 +699,7 @@ hors_calcul_if: [{event: surendettement_measures}, {event: interest_forfeiture},
 8. No allocation key orders principal before interest (`Policy.from_json` refuses unknown keys).
 9. L313-3 `steps` only on streams whose rate is a legal-rate index.
 10. `contractual_indemnity` and `statutory_indemnity` require a notice event (1231-5 al. 5).
-11. Forclusion rules refuse `acknowledgement`.
+11. Forclusion rules refuse `acknowledgement`. A line's optional name (M3b-1 review round 2, carried from M3b-2): `basis`, the texts that state its period, led by its first reference, each cited and each quote stating the period (`limitation_basis`, `limitation_basis_period`); `scope_fr`, the claims it covers, a whole-word span of a quote of its basis (else its first reference), three words or more, opening with de, des, du, d' or pour, the period not repeated (`limitation_scope`). Neither is computed from (outside `compute_sha256`).
 12. Consumer packs refuse 360-day bases.
 13. Every index exists. Versions of one pack never overlap (except revisions of the same date), and revisions increase.
 14. A pack has `applies_by` and a transitional reference.

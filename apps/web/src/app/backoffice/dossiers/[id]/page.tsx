@@ -18,6 +18,7 @@ import { DIRECT_REFUSAL, DIRECT_STATUS } from "@/lib/payments/debits";
 import { reviewReason } from "@/lib/payments/matching";
 import { money } from "@/lib/payments/statements";
 import { ApplyCreditNote } from "./credit-note";
+import { type CalcCard, CalcCards } from "./calc-cards";
 import { RecordDirectPayment } from "./direct-payment";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -38,7 +39,8 @@ const ACCOUNT_STATUS: Record<string, string> = {
  * M2b-4 « Dossier » (design §12.4, minimal, read-only): reference, client, debtor, RF reference, balances per
  * item and component from the ledger, holds, payments; and « Appliquer l'avoir » when the engine proposes to apply
  * a credit note (founder #7: compensation must be invoked, one tap). Staff who read the portfolio; actions for
- * admins and ops managers. M2b-5: each payment's receipt (its latest version, PDF).
+ * admins and ops managers. M2b-5: each payment's receipt (its latest version, PDF). M3b-1: « Solde et calcul », « Faits de
+ * calcul » and « Conditions » (public.account_calc_card).
  */
 export default async function FilePage({ params }: PageProps<"/backoffice/dossiers/[id]">) {
   const { id } = await params;
@@ -81,6 +83,9 @@ export default async function FilePage({ params }: PageProps<"/backoffice/dossie
   }));
   const itemChoices = items.filter((it) => it.kind !== "credit_note").map((it) => ({ id: it.id, ref: it.ref }));
   const today = new Intl.DateTimeFormat("fr-CA", { timeZone: "Europe/Paris" }).format(new Date());
+  // M3b-1: the live calculation's cards (the file's staff; amounts as text)
+  const { data: calc } = await supabase.rpc("account_calc_card", { p_account_id: a.id });
+  const card = calc as unknown as CalcCard | null;
 
   return (
     <WidePage title={`Dossier ${a.external_ref}`} back={back}>
@@ -109,9 +114,10 @@ export default async function FilePage({ params }: PageProps<"/backoffice/dossie
         </p>
       ) : null}
       <InfoNote>
-        Soldes tenus par la comptabilité à ce jour. Les intérêts de retard et indemnités ne sont pas encore calculés : aucun
-        solde restant dû n&apos;est communiqué au débiteur avant ce calcul.
+        Soldes tenus par la comptabilité à ce jour. Les intérêts de retard et indemnités calculés ci-dessous ne sont pas
+        comptabilisés : aucun solde restant dû n&apos;est communiqué au débiteur tant que le barème n&apos;est pas validé.
       </InfoNote>
+      {card ? <CalcCards card={card} /> : null}
 
       {d.proposal ? (
         <Section title="Avoir à appliquer" testId="file-credit-note">

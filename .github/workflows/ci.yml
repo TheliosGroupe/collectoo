@@ -65,11 +65,15 @@ jobs:
         run: uv run python -m collectoo_worker.rule_packs check
       # M3a-4 (plan docs/design/m3a-4-plan.md §4, §5): every golden case replays to the cent, and every migration writing
       # public.rule_pack_validation is exactly the rendering of an entry the founder signed in a SIGNOFF.yaml (a VALIDATED
-      # case's expected values cannot change unless it is set back to TO_VALIDATE). Claude never signs: SIGNOFF ships unsigned
+      # case's expected values cannot change unless it is set back to TO_VALIDATE). Claude never signs: SIGNOFF ships unsigned.
+      # M3b-1 (plan docs/design/m3b-1-plan.md §4): a validation migration new against main must render a signed entry
+      # whose cases are all present, VALIDATED by the signer, with their listed bytes (`--base`: what main already holds is
+      # history)
       - name: Golden cases and their SIGNOFF (validation migrations tied to a signed SIGNOFF.yaml)
         run: |
+          git fetch --no-tags --depth=1 origin main
           uv run python -m collectoo_worker.golden run
-          uv run python -m collectoo_worker.golden check
+          uv run python -m collectoo_worker.golden check --base origin/main
 
   web:
     name: Web (eslint, tsc, vitest, build)
@@ -460,7 +464,7 @@ jobs:
           cd worker && uv sync --frozen
           # the synced entry point, not `uv run`: a `uv run` left in the background holds uv's cache lock until the
           # runner kills it, and setup-uv's post step (`uv cache prune --ci`, run on a cache miss) then times out
-          LLM_PROVIDER=mock ADDRESS_NORMALISER=mock nohup .venv/bin/collectoo-worker consume boarding payments remittances > ../worker.log 2>&1 &
+          LLM_PROVIDER=mock ADDRESS_NORMALISER=mock nohup .venv/bin/collectoo-worker consume boarding payments remittances engine > ../worker.log 2>&1 &
       - run: npm run build
         working-directory: apps/web
       - run: npm run e2e

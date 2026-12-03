@@ -147,6 +147,7 @@
         "item.issue_date",
         "creditor_terms.penalty_clause",
         "creditor_terms.cgv_rate_percent",
+        "creditor_terms.cgv_legal_multiple",
         "contract_terms.contract_rate_percent",
         "contract_terms.rate_type",
         "contract_terms.day_count",
@@ -258,8 +259,13 @@
         "fixing": {"enum": ["semester_start"]},
         "per": {"enum": ["semester"]},
         "times": {"$ref": "#/$defs/pct"},
-        "plus_pp": {"$ref": "#/$defs/pct"}
-      }
+        "times_term": {"$ref": "#/$defs/inputPath"},
+        "plus_pp": {"$ref": "#/$defs/pct"},
+        "floor_check": {"$ref": "#/$defs/indexRate"},
+        "below_floor": {"enum": ["apply_as_written_flagged"]}
+      },
+      "not": {"required": ["times", "times_term"]},
+      "dependentRequired": {"below_floor": ["floor_check"]}
     },
     "lowestOf": {
       "type": "object",
@@ -517,7 +523,18 @@
           "items": {"enum": ["acknowledgement", "court_claim_filed"]}
         },
         "restart_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/eventKind"}},
-        "ref": {"$ref": "#/$defs/refSpec"}
+        "ref": {"$ref": "#/$defs/refSpec"},
+        "basis": {
+          "description": "The texts that state the line's period, alternatives in order (the line is named « … (A ou B) »), led by its first reference, each cited by `ref` and each stating the period in its quote (limitation_basis, limitation_basis_period). Without it, the first reference alone. A name, never computed from (not in compute_sha256).",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {"$ref": "#/$defs/refKey"}
+        },
+        "scope_fr": {
+          "description": "The claims the line covers when not every claim of the pack, printed after the period: a whole-word span of the quote of a text of its basis (else of its first reference), three words or more, opening with de, des, du, d' or pour, the period not repeated (limitation_scope): « des prestations de communications électroniques d'un opérateur ». A name, never computed from (not in compute_sha256).",
+          "$ref": "#/$defs/text"
+        }
       }
     },
     "horsCalcul": {

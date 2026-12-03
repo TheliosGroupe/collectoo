@@ -44,6 +44,8 @@ export type CreditorTerms = {
   applies_to_invoices_issued_from: string;
   penalty_clause: string;
   cgv_rate_percent: string | null;
+  /** M3b-1: a clause « N × le taux d'intérêt légal », N as written (text). */
+  cgv_legal_multiple?: string | null;
   supersedes_id: string | null;
   recorded_at: string;
 };
@@ -95,12 +97,22 @@ export function policyInWords(p: ClaimPolicy, labels: Map<string, string>): stri
   return lines;
 }
 
+/** « 3.000000 » -> « 3 », « 2.500000 » -> « 2,5 » (the written decimals kept). */
+export function multipleFr(multiple: string): string {
+  const [int, dec = ""] = multiple.split(".");
+  const kept = dec.replace(/0+$/, "");
+  return kept ? `${int},${kept}` : int;
+}
+
 /** The client's late-payment clause in words. */
 export function creditorTermsInWords(t: CreditorTerms): string {
   const from = `factures émises à partir du ${frDate(t.applies_to_invoices_issued_from)}`;
   switch (t.penalty_clause) {
     case "cgv_rate":
       return `Pénalités : taux des CGV ${percentFr(t.cgv_rate_percent ?? "0")} (${from}).`;
+    case "legal_rate_multiple":
+      // M3b-1: the legal rate of the creditor's category, per semester (OQ-54 default), times the CGV's multiple
+      return `Pénalités : ${multipleFr(t.cgv_legal_multiple ?? "0")} fois le taux d'intérêt légal selon les CGV, celui de chaque semestre (${from}).`;
     case "no_clause":
       // « taux légal » would name the taux de l'intérêt légal (CMF L313-2), another rate (review round 1, LAW-7)
       return `Pas de clause de pénalités dans les CGV : taux prévu par la loi à défaut de clause (C. com. L441-10 II), taux BCE majoré de 10 points (${from}).`;

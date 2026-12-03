@@ -164,6 +164,41 @@ CAPITALISATION_CONTRACTS_FROM = "2016-10-01"
 #: court claim (2241); an acknowledgement never touches it (C. civ. 2220).
 PRESCRIPTION_RESTARTS = frozenset({"acknowledgement", "court_claim_filed"})
 FORCLUSION_RESTARTS = frozenset({"rescheduling", "surendettement_measures", "court_claim_filed"})
+#: What names a limitation line (M3b-1 review round 2, carried from M3b-2 so that PR #59's pack
+#: migration is final when it merges; the verifier's lows on cb9cb7b fixed): `basis`, the texts that
+#: state its period, and `scope_fr`, the claims it covers when not all. A text of the basis states
+#: the line's period in its quote — « … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ.
+#: 2224), « … dans un délai d'un an … » (C. postes et comm. électr. L34-2 al. 2), « … se prescrit
+#: par deux ans. » (C. conso L218-2), « … dans les deux ans … » (C. conso R312-35), each read on
+#: LibreJustice 2026-12-01 — never an interruption's text (C. civ. 2240 « La reconnaissance …
+#: interrompt le délai de prescription. » states none). The schema's periods are whole years
+#: (`P<n>Y`); a text states one by its number, in words or digits, then « an » or « ans », at
+#: word boundaries (« vingt-deux ans » is not « deux ans »). The words below cover the periods the
+#: packs and fixtures use (one, two, five years) and the others to ten, twenty and thirty; any other
+#: period is matched in digits only, until its words are added here with a test.
+PERIOD_WORDS: Mapping[int, str] = {
+    1: "un",
+    2: "deux",
+    3: "trois",
+    4: "quatre",
+    5: "cinq",
+    6: "six",
+    7: "sept",
+    8: "huit",
+    9: "neuf",
+    10: "dix",
+    20: "vingt",
+    30: "trente",
+}
+#: A scope is printed after the period, as the complement of « prescription » or « forclusion »
+#: (« prescription d'un an des prestations de communications électroniques d'un opérateur »): it
+#: opens with the preposition that makes it one, « de » (or its forms « des », « du », « d' ») or
+#: « pour » (C. conso L218-2 « … pour les biens ou les services … »), and names a class of claims —
+#: a preposition or article, a noun and what qualifies it: three words or more (« des », « un an »
+#: name nothing) — never the period again (the line's `period`, printed before it).
+SCOPE_OPENERS = frozenset({"de", "des", "du", "pour"})
+SCOPE_ELIDED_OPENER = "d'"
+SCOPE_MIN_WORDS = 3
 #: The contract's indemnity clause and its percentage (design §7.4): « Lorsque le contrat stipule
 #: que celui qui manquera de l'exécuter paiera une certaine somme à titre de dommages et intérêts,
 #: il ne peut être alloué à l'autre partie une somme plus forte ni moindre. » (C. civ. 1231-5 al. 1,
@@ -180,6 +215,48 @@ CONTRACTUAL_INDEMNITY_PERCENT = "contract_terms.contractual_indemnity.percent"
 #: `contractual_indemnity {percent, base[]}`) is founder question 5 (plan §6).
 CONTRACTUAL_INDEMNITY_BASE_FAMILIES = frozenset({"principal", "interest"})
 DAY_COUNTS_360 = frozenset({"ACT/360", "30/360", "30E/360"})
+#: The regimes whose debtors are professionals, whom a collective proceeding can reach: every
+#: computed interest stream of their packs stops at the opening judgment (C. com. L622-28 « Le
+#: jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous
+#: intérêts de retard et majorations … »; L641-3 for a liquidation). M3b-1 (ADR-0015 « Left open »,
+#: LR-5); the consumer regimes' stops (L722-14) come with their packs.
+OPENING_STOP_REGIMES = frozenset({"commercial_b2b", "professional_credit"})
+#: The statutory constants of a B2B pack (M3b-1, new:statutory-constants), each its text's:
+#: penalties « … exigibles le jour suivant la date de règlement figurant sur la facture … » (L441-10
+#: II: the first day is the day after the due date); the €40 « … due au créancier dans le cas où les
+#: sommes dues sont réglées après cette date » (L441-10 II: owed the day after); « … se prescrivent
+#: par cinq ans … » (C. com. L110-4 I; C. civ. 2224).
+B2B_FIRST_DAY_OFFSET = 1
+B2B_FLAT_INDEMNITY_OFFSET_DAYS = 1
+B2B_PRESCRIPTION = "P5Y"
+#: The B2B prescriptions, each with its text (M3b-1 review round 2): period → (the path of the text
+#: that states it on LibreJustice, the anchors it runs from — None: any). L110-4 I's five years « …
+#: si elles ne sont pas soumises à des prescriptions spéciales plus courtes. »; C. postes et comm.
+#: électr. L34-2 al. 2's one year « … au profit de l'usager, pour les sommes dues en paiement des
+#: prestations de communications électroniques d'un opérateur … », its professional customers too
+#: (Cass. com. 4 déc. 2024, 23-18.743), « … dans un délai d'un an courant à compter de la date de
+#: leur exigibilité. »: from the due date.
+B2B_PRESCRIPTIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = {
+    B2B_PRESCRIPTION: ("code-de-commerce/l110-4", None),
+    "P1Y": ("code-des-postes-et-des-communications-electroniques/l34-2", ("item.due_date",)),
+}
+#: L441-10 II's rates (M3b-1 review round 1, LM-3): « … ce taux est égal au taux d'intérêt appliqué
+#: par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10
+#: points de pourcentage. … le taux en vigueur au 1er janvier … au 1er juillet … » (no clause);
+#: « … qui ne peut toutefois fixer un taux inférieur à trois fois le taux d'intérêt légal … » (the
+#: floor, per semester as the legal rate is); « inconnue »: the lower of the two (OQ-54's
+#: conservative default, design §2.2 #5).
+B2B_NO_CLAUSE_RATE: dict[str, str] = {
+    "index": "ecb_mro",
+    "fixing": "semester_start",
+    "plus_pp": "10",
+}
+B2B_FLOOR_RATE: dict[str, str] = {
+    "index": "legal_rate",
+    "category": "creditor",
+    "times": "3",
+    "per": "semester",
+}
 #: The allocation keys a pack may set (design §8.6; payments.allocation.Policy): none can order
 #: principal before interest (C. civ. 1343-1, LG006).
 ALLOCATION_KEYS = frozenset({"accessory_rank", "unclassified", "not_yet_due_capital", "ref"})
@@ -189,8 +266,9 @@ STATUS_KEYS = frozenset({"status", "validated", "validated_by", "validated_on"})
 RATE_KEYS = frozenset({"times", "plus_pp", "percent"})
 #: What must hold a legal reference (design §7.1 « References »): every stream, stop, charge,
 #: limitation, allocation, capitalisation, component, L313-3 step and event condition of a charge
-#: (`unless: {event: …}`). Not yet required (ADR-0015 « Rule packs », left open): the entries of
-#: `until`, `start` and `hors_calcul_if`, and a reference's `versions_read`.
+#: (`unless: {event: …}`), and since M3b-1 (ADR-0015 LR-6) every `start`, `until` and
+#: `hors_calcul_if` entry; every reference names the versions of its text that were read
+#: (`versions_read`; a decision has one, its date).
 _REF_REQUIRED = "names no legal reference (`ref`): every rule cites a text read, design §7.1"
 
 #: Named errors: code → (design §7.6 rule, what it refuses). Rule 0: the pack code and rule ids.
@@ -210,8 +288,13 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     "reference_missing": (3, "a rule without a legal reference"),
     "reference_unresolved": (3, "a reference that names no entry of legal_references"),
     "reference_incomplete": (3, "a reference without its URL, read date or quote"),
+    "versions_read_missing": (3, "a reference without the versions of its text that were read"),
     "open_question_unknown": (3, "an open question not in COMPLIANCE §9"),
     "interest_on_interest": (4, "an interest-family component in a stream base (C. civ. 1343-2)"),
+    "base_bears_no_interest": (
+        4,
+        "a stream base naming a component a charge posts with `bears_interest: false`",
+    ),
     "capitalisation_forbidden": (
         5,
         "capitalisation for consumer credit, mortgage or B2B v1 (INT-06); elsewhere, without"
@@ -229,6 +312,11 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         "the D312-16 indemnity other than 8 % of the capital at the acceleration",
     ),
     "stream_multiplicity": (6, "a second stream accruing one interest component"),
+    "opening_stop_missing": (
+        6,
+        "a computed interest stream of a professional debtor's pack without the stop at an opening"
+        " judgment (C. com. L622-28)",
+    ),
     "indemnity_multiplicity": (
         6,
         "a second charge posting one indemnity (the €40, D312-16, the contract's indemnity)",
@@ -242,6 +330,26 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     "flat_indemnity_regime": (7, "the €40 outside commercial_b2b"),
     "flat_indemnity_currency": (7, "the €40 in another currency than EUR"),
     "flat_indemnity_amount": (7, "the €40 other than 4 000 minor units (D441-5)"),
+    "flat_indemnity_opening_bar": (
+        7,
+        "the €40 without its bar at an opening on or before the due date (C. com. L441-10 II)",
+    ),
+    "flat_indemnity_seller_included": (
+        7,
+        "the €40 without its skip when the seller already invoiced it (one per late item, OQ-56)",
+    ),
+    "flat_indemnity_dispute_hold": (
+        7,
+        "the €40 not held while the item is disputed (CJUE C-370/21 pt 26, OQ-56)",
+    ),
+    "statutory_constant": (
+        7,
+        "a B2B constant other than its text's: the first day, the €40's day, the prescription"
+        " (five years, L110-4, or, for the sums due for an operator's electronic communications"
+        " services, one year from the due date, C. postes et comm. électr. L34-2 — each citing"
+        " its text), the no-clause rate (ECB + 10), the floor (three times legal), the unknown"
+        " clause (the lower of both), the €40 bearing no penalty",
+    ),
     "allocation_order": (8, "an allocation key that could order principal before interest"),
     "l313_3_scope": (9, "an L313-3 step on a stream whose rate is not the legal rate"),
     "indemnity_without_notice": (10, "an indemnity without a notice event (C. civ. 1231-5 al. 5)"),
@@ -265,6 +373,22 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     "prescription_restart": (
         11,
         "a prescription restarting after an event that does not interrupt it (C. civ. 2240, 2241)",
+    ),
+    "limitation_basis": (
+        11,
+        "a line's `basis` (the texts its name gives) not led by its first reference, or naming a"
+        " text it does not cite",
+    ),
+    "limitation_basis_period": (
+        11,
+        "a text of a line's `basis` whose quote does not state the line's period (« cinq ans »"
+        " for P5Y, « un an » for P1Y)",
+    ),
+    "limitation_scope": (
+        11,
+        "a line's `scope_fr` (the claims its name gives) other than a whole-word span of the quote"
+        " of a text of its basis (else its first reference), of three words or more, opening with"
+        " de, des, du, d' or pour, the period not repeated",
     ),
     "consumer_360_basis": (12, "a 360-day basis for a consumer"),
     "index_unknown": (13, "a rate index that does not exist"),
@@ -379,9 +503,10 @@ def sha256(text: str | bytes) -> str:
 
 
 #: Not part of what the engine computes from (design §7.7.4): labels, references and their keys,
-#: open questions, notes, the revision (knowledge time).
+#: open questions, notes, the revision (knowledge time); a limitation line's name (`basis`, its
+#: texts' keys, and `scope_fr`, a label: M3b-1 review round 2).
 _NON_COMPUTE_TOP = frozenset({"revision", "label_fr", "legal_references", "transitional_ref"})
-_NON_COMPUTE_ANY = frozenset({"ref", "open_questions", "note"})
+_NON_COMPUTE_ANY = frozenset({"ref", "open_questions", "note", "basis", "scope_fr"})
 
 
 def compute_view(content: Mapping[str, Any]) -> dict[str, Any]:
@@ -600,6 +725,37 @@ def _refs(value: Any) -> list[tuple[int | None, Any]]:
     return [(None, value)]
 
 
+_PERIOD = re.compile(r"P([1-9][0-9]?)Y")
+#: Neither side of a word: a letter, a digit, « _ » or a hyphen (« vingt-deux », « non-paiement »);
+#: an apostrophe ends an elided word (« d'un »: « un » is a word).
+_NOT_AFTER_A_WORD = r"(?<![\w-])"
+_NOT_BEFORE_A_WORD = r"(?![\w-])"
+
+
+def states_period(period: str, text: str) -> bool:
+    """`text` states `period` (`P<n>Y`): its number, in words (PERIOD_WORDS) or digits, then « an »
+    or « ans », as whole words, case aside (M3b-1 review round 2, `limitation_basis_period`)."""
+    m = _PERIOD.fullmatch(period)
+    if m is None:
+        return False
+    n = int(m.group(1))
+    numbers = [str(n), *([PERIOD_WORDS[n]] if n in PERIOD_WORDS else [])]
+    pattern = (
+        rf"{_NOT_AFTER_A_WORD}(?:{'|'.join(map(re.escape, numbers))})\s+ans?{_NOT_BEFORE_A_WORD}"
+    )
+    return re.search(pattern, text, re.IGNORECASE) is not None
+
+
+def whole_word_span(span: str, text: str) -> bool:
+    """`span` is `text`'s own words, whole: it occurs in it, case and spacing included, starting
+    and ending on a letter or digit, and no word goes on past either end (M3b-1 review round 2,
+    `limitation_scope`)."""
+    if not span or not (span[0].isalnum() and span[-1].isalnum()):
+        return False
+    pattern = rf"{_NOT_AFTER_A_WORD}{re.escape(span)}{_NOT_BEFORE_A_WORD}"
+    return re.search(pattern, text) is not None
+
+
 class _Checker:
     def __init__(
         self, doc: dict[str, Any], errors: _Errors, open_questions: frozenset[str]
@@ -632,6 +788,7 @@ class _Checker:
         self.conventions()
         self.indices()
         self.rule_ids()
+        self.hors_calcul()
 
     # rule 0
     def pack_code(self) -> None:
@@ -706,6 +863,14 @@ class _Checker:
                     ("legal_references", key),
                     f"a reference carries its URL, read date and verbatim quote; {key} lacks"
                     f" {', '.join(lacking)}",
+                )
+            if isinstance(ref, dict) and not entry.get("versions_read"):
+                self.add(
+                    "versions_read_missing",
+                    ("legal_references", key),
+                    f"{key} names no versions read (`versions_read`: the versions of the text the"
+                    " pack"
+                    " encodes, each read; a decision's one version is its date): design §7.1",
                 )
         if "transitional_ref" in self.doc:
             self._resolve(self.doc["transitional_ref"], ("transitional_ref",))
@@ -839,15 +1004,33 @@ class _Checker:
     # rule 4, rule 9, rule 3 (streams)
     def streams(self) -> None:
         accrued: dict[str, int] = {}
+        no_interest = {
+            c.get("component")
+            for c in map(_dict, _list(self.doc.get("charges")))
+            if c.get("bears_interest") is False
+        }
         for i, stream in enumerate(_list(self.doc.get("streams"))):
             path: Path_ = ("streams", i)
             s = _dict(stream)
             self._require_ref(stream, path)
+            self._require_ref(s.get("start"), (*path, "start"))
+            for j, until in enumerate(_list(s.get("until"))):
+                self._require_ref(until, (*path, "until", j))
+            self._opening_stop(s, path)
+            self._b2b_rates(s, path)
             self._component_ref(s.get("component"), (*path, "component"))
             self._posted(s.get("component"), (*path, "component"), "stream")
             self._once(s.get("component"), accrued, i, (*path, "component"), "stream")
             for j, code in enumerate(_list(s.get("base"))):
                 family = self._component_ref(code, (*path, "base", j))
+                if code in no_interest:
+                    self.add(
+                        "base_bears_no_interest",
+                        (*path, "base", j),
+                        f"{code} is posted by a charge with `bears_interest: false`: no stream"
+                        " bears"
+                        " interest on it",
+                    )
                 if family == "interest" and code != "capitalised_interest":
                     self.add(
                         "interest_on_interest",
@@ -867,6 +1050,32 @@ class _Checker:
                         "the L313-3 step (+5 points) applies to a legal-rate stream only: this"
                         " stream's rate is not the legal-rate index (design §7.6 rule 9)",
                     )
+
+    def _opening_stop(self, s: dict[str, Any], path: Path_) -> None:
+        """Every computed interest stream of a professional debtor's pack stops at an opening
+        judgment (C. com. L622-28; L641-3; M3b-1, LR-5). The engine applies the stop anyway
+        (rules.UNIVERSAL_STOPS); the pack states it, with its text, so the pack says what it
+        computes."""
+        if self.regime not in OPENING_STOP_REGIMES or "rate" not in s:
+            return
+        if not any(
+            _dict(x).get("event") == "collective_proceeding_opened" for x in _list(s.get("stop"))
+        ):
+            self.add(
+                "opening_stop_missing",
+                (*path, "stop"),
+                "an interest stream of a professional debtor stops at the opening judgment: « Le"
+                " jugement"
+                " d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de"
+                " tous intérêts"
+                " de retard et majorations … » (C. com. L622-28): `stop: [{event:"
+                " collective_proceeding_opened, ref: …}]`",
+            )
+
+    # rule 3 (hors calcul): each cause cites its text (M3b-1, LR-6)
+    def hors_calcul(self) -> None:
+        for i, cause in enumerate(_list(self.doc.get("hors_calcul_if"))):
+            self._require_ref(cause, ("hors_calcul_if", i))
 
     # rule 10, rule 7, rule 3 (charges)
     def charges(self) -> None:
@@ -958,6 +1167,108 @@ class _Checker:
             )
         if declared:
             self._flat_indemnity_frequency(c, path)
+            self._flat_indemnity_bars(c, path)
+
+    def _flat_indemnity_bars(self, charge: dict[str, Any], path: Path_) -> None:
+        """The €40's legal bars, required (M3b-1, new:charge-bars-not-required), and its day
+        (statutory constants)."""
+        unless = [_dict(x) for x in _list(charge.get("unless"))]
+        if not any(
+            u.get("event") == "collective_proceeding_opened"
+            and u.get("on_or_before") == "item.due_date"
+            for u in unless
+        ):
+            self.add(
+                "flat_indemnity_opening_bar",
+                (*path, "unless"),
+                "« Toutefois, le créancier ne peut invoquer le bénéfice de ces indemnités lorsque"
+                " l'ouverture"
+                " d'une procédure de sauvegarde, de redressement ou de liquidation judiciaire"
+                " interdit le"
+                " paiement à son échéance de la créance qui lui est due. » (C. com. L441-10 II):"
+                " `unless:"
+                " [{event: collective_proceeding_opened, on_or_before: item.due_date, ref: …}]`",
+            )
+        if not any(u.get("seller_included") == "b2b_flat_indemnity" for u in unless):
+            self.add(
+                "flat_indemnity_seller_included",
+                (*path, "unless"),
+                "the €40 the seller already invoiced is not charged twice (one per late item, CJUE"
+                " C-370/21"
+                " pt 26; OQ-56): `unless: [{seller_included: b2b_flat_indemnity}]`",
+            )
+        if not any(_dict(h).get("hold") == "dispute" for h in _list(charge.get("hold_while"))):
+            self.add(
+                "flat_indemnity_dispute_hold",
+                (*path, "hold_while"),
+                "the €40 is owed « … à moins que le débiteur ne soit pas responsable de ces retards"
+                " » (CJUE"
+                " C-370/21 pt 26; OQ-56 default: held while disputed): `hold_while:"
+                " [{hold: dispute}]`",
+            )
+        if self.regime == "commercial_b2b" and charge.get("bears_interest") is not False:
+            self.add(
+                "statutory_constant",
+                (*path, "bears_interest"),
+                "the €40 is a fixed sum (D441-5 « … est fixé à 40 euros. »), not a sum due on the"
+                " invoice on which L441-10 II's penalties run « … le jour suivant la date de"
+                " règlement figurant sur la facture … »: `bears_interest: false`",
+            )
+        at = _dict(charge.get("at"))
+        if (
+            self.regime == "commercial_b2b"
+            and at.get("anchor") == "item.due_date"
+            and at.get("offset_days") != B2B_FLAT_INDEMNITY_OFFSET_DAYS
+        ):
+            self.add(
+                "statutory_constant",
+                (*path, "at", "offset_days"),
+                "the €40 is « … due au créancier dans le cas où les sommes dues sont réglées après"
+                " cette date"
+                " » (C. com. L441-10 II): the day after the due date, `offset_days:"
+                f" {B2B_FLAT_INDEMNITY_OFFSET_DAYS}`,"
+                f" not {at.get('offset_days')!r}",
+            )
+
+    def _b2b_rates(self, stream: dict[str, Any], path: Path_) -> None:
+        """The B2B penalties' statutory rates as L441-10 II states them (LM-3): the no-clause rate,
+        every floor check and the « unknown » clause (the lower of both, OQ-54)."""
+        if self.regime != "commercial_b2b":
+            return
+        rate = _dict(stream.get("rate"))
+        cases = _dict(rate.get("cases"))
+        where = (*path, "rate", "cases")
+        if "no_clause" in cases and _dict(cases["no_clause"]) != B2B_NO_CLAUSE_RATE:
+            self.add(
+                "statutory_constant",
+                (*where, "no_clause"),
+                "without a clause the rate « … est égal au taux d'intérêt appliqué par la Banque"
+                " centrale européenne à son opération de refinancement la plus récente majoré de 10"
+                " points de pourcentage » (C. com. L441-10 II), fixed on 1 January and 1 July:"
+                f" `{B2B_NO_CLAUSE_RATE}`, not {cases['no_clause']!r}",
+            )
+        for name, case in cases.items():
+            floor = _dict(case).get("floor_check")
+            if floor is not None and _dict(floor) != B2B_FLOOR_RATE:
+                self.add(
+                    "statutory_constant",
+                    (*where, name, "floor_check"),
+                    "a clause « … ne peut toutefois fixer un taux inférieur à trois fois le taux"
+                    " d'intérêt légal … » (C. com. L441-10 II): the floor is"
+                    f" `{B2B_FLOOR_RATE}`, not {floor!r}",
+                )
+        if "unknown" in cases:
+            lowest = [_dict(x) for x in _list(_dict(cases["unknown"]).get("lowest_of"))]
+            expected = [B2B_FLOOR_RATE, B2B_NO_CLAUSE_RATE]
+            if len(lowest) != 2 or not all(x in lowest for x in expected):
+                self.add(
+                    "statutory_constant",
+                    (*where, "unknown"),
+                    "a clause not known is the lower of « trois fois le taux d'intérêt légal » and"
+                    " the ECB rate « … majoré de 10 points de pourcentage » (C. com. L441-10 II;"
+                    " OQ-54's conservative default, design §2.2 #5): `lowest_of:"
+                    f" [{B2B_FLOOR_RATE}, {B2B_NO_CLAUSE_RATE}]`",
+                )
 
     def _flat_indemnity_frequency(self, charge: dict[str, Any], path: Path_) -> None:
         """The €40 once per late claim item, from the item's due date (design §3.1, §7.2; OQ-56)."""
@@ -1202,6 +1513,8 @@ class _Checker:
                             f" court claim ({_C_CIV_2241})",
                         )
             elif r.get("kind") == "prescription":
+                if self.regime == "commercial_b2b":
+                    self._b2b_prescription(i, r)
                 for j, what in enumerate(_list(r.get("restart_after"))):
                     if isinstance(what, str) and what not in PRESCRIPTION_RESTARTS:
                         self.add(
@@ -1214,10 +1527,162 @@ class _Checker:
                             " restart is an interruption (C. civ. 2231 « … fait courir un nouveau"
                             " délai de même durée que l'ancien. »)",
                         )
+            self._limitation_name(i, r)
+
+    def _limitation_name(self, i: int, r: dict[str, Any]) -> None:
+        """What names a line on the fact form is the pack's (carried from M3b-2's cb9cb7b, PR #59's
+        copy fixes 328c838; the verifier's lows on it fixed): the texts that state its period
+        (`basis`, alternatives — C. com. L110-4 I « … entre commerçants ou entre commerçants et
+        non-commerçants … » or, between two non-commerçants, C. civ. 2224, the same five years)
+        and, when it covers only some claims, those claims as one of those texts words them
+        (`scope_fr`: C. postes et comm. électr. L34-2 al. 2 « … des prestations de communications
+        électroniques d'un opérateur … »). The basis is led by the line's first reference — the
+        key the golden harness matches a line by — cites nothing the line does not, and each of its
+        texts states the line's period; the scope is quoted, never paraphrased. A prescription's
+        and a forclusion's alike. Runs before the JSON Schema: any shape is refused by name, never
+        an exception."""
+        cited = [key for _, key in _refs(r.get("ref")) if isinstance(key, str)]
+        basis = r.get("basis")
+        texts = cited[:1]
+        if isinstance(basis, list) and basis:
+            if not cited:
+                self.add(
+                    "limitation_basis",
+                    ("limitation", i, "basis"),
+                    "a line is named by texts it cites, led by its first reference: it cites none"
+                    " (`ref`)",
+                )
+            elif basis[0] != cited[0]:
+                self.add(
+                    "limitation_basis",
+                    ("limitation", i, "basis"),
+                    f"a line is named first by its first reference ({cited[0]!r}, the text that"
+                    " states its period, which the golden harness matches it by), not"
+                    f" {basis[0]!r}",
+                )
+            texts = []
+            for j, key in enumerate(basis):
+                if key not in cited:
+                    self.add(
+                        "limitation_basis",
+                        ("limitation", i, "basis", j),
+                        f"{key!r}: a line is named only by texts it cites (`ref`: {cited})",
+                    )
+                    continue
+                texts.append(key)
+                self._basis_states_period(i, j, r.get("period"), key)
+        scope = r.get("scope_fr")
+        if isinstance(scope, str):
+            self._scope(i, scope, texts, r.get("period"))
+
+    def _basis_states_period(self, i: int, j: int, period: Any, key: str) -> None:
+        if not isinstance(period, str) or _PERIOD.fullmatch(period) is None:
+            return  # the schema names a period that is not P<n>Y
+        if not states_period(period, self._quote(key)):
+            n = int(period[1:-1])
+            words = f"{PERIOD_WORDS.get(n, n)} {'an' if n == 1 else 'ans'}"
+            self.add(
+                "limitation_basis_period",
+                ("limitation", i, "basis", j),
+                f"{key!r}: a line is named by texts that state its period, `{period}` (« {words} »"
+                " or its digits, in the text's quote), and this one does not (an interruption's"
+                " text, C. civ. 2240, states none; a text of another period names another line)",
+            )
+
+    def _scope(self, i: int, scope: str, texts: list[str], period: Any) -> None:
+        where: Path_ = ("limitation", i, "scope_fr")
+        words = scope.split()
+        first = words[0] if words else ""
+        if not any(whole_word_span(scope, self._quote(key)) for key in texts):
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a line's scope is word for word, in whole words, a span of the quote"
+                f" of a text of its basis ({', '.join(texts) or 'none cited'}; else its first"
+                " reference), never a paraphrase",
+            )
+        elif not (first in SCOPE_OPENERS or first.startswith(SCOPE_ELIDED_OPENER)):
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a scope is printed after the period, as the complement of"
+                " « prescription » or « forclusion » (« prescription d'un an des prestations … »):"
+                " it opens with « de », « des », « du », « d' » or « pour »",
+            )
+        elif len(words) < SCOPE_MIN_WORDS:
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a scope names a class of claims, three words or more (a preposition"
+                " or article, a noun and what qualifies it)",
+            )
+        elif isinstance(period, str) and states_period(period, scope):
+            self.add(
+                "limitation_scope",
+                where,
+                f"{scope!r}: a scope names the claims, not the period (`{period}`, printed before"
+                " it)",
+            )
+
+    def _quote(self, key: str) -> str:
+        return str(_dict(self.references.get(key)).get("quote", ""))
+
+    def _b2b_prescription(self, i: int, r: dict[str, Any]) -> None:
+        """A B2B prescription is one of its texts', citing it (M3b-1 review round 2): « … se
+        prescrivent par cinq ans … » (C. com. L110-4 I), or, for the sums due for an operator's
+        electronic communications services, its professional customers' too (Cass. com. 4 déc.
+        2024, 23-18.743), one year « … à compter de la date de leur exigibilité. » (C. postes et
+        comm. électr. L34-2 al. 2): from the due date."""
+        period = r.get("period")
+        if not isinstance(period, str) or period not in B2B_PRESCRIPTIONS:
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "period"),
+                "« … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ. 2224); « … les"
+                " sommes dues en paiement des prestations de communications électroniques d'un"
+                " opérateur … dans un délai d'un an courant à compter de la date de leur"
+                " exigibilité. » (C. postes et comm. électr. L34-2 al. 2; its professional"
+                " customers too: Cass. com. 4 déc. 2024, 23-18.743):"
+                f" `period: {B2B_PRESCRIPTION}` or `P1Y`, not {period!r}",
+            )
+            return
+        text, anchors = B2B_PRESCRIPTIONS[period]
+        urls = [
+            str(_dict(self.references.get(key)).get("url", "")).rstrip("/")
+            for _, key in _refs(r.get("ref"))
+            if isinstance(key, str)
+        ]
+        if not any(u.endswith(f"/{text}") for u in urls):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "ref"),
+                f"`period: {period}` is the text's at …/{text} (five years: C. com. L110-4 I; one"
+                " year: C. postes et comm. électr. L34-2, the sums due for an operator's electronic"
+                " communications services): cite it",
+            )
+        froms = r.get("from") if isinstance(r.get("from"), list) else [r.get("from")]
+        if anchors is not None and froms != list(anchors):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "from"),
+                "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
+                " (C. postes et comm. électr. L34-2 al. 2):"
+                f" `from: {list(anchors)}`, not {r.get('from')!r}",
+            )
 
     # rule 12
     def conventions(self) -> None:
         conv = _dict(self.doc.get("conventions"))
+        if self.regime == "commercial_b2b" and conv.get("first_day_offset") != B2B_FIRST_DAY_OFFSET:
+            self.add(
+                "statutory_constant",
+                ("conventions", "first_day_offset"),
+                "penalties are « … exigibles le jour suivant la date de règlement figurant sur la"
+                " facture … »"
+                f" (C. com. L441-10 II): `first_day_offset: {B2B_FIRST_DAY_OFFSET}`, not"
+                f" {conv.get('first_day_offset')!r} (a golden case may still test another"
+                " convention)",
+            )
         if self.regime not in CONSUMER_DEBTORS:
             return
         year = conv.get("year")

@@ -1,0 +1,33 @@
+# A CGV rate below the floor (C. com. L441-10 II « Sauf disposition contraire qui ne peut toutefois fixer un taux
+# inférieur à trois fois le taux d'intérêt légal … »): 5 % against 3 × 2,62 % = 7,86 % (2026-H1) and 3 × 2,75 % = 8,25 %
+# (2026-H2). Applied as written, with a note per semester (design §2.2 #5, OQ-54 default: it claims less; M3b-1 plan
+# founder question 2): one line, the rate never changes,
+#   2026-05-02 → 2026-09-30, 151 days: 1 000,00 × 5 % × 151/365 = 20,6849… → 20,68.
+# The first case to state the notes it expects (ADR-0015 « Left open », ENG-8). TO VALIDATE; synthetic.
+schema: golden-case/1
+case: cgv-below-floor
+status: TO_VALIDATE
+source: "docs/design/m3b-1-plan.md §7; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-3000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-3000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-3000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  creditor_terms: {penalty_clause: cgv_rate, cgv_rate_percent: "5"}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+expected:
+  lines:
+    - {item: F-3000, component: late_penalty, from: 2026-05-02, to: 2026-09-30, days: 151, base: "1000.00", rate: "5.00", amount: "20.68"}
+  charges:
+    - {item: F-3000, component: b2b_flat_indemnity, date: 2026-05-02, amount: "40.00"}
+  totals: {principal: "1000.00", interest: "20.68", indemnity: "40.00", total: "1060.68"}
+  statuses: []
+  notes:
+    - {code: below_floor, item: F-3000, component: late_penalty, date: 2026-01-01, detail: "5.00 % < 7.86 %"}
+    - {code: below_floor, item: F-3000, component: late_penalty, date: 2026-07-01, detail: "5.00 % < 8.25 %"}

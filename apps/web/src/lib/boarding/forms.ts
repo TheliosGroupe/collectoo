@@ -168,6 +168,13 @@ export type ErrorCode =
   | "creditor_terms_invalid"
   | "creditor_terms_stale"
   | "creditor_terms_evidence"
+  // M3b-1: « Faits de calcul » (public.record_account_event, public.void_account_event)
+  | "fact_details"
+  | "fact_evidence"
+  | "fact_stale"
+  | "fact_future"
+  | "fact_void_reason"
+  | "fact_refused"
   | "legal_name_required"
   | "siren_invalid"
   | "address_invalid"
@@ -548,9 +555,16 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
   accessories_lower_only: "Une renonciation depuis l'origine ne peut que retirer des accessoires réclamés.",
   accessories_invalid: "La clause du mandat, le document et le choix avant la date de reprise sont requis.",
   creditor_terms_invalid:
-    "Indiquez un taux de CGV (un pourcentage, 6 décimales au plus), « pas de clause » ou « clause inconnue » : le taux n'accompagne que le taux des CGV.",
+    "Indiquez un taux de CGV ou un multiple du taux légal (6 décimales au plus), « pas de clause » ou « clause inconnue » : le taux n'accompagne que le taux des CGV, le multiple que le multiple du taux légal.",
   creditor_terms_stale: "Les conditions de ce client ont changé depuis l'ouverture de la page : rechargez-la.",
   creditor_terms_evidence: "Joignez les CGV (mandat ou avenant) : la pièce est requise, sauf si la clause est inconnue.",
+  fact_details: "Complétez le fait : sa date et les informations demandées pour ce type de fait.",
+  fact_evidence:
+    "Choisissez une pièce de ce dossier (la mise en demeure, le jugement…) : une pièce du client ne prouve pas un fait du dossier.",
+  fact_stale: "Les faits de ce dossier ont changé depuis l'ouverture de la page : rechargez-la et recommencez.",
+  fact_future: "Un fait n'est jamais daté dans le futur.",
+  fact_void_reason: "Indiquez le motif de la correction.",
+  fact_refused: "Ce fait ne peut pas être enregistré ou corrigé ainsi : rechargez la page.",
   changed_since_read:
     "Les données ont changé depuis leur affichage : rechargez la page et recommencez.",
   legal_name_required:

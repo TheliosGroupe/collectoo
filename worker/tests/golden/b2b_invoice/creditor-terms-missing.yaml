@@ -1,0 +1,25 @@
+# The pack's `inputs:` block (ADR-0015 « Left open », MATH-LAW-2): the client's penalty clause is a required input
+# (L441-10 II: the CGV rate, « pas de clause » or « inconnue » decide the rate). With no creditor terms recorded, the file
+# is blocked as a whole — nothing is computed, nothing allocated by the engine: the page shows the ledger's balances
+# only (M3b-1 plan §3, founder question 4). TO VALIDATE; synthetic.
+schema: golden-case/1
+case: creditor-terms-missing
+status: TO_VALIDATE
+source: "docs/design/m3b-1-plan.md §3, §7; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-6000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-6000, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+  openings:
+    - {item: F-6000, component: principal, date: 2026-04-20, amount: "1000.00"}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+expected:
+  lines: []
+  charges: []
+  statuses:
+    - {state: blocked, reason: input_missing}

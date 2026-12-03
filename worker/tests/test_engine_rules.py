@@ -29,11 +29,21 @@ from engine_helpers import (
     with_,
 )
 
+from collectoo_worker import rule_packs
 from collectoo_worker.engine import facts as f
 from collectoo_worker.engine import l313_3, limitation
 from collectoo_worker.engine.daycount import Conventions
 from collectoo_worker.engine.numbers import segment_amount as seg
+from collectoo_worker.engine.packs import Pack
 from collectoo_worker.engine.replay import Replay, replay
+
+
+def real_b2b() -> Pack:
+    """The committed b2b_invoice pack (M3b-1)."""
+    return rule_packs.load_file(
+        rule_packs.RULE_PACKS / "b2b_invoice.commercial_b2b" / "2019-04-26.r1.yaml"
+    )
+
 
 AS_WRITTEN = Conventions(first_day_offset=0, year="ACT/365F", rounding="half_up_per_line")
 
@@ -131,8 +141,19 @@ def test_a_tape_event_is_noted() -> None:
     assert "tape_event_ignored" in notes(r)
 
 
-def test_a_missing_due_date_blocks_the_item() -> None:
+def test_a_missing_due_date_blocks_the_file() -> None:
+    """The pack's `inputs:` require item.due_date (M3b-1, MATH-LAW-2; L441-10 I's default runs from
+    a receipt we do not know): the file is blocked, per item, nothing computed."""
     r = run(b2b(due=None), B2B, date(2026, 9, 30))
+    assert r.lines == () and r.charges == () and not r.computable
+    assert statuses(r) == {("blocked", "input_missing", "F-1", None)}
+
+
+def test_a_due_date_missing_where_no_input_requires_it_blocks_the_rules_that_read_it() -> None:
+    """Without the pack's `inputs:` entry, the M3a-4 behaviour: each rule anchored on the due date
+    is blocked for that item."""
+    pack = edited_pack(B2B, ("  item.due_date: {type: date, required: true}", ""))
+    r = run(b2b(due=None), B2B, date(2026, 9, 30), pack=pack)
     assert r.lines == () and r.charges == ()
     assert statuses(r) == {
         ("blocked", "due_date_missing", "F-1", "late_penalty"),
@@ -155,7 +176,7 @@ def test_b2b_rate_cases() -> None:
     assert [x[3] for x in spans(no_clause, "late_penalty")] == [12_150_000]  # ECB 2,15 % + 10
     missing = run(b2b(clause=None), B2B, through)
     assert spans(missing, "late_penalty") == []
-    assert ("blocked", "input_missing", "F-1", "late_penalty") in statuses(missing)
+    assert ("blocked", "input_missing", None, None) in statuses(missing)  # the file (M3b-1)
 
 
 def test_the_legal_rate_follows_the_owner_category() -> None:
@@ -300,7 +321,9 @@ def test_a_judgment_makes_the_file_hors_calcul_from_its_date() -> None:
 
 
 def test_a_public_body_is_hors_calcul_from_the_servicing_start() -> None:
-    r = run(b2b(public_body=True), B2B, date(2026, 9, 30))
+    """On the committed pack (its `hors_calcul_if` cites C. commande publique R2192-31; the M3a-2
+    fixture no longer carries the cause, whose text design §3.1 does not quote)."""
+    r = run(b2b(public_body=True), B2B, date(2026, 9, 30), pack=real_b2b())
     assert r.lines == () and r.charges == ()
     assert ("hors_calcul", "public_body", None, None) in statuses(r)
 
@@ -584,7 +607,9 @@ def test_two_versions_with_other_rules_over_the_period_block_the_file() -> None:
     later = edited_pack(
         B2B,
         ("effective_from: 2019-04-26", "effective_from: 2026-06-01"),
-        ('plus_pp: "10"}', 'plus_pp: "9"}'),
+        # another rule the engine computes from (M3b-1 review round 1: L441-10 II's rates are now
+        # bound to their text, so a version with another ECB margin no longer loads)
+        ("    items: [invoice]\n    when:", "    items: [invoice, instalment]\n    when:"),
     )
     r = replay(b2b(), [fixture_pack(B2B), later], tables(), through=date(2026, 9, 30))
     assert r.lines == ()
@@ -709,6 +734,88 @@ def test_the_limitation_table_forclusion() -> None:
 def test_limitation_add_period_is_cpc_641() -> None:
     assert limitation.add_period(date(2024, 2, 29), "P2Y") == date(2026, 2, 28)
     assert limitation.add_period(date(2026, 2, 10), "P5Y") == date(2031, 2, 10)
+
+
+def _b2b_limits(*events: f.Event, through: date) -> dict[str, tuple[date, date]]:
+    """F-1's prescriptions (due 2026-04-01) under the committed B2B pack's two limitation lines,
+    by their first reference: (date, uninterrupted)."""
+    r = run(b2b(events=events, claimed=()), B2B, through, pack=real_b2b())
+    assert all(x.start == date(2026, 4, 1) for x in r.limitation)
+    return {x.refs[0]: (x.date, x.uninterrupted) for x in r.limitation}
+
+
+def _ack(day: date) -> f.Event:
+    return f.Event("ACK", "acknowledgement", day)
+
+
+def _claim(day: date) -> f.Event:
+    return f.Event("CC", "court_claim_filed", day)
+
+
+L110_4_END, L34_2_END = date(2031, 4, 1), date(2027, 4, 1)
+
+
+@pytest.mark.parametrize(
+    ("events", "expected"),
+    [
+        ((), {"l110_4": L110_4_END, "cpce_l34_2": L34_2_END}),
+        # on the last day of L110-4's five years: in time, a new five years from it (2231)
+        ((_ack(L110_4_END),), {"l110_4": date(2036, 4, 1), "cpce_l34_2": L34_2_END}),
+        ((_claim(L110_4_END),), {"l110_4": date(2036, 4, 1), "cpce_l34_2": L34_2_END}),
+        # on the last day of L34-2's year: the court claim interrupts it (and the five years)
+        ((_claim(L34_2_END),), {"l110_4": date(2032, 4, 1), "cpce_l34_2": date(2028, 4, 1)}),
+        # a second act on the new period's last day interrupts again
+        (
+            (_ack(L110_4_END), _claim(date(2036, 4, 1))),
+            {"l110_4": date(2041, 4, 1), "cpce_l34_2": L34_2_END},
+        ),
+        # the day after the last day: too late, the date stands
+        ((_ack(date(2031, 4, 2)),), {"l110_4": L110_4_END, "cpce_l34_2": L34_2_END}),
+        ((_claim(date(2027, 4, 2)),), {"l110_4": date(2032, 4, 2), "cpce_l34_2": L34_2_END}),
+        ((_claim(date(2031, 4, 2)),), {"l110_4": L110_4_END, "cpce_l34_2": L34_2_END}),
+        # on the start date (the due date): inside the period, a new period from the same day —
+        # the same date, by construction; the day before the start interrupts nothing (a new
+        # period from it would end a day earlier)
+        (
+            (_ack(date(2026, 4, 1)), _claim(date(2026, 4, 1))),
+            {"l110_4": L110_4_END, "cpce_l34_2": L34_2_END},
+        ),
+        (
+            (_ack(date(2026, 3, 31)), _claim(date(2026, 3, 31))),
+            {"l110_4": L110_4_END, "cpce_l34_2": L34_2_END},
+        ),
+    ],
+    ids=[
+        "plain",
+        "ack-on-the-five-years-last-day",
+        "claim-on-the-five-years-last-day",
+        "claim-on-the-year-s-last-day",
+        "a-second-act-on-the-new-last-day",
+        "ack-the-day-after",
+        "claim-the-day-after-the-year",
+        "claim-the-day-after-the-five-years",
+        "on-the-start-date",
+        "the-day-before-the-start",
+    ],
+)
+def test_an_act_on_the_last_day_of_a_b2b_prescription_interrupts_it(
+    events: tuple[f.Event, ...], expected: dict[str, date]
+) -> None:
+    """PR #59's verifier (a surviving mutant, `start <= e.date < end`): the boundaries of
+    `limitation.dates`, on the committed B2B pack's lines. « Elle est acquise lorsque le dernier
+    jour du terme est accompli. » (C. civ. 2229, in force since 2008-06-19, read on LibreJustice on
+    2026-12-01): the prescription is not acquired before the end of its last day, so an
+    acknowledgement (2240, L110-4's line only, OQ-105) or a court claim (2241, both lines) dated on
+    that day is in time and starts a new period of the same length from its date (2231); one dated
+    the day after changes nothing. The last day is the same day N years after the due date (CPC 641
+    al. 2 « … expire le jour … de la dernière année qui porte le même quantième … »)."""
+    latest = max((e.date for e in events), default=L110_4_END)
+    found = _b2b_limits(*events, through=latest)
+    assert {ref: d for ref, (d, _) in found.items()} == expected
+    assert {ref: u for ref, (_, u) in found.items()} == {
+        "l110_4": L110_4_END,
+        "cpce_l34_2": L34_2_END,
+    }
 
 
 def test_after_an_opening_the_kept_rate_runs_on_the_capital_only_not_on_capitalised_interest() -> (

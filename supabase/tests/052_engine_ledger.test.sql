@@ -29,12 +29,14 @@ insert into public.bank_account (id, organization_id, iban, currency, label, fee
    'Fonds de tiers', 'camt053', '2026-01-01');
 
 -- The packs of the four regimes, as a generated migration writes them (the table owner)
+-- (M3b-1: the B2B pack is committed, migration 20261208090100: its identity is there already, these versions beside it)
 insert into private.rule_pack (code, claim_type_code, legal_regime, label_fr) values
   ('b2b_invoice.commercial_b2b', 'b2b_invoice', 'commercial_b2b', 'Facture (test)'),
   ('b2c_invoice.consumer_b2c', 'b2c_invoice', 'consumer_b2c', 'Facture particulier (test)'),
   ('consumer_instalment_loan.consumer_credit_pre_ccd2', 'consumer_instalment_loan', 'consumer_credit_pre_ccd2',
    'Prêt (test)'),
-  ('professional_loan.professional_credit', 'professional_loan', 'professional_credit', 'Prêt pro (test)');
+  ('professional_loan.professional_credit', 'professional_loan', 'professional_credit', 'Prêt pro (test)')
+on conflict (code) do nothing;
 insert into private.rule_pack_version (id, pack_code, effective_from, revision, schema_version, applies_by, content,
   compute_sha256, document_sha256, source_path, indices, components)
 select ('52500000-0000-0000-0000-00000000000' || n)::uuid, p, '2016-10-01', 1, 'rule-pack/1', 'accrual_day',
@@ -173,7 +175,7 @@ select private.ledger_post('00000000-0000-0000-0000-0000000052bb', 'adjustment',
 -- One engine entry through ledger_post_set: lines [item, component, amount] on 1100, mirrored on 3100
 create function pg_temp.pv(p_n text) returns uuid language sql as $$
   select v.id from private.rule_pack_version v join public.account a on a.rule_pack_code = v.pack_code
-  where a.id = pg_temp.f(p_n);
+  where a.id = pg_temp.f(p_n) and v.id::text like '52500000-%';  -- this test's versions (M3b-1: a pack is committed)
 $$;
 create function pg_temp.eng(p_n text, p_type text, p_date date, p_lines jsonb, p_key text,
                             p_meta jsonb default '{}') returns uuid language plpgsql as $$

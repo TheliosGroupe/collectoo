@@ -1,0 +1,552 @@
+"""The engine's facts from the database (M3b-1; plan docs/design/m3b-1-plan.md §5; design §5.2,
+§8.1). I/O, outside the pure package `collectoo_worker.engine`: for up to a few thousand files at
+once, set-based reads keyed by the files (one statement per table, never one per file), mapped to
+`engine.facts.Facts` and the pack versions from `private.rule_pack_version`.
+
+It never guesses. What it cannot map blocks the file with a named reason (`Block`), and the replay
+is not run:
+
+* `pack_version_missing`: the file's claim type and regime have no committed pack version;
+* `pack_content_mismatch`: a stored version whose content does not hash to its `compute_sha256`;
+* `ledger_unsupported`: an engine entry (posting is M3c-1) or an entry type on the file's
+  receivables that is not mapped below;
+* `creditor_terms_differ`: two invoices of the file under two different CGV clauses (design §2.2 #5:
+  the clause is per invoice issue date; the engine reads one per file);
+* `invoice_issue_date_missing`: an invoice without its issue date while the client has CGV terms
+  (which version applies is unknown);
+* `claim_policy_item_scope`, `contract_terms_item_scope`: a claim policy or contract terms of one
+  item (the engine reads them per file);
+* `legal_date_missing`: a surendettement or collective-proceeding hold without its legal date
+  (`private.engine_state`, M3a-3).
+
+The mapping (plan §5):
+
+* servicing start = the first ownership day; owners: category « autres cas » (`other`) when the
+  owner's billing identity is professional (M2c founder #13), none otherwise (the legal rate is then
+  blocked by the engine, never assumed). Under a mandate (`mandate_amicable`) the client is the
+  creditor since the claim arose (no assignment), so its first period reaches back to the file's
+  earliest invoice date: the pre-cut-off days a claim policy asks for (design §8.5) have a creditor.
+* the receivables' postings (book `debtor_receivable`): an opening or a correction → `Delta`; an
+  allocation → a payment (`CashEvent`, its amount what it allocated to the file, its designation
+  and policy as `private.allocation_plan` stored them, ordered by when it was posted); a direct
+  payment's correction (`source_type = 'direct_payment'`) → a direct payment; a netting → a netting
+  with its own lines (OQ-68); a reversal of a payment or a netting → its return at the reversal's
+  date, of an opening or a correction → the opposite delta at the reversal's date.
+* events (live and voided: the replay drops both), holds (Paris dates of start and end), the
+  current contract terms of the file, the client's CGV clause by invoice issue date (a portfolio's
+  own terms before the client's), the claim-policy versions of the most specific scope from its
+  first version (the broader scope's before it), the debtor's `public_body`.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
+from datetime import date, datetime
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import psycopg
+
+from collectoo_worker import rate_tables
+from collectoo_worker.engine.facts import (
+    CashEvent,
+    ClaimPolicy,
+    CreditorTerms,
+    Delta,
+    Event,
+    Facts,
+    Hold,
+    Item,
+    OwnerPeriod,
+)
+from collectoo_worker.engine.packs import COMPONENTS, Pack, canonical_json, compute_view, sha256
+from collectoo_worker.engine.rates import RateBook
+
+Conn = psycopg.Connection[Any]
+PARIS = ZoneInfo("Europe/Paris")
+#: Entry types of the engine itself (M3c-1 posts them; this slice maps none).
+ENGINE_ENTRIES = frozenset({"accrual", "charge", "capitalisation"})
+FAMILIES = ("principal", "interest", "indemnity", "other")
+
+
+@dataclass(frozen=True, slots=True)
+class Block:
+    reason: str
+    detail: str = ""
+    item_id: str | None = None
+
+
+@dataclass(frozen=True)
+class Loaded:
+    """One file: its facts and packs for the replay, what blocks it, and the ledger's figures at
+    `as_of` by family (principal, interest, indemnity, other)."""
+
+    account_id: str
+    organization_id: str
+    pack_code: str | None
+    facts: Facts | None
+    packs: tuple[Pack, ...]
+    blocked: tuple[Block, ...]
+    ledger: Mapping[str, int] = field(default_factory=dict)
+
+
+@dataclass
+class _Entry:
+    id: str
+    type: str
+    day: date
+    posted_at: datetime
+    source_type: str | None
+    reverses: str | None
+    lines: list[tuple[str, str, int]] = field(default_factory=list)  # item, component, amount
+
+
+def book(conn: Conn) -> RateBook:
+    """The rates as `public.rate_value` holds them, with their recording times."""
+    return RateBook(rate_tables.fetch_rows(conn))
+
+
+def _paris(ts: datetime | None) -> date | None:
+    return None if ts is None else ts.astimezone(PARIS).date()
+
+
+def family(component: str) -> str:
+    f = COMPONENTS.get(component, "unclassified")
+    return f if f in ("principal", "interest", "indemnity") else "other"
+
+
+def load_packs(conn: Conn, codes: Iterable[str]) -> dict[str, tuple[list[Pack], list[str]]]:
+    """Each code's versions rebuilt from `private.rule_pack_version`, and the versions whose stored
+    content does not hash to their `compute_sha256` (never replayed)."""
+    out: dict[str, tuple[list[Pack], list[str]]] = {}
+    rows = conn.execute(
+        """select v.pack_code, r.claim_type_code, r.legal_regime, r.label_fr, v.effective_from,
+                  v.revision, v.applies_by, v.content, v.compute_sha256, v.document_sha256,
+                  v.indices, v.components, v.source_path
+           from private.rule_pack_version v join private.rule_pack r on r.code = v.pack_code
+           where v.pack_code = any(%s) order by v.pack_code, v.effective_from, v.revision""",
+        (sorted(set(codes)),),
+    ).fetchall()
+    for r in rows:
+        good, bad = out.setdefault(str(r[0]), ([], []))
+        content: dict[str, Any] = dict(r[7])
+        if sha256(canonical_json(compute_view(content))) != r[8]:
+            bad.append(f"{r[0]} {r[4].isoformat()} r{r[5]}")
+            continue
+        good.append(
+            Pack(
+                code=str(r[0]),
+                claim_type=str(r[1]),
+                legal_regime=str(r[2]),
+                label_fr=str(r[3]),
+                effective_from=r[4],
+                revision=int(r[5]),
+                applies_by=str(r[6]),
+                content=content,
+                compute_sha256=str(r[8]),
+                document_sha256=str(r[9]),
+                indices=tuple(r[10]),
+                components=tuple(r[11]),
+                source_path=str(r[12]),
+            )
+        )
+    return out
+
+
+class _Batch:
+    """One set-based read of the files' facts."""
+
+    def __init__(self, conn: Conn, ids: Sequence[str], as_of: date) -> None:
+        self.conn = conn
+        self.ids = list(ids)
+        self.as_of = as_of
+        self.blocks: dict[str, list[Block]] = defaultdict(list)
+
+    def rows(self, sql: str, *args: Any) -> list[tuple[Any, ...]]:
+        return self.conn.execute(sql, (self.ids, *args)).fetchall()
+
+    def run(self) -> dict[str, Loaded]:
+        files = {
+            str(r[0]): r
+            for r in self.rows(
+                """select a.id, a.organization_id, a.client_organization_id, a.portfolio_id,
+                          a.legal_regime, a.currency, a.rule_pack_code, a.contract_date,
+                          p.mandate_id
+                   from public.account a join public.portfolio p on p.id = a.portfolio_id
+                   where a.id = any(%s::uuid[])"""
+            )
+        }
+        items = self._items()
+        owners, starts, ends = self._owners(items)
+        entries = self._entries()
+        cash, deltas, ledger = self._ledger(entries)
+        events = self._events()
+        holds = self._holds()
+        terms = self._contract_terms()
+        creditor = self._creditor_terms(files, items)
+        policies = self._policies(files)
+        public_body = self._public_body()
+        self._legal_dates()
+        packs = load_packs(self.conn, {str(r[6]) for r in files.values() if r[6] is not None})
+        out: dict[str, Loaded] = {}
+        for account, f in files.items():
+            code = None if f[6] is None else str(f[6])
+            good, bad = packs.get(code or "", ([], []))
+            if not good:
+                self.blocks[account].append(Block("pack_version_missing", code or f[4]))
+            for name in bad:
+                self.blocks[account].append(Block("pack_content_mismatch", name))
+            facts = None
+            if account in starts:
+                facts = Facts(
+                    account_id=account,
+                    legal_regime=str(f[4]),
+                    currency=str(f[5]).strip(),
+                    servicing_start=starts[account],
+                    servicing_end=ends.get(account),
+                    contract_date=f[7],
+                    items=tuple(items.get(account, ())),
+                    deltas=tuple(deltas.get(account, ())),
+                    cash=tuple(cash.get(account, ())),
+                    events=tuple(events.get(account, ())),
+                    holds=tuple(holds.get(account, ())),
+                    contract_terms=terms.get(account, {}),
+                    creditor_terms=creditor.get(account),
+                    claim_policies=tuple(policies.get(account, ())),
+                    owners=tuple(owners.get(account, ())),
+                    party_public_body=public_body.get(account),
+                )
+            else:
+                self.blocks[account].append(Block("servicing_start_missing"))
+            out[account] = Loaded(
+                account_id=account,
+                organization_id=str(f[1]),
+                pack_code=code,
+                facts=facts,
+                packs=tuple(good),
+                blocked=tuple(dict.fromkeys(self.blocks.get(account, ()))),
+                ledger=ledger.get(account, dict.fromkeys(FAMILIES, 0)),
+            )
+        return out
+
+    def _items(self) -> dict[str, list[Item]]:
+        out: dict[str, list[Item]] = defaultdict(list)
+        for r in self.rows(
+            """select account_id, id, kind, due_date, issue_date from public.claim_item
+               where account_id = any(%s::uuid[]) order by account_id, id"""
+        ):
+            out[str(r[0])].append(Item(str(r[1]), str(r[2]), r[3], r[4]))
+        return out
+
+    def _owners(
+        self, items: Mapping[str, Sequence[Item]]
+    ) -> tuple[dict[str, list[OwnerPeriod]], dict[str, date], dict[str, date]]:
+        owners: dict[str, list[OwnerPeriod]] = defaultdict(list)
+        starts: dict[str, date] = {}
+        ends: dict[str, date] = {}
+        last: dict[str, date | None] = {}
+        for r in self.rows(
+            """select o.account_id, o.valid_from, o.valid_to, o.mandate_type, b.is_professional
+               from public.claim_ownership_period o
+               left join public.billing_identity b on b.organization_id = o.owner_organization_id
+               where o.account_id = any(%s::uuid[]) order by o.account_id, o.valid_from"""
+        ):
+            account, start = str(r[0]), r[1]
+            first = account not in starts
+            if first:
+                starts[account] = start
+            last[account] = r[2]
+            if r[4] is not True:
+                continue  # not a professional: no category assumed (the legal rate is blocked)
+            if first and r[3] == "mandate_amicable":
+                days = [d for i in items.get(account, ()) for d in (i.issue_date, i.due_date) if d]
+                start = min([start, *days])
+            owners[account].append(OwnerPeriod(start, "other"))
+        for account, end in last.items():
+            if end is not None:
+                ends[account] = end
+        return owners, starts, ends
+
+    def _entries(self) -> dict[str, dict[str, _Entry]]:
+        out: dict[str, dict[str, _Entry]] = defaultdict(dict)
+        for r in self.rows(
+            """select la.account_id, e.id, e.entry_type, e.effective_date, e.posted_at,
+                      e.source_type, e.reverses_entry_id, la.claim_item_id, la.component,
+                      p.amount_minor
+               from public.ledger_account la
+               join public.ledger_posting p on p.ledger_account_id = la.id
+               join public.ledger_entry e on e.id = p.entry_id
+               where la.account_id = any(%s::uuid[]) and la.book = 'debtor_receivable'
+               order by la.account_id, e.effective_date, e.posted_at, e.id, p.line_no"""
+        ):
+            account, entry = str(r[0]), str(r[1])
+            x = out[account].get(entry)
+            if x is None:
+                x = out[account][entry] = _Entry(
+                    entry, str(r[2]), r[3], r[4], r[5], None if r[6] is None else str(r[6])
+                )
+            x.lines.append((str(r[7]), str(r[8]), int(r[9])))
+        return out
+
+    def _ledger(
+        self, entries: Mapping[str, Mapping[str, _Entry]]
+    ) -> tuple[dict[str, list[CashEvent]], dict[str, list[Delta]], dict[str, dict[str, int]]]:
+        plans = {
+            str(r[0]): (r[1], r[2])
+            for r in self.conn.execute(
+                """select entry_id, policy, designation from private.allocation_plan
+                   where entry_id = any(%s::uuid[])""",
+                ([e.id for es in entries.values() for e in es.values() if e.type == "allocation"],),
+            ).fetchall()
+        }
+        cash: dict[str, list[CashEvent]] = defaultdict(list)
+        deltas: dict[str, list[Delta]] = defaultdict(list)
+        ledger: dict[str, dict[str, int]] = {}
+        for account, es in entries.items():
+            sums = dict.fromkeys(FAMILIES, 0)
+            returned = {x.reverses: x.day for x in es.values() if x.type == "reversal"}
+            for x in es.values():
+                for _item, component, amount in x.lines:
+                    if x.day <= self.as_of:
+                        sums[family(component)] += amount
+                target = es.get(x.reverses) if x.reverses is not None else None
+                kind = (target.type if target is not None else "reversal") if x.reverses else x.type
+                if kind in ENGINE_ENTRIES or kind not in (
+                    "opening",
+                    "adjustment",
+                    "allocation",
+                    "netting",
+                ):
+                    self.blocks[account].append(Block("ledger_unsupported", f"{x.type} {x.id}"))
+                    continue
+                if x.type == "reversal":
+                    if target is not None and (
+                        target.type in ("allocation", "netting")
+                        or target.source_type == "direct_payment"
+                    ):
+                        continue  # a return, at the reversal's date (below)
+                    deltas[account].extend(Delta(i, c, x.day, a, "reversal") for i, c, a in x.lines)
+                    continue
+                total = -sum(a for _i, _c, a in x.lines)
+                order = f"{x.posted_at.isoformat()} {x.id}"
+                if x.type == "allocation":
+                    policy, designation = plans.get(x.id, (None, None))
+                    cash[account].append(
+                        CashEvent(
+                            x.id,
+                            x.day,
+                            total,
+                            "payment",
+                            designation=tuple(
+                                str(i) for i in ((designation or {}).get("item_ids") or ())
+                            ),
+                            order=order,
+                            returned_on=returned.get(x.id),
+                            policy=policy,
+                        )
+                    )
+                elif x.type == "netting":
+                    cash[account].append(
+                        CashEvent(
+                            x.id,
+                            x.day,
+                            total,
+                            "netting",
+                            order=order,
+                            returned_on=returned.get(x.id),
+                            lines=tuple((i, c, -a) for i, c, a in x.lines),
+                        )
+                    )
+                elif x.source_type == "direct_payment":
+                    cash[account].append(
+                        CashEvent(
+                            x.id,
+                            x.day,
+                            total,
+                            "direct_payment",
+                            order=order,
+                            returned_on=returned.get(x.id),
+                        )
+                    )
+                else:
+                    deltas[account].extend(Delta(i, c, x.day, a, x.type) for i, c, a in x.lines)
+            sums["total"] = sum(sums.values())
+            ledger[account] = sums
+        return cash, deltas, ledger
+
+    def _events(self) -> dict[str, list[Event]]:
+        out: dict[str, list[Event]] = defaultdict(list)
+        for r in self.rows(
+            """select account_id, id, kind, event_date, claim_item_id, details, source,
+                      voids_event_id
+               from public.account_event where account_id = any(%s::uuid[])"""
+        ):
+            out[str(r[0])].append(
+                Event(
+                    str(r[1]),
+                    str(r[2]),
+                    r[3],
+                    None if r[4] is None else str(r[4]),
+                    dict(r[5] or {}),
+                    str(r[6]),
+                    None if r[7] is None else str(r[7]),
+                )
+            )
+        return out
+
+    def _holds(self) -> dict[str, list[Hold]]:
+        out: dict[str, list[Hold]] = defaultdict(list)
+        for r in self.rows(
+            """select account_id, id, kind, started_at, ended_at from public.account_hold
+               where account_id = any(%s::uuid[])"""
+        ):
+            placed = _paris(r[3])
+            assert placed is not None  # noqa: S101 - started_at is not null
+            out[str(r[0])].append(Hold(str(r[1]), str(r[2]), placed, _paris(r[4])))
+        return out
+
+    def _contract_terms(self) -> dict[str, dict[str, Any]]:
+        out: dict[str, dict[str, Any]] = {}
+        for r in self.rows(
+            """select t.account_id, t.claim_item_id, t.terms from public.contract_terms t
+               where t.account_id = any(%s::uuid[])
+                 and not exists (select 1 from public.contract_terms s
+                                 where s.supersedes_id = t.id)"""
+        ):
+            account = str(r[0])
+            if r[1] is not None:
+                self.blocks[account].append(Block("contract_terms_item_scope", "", str(r[1])))
+                continue
+            out[account] = dict(r[2])
+        return out
+
+    def _creditor_terms(
+        self, files: Mapping[str, tuple[Any, ...]], items: Mapping[str, Sequence[Item]]
+    ) -> dict[str, CreditorTerms]:
+        b2b = {a: f for a, f in files.items() if f[4] == "commercial_b2b"}
+        if not b2b:
+            return {}
+        heads: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
+        for r in self.conn.execute(
+            """select t.client_organization_id, t.portfolio_id, t.applies_to_invoices_issued_from,
+                      t.penalty_clause, t.cgv_rate_percent, t.cgv_legal_multiple
+               from public.creditor_terms t
+               where t.client_organization_id = any(%s::uuid[])
+                 and not exists (select 1 from public.creditor_terms s
+                                 where s.supersedes_id = t.id)""",
+            (sorted({str(f[2]) for f in b2b.values()}),),
+        ).fetchall():
+            heads[str(r[0])].append(r)
+        out: dict[str, CreditorTerms] = {}
+        for account, f in b2b.items():
+            versions = heads.get(str(f[2]), [])
+            if not versions:
+                continue
+            chosen: set[CreditorTerms | None] = set()
+            # the invoices' clause; a file of credit notes only (nothing accrues on them) takes the
+            # clause of their issue dates, so the pack's required input is the client's own, never a
+            # block
+            of = [i for i in items.get(account, ()) if i.kind == "invoice"] or [
+                i for i in items.get(account, ()) if i.issue_date is not None
+            ]
+            for item in of:
+                if item.issue_date is None:
+                    self.blocks[account].append(Block("invoice_issue_date_missing", "", item.id))
+                    continue
+                chosen.add(_terms_for(versions, f[3], item.issue_date))
+            if len(chosen) > 1:
+                self.blocks[account].append(Block("creditor_terms_differ"))
+            elif chosen and (t := next(iter(chosen))) is not None:
+                out[account] = t
+        return out
+
+    def _policies(self, files: Mapping[str, tuple[Any, ...]]) -> dict[str, list[ClaimPolicy]]:
+        by_mandate: dict[str, list[tuple[Any, ...]]] = defaultdict(list)
+        for r in self.conn.execute(
+            """select mandate_id, portfolio_id, account_id, claim_item_id, version, effective_from,
+                      claimed_components, pre_cutoff, waiver_scope
+               from public.claim_policy where mandate_id = any(%s::uuid[])""",
+            (sorted({str(f[8]) for f in files.values() if f[8] is not None}),),
+        ).fetchall():
+            by_mandate[str(r[0])].append(r)
+        out: dict[str, list[ClaimPolicy]] = {}
+        for account, f in files.items():
+            rows = [
+                r
+                for r in by_mandate.get(str(f[8]), ())
+                if (r[1] is None or r[1] == f[3]) and (r[2] is None or str(r[2]) == account)
+            ]
+            if any(r[3] is not None for r in rows):
+                self.blocks[account].append(Block("claim_policy_item_scope"))
+                continue
+            scopes: dict[int, list[tuple[Any, ...]]] = defaultdict(list)
+            for r in rows:
+                scopes[2 if r[2] is not None else 1 if r[1] is not None else 0].append(r)
+            # the most specific scope from its first version; a broader one before it
+            chosen: list[tuple[Any, ...]] = []
+            cutoff: date | None = None
+            for level in sorted(scopes, reverse=True):
+                take = [r for r in scopes[level] if cutoff is None or r[5] < cutoff]
+                if take:
+                    chosen.extend(take)
+                    first = min(r[5] for r in take)
+                    cutoff = first if cutoff is None else min(cutoff, first)
+            out[account] = [
+                ClaimPolicy(r[5], frozenset(r[6]), str(r[7]), r[8], int(r[4])) for r in chosen
+            ]
+        return out
+
+    def _public_body(self) -> dict[str, bool | None]:
+        out: dict[str, bool | None] = {}
+        seen: dict[str, list[bool | None]] = defaultdict(list)
+        for r in self.rows(
+            """select ap.account_id, p.public_body from public.account_party ap
+               join public.party p on p.id = ap.party_id
+               where ap.account_id = any(%s::uuid[]) and ap.role in ('borrower', 'co_borrower')"""
+        ):
+            seen[str(r[0])].append(r[1])
+        for account, values in seen.items():
+            out[account] = (
+                True
+                if True in values
+                else False
+                if values and all(v is False for v in values)
+                else None
+            )
+        return out
+
+    def _legal_dates(self) -> None:
+        for r in self.rows(
+            """select account_id, status_reasons -> 'legal_date_missing' from private.engine_state
+               where account_id = any(%s::uuid[]) and status_reasons ? 'legal_date_missing'"""
+        ):
+            self.blocks[str(r[0])].append(
+                Block("legal_date_missing", ",".join(str(h) for h in (r[1] or ())))
+            )
+
+
+def _terms_for(
+    versions: Sequence[tuple[Any, ...]], portfolio: Any, issued: date
+) -> CreditorTerms | None:
+    """The CGV clause of an invoice issued on `issued`: the portfolio's own terms when one applies,
+    else the client's (the latest applying from on or before the issue date)."""
+    for scope in (portfolio, None):
+        applying = [v for v in versions if v[1] == scope and v[2] <= issued]
+        if applying:
+            v = max(applying, key=lambda x: x[2])
+            return CreditorTerms(
+                str(v[3]),
+                None if v[4] is None else format(v[4], "f"),
+                None if v[5] is None else format(v[5], "f"),
+            )
+    return None
+
+
+def load(conn: Conn, ids: Sequence[str], *, as_of: date) -> dict[str, Loaded]:
+    """The files' facts and packs (keyed by file id), read in one statement per table."""
+    return _Batch(conn, [str(i) for i in ids], as_of).run()
+
+
+__all__ = ["Block", "Loaded", "book", "family", "load", "load_packs"]

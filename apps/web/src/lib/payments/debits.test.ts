@@ -685,6 +685,15 @@ describe("the remittances' nightly checks (M2c-4 and its review)", () => {
     }
   });
 
+  it("words the VAT review alert so it holds on every day it fires, before and after 1 January 2027", () => {
+    // private.reference_data_alerts raises vat_pack_review from a row's review_due_on (2026-12-01) until a migration
+    // records its review, with no end date: never « avant » the 2027 recodification once it has come into force
+    expect(CHECK_LABEL.vat_pack_review).toEqual({
+      label: "Taux de TVA à revoir",
+      help: "Les textes de TVA sur lesquels s'appuie Collectoo, taux compris, ont été lus dans leur version du 1er janvier 2027 (recodification dans le CIBS) avant son entrée en vigueur : leur relecture est due et n'est pas encore enregistrée. Relisez-les et donnez votre accord ; Collectoo enregistre alors leur relecture par une modification relue.",
+    });
+  });
+
   it("never says a payout was paid before the bank's debit", () => {
     for (const code of [
       "remittance_payout_overdue",

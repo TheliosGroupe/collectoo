@@ -56,9 +56,32 @@ Legend: ✅ = text verified; ⚖️ = interpretation to validate; ❓ = not veri
 | **Interest basis** | contract rate (≥ **3 × legal rate**) or ECB MRO **+10 pts** (rate at 1 Jan for H1, 1 Jul for H2) ✅ L441-10 II | **legal rate** "other cases" (creditor is a professional) ✅ [L313-2](https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-2) | legal rate ⚖️ | contract (written) or legal rate; consumer-creditor rate if the lender is a private individual ✅ L313-2 | legal rate (creditor-status dependent) **+5 pts** from 2 months after enforceability ✅ [L313-3](https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-3) |
 | **Start events** | day after the payment date on the invoice, **no reminder needed** ✅ | **mise en demeure** ✅ [1231-6](https://librejustice.fr/norm/fr/code-civil/1231-6), [1344](https://librejustice.fr/norm/fr/code-civil/1344) | mise en demeure ⚖️ | per contract / mise en demeure | judgment date / date set by the judgment; +5 pts trigger |
 | **Capitalisation** | if contract/judgment provides, ≥ 1 year ✅ 1343-2 | same ✅ (consumer-protection limits to check ⚖️) | same ⚖️ | same | if the judgment orders it |
-| **Limitation** | 5 years ✅ L110-4 / 2224 | **2 years** ✅ L218-2 | **3 years** ✅ [Loi 89-462 art. 7-1](https://librejustice.fr/norm/fr/loi-n-89-462-du-6-juillet-1989-tendant-a-ameliorer-les-rapports-locatifs-et/7-1) (residential lease) | 5 years ✅ 2224 | **10 years** for execution ✅ [CPCE L111-4](https://librejustice.fr/norm/fr/code-des-procedures-civiles-d-execution/l111-4) |
+| **Limitation** | 5 years ✅ L110-4 / 2224 (« … si elles ne sont pas soumises à des prescriptions spéciales plus courtes. »); **1 year** from the due date for the sums due for an operator's electronic communications services, its professional customers too ✅ [C. postes et comm. électr. L34-2](https://librejustice.fr/norm/fr/code-des-postes-et-des-communications-electroniques/l34-2) al. 2, Cass. com. 4 déc. 2024 (OQ-105) | **2 years** ✅ L218-2; **1 year** for the sums due for an operator's electronic communications services ✅ C. postes et comm. électr. L34-2 al. 2 (OQ-105) | **3 years** ✅ [Loi 89-462 art. 7-1](https://librejustice.fr/norm/fr/loi-n-89-462-du-6-juillet-1989-tendant-a-ameliorer-les-rapports-locatifs-et/7-1) (residential lease) | 5 years ✅ 2224 | **10 years** for execution ✅ [CPCE L111-4](https://librejustice.fr/norm/fr/code-des-procedures-civiles-d-execution/l111-4) |
 | **Insolvency of debtor** | interest stops; €40 not claimable when payment barred ✅ [L622-28](https://librejustice.fr/norm/fr/code-de-commerce/l622-28), L441-10 | n/a (consumer → surendettement hold) | surendettement exception for rent with court-granted delays ✅ [L722-5](https://librejustice.fr/norm/fr/code-de-la-consommation/l722-5) al. 3 | — | — |
 | **Allocation order** | interest first ✅ 1343-1; €40 position ⚖️ OQ-7 | interest first ✅ | ⚖️ | interest first ✅ | per judgment / 1343-1 |
+
+### 3.3 B2B invoice pack (M3b-1 — TO VALIDATE)
+
+`worker/rule_packs/b2b_invoice.commercial_b2b/2019-04-26.r1.yaml`, applying by accrual day from 2019-04-26 (the
+ordonnance's version of L441-10). Not validated: every figure it gives is « Calcul indicatif », never a balance owed.
+
+| Rule | As built | Text |
+|---|---|---|
+| Penalties | from the day after the due date, without reminder, on the principal | L441-10 II « exigibles le jour suivant la date de règlement figurant sur la facture » ; Cass. com. 3 mars 2009 |
+| CGV rate (`cgv_rate`) | the rate as written; below 3 × the legal rate of the semester: applied as written, note « inférieur au plancher, à vérifier » | L441-10 II; OQ-54 (founder question 2) |
+| Multiple of the legal rate (`legal_rate_multiple`, new) | N × the legal rate of the creditor's category, per semester | L441-10 II; CMF L313-2; OQ-54 |
+| No clause (`no_clause`) | ECB of 1 January / 1 July + 10 points; a semester whose notice is not loaded: « provisoire » from its first day, never a guess | L441-10 II (founder question 3) |
+| Clause unknown (`unknown`) | the lower of 3 × the legal rate and ECB + 10 | OQ-54 |
+| €40 | one per late invoice, dated the day after the due date (at our servicing start when the claim policy asks for the pre-cut-off days); not counted when an opening judgment is dated on or before that day (no charge inside a stop: design §3.3 #6, LG010 — narrower than L441-10 II's own bar, an opening that « interdit le paiement à son échéance », so it claims less: OQ-56); held while the invoice is disputed (note « suspendue tant que la facture est contestée »); skipped when the seller already invoiced it; bears no interest | L441-10 II; D441-5; CJUE C-370/21 pts 23, 26, C-209/25 pt 27; OQ-56 |
+| Stops | the opening judgment (sauvegarde, redressement, liquidation) stops the penalties; a judicial delay suspends them (with a reduced rate or payments on capital first: the file is hors calcul from its date); a dispute does not stop them (OQ-56, a question for counsel) | L622-28, L641-3; C. civ. 1343-5 |
+| Hors calcul | a public buyer; a judgment (its interest is the judgment's) | R2192-31; C. civ. 1231-7 |
+| Allocation | interest first, then the €40 (`before_principal`, overridable), then principal | C. civ. 1343-1; OQ-7 |
+| Prescription (indicative) | five years from the due date, interrupted by an acknowledgement or a claim in court. **And** one year from the due date for the sums due for an operator's electronic communications services — its professional customers too — interrupted, as the engine counts it, only by a claim in court (C. civ. 2241; a letter does not interrupt it, Cass. 2e civ. 14 mai 2009; an enforcement measure, C. civ. 2244, also does but is not recorded yet; an acknowledgement, C. civ. 2240, is not counted, OQ-105): the file does not say whether the supplier is an operator, so every invoice carries both dates, the earlier being the conservative bound (review round 2); nothing displays them yet (the M3-06 alerts will) | C. com. L110-4; C. civ. 2224, 2240, 2241; C. postes et comm. électr. L34-2 al. 2; Cass. com. 4 déc. 2024, 23-18.743; Cass. 2e civ. 14 mai 2009, 08-17.063; OQ-105 |
+| Inputs | an invoice's due date and the client's clause are required: missing, the file is blocked (« Bloqué : … »), never a default (founder question 4) | design §3.3 #8 |
+
+The live calculation (« Solde et calcul » on the file page, `public.account_engine_summary`) computes each file through
+today (the days before today), beside the ledger's figures; statuses « Calcul à jour », « Provisoire », « Bloqué », « Hors
+calcul ». It posts nothing (posting is M3c-1).
 
 ## 4. Rate tables (M3a-1: loaded from the texts, one value per source)
 
@@ -186,6 +209,7 @@ capitalisation: {allowed: contract_or_judgment, min_period: P1Y}  # 1343-2
 allocation_order: [late_penalty, b2b_flat_indemnity, principal]   # 1343-1; OQ-7
 limitation:
   - {type: prescription, period: P5Y, from: due_date, ref: "L110-4"}
+  - {type: prescription, period: P1Y, from: due_date, ref: "C. postes et comm. électr. L34-2"}   # an operator's electronic communications services (M3b-1 review round 2)
 rounding: {mode: HALF_UP, at: segment_posting}
 ```
 
@@ -301,7 +325,12 @@ M3a-4: reproduced as written; 22 143,22 € under D1 — finding F2 above*)
 5. 2026-07-01 → 2026-10-31 = 122 days at 8.25 %: 7 233.81 × 8.25 % × 122/365 = **199.47 €**.
 
 **Statement at 2026-10-31: 7 233.81 + 24.92 + 199.47 = 7 458.20 € — TO VALIDATE** (no collection fees: L111-8). (*As built,
-M3a-4: reproduced; 7 455,54 € under D1.*)
+M3a-4: reproduced; 7 455,54 € under D1.* *M3b-1: on the committed pack `b2b_invoice.commercial_b2b` 2019-04-26 r1, the
+supplier's clause is recorded as a CGV clause « multiple du taux légal » of 3 (founder question 1): 7 455,54 € under D1
+and 7 458,20 € as written, through the pure path (golden cases `example-3.d1`, `example-3.as-written`) and through the
+database (the file boarded, its CGV and claim policy recorded, the 5 000,00 € paid by RF, matched and allocated by M2b:
+`test_engine_summary_integration.py`). With the clause « inconnue » the 2026 figures are the same
+(`example-3.unknown-clause`).*)
 
 ### Example 4 — B2C invoice (energy subscription)
 

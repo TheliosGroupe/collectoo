@@ -1,11 +1,13 @@
 # The €40 held while a dispute hold is active (CJUE C-370/21 pt 26 « … à moins que le débiteur ne soit pas
 # responsable de ces retards », OQ-56 default; the pack's `hold_while`): not in the balance, posted at its own date
-# once the hold is lifted. Penalties run (the hold changes no interest, design §2.2 #11): 12,92 + 20,57.
+# once the hold is lifted, and the page says why (note `charge_held`, M3b-1 review round 1, LM-2). Penalties run (the
+# hold changes no interest, design §2.2 #11): 12,92 + 20,57 — whether a dispute stops them too (directive 2011/7 art. 3
+# § 1 b, as C-370/21 pt 22 quotes it) is OQ-56's sub-question for counsel (LM-5).
 schema: golden-case/1
 case: flat-indemnity-dispute
 status: TO_VALIDATE
 source: "docs/design/m3-calculation.md §14.1 (first cases); synthetic"
-pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: fixture}
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
 conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
 as_of: 2026-09-30
 inputs:
@@ -29,3 +31,5 @@ expected:
     - {item: F-1000, component: b2b_flat_indemnity, date: 2026-05-02, amount: "40.00", held: true}
   totals: {principal: "1000.00", interest: "33.49", indemnity: "0.00", total: "1033.49"}
   statuses: []
+  notes:
+    - {code: charge_held, item: F-1000, component: b2b_flat_indemnity, date: 2026-05-02}

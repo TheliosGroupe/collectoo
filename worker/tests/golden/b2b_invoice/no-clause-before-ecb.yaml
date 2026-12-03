@@ -1,0 +1,32 @@
+# « Pas de clause » (C. com. L441-10 II: « … ce taux est égal au taux d'intérêt appliqué par la Banque centrale européenne
+# à son opération de refinancement la plus récente majoré de 10 points de pourcentage … le taux en vigueur au 1er
+# janvier … »): the ECB rate of 1 January 2027 is not loaded (its Official Journal notice is not published yet), so no
+# penalty is computed for any day of 2027-H1 — never guessed, never carried over (design §6.5; M3b-1 acceptance
+# « no_clause blocked until ECB »). The file is « provisoire » from 2027-01-01, its penalties stopped there:
+#   2026-10-16 → 2027-01-01, 77 days: 10 000,00 × (2,40 % + 10) × 77/365 = 261,5890… → 261,59.
+# The €40 falls due the day after the due date (2026-10-16). TO VALIDATE; synthetic.
+schema: golden-case/1
+case: no-clause-before-ecb
+status: TO_VALIDATE
+source: "docs/design/m3b-1-plan.md §7; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2027-02-01
+inputs:
+  account: {id: M-2000, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-10-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-2000, kind: invoice, issue_date: 2026-09-15, due_date: 2026-10-15}
+  openings:
+    - {item: F-2000, component: principal, date: 2026-10-01, amount: "10000.00"}
+  creditor_terms: {penalty_clause: no_clause}
+  claim_policy:
+    - {from: 2026-10-01, claimed: [late_penalty, b2b_flat_indemnity]}
+expected:
+  lines:
+    - {item: F-2000, component: late_penalty, from: 2026-10-16, to: 2027-01-01, days: 77, base: "10000.00", rate: "12.40", amount: "261.59"}
+  charges:
+    - {item: F-2000, component: b2b_flat_indemnity, date: 2026-10-16, amount: "40.00"}
+  totals: {principal: "10000.00", interest: "261.59", indemnity: "40.00", total: "10301.59"}
+  statuses:
+    - {state: provisional, reason: rate_missing, item: F-2000, component: late_penalty, since: 2027-01-01}

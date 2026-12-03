@@ -542,10 +542,16 @@ select is(pg_temp.approve('ap-r5-1-review', pg_temp.item((select v from t where 
   'Martin''s second run (a collection and a reversal) queued');
 select is(pg_temp.job((select v from t where k = 'r5')) ->> 'status', 'approved', 'approved: an invoice and a credit note');
 -- the VAT rate changes before the cancellation (10 % from today): the restoring invoice keeps the credited invoice's
+-- (the row in force today ends today, or makes way if it starts today; the test row runs to the next row's start)
 alter table public.vat_rate disable trigger vat_rate_guard;
-update public.vat_rate set valid_to = private.paris_today() where valid_from = '2014-01-01';
+update public.vat_rate set valid_to = private.paris_today()
+where code = 'standard' and territory = 'FR-metro' and valid_from < private.paris_today()
+  and (valid_to is null or valid_to > private.paris_today());
+delete from public.vat_rate where code = 'standard' and territory = 'FR-metro' and valid_from = private.paris_today();
 insert into public.vat_rate (code, territory, rate, valid_from, valid_to, legal_ref, legal_url)
-values ('standard', 'FR-metro', 0.1000, private.paris_today(), '2027-01-01', 'test',
+values ('standard', 'FR-metro', 0.1000, private.paris_today(),
+        (select min(valid_from) from public.vat_rate
+         where code = 'standard' and territory = 'FR-metro' and valid_from > private.paris_today()), 'test',
         'https://librejustice.fr/norm/fr/code-general-des-impots/278');
 alter table public.vat_rate enable always trigger vat_rate_guard;
 select pg_temp.as_user('04');

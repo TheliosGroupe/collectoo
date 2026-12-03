@@ -3,7 +3,7 @@ import { ActionForm } from "@/components/action-form";
 import { IdentityFields } from "@/components/identity-fields";
 import { Badge, InfoNote, Section, WidePage, buttonClass, inputClass } from "@/components/ui";
 import { staffSession } from "@/lib/auth/staff";
-import { BILLING_IDENTITY_COLUMNS, GAP_LABEL, type BillingIdentity, issuerLines } from "@/lib/remittance/terms";
+import { BILLING_IDENTITY_COLUMNS, GAP_LABEL, type BillingIdentity, firstInvoiceNumber, issuerLines } from "@/lib/remittance/terms";
 import { saveBillingIdentity, saveBillingSettings } from "../../clients/actions";
 
 type Settings = {
@@ -105,7 +105,7 @@ export default async function BillingSettingsPage() {
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-sm">
             <dt className="text-zinc-600 dark:text-zinc-400">Numérotation</dt>
             <dd data-testid="invoice-prefix">
-              {settings?.invoice_prefix ?? "FC"}-{new Date().getFullYear()}-000001 (une série par année, factures et avoirs)
+              {firstInvoiceNumber(settings?.invoice_prefix ?? "FC")} (une série par année, factures et avoirs)
             </dd>
             <dt className="text-zinc-600 dark:text-zinc-400">Factures payables sur</dt>
             <dd>{own.find((a) => a.id === settings?.own_bank_account_id)?.label ?? "non choisi"}</dd>

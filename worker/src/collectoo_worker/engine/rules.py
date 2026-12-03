@@ -373,6 +373,65 @@ def claims(
     return claimed
 
 
+# -- the pack's inputs (M3b-1; ADR-0015 « Left open », MATH-LAW-2) ---------------------------------
+
+
+@dataclass(frozen=True, slots=True)
+class InputFault:
+    """An input of the pack's `inputs:` block that the facts do not satisfy: `blocked` (required and
+    missing, or a value outside `values`) blocks the file; `hors_calcul` (a value outside `allowed`)
+    freezes it from the servicing start."""
+
+    state: str
+    reason: str  # input_missing | input_invalid | input_not_allowed
+    path: str
+    item_id: str | None = None
+
+
+def _named_kinds(content: Mapping[str, Any]) -> set[str] | None:
+    """The item kinds the pack's rules apply to (None: every kind, a rule naming no `items`)."""
+    kinds: set[str] = set()
+    for rule in (*content.get("streams", ()), *content.get("charges", ())):
+        if "items" not in rule:
+            return None
+        kinds.update(rule["items"])
+    return kinds
+
+
+def input_faults(
+    content: Mapping[str, Any], facts: Facts, value: Callable[[str], Any]
+) -> list[InputFault]:
+    """The pack's `inputs:` read against the facts: `required` (or `required_if` its condition
+    holds) and missing; a value outside `values`; outside `allowed`. An `item.*` input is required
+    of every item of a kind the pack's rules name (a credit note need not have a due date). Never a
+    default in its place (design §3.3 #8)."""
+    out: list[InputFault] = []
+    kinds = _named_kinds(content)
+    for path, spec in sorted((content.get("inputs") or {}).items()):
+        condition = spec.get("required_if") or {}
+        required = bool(spec.get("required")) or bool(
+            condition and all(value(p) == v for p, v in condition.items())
+        )
+        if path.startswith("item."):
+            attribute = path.split(".", 1)[1]
+            for item in sorted(facts.items, key=lambda i: i.id):
+                if kinds is not None and item.kind not in kinds:
+                    continue
+                if required and getattr(item, attribute, None) is None:
+                    out.append(InputFault("blocked", "input_missing", path, item.id))
+            continue
+        got = value(path)
+        if got is None:
+            if required:
+                out.append(InputFault("blocked", "input_missing", path))
+            continue
+        if "values" in spec and str(got) not in spec["values"]:
+            out.append(InputFault("blocked", "input_invalid", path))
+        if "allowed" in spec and str(got) not in spec["allowed"]:
+            out.append(InputFault("hors_calcul", "input_not_allowed", path))
+    return out
+
+
 # -- the pack version (design §7.1) ----------------------------------------------------------------
 
 

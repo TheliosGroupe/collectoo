@@ -38,6 +38,16 @@ insert into public.membership (user_id, organization_id, role) values
   ('50000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000050bb', 'admin'),
   ('50000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-0000000050a1', 'client_admin');
 
+-- M3b-1: the committed B2B pack (migration 20261208090100) set aside in this rolled-back transaction, so these tests
+-- build their own pack rows from nothing, as a generated migration writes them (the table owner may switch its
+-- append-only triggers off; they are switched back on, ALWAYS, before any test)
+alter table private.rule_pack_version disable trigger rule_pack_version_append_only;
+alter table private.rule_pack disable trigger rule_pack_append_only;
+delete from private.rule_pack_version where pack_code = 'b2b_invoice.commercial_b2b';
+delete from private.rule_pack where code = 'b2b_invoice.commercial_b2b';
+alter table private.rule_pack_version enable always trigger rule_pack_version_append_only;
+alter table private.rule_pack enable always trigger rule_pack_append_only;
+
 -- Two packs and three versions, as a generated migration writes them (the table owner) ---------------------------
 insert into private.rule_pack (code, claim_type_code, legal_regime, label_fr) values
   ('b2b_invoice.commercial_b2b', 'b2b_invoice', 'commercial_b2b', 'Facture (test)'),
@@ -490,9 +500,12 @@ select is((select array_agg(t.tgname::text || ' ' || t.tgenabled::text order by 
                                'private.rule_pack_activation'::regclass, 'public.account'::regclass)
              and (t.tgname like 'rule_pack%' or t.tgname like 'account_rule_pack_code%')),
   array['account_rule_pack_code_fixed A', 'account_rule_pack_code_on_confirm A', 'account_rule_pack_code_on_insert A',
-        'rule_pack_activation_append_only A', 'rule_pack_activation_guard A', 'rule_pack_append_only A',
-        'rule_pack_dry_run_append_only A', 'rule_pack_validation_append_only A', 'rule_pack_version_append_only A',
-        'rule_pack_version_guard A', 'rule_pack_version_stamp A'],
+        'rule_pack_activation_append_only A', 'rule_pack_activation_engine_summary_dirty A',
+        'rule_pack_activation_guard A', 'rule_pack_append_only A', 'rule_pack_dry_run_append_only A',
+        'rule_pack_validation_append_only A', 'rule_pack_validation_engine_summary_dirty A',
+        'rule_pack_version_append_only A', 'rule_pack_version_engine_summary_dirty A', 'rule_pack_version_guard A',
+        'rule_pack_version_stamp A'],  -- (M3b-1 review round 1: a version, its validation and its activation mark the
+                                        -- pack's files for the summary)
   'every rule-pack and rule_pack_code trigger is ALWAYS (it fires under session_replication_role = replica too, '
   'which this role cannot set)');
 

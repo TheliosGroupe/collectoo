@@ -81,3 +81,56 @@ M3b-1 / M3c-1). `make bench-engine` (`python -m collectoo_worker.engine_bench`),
   estimate above is what bounds the summary.
 - **Memory.** The large file's replay peaks at 1.4 MiB of Python allocations (`tracemalloc`; 690 segment lines, 200
   charges): one file at a time, so the nightly run's memory does not grow with the number of files.
+
+## Live calculation: the nightly `engine.summary` (M3-08, M3b-1)
+
+What is measured: `worker/tests/test_engine_summary_scale_integration.py` (CI `scale` job, budget 5 minutes, design §15).
+A synthetic civil B2B tape of 50,000 invoices (`generate_civil`, one file per invoice) boarded end to end (profile,
+mapping, commit, confirmation: the openings posted), the client's CGV « 3 fois le taux légal » and a claim policy from
+the legal start (penalties and the €40 from each invoice's first late day: the worst case, every day since the due date
+computed), 500 payments by RF imported, matched and allocated by M2b; then a quiet day (nothing dirty, no message) and
+the nightly: `private.queue_engine_summary_nightly()` marks every open file in one statement and sends one message per
+servicer; the `engine` consumer drains the queue (chunks of 2,000 files: the dirty rows read without a lock, the facts
+loaded set-based by `collectoo_worker.engine_db`, one replay per file through today, one write).
+
+### Result (2026-11-30, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+| Step | Time |
+|---|---|
+| Confirmation of the 50,000 files (openings posted; every file marked by its confirmation and its opening) | 18.0 s in all |
+| The CGV and the claim policy recorded (each marks the client's 50,000 files) | 0.8 s |
+| 500 payments imported, matched and allocated (each allocation marks its file) | 1.8 s |
+| **Nightly `engine.summary` of 50,000 files** | **22.1 s** (marking 0.34 s; 27 messages, 25 of them full chunks of 2,000 files) |
+| Second nightly (idempotent: the same figures) | 23.1 s (marking 0.30 s) |
+| Review round 1 (2026-12-01), the log analysed empty first (autovacuum off): confirmation / CGV and policy / 500 payments | 21.2 s / 0.5 s / 1.3 s |
+| **Review round 1: nightly of 50,000 files** (keyed chunk read, the log analysed by the nightly) | **20.3 s** (marking and analyse 0.20 s; 56 messages: one per servicer with open files in the database, the E2E's included, and the next-chunk messages) |
+| Review round 1: second nightly | 21.5 s (marking 0.27 s) |
+| **Review round 2 (2026-12-01, C. postes et comm. électr. L34-2: two limitation lines per invoice): nightly of 50,000 files** | **33.2 s** and 32.1 s on two fresh resets (marking 0.29 s / 0.26 s; 27 messages); the base 99dbe79 (one line), on the same VM the same hour: **32.6 s** (marking 0.28 s). This VM was slower than the day before: confirmation 22.1–25.5 s (base 24.3 s) against 21.2 s |
+| Review round 2: second nightly | 31.6 s and 32.7 s (base 30.2 s) |
+
+- **Review round 2 (C. postes et comm. électr. L34-2)**: every B2B invoice now computes two limitation lines (L110-4's
+  five years and L34-2's one year for the sums due for an operator's electronic communications services). The nightly's
+  difference from the base on the same VM is within the run-to-run spread (33.2 s and 32.1 s against 32.6 s); a replay
+  of example 3 measured alone costs 0.48–0.49 ms with both lines against 0.47–0.49 ms with one (5,000 replays each,
+  interleaved): about 0.01 ms a file, 0.5 s for 50,000. Budget 5 minutes.
+- The marks are a log (one row per marking, no unique key but its stamp): the first build, one row per file and a
+  per-servicer marker, measured 22.1 s too, but made a marking wait for any open transaction that had marked the same
+  file or servicer (ADR-0015 « B2B pack and live calculation »).
+- 50,000 summaries « Calcul à jour », none final (the pack is to validate); the 500 paid files' ledger figures carry
+  their allocations; nothing left dirty. ≈ 0.44 ms a file in all (load, replay, write), the replay's share ≈ 0.3 ms
+  (M3a-4's 0.52 ms for mixed small files).
+- **No lock**: the job reads the dirty rows and the facts with plain reads; its only writes are its own summary rows and
+  the dirty rows it computed, in its last statements (`test_a_run_takes_no_lock_and_a_file_changed_meanwhile_is_computed_again`:
+  a command on a file being computed returns at once, under 1.5 s with the job paused before its write). The summary
+  has no foreign key to the file (review round 1, DBC-4: its first insert held FOR KEY SHARE on the file's row until
+  the job committed, and the file's commands lock it FOR UPDATE — measured at 50–55 ms for 2,000 rows), so a command
+  never waits for the write either (`test_writing_a_file_s_first_summary_makes_no_command_wait`).
+- **Within seconds**: an event recorded through its command turns the file's summary « hors calcul » through the queue in
+  under 5 s (`test_an_event_changes_the_summary_within_seconds`, the queue purged first so it times this servicer's
+  path, not the backlog earlier modules left: review round 1, UIO-3; the message's 1 s delay included); on the page,
+  under 20 s with the page's 2 s refresh (E2E `file-calculation.spec.ts`). A change committed after a run read the
+  waiting message is computed by its own message (`test_a_change_committed_after_a_run_read_the_waiting_message_is_still_computed`).
+- **The dirty read** (review round 1, DBC-2): the log analysed empty (its state between nights), then 40,000 marks of
+  one servicer: the pre-fix self-join timed out at 10 s for a 4-mark servicer and for a 2,000-file chunk (a nested loop
+  over every mark); `private.engine_summary_dirty_chunk` reads one index entry per file (≤ files + 50 fetches, no
+  sequential read; `test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty`).

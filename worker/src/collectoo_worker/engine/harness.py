@@ -65,6 +65,7 @@ _EXPECTED = {
     "totals",
     "statuses",
     "limitation",
+    "notes",
 }
 OVERRIDE_NAMESPACE = uuid.UUID("5b0c7f8e-4a1d-5e3c-9b2a-0d6e1f7a8c91")
 
@@ -320,9 +321,14 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
     creditor = None
     if ct is not None:
         ct = r.keys(
-            ct, "inputs.creditor_terms", {"penalty_clause", "cgv_rate_percent"}, ["penalty_clause"]
+            ct,
+            "inputs.creditor_terms",
+            {"penalty_clause", "cgv_rate_percent", "legal_multiple"},
+            ["penalty_clause"],
         )
-        creditor = f.CreditorTerms(str(ct.get("penalty_clause")), ct.get("cgv_rate_percent"))
+        creditor = f.CreditorTerms(
+            str(ct.get("penalty_clause")), ct.get("cgv_rate_percent"), ct.get("legal_multiple")
+        )
     facts = f.Facts(
         account_id=str(acc.get("id")),
         legal_regime=str(acc.get("legal_regime")),
@@ -498,8 +504,14 @@ _ENTRY_KEYS: Mapping[str, tuple[set[str], list[str]]] = {
     "capitalisations": ({"item", "date", "amount", "moves"}, ["item", "date", "amount"]),
     "allocations": ({"cash", "lines", "remainder"}, ["cash", "lines"]),
     "statuses": ({"state", "reason", "item", "component", "since"}, ["state", "reason"]),
+    # M3b-1 (ADR-0015 « Left open », ENG-8): what the page shows without blocking (below the CGV
+    # floor, a charge held, barred or seller-included, a tape event ignored, a stream stopped)
+    "notes": ({"code", "item", "component", "date", "detail"}, ["code"]),
+    # `ref`: the rule's first reference, telling two lines of one kind apart (the B2C pack's L218-2
+    # and C. postes et comm. électr. L34-2 prescriptions: M3b-2 review round 1, LM-1; the B2B pack's
+    # L110-4 and C. postes et comm. électr. L34-2 prescriptions: M3b-1 review round 2)
     "limitation": (
-        {"item", "kind", "from", "date", "uninterrupted"},
+        {"item", "kind", "ref", "from", "date", "uninterrupted"},
         ["kind", "from", "date", "uninterrupted"],
     ),
 }
@@ -723,21 +735,63 @@ def _statuses(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
     return out
 
 
+def _notes(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    """Compared as a set: each expected note present with its detail (none: empty), and no other."""
+
+    def label(k: tuple[Any, ...]) -> str:
+        return " ".join(str(p) for p in k if p)
+
+    wanted = {
+        (
+            x["code"],
+            x.get("item"),
+            x.get("component"),
+            _day(x["date"]) if x.get("date") else None,
+        ): str(x.get("detail") or "")
+        for x in want
+    }
+    got = {(n.code, n.item_id, n.component, n.date): n.detail for n in result.notes}
+    out = [f"note attendue {label(k)} : absente" for k in sorted(set(wanted) - set(got), key=str)]
+    out += [
+        f"note inattendue {label(k)} ({got[k]})" for k in sorted(set(got) - set(wanted), key=str)
+    ]
+    for k in sorted(set(wanted) & set(got), key=str):
+        if wanted[k] != got[k]:
+            out.append(f"note {label(k)} : attendu « {wanted[k]} », obtenu « {got[k]} »")
+    return out
+
+
 def _limitation(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
+    """Each expected date against the line of its item, kind and — when given — first reference;
+    without `ref`, the item's only line of that kind (two of one kind need their `ref`)."""
     out: list[str] = []
-    actual = {(x.item_id or "", x.kind): x for x in result.limitation}
+    actual = list(result.limitation)
     for x in want:
-        key = (str(x.get("item") or ""), x["kind"])
+        item, kind, ref = str(x.get("item") or ""), x["kind"], x.get("ref")
         expected = (_day(x["from"]), _day(x["date"]), _day(x["uninterrupted"]))
-        got = actual.pop(key, None)
-        label = f"{key[0]} {key[1]}"
-        if got is None:
+        label = " ".join(str(p) for p in (item, kind, ref) if p)
+        found = [
+            g
+            for g in actual
+            if (g.item_id or "", g.kind) == (item, kind) and (ref is None or g.refs[:1] == (ref,))
+        ]
+        if len(found) > 1:
+            out.append(f"{label} : {len(found)} lignes, `ref` à préciser")
+            continue
+        if not found:
             out.append(f"{label} : attendue {expected[1].isoformat()}, absente")
-        elif (got.start, got.date, got.uninterrupted) != expected:
+            continue
+        got = found[0]
+        actual.remove(got)
+        if (got.start, got.date, got.uninterrupted) != expected:
             shown = " / ".join(d.isoformat() for d in expected)
             obtained = " / ".join(d.isoformat() for d in (got.start, got.date, got.uninterrupted))
             out.append(f"{label} : attendue {shown}, obtenue {obtained}")
-    out += [f"{k[0]} {k[1]} : inattendue ({g.date.isoformat()})" for k, g in actual.items()]
+    out += [
+        f"{g.item_id or ''} {g.kind} {g.refs[0] if g.refs else ''} : inattendue"
+        f" ({g.date.isoformat()})"
+        for g in actual
+    ]
     return out
 
 
@@ -750,6 +804,7 @@ _COMPARE: Mapping[str, Callable[[Any, Replay], list[str]]] = {
     "totals": _totals,
     "statuses": _statuses,
     "limitation": _limitation,
+    "notes": _notes,
 }
 
 

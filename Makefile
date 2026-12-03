@@ -63,8 +63,8 @@ eval:             ## Eval suites: AI mapping (golden datasets) and reconciliatio
 test-integration: ## Worker tests against the local stack (needs `make up`)
 	eval "$$(./scripts/local-env.sh)" && cd worker && uv run pytest -m integration
 
-worker:           ## Run the boarding, payments and remittances queue consumers against the local stack
-	eval "$$(./scripts/local-env.sh)" && cd worker && uv run collectoo-worker consume boarding payments remittances
+worker:           ## Run the boarding, payments, remittances and engine queue consumers against the local stack
+	eval "$$(./scripts/local-env.sh)" && cd worker && uv run collectoo-worker consume boarding payments remittances engine
 
 e2e:              ## Playwright against the local stack (needs make up; builds the web app first)
 	./scripts/e2e.sh

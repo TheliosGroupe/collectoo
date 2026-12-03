@@ -419,6 +419,111 @@ engine computes and plans; it never reads or writes the database (posting is M3c
   gives 22 143,22 €. As written both give 22 147,37 €.
 - Founder questions with their defaults: plan §9.
 
+## Decision — B2B pack and live calculation (M3b-1)
+
+Plan `docs/design/m3b-1-plan.md`; design §2.2 #5, §5.4, §5.5, §7.6, §13, §15, §17 row M3b-1; ROADMAP M3-08.
+
+### The first committed pack: `b2b_invoice.commercial_b2b` 2019-04-26 r1 — TO VALIDATE
+- `worker/rule_packs/b2b_invoice.commercial_b2b/2019-04-26.r1.yaml` and its generated migration
+  (`20261208090100_rule_pack_…`). Every reference read again on LibreJustice on 2026-11-30, in the version the pack
+  encodes (`versions_read`), its quote one of the plan's (`test_b2b_pack`): L441-10 II (penalties « exigibles le jour
+  suivant … » without reminder; 3 × the legal rate floor; ECB + 10 by default; the €40 « due … dans le cas où les sommes
+  dues sont réglées après cette date »; its opening bar), D441-5 (40 €), CJUE C-370/21 pt 26 and C-209/25 pt 27 (one
+  €40 per late payment, whatever the amount or the delay: OQ-56 said « not read »), Cass. com. 3 mars 2009 (no reminder,
+  no clause needed), L622-28 / L641-3 (the opening stops the penalties), L722-14, C. civ. 1343-5 (judicial delay),
+  1343-1 (interest first), L110-4 / 2224 (five years), 2240 / 2241, R2192-31 (public buyers: hors calcul) and 1231-7
+  (a judgment: hors calcul); review round 2: C. postes et comm. électr. L34-2 al. 2 and two decisions (the one year of
+  the sums due for an operator's electronic communications services beside the five years, below).
+- **Clause kinds** (`creditor_terms.penalty_clause`): `cgv_rate` (the CGV's rate, below the floor applied as written with
+  a `below_floor` note, OQ-54), `legal_rate_multiple` (new: « N × le taux légal » as written, the legal rate of the
+  creditor's category per semester times N, `times_term: creditor_terms.cgv_legal_multiple`), `no_clause` (ECB of 1
+  January / 1 July + 10; a semester not yet published: provisional `rate_missing`, never a guess), `unknown` (the lower
+  of 3 × legal and ECB + 10). Example 3's « 3 × le taux légal » is recorded as `legal_rate_multiple` 3 (founder
+  question 1).
+- **Not validated**: no `rule_pack_validation` row, `SIGNOFF.yaml` unsigned. Every figure it gives is « Calcul
+  indicatif », never a balance owed (below).
+
+### Validators (each with its named error and a failing fixture, `invalid_cases.yaml`)
+`versions_read_missing` and a `ref` on every `start`, `until` and `hors_calcul_if` entry (LR-6); `opening_stop_missing`
+(every computed stream of a `commercial_b2b` or `professional_credit` pack stops at `collective_proceeding_opened`, LR-5);
+`flat_indemnity_opening_bar`, `flat_indemnity_seller_included`, `flat_indemnity_dispute_hold`
+(new:charge-bars-not-required, for the €40); `statutory_constant` (B2B first day the day after, the €40 the day after,
+prescription P5Y citing L110-4 — review round 2: or P1Y citing C. postes et comm. électr. L34-2, from the due date —:
+new:statutory-constants); `base_bears_no_interest` (a base naming a charge that bears no interest).
+
+### Engine
+- **`inputs:` enforced** (MATH-LAW-2): a `required` (or `required_if`) input missing, or a value outside `values`, blocks
+  the file as a whole (`input_missing`, `input_invalid`; founder question 4); an `item.*` input binds the items of the
+  kinds the pack's rules name (a credit note needs no due date); a value outside `allowed` is hors calcul from the
+  servicing start (`input_not_allowed`). Never a default in its place.
+- **Golden harness**: optional `expected.notes` (ENG-8); `golden check --base <ref>` (CI: `origin/main`) refuses a
+  validation migration new against the base whose signed entry lacks a listed case, has it changed or not VALIDATED by
+  the signer (`signed_cases_incomplete`, ENG-7 part 1); older entries stay history.
+
+### Evidence of a file's facts (LAW-4 a)
+A `formal_notice`, `acceleration`, `judgment`, `judgment_enforceable` and an `enforceable_title` need a document **of the
+file** (`document.account_id`), refused otherwise (`23514`); a hold's legal-date event keeps the hold's evidence, a void
+and a tape fact need none; `creditor_terms` and `claim_policy` keep the client's documents. Existing rows untouched.
+
+### Live calculation (`engine.summary`; design §5.4, §5.5)
+- **`public.account_engine_summary`**: one row per confirmed file — `as_of` (Paris today, the days before it counted),
+  `status` (`ok | provisional | blocked | hors_calcul`), `reasons`, `notes`, the engine's principal / interest /
+  indemnity / other / total beside the ledger's (« dont comptabilisé ») and `pending_minor`, the pack version and its
+  state for the servicer (`to_validate | validated | active`), **`final` = active and `ok`** (a check constraint),
+  `inputs_hash`, `engine_version`, `stamp`. Engine figures are null when blocked or hors calcul. RLS: the portfolio's
+  staff read every row, the client's members only `final` rows (none while the pack is to validate: founder question 6);
+  no API role writes it; `private.engine_summary_write` (definer, service role only) is the only writer, keeps a newer
+  stamp and takes the file's tenant columns from the file. A rebuildable cache: **no change log** (its facts, ledger,
+  packs and rates carry theirs; founder question 7).
+- **Dirty marking**: statement triggers (ALWAYS) on `account_event`, `contract_terms`, `account_hold` (placed and
+  ended), `ledger_entry` (every non-engine entry of a file), `creditor_terms` (the client's or portfolio's files),
+  `claim_policy` (its scope's files), a file's confirmation (which also covers the tape's facts and terms boarded
+  with it: those rows mark nothing themselves, so boarding reads no file for them) and, since review round 1, the
+  debtor's `party.public_body`, the owner's `billing_identity` (inserted, or its professional flag changed), a
+  `claim_ownership_period`, a `rate_value` in force by today (the open files whose pack reads its index), a
+  `rule_pack_version`, its `rule_pack_validation` and its `rule_pack_activation` (the pack's open files; the servicer's
+  for an activation) append marks to `private.engine_summary_dirty` (a log: one row per marking, its stamp from a
+  sequence, no other unique key, so no marking ever waits for another transaction's) and send **one `summary` message
+  per transaction and servicer** on the new `engine` queue, delayed 1 s (`private.engine_summary_wake`, a
+  transaction-local flag). Never suppressed by a message another transaction left unread: a run may read that one and
+  the log before this transaction commits (review round 1, DBC-1). First built with a per-servicer marker row and one
+  dirty row per file: the db job's integration run showed a marking then waits for any open transaction that marked
+  the same servicer or file (an allocation run, a confirmation), and the allocation's gating race test waited on it.
+- **The job** (`collectoo_worker.jobs.engine.summarize`, worker `consume … engine`): one run per servicer at a time (a
+  session lock on its own autocommit connection, never in the job's transaction and never a lock a command takes; a
+  message finding a run under way queues the next, 5 s later); takes its stamp from the marks' sequence; drops its
+  servicer's other waiting messages (committed, so their marks are in the log it reads next: a burst is computed
+  once); reads up to 2,000 dirty files with their marks in one keyed scan (`private.engine_summary_dirty_chunk`; plain
+  reads, no lock), loads them (`collectoo_worker.engine_db`, one statement
+  per table), replays each through today, writes all summaries in one call (an earlier run's never overwrites a later
+  one's), deletes exactly the marks each written summary computed from (a file marked meanwhile stays dirty and is
+  computed again) and queues the next chunk itself. It never takes the allocation lock nor a file's: the summary has
+  no foreign key to the file (its first insert would hold FOR KEY SHARE on the file's row, which the file's commands
+  lock FOR UPDATE; review round 1, DBC-4). **Nightly**: pg_cron `engine-summary-nightly` (02:13 UTC) marks every open
+  file, sends one message per servicer and analyses the log (between nights it is empty, and analysed so).
+- **The loader never guesses**: what it cannot map blocks the file with a named reason — `pack_version_missing`,
+  `pack_content_mismatch` (a stored version whose content does not hash to its `compute_sha256`), `ledger_unsupported`
+  (an engine entry or an unmapped type on the receivables), `creditor_terms_differ` (two invoices under two clauses),
+  `invoice_issue_date_missing`, `claim_policy_item_scope`, `contract_terms_item_scope`, `legal_date_missing`. Mapping:
+  openings and corrections → deltas; allocations → payments (amount allocated to the file, designation and stored
+  policy, a reversal → returned at its date); a direct payment's correction → a direct payment; a netting → a netting
+  with its own lines; the owner's category « autres cas » when its billing identity is professional (founder question
+  5), a mandate's first period reaching back to the earliest invoice date (the client is the creditor since the claim
+  arose); a file of credit notes only takes the clause of their issue dates.
+- **Measured** (`docs/benchmarks/engine.md`): the nightly of 50,000 boarded B2B files in 22 s (marking 0.3 s, 27
+  messages, 25 of them full chunks of 2,000 files); CI's `scale` job runs it (`test_engine_summary_scale_integration.py`,
+  budget 5 minutes). The marks cost the 50k boarding nothing measurable (79 s; 89 s before) and the 50k allocation
+  about 4 s (54.1 s; 50.2–50.4 s before).
+
+### The file page (« Solde et calcul », « Faits de calcul », « Conditions »)
+`public.account_calc_card` (definer, the file's staff; amounts, rates and multiples as text): the summary in words
+(« Calcul indicatif au JJ/MM/AAAA » and « Barème … à valider : ces montants sont indicatifs et ne sont pas un solde dû »
+while not final; « Solde dû » only when final), the facts with their evidence and voids, a form for admins and ops
+managers (the kind's legal date and details, a document of the file, the effect said before sending) and « Corriger »
+(a void with a reason), the client's clause against this semester's floor, the claim policy and the pack. The page
+reloads every two seconds while the file is dirty: a fact recorded there shows within seconds (E2E). The CGV form gains
+« Multiple du taux légal (CGV) » (`public.record_creditor_terms`, new optional `p_cgv_legal_multiple`).
+
 ## Consequences
 - Every rate the engine will post from is traceable to a quoted text and reproducible as known at any past moment.
 - A rule pack reaches the database through its generated migration, rendered from a file the validators passed (CI
@@ -658,25 +763,190 @@ golden cases added, each failing on 0d04606 and computed by hand in exact fracti
   static test also bans a complex literal or call, `__pow__`, `__rpow__`, `__ipow__`, `__float__`, `__complex__`,
   `__builtins__`, the `builtins` module and array libraries; a method name assembled at run time is left to code review.
 
+### M3b-1 review round 1 (2026-12-01)
+Three lenses (law and money, database and cost, UI, ops and tests), 22 findings, each checked against the code and the
+texts first; every fix tested first — each new test seen failing on 2ad21de (or killing the reviewer's surviving
+mutant) — then a mutant per fix, each killed.
+- **The fact form stated the wrong legal effect** (law, medium; LM-1): a judge's delay with « taux réduit » or
+  « paiements imputés d'abord sur le capital » was announced as a suspension (1343-5 al. 4) while the engine makes the
+  file hors calcul from its date (`rules.UNIVERSAL_HORS_CALCUL`). `eventEffect` now reads both flags (the form's
+  checkboxes controlled), and words surendettement measures and an interest forfeiture (universal hors calcul too)
+  and the notice and acceleration per pack (the B2B pack computes no legal interest; an acceleration is a loan's).
+- **A change marked and never woken** (database, medium; DBC-1): a marking sent no message when one of its servicer's
+  waited unread, but that one could be read, with the log, before the marking committed: the file stayed dirty until
+  the night. Now one message per transaction and servicer, whatever waits; a run drops its servicer's other waiting
+  messages (committed, their marks visible to its read). Two-session test (commit Y, keep Z open, consume, commit Z).
+- **The dirty read quadratic** (cost, medium; DBC-2): a self-join of the log, planned (the log analysed empty) as a
+  nested loop running the chunk's subquery once per mark — over 70 s for one chunk of 40,000 marks. Now one keyed scan
+  (`private.engine_summary_dirty_chunk`: GROUP BY over the (servicer, file) index, `LIMIT`, seqscan and bitmap scans
+  off), the log's second index (on the file alone, which let the planner read a servicer's chunk through every
+  servicer's marks) dropped, the writer's mark deletion by its key (the stamp), and the nightly analyses the log
+  after marking. Reads test: the log analysed empty, 40,000 marks, a chunk reads a mark per file (≤ files + 50 index
+  fetches, no sequential read); the 50k scale run plants that state too: the nightly of 50,000 files in 20.3 s (22.1 s
+  before), the 50k boarding 80 s and allocation 58.0 s with the new marks (`docs/benchmarks/`).
+- **Inputs that marked nothing** (database and UI, medium; DBC-3, UIO-1): the debtor made a public body, the owner's
+  billing identity, an ownership period, a rate inserted or corrected, a pack's version, validation or activation left
+  the old figures « à jour » until the night. Each now marks (above); pgTAP 053 per trigger, an integration test (a rate
+  corrected → the summary recomputed, rolled back; a public body → hors calcul).
+- **« Conditions » showed tomorrow's claim policy** (UI, medium; UIO-2): the newest version (prospective) contradicted
+  the figures. `claimPolicyInForce` chooses as the loader does (the most specific scope from its first version,
+  in force on or before today), the scheduled one shown apart with its date; vitest and E2E.
+- **A command could wait for the summary's write** (database, low; DBC-4): the foreign key dropped (above); the
+  migration's « nothing here takes a lock a command waits for » is now true (test: the first write uncommitted, a
+  command on the file returns at once).
+- Lows fixed: every note the replay writes is worded in French, and a €40 held by a dispute now says so (note
+  `charge_held`; LM-2); the B2B statutory constants also bind L441-10 II's rates — the no-clause rate, every floor,
+  the unknown clause — and the €40 bearing no penalty (`statutory_constant`, five failing fixtures; LM-3); the €40 and
+  an opening on or before its own date: the docs now say what the engine does (none counted; the conservative
+  reading, golden `opening-day-after-due-date`, OQ-56's sub-question; LM-4); OQ-56 asks whether a dispute stops the
+  penalties too (LM-5, default below); INT-08 and design §6 item 3 say « provisoire », not « bloqué » (LM-6); the
+  latency test measures its own servicer (the queue purged first; UIO-3); DB-path loader tests (a payment's plan and
+  its reversal, the owners, the public body, a hold's end, the servicing end, item-scoped terms, an undated invoice,
+  the portfolio's CGV on its first day, a file's own claim policy, credit notes only, a pack that does not hash, the
+  ledger at `as_of`; UIO-4) and the job's (a provisional file keeps its figures, notes reach the row, the worst state
+  first, the pack state of several versions, a run under way re-queued, a full chunk queues the rest, facts refused
+  block one file; UIO-5); the fact form empties once saved (UIO-6); the floor words, the « activé, non à jour » notice
+  and the remaining texts pinned (UIO-7); a fixture for the €40's bar dated other than the due date and an engine test
+  of the earliest hors-calcul cause (UIO-8); « Non calculé : pas encore de barème » neutral, a missing CGV clause
+  worded as the action « À compléter : enregistrer la clause … » (UIO-9); the pack named with its French date, the
+  contract terms listed with their source, the mandate's clause named (UIO-10); « Corriger : <fait> du <date> », the
+  status announced politely (`role="status"`), row headers, and `m3-file-terms` an element screenshot of the card
+  (UIO-11); the payments' nightly-checks test compares the planted check's code, the date banners of 1 December apart
+  (UIO-12, not this slice's; the VAT tripwire stays as designed).
+
+### M3b-1 review round 2 (2026-12-01)
+One finding, from M3b-2's verifier, checked against the texts first (read on LibreJustice on 2026-12-01: C. postes et
+comm. électr. L34-2 in the version in force since 2004-07-10, C. com. L110-4 I in full, Cass. com. 4 déc. 2024,
+23-18.743 and Cass. 2e civ. 14 mai 2009, 08-17.063 in full; plan §12); the fix tested first — each new test seen failing
+on 99dbe79 — then a mutant per fix, each killed.
+- **A telecom operator's professional customer** (law, medium; new:b2b-telecom-l34-2): C. postes et comm. électr. L34-2
+  al. 2 grants its one-year prescription « … au profit de l'usager, pour les sommes dues en paiement des prestations de
+  communications électroniques d'un opérateur … », from « … la date de leur exigibilité. », and Cass. com. 4 déc. 2024
+  applied it to a SELARL's fixed, mobile and internet subscription, the year running from the exigibility its conditions
+  set (« … le onzième jour à compter de l'établissement de la facture … »); C. com. L110-4 I's five years hold « … si
+  elles ne sont pas soumises à des prescriptions spéciales plus courtes. ». The pack gave every B2B invoice L110-4's
+  five years only, `statutory_constant` refused a second, one-year line (at `limitation[1].period`), and the docs stated
+  five years without exception: four years too late for the sums due for an operator's electronic communications
+  services. Fix: the pack (r1, not on `main`, edited in place; its migration regenerated by `rule_packs write` under the
+  same name, `20261208090100_…`) carries a second prescription line, `P1Y` from `[item.due_date]`, interrupted only by a
+  court claim (C. civ. 2241; no registered letter interrupts it, Cass. 2e civ. 14 mai 2009; an acknowledgement not
+  counted, the conservative reading), citing L34-2, both decisions and 2241. Files do not say whether the creditor is an
+  operator (OQ-105, M3b-2's question widened to professional customers): every B2B invoice carries both dates, the
+  earlier the conservative bound (example 3: 01/04/2027 beside 01/04/2031). The B2B `statutory_constant` accepts each
+  period only with its text (`packs.B2B_PRESCRIPTIONS`, the shape of M3b-2's `B2C_PRESCRIPTIONS`): `P5Y` citing C. com.
+  L110-4 (newly required), `P1Y` citing C. postes et comm. électr. L34-2 and from the due date only. The golden harness
+  tells two lines of one kind apart by their first reference (`ref`, optional; ported verbatim from M3b-2 review round
+  1, its comment naming this round too). Founder question 9 of the plan.
+- **Tests** (each new one seen failing on 99dbe79): failing fixtures `r07_b2b_one_year_is_l34_2s` (without L34-2),
+  `r07_b2b_l34_2_from_the_due_date` (from an acceleration: the issue date is no limitation anchor on this branch,
+  M3b-2 adds it), `r07_b2b_five_years_is_l110_4s` (a `P5Y` citing another text, loaded before), beside
+  `r07_b2b_prescription_is_five_years` (another period); the passing
+  `test_a_b2b_pack_with_both_prescriptions_each_citing_its_text_loads`;
+  `test_each_prescription_broken_on_the_real_pack_is_refused` (four breaks of the committed pack);
+  `test_the_statutory_figures` (both lines, what interrupts each, their references);
+  `test_the_b2b_prescriptions_are_told_apart_by_their_reference` (the harness); golden `example-3.d1` (both lines) and
+  the new `prescriptions-interrupted` (an acknowledgement interrupts the five years only; a court claim within the
+  year interrupts L34-2's, one after it changes nothing): 33 cases, 0 differences.
+- **Mutants** (each planted, the three suites run, then restored), all killed: the harness ignoring `ref` (4 tests
+  failing); the text check removed (4); the due-date check removed (2); a two-year period accepted (1); the old
+  P5Y-only check (29); an acknowledgement interrupting L34-2's year (4); nothing interrupting it (4); the L34-2 line
+  removed — the finding (9).
+- **Cost**: every B2B item now computes two limitation lines; the 50k nightly measured again: 33.2 s and 32.1 s,
+  against 32.6 s for the base 99dbe79 on the same VM the same hour (20.3 s in round 1, on a faster day; a replay costs
+  about 0.01 ms more, 0.5 s for 50,000; `docs/benchmarks/engine.md`); budget 5 minutes.
+- **Verifier** (independent, old 99dbe79 against the new commit): fixed, no medium open. Texts re-read word for word;
+  17 mutants planted on the validator, the harness and the pack, all killed. Lows: the docs said L34-2's year is
+  « interrupted only by a court claim » as if it were the law, although an enforcement measure (C. civ. 2244) also
+  interrupts it — corrected: that is what the engine counts (an enforcement measure is recorded by no event yet; an
+  acknowledgement is not counted, OQ-105), and COMPLIANCE INT-14 no longer says that no period is checked against its
+  text. Left to M3b-2, which carries the same items for the B2C pack: the card's acknowledgement copy names one date
+  restarting while the L34-2 line does not move; « CPCE » also abbreviates the Code des procédures civiles
+  d'exécution in these docs; two harness and validator mutants (any reference rather than the first, a text matched
+  inside a URL rather than at its end) survive here and on M3b-2; a B2B credit note with a due date gets both lines
+  until M3b-2's `limitation.NOT_CLAIMS`. None changes a figure: no limitation date is displayed yet.
+- **The fact form's effect** (copy, medium; the verifier's first low above, taken here rather than left to M3b-2):
+  `eventEffect` said, for every pack, « La date indicative de prescription repart du … » on an acknowledgement —
+  false for C. postes et comm. électr. L34-2's year, which the pack does not interrupt by one (OQ-105) — and one date
+  « … interrompue par la demande en justice du … » on a court claim, where an invoice has two. On the B2B pack, the
+  only one on this branch, the acknowledgement now names C. com. L110-4's five years, interrupted if they run that day,
+  a new five-year period running from it (C. civ. 2240, 2231; the engine interrupts only a period that runs on the
+  fact's date), and L34-2's year left unchanged (OQ-105); the court claim names both, interrupted if they run that day,
+  « … jusqu'à l'extinction de l'instance. » (C. civ. 2241, 2242, read 2026-12-01), with no new period said to run from
+  its date; another pack's code gets a neutral sentence (« recalculées selon le barème du dossier »). The engine
+  (`limitation.dates`) still starts a new period on the claim's date: as the new period of 2231 cannot start before the
+  proceedings end, its interrupted date is a lower bound, earlier than the law's (the conservative side), unless C. civ.
+  2243 voids the interruption (« L'interruption est non avenue si le demandeur se désiste de sa demande ou laisse
+  périmer l'instance, ou si sa demande est définitivement rejetée. »), which no event records; the uninterrupted date,
+  which the alerts read (OQ-67), covers that case (COMPLIANCE INT-14). No engine change, no figure changes. Tests
+  first, each seen failing on the old copy: `card.test.ts` (both effects word for word, no « repart », no bare
+  « CPCE », no new period from a claim, another pack's neutral sentence) and the E2E `file-calculation.spec.ts` (both
+  facts selected on a B2B file); 8 mutants planted (the old copy, L34-2's year said interrupted by an acknowledgement,
+  « if they run that day » dropped, new periods from the claim's date, the B2B words on another pack's acknowledgement,
+  on its court claim and on every fact, a bare « CPCE »), all killed. M3b-2 replaces the function with copy worded
+  from the pack's lines (`limitationEffect`); its court-claim sentence (« de nouveaux délais courent du … ») must take
+  C. civ. 2242 on its rebase.
+- **Naming, scope and three test gaps** (docs and tests, low; PR #59's verifier, carried here from M3b-2 so that no
+  merged migration changes): « CPCE » is the Code des procédures civiles d'exécution in this repository (L111-8,
+  CPCE-09). Every « CPCE » this round wrote for L34-2 — the pack's reference title (« C. postes et comm. électr. art.
+  L34-2 al. 2 »; r1, not on `main`: `20261208090100_…` regenerated by `rule_packs write` under its name, byte-identical
+  to its output, `rule_packs check` passing), the `statutory_constant` messages, comments, golden cases, fixtures,
+  tests and docs — now reads « C. postes et comm. électr. »; the key `cpce_l34_2` stays (an identifier).
+  `test_the_code_des_postes_is_never_abbreviated_cpce` scans the worker, the packs, the migrations, the pgTAP tests,
+  the web and the docs but PROGRESS (55 hits before). The docs said L34-2's year covers « an electronic communications
+  operator's invoices » or « services »; its al. 2 covers « … les sommes dues en paiement des prestations de
+  communications électroniques d'un opérateur … » (read 2026-12-01): each mention now says « the sums due for an
+  operator's electronic communications services ». Two mutants that survived here — the harness matching an expected
+  `ref` anywhere in a line's references (`ref in g.refs`), the validator accepting a URL that only contains the text's
+  path (`text in u`) — are killed by M3b-2's `test_a_limitation_line_is_named_by_its_first_reference_only` and failing
+  fixture `r07_b2b_l34_2_cited_at_the_end_of_its_url` (a P1Y line citing C. postes et comm. électr. L34-2-1, repealed
+  2004-07-10, whose URL contains L34-2's path). A third, in `limitation.dates` (`start <= e.date < end`: an act dated
+  on a period's last day ignored), survived every suite; « Elle est acquise lorsque le dernier jour du terme est
+  accompli. » (C. civ. 2229, read 2026-12-01), so an act on that day is in time.
+  `test_an_act_on_the_last_day_of_a_b2b_prescription_interrupts_it` (the committed pack's two lines: an acknowledgement
+  and a court claim on L110-4's last day, a court claim on L34-2's, a second act on the new last day, each the day
+  after, the start date — the same date by construction, a new period from the same day — and the day before) kills it.
+  Each mutant survived the whole unit suite without its test and was killed with it; the new tests on the old wording
+  (the title, the fixture reasons, the scan) were seen failing on 328c838. No engine change, no figure changes.
+- **What names a line: `basis` and `scope_fr`** (format; founder question, default a). M3b-2 words the fact form's
+  prescriptions from two optional rule-pack/1 fields on a `limitation:` line and sets them in this PR's pack; set there,
+  they would edit `20261208090100_…` after #59 merges, which the forward-only check refuses. So they land here: the
+  schema fields, their validators and fixtures, the B2B lines (five years `basis: [l110_4, c_civ_2224]`; L34-2
+  `scope_fr: des prestations de communications électroniques d'un opérateur`), the migration regenerated in place.
+  `limitation_basis` refuses a basis not led by the line's first reference, naming a text the line does not cite, or
+  beside an empty or missing `ref` (on cb9cb7b an empty one raised `IndexError`; a missing one was already refused). `limitation_basis_period` refuses a basis text whose
+  quote does not state the line's period (its number in words or digits, then « an »/« ans », whole words): it reads
+  the pack's own quotes of texts read on LibreJustice (L110-4 I, 2224 « … par cinq ans … », L34-2 « … d'un an … »,
+  L218-2 « … par deux ans. »; 2240 states none), for every regime, where `statutory_constant` ties one text per period
+  for B2B only. `limitation_scope` refuses a scope that is not a whole-word span of a quote of the basis (else the first
+  reference), does not open with de, des, du, d' or pour (it is printed after the period, as a complement), has fewer
+  than three words, or repeats the period; forclusion lines included. Both fields name, never compute: outside
+  `compute_sha256` (design §7.7.4), which stays `3f14ff5f…`. Tests first, seen failing on dc06db8; 31 mutants killed,
+  among them cb9cb7b's validator, a case-folded 20-character prefix, prescription lines only, the first reference only.
+  The fact form's copy on #59 stays hard-coded and B2B-gated (`card.ts`); M3b-2 makes it data-driven from these fields.
+  No figure changes.
+  Verifier lows (2026-12-01): three fixtures close its test gaps, each seen failing on its mutant — a basis led by a
+  text that states no period (`basis[0]` was never tried), a two-word scope (« de l'événement »: the floor is three), a
+  scope opening with a word that only begins with « d » (« donné … »: not the elided « d' »). Both checks are lexical
+  and say so: `states_period` does not parse « vingt et un ans » or « 2,5 ans » (no quoted text words a period so), and
+  `limitation_scope` proves the scope is the text's words, not that it is the whole class (« pour les sommes dues »
+  would load on L34-2); the committed scope is pinned by `test_the_statutory_figures` and the pack is TO VALIDATE.
+
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
   (claiming less, never more). Default: per loan, each with its own acceleration and exclusive group, in the slice that
   boards a file with several loans (M3b-3 instalment items, M3b-4 consumer pack), with a two-loan golden case.
-- M3a-4 review round 1 (ENG-7 1): a signed entry whose listed cases are missing or changed is history, so `golden check`
-  accepts it and its rendered migration although no VALIDATED case backs the new row. Default: with M3b-1 (the first
-  signed pack), `check` compares the migrations new against the base branch with the entry's cases, every one present,
-  VALIDATED and with its listed bytes; older entries stay history.
-- M3a-4 review round 1 (ENG-8): a case cannot state the notes it expects (below the CGV floor, a charge held or barred,
-  a tape event ignored). Default: an optional `expected.notes` section with the first case that needs it (M3b-1's CGV
-  below the floor).
+- ~~M3a-4 review round 1 (ENG-7 1): a signed entry whose listed cases are missing or changed is history, so `golden
+  check` accepts it and its rendered migration although no VALIDATED case backs the new row.~~ Built with M3b-1:
+  `golden check --base origin/main` (CI) refuses a new validation migration without every listed case present,
+  VALIDATED and with its bytes (`signed_cases_incomplete`).
+- ~~M3a-4 review round 1 (ENG-8): a case cannot state the notes it expects.~~ Built with M3b-1: optional
+  `expected.notes` (first case: `cgv-below-floor`).
 - M3a-4 review round 1 (ENG-10): the inputs hash does not cover the CPC 642 working-day calendar the L313-3 step reads (a
   caller's predicate). Default: with M3c-1, when the calendar becomes a table, its version (or the answers the step read)
   enters the hash; no pack uses the step meanwhile.
-- M3a-4 review round 1 (MATH-LAW-2): the engine does not read a pack's `inputs:` block (`required`, `allowed`): a missing
-  term blocks only the rule that reads it, and the one `allowed` the fixtures use (`rate_type: [fixed]`) is enforced by
-  the universal hors-calcul causes. Default: with M3b-1, a `required` input missing blocks the file, an `allowed`
-  violation is hors calcul, each with its status.
+- ~~M3a-4 review round 1 (MATH-LAW-2): the engine does not read a pack's `inputs:` block.~~ Built with M3b-1: a
+  `required` input missing blocks the file, an `allowed` violation is hors calcul, each with its status.
 - M3a-4 review round 1 (MATH-LAW-9): design §12 and CALCULATION_RULES §6 keep example 1's and example 2's first-written
   figures beside the as-built notes (4 658,15 / 4 658,85 € and 22 143,22 € under the rules). Default: corrected once the
   founder answers plan §9 questions 1 and 2.
@@ -697,12 +967,11 @@ golden cases added, each failing on 0d04606 and computed by hand in exact fracti
   terms into `contract_terms` (M3b-3, M3b-4); a schedule file and its import (M3b-3); the INSEE legal category of a
   public body (a text to read first; ops set `party.public_body` meanwhile); voiding or superseding an enforceable title
   (none needed while nothing posts a cost; default: built with M3c-1, before the first cost posting, a void with a
-  reason ending the title's effect from its record); « Faits de calcul » and « Conditions » on the file page (M3b-1). A hold placed by mistake
+  reason ending the title's effect from its record); ~~« Faits de calcul » and « Conditions » on the file page~~ (built
+  with M3b-1; the dirty marking of the summary too, `engine_state`'s `dirty_from` stays M3c-1). A hold placed by mistake
   keeps its file blocked until ops record a date (plan founder question 1).
-- M3a-2 (LR-6, rest): a `ref` is not yet required on the entries of `until` (the L722-14 end of schedule interest), `start` and
-  `hors_calcul_if` (the schema now accepts one on every form), nor `versions_read` on a reference (only the fixtures'
-  L441-10 and L722-14 carry it). Default: required with M3b-1, whose pack is the first committed, each reference read
-  again in the version the pack encodes.
+- ~~M3a-2 (LR-6, rest): a `ref` is not yet required on `until`, `start` and `hors_calcul_if`, nor `versions_read` on a
+  reference.~~ Built with M3b-1 (`reference_missing`, `versions_read_missing`).
 - M3a-2 (new:hand-written-scan-evasion): `version_not_generated` is a text scan of each migration, a reminder against
   a mistake, not a guard against a deliberate author: SQL assembled at run time (`execute 'insert into private.' ||
   …`), an insert through a view over the table or after renaming it, passes it (each tried on this tree). Code
@@ -711,27 +980,61 @@ golden cases added, each failing on 0d04606 and computed by hand in exact fracti
 - ~~M3a-2: a validation row is not yet tied to the founder's signed `SIGNOFF.yaml` (LR-9).~~ Built with M3a-4: CI fails
   unless every migration writing `rule_pack_validation` is exactly the rendering of an entry the founder signed (« Engine
   core and golden harness », above).
-- M3a-2 (LR-5): the per-regime constraints listed under « Not validated in M3a-2 » (the L622-28 opening stop on every
-  interest stream, the L722-14 stop on every consumer stream, the consumer late interest at the loan rate on capital
+- M3a-2 (LR-5): the per-regime constraints listed under « Not validated in M3a-2 » (~~the L622-28 opening stop on
+  every interest stream~~ built with M3b-1, `opening_stop_missing`; the L722-14 stop on every consumer stream, the consumer late interest at the loan rate on capital
   only, the B2C legal interest from a `formal_notice`, the consumer calendar year). Default: each becomes a validator
   with its named error and failing fixture in the slice that ships the first pack it binds (M3b-1 to M3b-4), before
   that pack is committed.
-- M3a-2 (new:charge-bars-not-required): a charge's legal bars are not required. A €40 charge without its L441-10 II
+- M3a-2 (new:charge-bars-not-required): a charge's legal bars are not required (~~the €40's~~: built with M3b-1,
+  `flat_indemnity_opening_bar`, `flat_indemnity_seller_included`, `flat_indemnity_dispute_hold`; D312-16's remains). A €40 charge without its L441-10 II
   opening bar (« … le créancier ne peut invoquer le bénéfice de ces indemnités lorsque l'ouverture … »: `unless:
   {event: collective_proceeding_opened, on_or_before: item.due_date}`), its `seller_included` skip (OQ-56) or its
   `dispute` hold loads, and so does a D312-16 charge without `{event: surendettement_admissible, on_or_before:
   acceleration}` (L722-14, INT-11). Default: each bar required, with its named error and failing fixture, in M3b-1
   (the €40) and M3b-4 (D312-16) before the pack is committed; design §3.3 #5 and #6 also plan DB guards for them
   (M3a-3).
-- M3a-2 (new:statutory-constants): the constants a pack writes are not checked against their texts: the B2B
+- M3a-2 (new:statutory-constants): (~~B2B~~: built with M3b-1, `statutory_constant`, `base_bears_no_interest`; B2C
+  and consumer remain) the constants a pack writes are not checked against their texts: the B2B
   `conventions.first_day_offset` (L441-10 II « … exigibles le jour suivant la date de règlement … »: 1), the €40's
   `at.offset_days`, the limitation periods (R312-35 « dans les deux ans », L218-2 « … se prescrit par deux ans »), and
   a B2B penalties base naming `b2b_flat_indemnity` although its charge says `bears_interest: false`. Default: each
   checked against its quoted text, with its named error and failing fixture, in the slice that ships the pack it binds
   (M3b-1 B2B, M3b-2 B2C, M3b-4 consumer), before that pack is committed.
-- M3a-3 review round 1 (LAW-4 a): the evidence of a file's fact (`account_event`, `contract_terms`, `enforceable_title`)
+- ~~M3a-3 review round 1 (LAW-4 a)~~ (built with M3b-1: « Evidence of a file's facts », above): the evidence of a file's fact (`account_event`, `contract_terms`, `enforceable_title`)
   may be a client-level document of the file's client (`account_id` null), so a mandate could stand as a notice's
   proof. Tightening it changes the hold path too (a hold's evidence may be client-level; `place_account_hold` writes it
   on the event). Default: with M3b-1, the first pack that reads a notice, a `formal_notice`, `acceleration`, `judgment`,
   `judgment_enforceable` or `enforceable_title` needs a document of the file (the hold's legal-date event keeps the
   hold's evidence); client-level documents stay for `creditor_terms` and `claim_policy`.
+- M3b-1: a claim policy of one item and contract terms of one item block the summary (the engine reads them per file); default: per item in the slice that boards item-level terms
+  (M3b-3). The summary has no change log and no history (it is rebuilt each night); a file's past figures are the
+  ledger's once M3c-1 posts. Engine entries on a file's receivables (M3c-1) block it (`ledger_unsupported`) until the
+  loader maps them in M3c-1.
+- M3b-1: the summary's `as_of` is Paris today at compute time; a file computed late in the day keeps that day until the
+  nightly. The page polls while the file is dirty (two seconds, two minutes at most), no push.
+- M3b-1: the owner category is « autres cas » only for a client whose billing identity is professional; any other owner
+  blocks the legal-rate cases (`owner_category_missing`). A purchased debt's earlier owner is unknown: its pre-cut-off
+  days need the seller's category (M4).
+- M3b-1 review round 1 (LM-5): a dispute holds the €40 (C-370/21 pt 26 « … à moins que le débiteur ne soit pas
+  responsable de ces retards ») but not the penalties, though the directive's art. 3 § 1 b sets the same condition for
+  late-payment interest (C-370/21 pt 22). Default: the penalties keep running (L441-10 II « … exigibles … sans qu'un
+  rappel soit nécessaire »; Cass. com. 3 mars 2009 « … dues de plein droit … »; design §2.2 #11: a hold changes no
+  interest); indicative while the pack is to validate; OQ-56 asks counsel; if suspended, a stream `hold_while` (format
+  and engine) and a pack revision (founder question).
+- M3b-1 review round 1 (LM-4): the €40 is not counted when an opening is dated on or before its own date (the day after
+  the due date, or our servicing start), narrower than L441-10 II's bar (an opening on or before the due date). Default:
+  as built (claims less; LG010 refuses such a charge too); counsel's answer to OQ-56 decides whether the bar alone
+  applies to the €40 (engine and LG010 together).
+- M3b-1 review round 2 (new:b2b-telecom-l34-2, OQ-105): nothing says whether a B2B file's creditor is an electronic
+  communications operator (C. postes et comm. électr. L33-1), so every B2B invoice carries both prescriptions (L110-4's
+  five years, L34-2's one year from the due date). Nothing displays a limitation date yet; the M3-06 alerts will, and
+  must then know whether the creditor is an operator — else every B2B file would alert at one year. Default: as built
+  until M3-06; then a client attribute « opérateur de communications électroniques » keeping the one-year line to its
+  creditors (a pack revision, or the alert reading the attribute), unless the founder keeps the earlier date for every
+  file (founder question 9). The start of an operator's invoice issued later than its contract's billing period (Cass.
+  com. 4 déc. 2024 « … sous réserve du respect … de la fréquence d'émission des factures … ») stays OQ-105's
+  sub-question: the line counts from the due date the file holds.
+- M3b-1 review round 1 (UIO-4, UIO-5): three mappings still have no DB-path test — a netting's lines, a direct
+  payment (both written by the worker's payment jobs) and an engine entry blocking its file (`ledger_unsupported`;
+  no engine entry exists before M3c-1) — nor the summary's « autres sommes » with an unclassified amount (no B2B rule
+  posts one). Default: each with M3c-1, the first slice that posts from the engine and reads them back.
