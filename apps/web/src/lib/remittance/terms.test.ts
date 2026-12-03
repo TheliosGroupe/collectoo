@@ -9,6 +9,7 @@ import {
   capitalFieldValue,
   cleanSiren,
   earliestTermsStart,
+  firstInvoiceNumber,
   identityErrorCode,
   issuerLines,
   parisToday,
@@ -283,6 +284,12 @@ describe("dates of the money terms (review M2c-2)", () => {
     // summer time (UTC+2)
     expect(earliestTermsStart(new Date("2026-06-30T22:30:00Z"))).toBe("2026-07-02");
     expect(errorText("terms_too_early")).toContain("au plus tôt demain");
+  });
+  it("gives the invoice series' first number in the Paris year, as the numbering does", () => {
+    // 23:30 UTC on 31 December is already 1 January in Paris (UTC+1): the new year's series
+    expect(firstInvoiceNumber("FC", new Date("2026-12-31T23:30:00Z"))).toBe("FC-2027-000001");
+    expect(firstInvoiceNumber("FC", new Date("2026-12-31T22:59:00Z"))).toBe("FC-2026-000001");
+    expect(firstInvoiceNumber("COL", new Date("2027-06-30T22:30:00Z"))).toBe("COL-2027-000001");
   });
 });
 

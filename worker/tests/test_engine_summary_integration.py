@@ -32,13 +32,15 @@ import psycopg
 import pytest
 import yaml
 from allocation_helpers import credit, evidence, ops, statement
+from engine_helpers import carried_to
 from integration_helpers import DB, as_user, one, ready_mandate, storage
 from psycopg.types.json import Jsonb
 from statement_helpers import bank_tenant
 from stats_helpers import frozen_statistics
 
-from collectoo_worker import engine_db, golden
+from collectoo_worker import engine_db, golden, rate_tables
 from collectoo_worker.engine import harness
+from collectoo_worker.engine.rates import RateBook
 from collectoo_worker.engine.replay import replay
 from collectoo_worker.jobs import engine as engine_job
 from collectoo_worker.ledger.db import post
@@ -49,6 +51,20 @@ from collectoo_worker.runtime.queue import QueueConsumer
 pytestmark = pytest.mark.integration
 EXAMPLE_3 = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.d1.yaml"
 AS_WRITTEN = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.as-written.yaml"
+
+
+@pytest.fixture(autouse=True)
+def _rates_through_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The book every run reads (the job, its consumer, a run inside a rolled-back correction): public.rate_value's
+    rows, each index carried by a test row through today's semester once the loaded rates stop short of it
+    (engine_helpers.carried_to). These tests compute « through today »: from 2 January or 2 July until that semester's
+    arrêté is published and loaded, the product rightly says « provisoire » (tested apart), which is not what they
+    test. Until then the book is the loaded one, unchanged."""
+
+    def book(conn: psycopg.Connection[Any]) -> RateBook:
+        return carried_to(rate_tables.fetch_rows(conn), one(conn, "select private.paris_today()"))
+
+    monkeypatch.setattr(engine_db, "book", book)
 
 
 def _file(  # noqa: PLR0913 - a file: its tenant, reference, start, items and claim type

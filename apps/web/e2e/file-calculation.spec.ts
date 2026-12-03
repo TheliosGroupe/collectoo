@@ -107,6 +107,26 @@ async function claimFromLegalStart(tenant: Tenant, mandate: string) {
   );
 }
 
+/**
+ * The card's status today. The figures run through today, its own day excluded: the penalties at 3 × the legal rate
+ * (« autres cas », the client a professional) read, for their last day, yesterday's semester. While public.rate_value
+ * holds that semester (the stack's reference data) the card is « Calcul à jour »; from 2 January or 2 July until the
+ * semester's arrêté is published and loaded, the engine stops the penalties at the semester's first day and says so,
+ * never with an earlier semester's rate.
+ */
+async function expectedStatus(): Promise<string> {
+  const d = new Date(`${parisToday()}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  const [year, month] = [d.getUTCFullYear(), d.getUTCMonth() + 1];
+  const { count, error } = await adminClient()
+    .from("rate_value")
+    .select("id", { count: "exact", head: true })
+    .eq("rate_index", "legal_rate_other")
+    .eq("valid_from", `${year}-${month <= 6 ? "01" : "07"}-01`);
+  if (error) throw error;
+  return count ? "Calcul à jour" : `Provisoire : taux d'intérêt légal du ${month <= 6 ? "1ᵉʳ" : "2ᵈ"} semestre ${year} non chargé`;
+}
+
 function tomorrow(): string {
   const d = new Date(`${parisToday()}T12:00:00Z`);
   d.setUTCDate(d.getUTCDate() + 1);
@@ -160,7 +180,8 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   // « Solde et calcul »: computed by the worker within seconds of the CGV, indicative while the pack is to validate
   await page.goto(`/backoffice/dossiers/${file.id}`);
   const card = page.getByTestId("calc-card");
-  await expect(card.getByTestId("calc-status")).toHaveText("Calcul à jour", { timeout: 30_000 });
+  const calcStatus = await expectedStatus();
+  await expect(card.getByTestId("calc-status")).toHaveText(calcStatus, { timeout: 30_000 });
   await expect(card.getByTestId("calc-headline")).toHaveText(`Calcul indicatif au ${fr(parisToday())}`);
   await expect(card.getByTestId("calc-pack")).toContainText("à valider : ces montants sont indicatifs et ne sont pas un solde dû.");
   await expect(card).not.toContainText("Solde dû");
@@ -226,7 +247,7 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   await facts.getByRole("button", { name: "Corriger" }).click();
   await facts.getByLabel("Motif de la correction").fill("Jugement saisi sur le mauvais dossier");
   await facts.getByRole("button", { name: "Annuler ce fait" }).click();
-  await expect(card.getByTestId("calc-status")).toHaveText("Calcul à jour", { timeout: 20_000 });
+  await expect(card.getByTestId("calc-status")).toHaveText(calcStatus, { timeout: 20_000 });
   await expect(facts).toContainText("Annulé : Jugement saisi sur le mauvais dossier");
 });
 

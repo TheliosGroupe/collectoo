@@ -325,6 +325,12 @@ export function parisToday(now: Date = new Date()): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Paris" }).format(now);
 }
 
+/** The first number of this year's invoice series (« FC-2027-000001 »): the Paris year, as the numbering's (the issue
+ * day in Paris), never the server's UTC year, which is still the previous one from 23:00 UTC on 31 December. */
+export function firstInvoiceNumber(prefix: string, now: Date = new Date()): string {
+  return `${prefix}-${parisToday(now).slice(0, 4)}-000001`;
+}
+
 /**
  * The first day a new version of the money terms may start (review M2c-2): tomorrow in Paris at the earliest, never
  * today — a version applies by the day of the encaissement, so today's collections stay under the version in force.

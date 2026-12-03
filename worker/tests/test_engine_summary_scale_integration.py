@@ -32,10 +32,13 @@ from typing import Any
 import psycopg
 import pytest
 from allocation_helpers import credit, statement
+from engine_helpers import carried_to
 from integration_helpers import DB, as_user, board, drain, one, ready_mandate, storage
 from statement_helpers import bank_tenant
 from stats_helpers import frozen_statistics
 
+from collectoo_worker import engine_db, rate_tables
+from collectoo_worker.engine.rates import RateBook
 from collectoo_worker.jobs import engine as engine_job
 from collectoo_worker.runtime.queue import QueueConsumer
 from collectoo_worker.synth.civil import DIALECT_SPECS, generate_civil
@@ -44,6 +47,19 @@ pytestmark = pytest.mark.integration
 FILES = int(os.environ.get("SUMMARY_FILES", "50000"))
 PAID = int(os.environ.get("SUMMARY_PAID", "500"))
 BUDGET_S = 300
+
+
+@pytest.fixture(autouse=True)
+def _rates_through_today(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The book the consumer's runs read: public.rate_value's rows, each index carried by a test
+    row through today's semester once the loaded rates stop short of it (engine_helpers.carried_to;
+    the files are computed « through today », « provisoire » from 2 January or 2 July until that
+    semester's arrêté is loaded). Until then it is the loaded book, unchanged."""
+
+    def book(conn: psycopg.Connection[Any]) -> RateBook:
+        return carried_to(rate_tables.fetch_rows(conn), one(conn, "select private.paris_today()"))
+
+    monkeypatch.setattr(engine_db, "book", book)
 
 
 def _tape(tmp_path: Path) -> Path:

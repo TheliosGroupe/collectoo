@@ -24,6 +24,7 @@ from typing import Any
 
 import pytest
 import yaml
+from engine_helpers import carried_to
 
 from collectoo_worker import rate_tables
 from collectoo_worker.engine import rates
@@ -787,3 +788,29 @@ def test_the_static_test_catches_a_float(tmp_path: Path) -> None:
     ]
     assert floats and clocks
     assert rates.MICRO == 1_000_000
+
+
+def test_the_live_calculation_tests_book_carries_each_index_through_today_only_past_the_loaded() -> (
+    None
+):
+    """engine_helpers.carried_to, the book of the tests of the live calculation « through today » whatever the date:
+    while the loaded rates cover today it is the loaded book itself; past their last semester each index reads that
+    semester's value as a test row, through today's semester and no further, and no loaded value changes."""
+    loaded = rate_tables.book()
+    for today in (date(2026, 12, 3), date(2026, 12, 31)):
+        assert carried_to(loaded.rows, today).rows == loaded.rows
+    book = carried_to(loaded.rows, date(2027, 7, 2))
+    for index in INDICES:
+        last = loaded.value(index, date(2026, 7, 1))
+        assert isinstance(last, Rate)
+        for day in (date(2027, 1, 1), date(2027, 3, 31), date(2027, 7, 1), date(2027, 12, 31)):
+            carried = book.value(index, day)
+            assert isinstance(carried, Rate)
+            assert (carried.micro, carried.valid_from) == (last.micro, semester_start(day))
+            assert carried.row_id not in {r.id for r in loaded.rows}
+        assert isinstance(book.value(index, date(2028, 1, 1)), Missing)
+        for day in (date(2015, 1, 1), date(2026, 8, 15), date(2026, 12, 31)):
+            assert book.value(index, day) == loaded.value(index, day)
+    assert isinstance(
+        carried_to(loaded.rows, date(2027, 1, 1)).value("legal_rate_other", date(2027, 1, 1)), Rate
+    )

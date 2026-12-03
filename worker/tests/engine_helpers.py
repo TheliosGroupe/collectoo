@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -17,7 +17,14 @@ from collectoo_worker.engine import packs
 from collectoo_worker.engine import schedule as sc
 from collectoo_worker.engine.numbers import percent_micro
 from collectoo_worker.engine.packs import Pack
-from collectoo_worker.engine.rates import RateBook, RateRow, semester_end, semester_start
+from collectoo_worker.engine.rates import (
+    INDICES,
+    Rate,
+    RateBook,
+    RateRow,
+    semester_end,
+    semester_start,
+)
 from collectoo_worker.engine.replay import Replay, replay
 
 FIXTURES = Path(__file__).parent / "fixtures" / "rule_packs" / "valid"
@@ -77,6 +84,48 @@ def synthetic_book(values: Mapping[tuple[str, date], str]) -> RateBook:
             )
         )
     return RateBook(rows)
+
+
+def carried_to(rows: Iterable[RateRow], today: date) -> RateBook:
+    """The book of `rows` (public.rate_value's), each index carried by a test row from its last
+    loaded semester through `today`'s, at that semester's value: what a test of the live
+    calculation « through today » reads whatever the date. A semester's arrêté or ECB notice is
+    published only around its first day, so on 1 January or 1 July the loaded rates may not cover
+    today yet; the product then says « provisoire » (rate_missing, never a stale rate: tested with
+    synthetic books in test_engine_rules and test_engine_summary_rows), which is not what these
+    tests are about. A loaded row is never replaced: while the loaded rates cover today, this is
+    the loaded book itself."""
+    loaded = list(rows)
+    book = RateBook(loaded)
+    carried: list[RateRow] = []
+    for index, periodicity in INDICES.items():
+        # the semesters' rows (the ECB's 1 January / 1 July observations: the only ones read)
+        starts = [
+            r.valid_from
+            for r in loaded
+            if r.index == index and r.valid_from == semester_start(r.valid_from)
+        ]
+        if not starts:
+            continue
+        last = book.value(index, max(starts))
+        assert isinstance(last, Rate)  # a loaded semester has a value
+        start = semester_end(max(starts))
+        while start <= today:
+            end = semester_end(start) if periodicity == "semester" else start + timedelta(days=1)
+            carried.append(
+                RateRow(
+                    id=uuid.uuid5(uuid.NAMESPACE_URL, f"test:carried:{index}:{start}"),
+                    index=index,
+                    valid_from=start,
+                    valid_to=end,
+                    revision=1,
+                    micro=last.micro,
+                    supersedes_id=None,
+                    recorded_at=None,
+                )
+            )
+            start = semester_end(start)
+    return RateBook([*loaded, *carried]) if carried else book
 
 
 def _policy(

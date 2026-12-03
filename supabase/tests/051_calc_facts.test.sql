@@ -34,7 +34,7 @@ end $$;
 create function pg_temp.not_theirs(p_sql text) returns text language sql as $$
   select pg_temp.err_as('03', p_sql) || ' | ' || pg_temp.err_as('06', p_sql);
 $$;
--- today as the guards read it (private.paris_today(): the Paris day, not pg_temp.today()'s UTC one, which is the day
+-- today as the guards read it (private.paris_today(): the Paris day, not current_date's UTC one, which is the day
 -- before from 22:00 or 23:00 UTC)
 create function pg_temp.today() returns date language sql stable as $$
   select (now() at time zone 'Europe/Paris')::date;
