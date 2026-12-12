@@ -347,6 +347,13 @@ test("a payment valued before its booking counts from its value date, the card s
   await form.getByRole("button", { name: "Importer le relevé" }).click();
   await expectOwnImport(page);
   await expect(page.getByTestId("match-counts")).toContainText("Rapprochés automatiquement 100 %", { timeout: 60_000 });
+  // the worker allocates the payment after matching it, and the file's page reloads itself only while its calculation
+  // is marked to be made again: opened between the two, it would keep the figures from before the payment
+  await expect
+    .poll(async () => (await admin.from("payment").select("status").eq("account_id", account.id).single()).data?.status, {
+      timeout: 60_000,
+    })
+    .toBe("allocated");
 
   await page.goto(`/backoffice/dossiers/${account.id}`);
   const card = page.getByTestId("calc-card");

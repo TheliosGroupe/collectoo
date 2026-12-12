@@ -1,0 +1,48 @@
+# Review round 1 (LAW-5): two loans in one file of contract date 2022-06-01: PRO-2022-7 (issued 2022-06-01, example 2)
+# and PRO-2015-8, issued on 2015-06-01, before the pack's coverage (« Les contrats conclus avant cette date demeurent
+# soumis à la loi ancienne […] », ord. 2016-131 art. 9). Each loan's contract date is its own issue date: PRO-2015-8 is
+# hors calcul (outside_coverage) from our start — no indemnity, no late interest, no capitalisation, its acceleration
+# never read — and the file is not blocked by it; PRO-2022-7's figures are example 2's (981,45 €). TO VALIDATE.
+schema: golden-case/1
+case: pack-loan-before-coverage
+status: TO_VALIDATE
+source: "M3b-3 review round 1, LAW-5; ord. 2016-131 art. 9; brief C (EDC-2)"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+    - {id: PRO-2015-8, kind: loan_principal, issue_date: 2015-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+    - {item: PRO-2015-8, component: principal, date: 2025-08-20, amount: "1000.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: 
+    - {item: PRO-2022-7, seq: 38, due_date: 2025-08-10, capital: "853.90", interest: "71.45", crd_after: "19560.47"}
+    - {item: PRO-2022-7, seq: 39, due_date: 2025-09-10, capital: "856.89", interest: "68.46", crd_after: "18703.58"}
+    - {item: PRO-2015-8, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: PRO-2015-8, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, item: PRO-2022-7, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-A, kind: acceleration, date: 2025-09-30, item: PRO-2022-7, details: {notice_event_id: MED-2}}
+    - {id: MED-B, kind: formal_notice, date: 2025-09-15, item: PRO-2015-8, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-B, kind: acceleration, date: 2025-10-31, item: PRO-2015-8, details: {notice_event_id: MED-B}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges:
+    - {item: PRO-2022-7, component: contractual_indemnity, date: 2025-09-30, base: "19628.93", percent: "5", amount: "981.45"}
+  statuses:
+    - {state: hors_calcul, reason: outside_coverage, item: PRO-2015-8, since: 2025-08-20}

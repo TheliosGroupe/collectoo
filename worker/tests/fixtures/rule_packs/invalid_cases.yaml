@@ -898,3 +898,59 @@ cases:
     base: b2c
     replace: [["    period: P2Y\n", "    period: P5Y\n"]]
     expect: {code: statutory_constant, path: "limitation[0].period", reason: "se prescrit par deux ans"}
+  # -- M3b-3 (plan docs/design/m3b-3-plan.md §3): a loan pack's acceleration and L622-28's loan exception ----------------
+  # Cass. 1re civ. 3 juin 2015 « […] sans la délivrance d'une mise en demeure restée sans effet, précisant le délai dont
+  # dispose le débiteur pour y faire obstacle […] »: a loan pack's acceleration reads a notice with its delay (OQ-101)
+  - id: r10_loan_acceleration_without_its_notice
+    rule: 10
+    base: pro
+    replace: [["requires: {notice_event: formal_notice, with: regularisation_days, expired_before: acceleration}, ", ""]]
+    expect: {code: acceleration_notice_required, path: "streams[1].start", reason: "3 juin 2015"}
+  # C. com. L622-28: « […] à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale
+  # ou supérieure à un an […] » — the pack keeps the contract's rate in sauvegarde and redressement only, without the late
+  # margin: both conservative defaults (OQ-58), never the text's rule — L641-3 applies the first sentence to a
+  # liquidation, its loan exception included (Cass. com. 9 sept. 2026), and the exception covers the late interest too
+  # (Cass. com. 16 juin 2021)
+  - id: r06_loan_keep_in_liquidation
+    rule: 6
+    base: pro
+    replace: [["keep_if: {kinds: [sauvegarde, redressement], loan_term_ge: P1Y}", "keep_if: {kinds: [sauvegarde, redressement, liquidation], loan_term_ge: P1Y}"]]
+    expect: {code: opening_keep_scope, path: "streams[1].stop[0].keep_if.kinds", reason: "conservative default"}
+  - id: r06_loan_keep_with_the_margin
+    rule: 6
+    base: pro
+    replace: [["keep_rate: {term: contract_terms.contract_rate_percent}", "keep_rate: {term: contract_terms.contract_rate_percent, plus_term_pp: contract_terms.late_margin_pp}"]]
+    expect: {code: opening_keep_scope, path: "streams[1].stop[0].keep_rate", reason: "20-13.989"}
+  - id: r06_loan_keep_from_two_years
+    rule: 6
+    base: pro
+    replace: [["loan_term_ge: P1Y}", "loan_term_ge: P2Y}"]]
+    expect: {code: opening_keep_scope, path: "streams[1].stop[0].keep_if.loan_term_ge", reason: "un an"}
+  - id: r06_loan_liquidation_not_hors_calcul
+    rule: 6
+    base: pro
+    replace: [["{event: collective_proceeding_opened, kind: liquidation, ref: l641_3}, ", ""]]
+    expect: {code: liquidation_hors_calcul, path: "hors_calcul_if", reason: "25-16.955"}
+  # design §2.2 #17: « before acceleration, capital not yet due is not passed to the waterfall (held for ops) »
+  - id: r08_loan_capital_not_yet_due_not_held
+    rule: 8
+    base: pro
+    replace: [["  not_yet_due_capital: held_until_acceleration\n", ""]]
+    expect: {code: not_yet_due_capital, path: "allocation", reason: "§2.2 #17"}
+
+  # -- M3b-3 review round 1 (VAL-1) --------------------------------------------------------------------------------------
+  # OQ-107's conservative default: a professional loan's five years run from the earlier of the first unpaid instalment
+  # the replay finds and the acceleration; from the acceleration alone they would start later and claim more
+  - id: r07_loan_prescription_from_the_acceleration_only
+    rule: 7
+    base: pro
+    replace: [["legal_references:\n", "legal_references:\n  l110_4:\n    title: \"C. com. art. L110-4 I\"\n    url: https://librejustice.fr/norm/fr/code-de-commerce/l110-4\n    versions_read: [\"2013-06-17/\"]\n    read_on: 2026-12-13\n    quote: \"I.-Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans si elles ne sont pas soumises à des prescriptions spéciales plus courtes.\"\n"], ["limitation: []", "limitation: [{kind: prescription, period: P5Y, from: [acceleration], interrupted_by: [acknowledgement, court_claim_filed], ref: l110_4, basis: [l110_4]}]"]]
+    expect: {code: statutory_constant, path: "limitation[0].from", reason: "OQ-107"}
+  # C. civ. 1231-6 « Les dommages et intérêts dus à raison du retard dans le paiement d'une obligation de somme d'argent
+  # consistent dans l'intérêt au taux légal, à compter de la mise en demeure. »: the fallback for a contract without a
+  # late clause, never beside the contract's late interest
+  - id: r06_loan_fallback_beside_the_late_clause
+    rule: 6
+    base: pro
+    replace: [["    enabled_if_absent: [contract_terms.late_rate_percent, contract_terms.late_margin_pp]\n", ""]]
+    expect: {code: late_fallback_condition, path: "streams[2]", reason: "1231-6"}

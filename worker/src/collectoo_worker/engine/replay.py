@@ -15,12 +15,13 @@ or before D (design §8.3)."""
 
 from __future__ import annotations
 
+from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, NamedTuple
 
-from collectoo_worker.engine import hashing, l313_3, limitation, rules
+from collectoo_worker.engine import calendar, debts, hashing, l313_3, limitation, readings, rules
 from collectoo_worker.engine import schedule as sched
 from collectoo_worker.engine.daycount import (
     Conventions,
@@ -48,6 +49,7 @@ from collectoo_worker.engine.rates import RateBook, semester_start
 from collectoo_worker.engine.rating import RateAt, RateBlock, RateGap, Rater, is_index_rate
 from collectoo_worker.engine.timeline import OpenSegment, Value
 from collectoo_worker.payments.allocation import (
+    Allocation,
     Family,
     Line,
     Policy,
@@ -227,6 +229,103 @@ class _Stream:
     notices: tuple[date, ...] = ()  # a notice-started stream on a loan: the receipts, in order
 
 
+@dataclass
+class _Loan:
+    """What is decided so far of one loan's accelerations, in date order (review round 1, ENG-1,
+    ENG-8; round 2: superseded ones; round 3: superseded by date only, known from the facts)."""
+
+    recorded: list[tuple[date, str]] = field(default_factory=list)  # every one, the tape's too
+    #: ours resting on a notice that justifies it (`rules.acceleration_cause` None), before the file
+    #: is hors calcul: known from the facts before any reading (review round 3)
+    justified: list[tuple[date, str]] = field(default_factory=list)
+    #: the tape's dated the day of one of ours: that one, recorded with its document as the card
+    #: asks (« à enregistrer avec sa pièce »): never read, never said again (review round 3)
+    matched: tuple[str, ...] = ()
+    tape: dict[str, date] = field(default_factory=dict)  # the tape's not matched: id → date
+    final: readings.Outcome | None = None  # counted or undetermined: its later ones are not read
+    at: date | None = None  # the date of the acceleration `final` decided
+    decided: tuple[date, str] | None = None  # the latest one decided on its notice: (date, id)
+    regularised: list[str] = field(default_factory=list)
+    last: readings.Outcome | None = None  # the latest regularised
+    #: those not decided: (date, id), and why — the tape's (`missing`), ours not justified (cause)
+    open: list[tuple[tuple[date, str], str, str]] = field(default_factory=list)
+    notes: tuple[tuple[str, Day | None, str], ...] = ()
+
+    def superseded(self) -> tuple[str, ...]:
+        """The accelerations dated before the latest one the file decided on its own notice
+        (counted, undetermined or regularised): it supersedes them, so they end nothing — whichever
+        way an undetermined one goes, as a counted one after a premature one always did (review
+        round 2; golden `pack-later-notice-new-acceleration`). Review round 3: strictly before it —
+        one of its own day is not superseded, whatever the ids (golden
+        `pack-regularised-same-day-not-justified-first`, `-last`) — and the tape's matched by one of
+        ours of its day."""
+        return self.matched if self.decided is None else self._before(self.decided[0])
+
+    def superseded_in_reading(self, day: date) -> tuple[str, ...]:
+        """In a reading of another loan's acceleration dated `day` (`_Run._so_far`, this loan
+        having nothing counted or undetermined that the reading counts), this loan's accelerations
+        the file supersedes, within what the reading reads — known from the facts and `day`, never
+        « so far » (review round 3), never past a final one (round 4): those dated before its first
+        acceleration justified by its notice dated on or after `day`, else before its last one
+        justified (the tape's matched by one of ours always).
+
+        Why these are the file's: the loans' accelerations are decided in date order, so this
+        loan's dated before `day` are decided; one of them counted or undetermined dated after the
+        reading's end hides nothing the reading reads (all it reads is dated before it, superseded
+        in both), and one dated by its end is the reading's counted one or makes it undetermined.
+        Otherwise the first justified one on or after `day`, J, is decided by the file: past the
+        reading's end it supersedes everything the reading reads; by its end — which then is our
+        start, the delay read having ended before it and `day` — J's own delay ended before our
+        start too, so J is counted or undetermined, never regularised (`_probe` reads no
+        « paid » before our start): final, it ends the loan's schedule on its day in both and the
+        file reads none of the loan's later ones (golden `pack-two-loans-before-start-other-final`,
+        `-same-day-before-start-payment`; on 7f61f42 the last justified one superseded J). With
+        none on or after `day`, every justified one was decided before it, regularised, and the
+        latest supersedes (golden `pack-two-loans-other-superseded-after`, `-between`)."""
+        later = [d for d, _ in self.justified if d >= day]
+        anchor = min(later) if later else max((d for d, _ in self.justified), default=None)
+        return self.matched if anchor is None else self._before(anchor)
+
+    def _before(self, day: date) -> tuple[str, ...]:
+        """The tape's matched and every acceleration dated strictly before `day`."""
+        return (
+            *self.matched,
+            *(i for d, i in self.recorded if d < day and i not in self.matched),
+        )
+
+    def outcome(self) -> readings.Outcome:
+        done, gone = tuple(self.regularised), self.superseded()
+        # a seller's acceleration superseded is said, « à vérifier » (review round 3; OQ-106: the
+        # engine judges no waiver of it; founder question 30)
+        notes = self.notes
+        if self.decided is not None:
+            by = self.decided[0].isoformat()
+            notes += tuple(
+                ("tape_acceleration_superseded", self.tape[i], by) for i in gone if i in self.tape
+            )
+        if self.final is not None:
+            # an undetermined one carries its acceleration's date (the card names it)
+            day = self.final.date if self.final.state == readings.COUNTED else self.at
+            return replace(self.final, date=day, notes=notes, regularised=done, superseded=gone)
+        # every acceleration neither decided nor superseded ends the schedule (claims less) and
+        # is said, each by its date (review round 1, ENG-8; round 2)
+        left = sorted(x for x in self.open if x[0][1] not in gone)
+        if left:
+            (day, _id), state, detail = left[0]
+            return readings.Outcome(
+                state,
+                day,
+                detail,
+                notes=notes,
+                regularised=done,
+                superseded=gone,
+                also=tuple((s, k[0], d) for k, s, d in left[1:]),
+            )
+        if self.last is not None:
+            return replace(self.last, notes=notes, regularised=done, superseded=gone)
+        return readings.Outcome(readings.NOT_STARTED, notes=notes)
+
+
 def replay(  # noqa: PLR0913 - every input of a replay, all but the facts by keyword
     facts: Facts,
     packs: Sequence[Pack],
@@ -240,8 +339,257 @@ def replay(  # noqa: PLR0913 - every input of a replay, all but the facts by key
     return _Run(facts, packs, book, through, known_at, conventions, working_day).result()
 
 
+#: The arrears a notice claims are the contract's (M3b-3 plan §5.2): the capital due and the
+#: schedule's interest échu, never the late interest or a charge.
+ARREARS_INTEREST = ("contractual_interest",)
+#: The interest échu the seller declares at our start (EU 3.10), whose instalment the file does not
+#: say: an instalment's a notice claims, or none's (review round 9, `_Run._probe` reads both).
+SELLER_INTEREST = "accrued_interest"
+
+
+def _first_clear(owed: Callable[[int], int], top: int) -> int:
+    """The least share, 0 to `top`, that leaves nothing of `owed`, which never rises with it; `top`
+    when none does."""
+    return min(bisect_left(range(top + 1), True, key=lambda x: owed(x) <= 0), top)
+
+
+# One imputation's outcomes, each with the least share `x` of the seller's interest that gives it
+# (`_Arrears`): two that differ, differ for some share — not only when one outcome is missing.
+type Steps = tuple[tuple[str, int], ...]
+
+
+class _Reading(NamedTuple):
+    """What one probe replay gives: by each imputation of the payments and credits (`_Arrears`), its
+    outcomes for each reading of the seller's declared interest, and the first payment the order of
+    the file's debts counts from."""
+
+    ways: tuple[tuple[Steps, ...], tuple[Steps, ...]]
+    contested: str | None
+
+
+class _Arrears:
+    """A notice's arrears in one reading's replay (`_Run._probe`): the instalments due by its
+    receipt, their capital and their interest (`interest`: the components read as theirs), and what
+    the day read (its receipt, or our start when received before it) and the delay's last day leave
+    of them, by each imputation of the file's payments and credits (review round 8; OQ-108, founder
+    question 35). No text read says which decides a notice's delay: both are read (brief B2).
+
+    * As the pack books them: the interest of every instalment due first (C. civ. 1343-1 « Le
+      paiement partiel s'impute d'abord sur les intérêts. »), the late or legal interest and the
+      charges in their rank, then the capital — so a payment may pay another sum before the
+      notice's capital. Money dated before our start is booked at it (founder question 10): what it
+      paid of the notice's capital at its own date (brief B2) is read there, not on the interest of
+      an instalment due after it (`_at_own_date`).
+    * On the notice's instalments first, the oldest (C. civ. 1342-10): all the money paid on the
+      loan, whatever the pack books it on — a later instalment's interest, or the legal interest run
+      since the receipt, the seller's late interest or indemnity (review round 9,
+      new:oldest-first-reading-ignores-legal-and-other-interest-booked: on d51f10e those stayed
+      paid, and an acceleration was counted for 0,39 € of legal interest) — but never an
+      instalment not yet due, nor what a payment returned since had paid.
+
+    `x` below: the interest booked at our start may be, from none to all of it up to theirs, that of
+    the instalments due after the receipt and before our start (review round 7: the seller's
+    payments do not say whose it is, nor a correction): a reading gives every outcome some `x`
+    gives."""
+
+    def __init__(  # noqa: PLR0913, PLR0917 - the replay, the loan and the notice's delay
+        self,
+        run: _Run,
+        item: Item,
+        receipt: date,
+        at: date,
+        cash: Sequence[CashEvent],
+        interest: tuple[str, ...],
+    ) -> None:
+        assert run.watched is not None  # noqa: S101 - the reading watched `read`
+        self.run, self.item, self.receipt, self.at = run, item, receipt, at
+        self.interest = interest
+        self.read = max(receipt, run.start)
+        self.lines = run.schedule_of[item.id]
+        self.own = {c.id: c.date for c in cash}
+        # the money there when the notice was received: made before it at its own date, not returned
+        # by it — nor read twice when the bank took back a part of it since (`readings.in_time`)
+        there = readings.in_time([c for c in cash if c.date < receipt], receipt)
+        self.there = {c.id for c in there if c.returned_on is None}
+        self.before = sum(x.interest_minor for x in self.lines if receipt < x.due_date < run.start)
+        self.top = max(self._booked(self.read), self._booked(at))
+        self.found = self._claimed(run.watched, self.read)
+        self.left = self._claimed(run.arrears_balances(item.id, at), at)
+        self.claims: dict[date, int] = {}
+
+    def outcomes(self, *, known: bool) -> tuple[Steps, Steps]:
+        """The outcomes as the pack books the money, then on the notice's instalments first;
+        `known`: whether the delay ended on our start or after it (before it, the seller's undated
+        payments decide what the opening does not show unpaid)."""
+        return (
+            self._outcomes(self._pack_found, self._pack_left, known=known),
+            self._outcomes(self._oldest_found, self._oldest_left, known=known),
+        )
+
+    def _outcomes(
+        self, found: Callable[[int], int], left: Callable[[int], int], *, known: bool
+    ) -> Steps:
+        out: dict[str, int] = {}
+        # `found` and `left` never rise with the share: none of it, then the least that leaves
+        # nothing of each, give every outcome and where it begins
+        for x in sorted({0, _first_clear(left, self.top), _first_clear(found, self.top)}):
+            if left(x) > 0:
+                outcome = readings.UNPAID
+            elif not known:
+                outcome = readings.UNKNOWN
+            else:
+                outcome = readings.NOTHING_DUE if found(x) <= 0 else readings.PAID
+            out.setdefault(outcome, x)
+        return tuple(out.items())
+
+    # -- as the pack books the money ---------------------------------------------------------------
+
+    def _pack_found(self, x: int) -> int:
+        """Unpaid at the receipt: less our money dated before it that is booked at our start, when
+        the notice was received on it or before (review round 9,
+        new:early-money-before-receipt-on-our-start-said-paid: on d51f10e the notice was said
+        complied with, though nothing was left unpaid when it was received)."""
+        capital, interest = self.found
+        earlier = [r for r in self._made_before() if r.date == self.read]
+        on_interest, on_capital = self._at_own_date(x, earlier)
+        return capital + max(interest - x, 0) - on_interest - on_capital
+
+    def _pack_left(self, x: int) -> int:
+        """Unpaid at the delay's end: the interest below nothing when the interest of an instalment
+        due after the receipt was paid, or credited: it never paid the notice's capital — but for
+        our money dated before our start, booked at it on the interest of instalments due since,
+        that paid that capital at its own date; less what our later money, had that interest been
+        left to it, would not have paid of capital."""
+        capital, interest = self.left
+        rest = interest - x
+        if rest > 0 or self.receipt >= self.run.start:
+            return capital + max(rest, 0)
+        placed = self._in_place(self.at)
+        early = [r for r in placed if self.own[r.cash_id] < self.run.start]
+        _on_interest, on_capital = self._at_own_date(x, early)
+        booked = sum(self._on(r, ("principal",)) for r in placed)
+        return capital + max(rest, min(booked - on_capital, 0))
+
+    def _at_own_date(self, x: int, money: Sequence[CashResult]) -> tuple[int, int]:
+        """What `money`, dated before our start and booked at it, pays at its own dates of the
+        interest and of the capital, in the pack's order: never the interest of an instalment due
+        since."""
+        paid = [0, 0, 0]  # what ranks before the interest, the interest, what ranks after it
+        capital = 0
+        for r in sorted(money, key=lambda r: self.own[r.cash_id]):
+            since = sum(
+                line.interest_minor
+                for line in self.lines
+                if self.own[r.cash_id] < line.due_date < self.run.start
+            )
+            ahead, behind = self._others(Policy.from_json(r.policy))
+            rest = self._on(r, tuple(COMPONENTS))
+            for n, owed in enumerate((ahead, self.found[1] - min(x, since), behind)):
+                now = max(min(rest, owed - paid[n]), 0)
+                paid[n] += now
+                rest -= now
+            capital += rest
+        return paid[1], capital
+
+    def _others(self, policy: Policy) -> tuple[int, int]:
+        """The loan's other sums unpaid at our start that `policy` pays before the capital: those
+        before the interest, those after it."""
+        assert self.run.watched is not None  # noqa: S101 - as in `__init__`
+        limit = policy.family_rank(Family.PRINCIPAL)
+        out = [0, 0]
+        for c, amount in self.run.watched.items():
+            rank = policy.family_rank(_FAMILY[c])
+            if c not in self.interest and rank is not None and limit is not None and rank < limit:
+                first = COMPONENT_ORDER[c] < min(COMPONENT_ORDER[i] for i in self.interest)
+                out[0 if rank == 0 and first else 1] += max(amount, 0)
+        return out[0], out[1]
+
+    # -- on the notice's instalments first ---------------------------------------------------------
+
+    def _oldest_found(self, x: int) -> int:
+        return self._oldest(x, self.read, self._made_before())
+
+    def _oldest_left(self, x: int) -> int:
+        return self._oldest(x, self.at, self._in_place(self.at))
+
+    def _oldest(self, x: int, day: date, money: Sequence[CashResult]) -> int:
+        """What is unpaid on `day` of the notice's instalments, each payment of `money` paying what
+        of them was due and unpaid when it was booked; a netting, only what it was set against."""
+        paid = 0
+        for r in money:
+            amount = (
+                self._on(r, ("principal", *self.interest))
+                if r.kind == "netting"
+                else r.amount_minor
+                - sum(line.amount_minor for line in r.lines if line.item_id != self.item.id)
+            )
+            paid += max(min(amount, self._unpaid(x, r.date) - paid), 0)
+        return self._unpaid(x, day) - paid
+
+    def _unpaid(self, x: int, day: date) -> int:
+        """The notice's instalments on `day` as if no payment or credit note had paid the loan."""
+        if day not in self.claims:
+            balances = self.run.arrears_balances(self.item.id, day)
+            for r in self._in_place(day):
+                for line in r.lines:
+                    if line.item_id == self.item.id and line.component in balances:
+                        balances[line.component] += line.amount_minor
+            self.claims[day] = sum(self._claimed(balances, day))
+        return self.claims[day] - min(x, self._booked(day))
+
+    # -- both --------------------------------------------------------------------------------------
+
+    def _made_before(self) -> list[CashResult]:
+        """The money there when the notice was received, in the order it is booked."""
+        return [r for r in self.run.cash if r.cash_id in self.there]
+
+    def _in_place(self, day: date) -> list[CashResult]:
+        """The money booked by `day` and not returned by it, in the order it is booked."""
+        return [
+            r
+            for r in self.run.cash
+            if r.date <= day and (r.returned_on is None or r.returned_on > day)
+        ]
+
+    def _on(self, r: CashResult, components: tuple[str, ...]) -> int:
+        return sum(
+            line.amount_minor
+            for line in r.lines
+            if line.item_id == self.item.id and line.component in components
+        )
+
+    def _booked(self, day: date) -> int:
+        """The interest the non-engine entries book on the loan by `day` (the opening, a
+        correction), none below nothing, that the instalments due after the receipt and before our
+        start may hold: at most theirs."""
+        booked = sum(
+            d.amount_minor
+            for d in self.run.facts.deltas
+            if d.item_id == self.item.id and d.component in self.interest and d.date <= day
+        )
+        return min(self.before, max(booked, 0))
+
+    def _claimed(self, balances: Mapping[str, int], day: date) -> tuple[int, int]:
+        """The capital and the interest of `balances` on `day` that are the notice's: the capital
+        due by the schedule (never the capital not yet due, whatever the acceleration) less that of
+        the instalments due after the receipt, as far as it is unpaid (review round 7,
+        new:before-start-opening-capital-paid-read-as-nothing-due), and the interest less what the
+        reading posted for them; the interest of those due before our start, the seller's, is
+        `x`."""
+        after = sum(x.capital_minor for x in self.lines if self.receipt < x.due_date <= day)
+        posted = sum(
+            p.amount_minor
+            for p in self.run.points
+            if p.item_id == self.item.id
+            and p.component in ARREARS_INTEREST
+            and self.receipt < p.date <= day
+        )
+        due = max(balances["principal"] - sched.capital_after_last_due(self.lines, day), 0)
+        return due - min(after, due), sum(balances[c] for c in self.interest) - posted
+
+
 class _Run:
-    def __init__(  # noqa: PLR0913, PLR0917 - the replay's inputs, from replay() only
+    def __init__(  # noqa: PLR0913, PLR0915, PLR0917 - the replay's inputs, from replay() only
         self,
         facts: Facts,
         packs: Sequence[Pack],
@@ -250,13 +598,36 @@ class _Run:
         known_at: datetime | None,
         conventions: Conventions | None,
         working_day: Callable[[date], bool] | None,
+        *,
+        probe: bool = False,
+        decided: Mapping[str, readings.Outcome] | None = None,
+        watch: tuple[str, date] | None = None,
+        orders: Mapping[str, debts.Order] | None = None,
     ) -> None:
         check_facts(facts)
         self.facts = facts
         self.packs = packs
+        self.book = book
+        # a reading's replay (readings): its accelerations are `decided`, as the file counts them so
+        # far, the one being decided never counted (review round 1, ENG-1, ENG-2)
+        self.probe = probe
+        self.decided: Mapping[str, readings.Outcome] = decided or {}
+        # a reading's replay: a loan's balances on a day, before that day's payments (review round
+        # 6: what a notice received that day claimed, `_Arrears`)
+        self.watch = watch
+        self.watched: dict[str, int] | None = None
+        # a reading's replay: the debts each payment pays, one after the other (`debts`), and the
+        # first payment short of what it could pay, from which their order counts
+        self.orders: Mapping[str, debts.Order] = orders or {}
+        self.contested: str | None = None
+        self.given_conventions = conventions
         self.through = through
         self.known_at = known_at
         self.working_day = working_day
+        # a notice's delay ends on a working day (C. proc. civ. 642 by analogy; OQ-109): the
+        # caller's calendar, else the engine's; the days read are in the inputs hash
+        self.calendar_read: dict[date, bool] = {}
+        self.pending_deciding: dict[str, set[str]] = {}
         self.items = sorted(facts.items, key=lambda i: i.id)
         self.item_by_id = {i.id: i for i in self.items}
         self.events = [e for e in live_events(facts.events) if e.date <= through]
@@ -305,17 +676,19 @@ class _Run:
             self.blocked, self.pack = True, None
             return
         self.requires = rules.acceleration_requires(self.content)
-        self.schedule_of, self.accelerated = self._loans()
         self.frozen = self._hors_calcul(faults)
         seller = term(facts.contract_terms, "contract_terms.seller_included") or ()
         self.seller_included: tuple[str, ...] = tuple(seller)
         self.claimed = rules.claims(
             facts.claim_policies, self.start, self.content.get("pre_cutoff"), self.seller_included
         )
+        # coverage before the loans (EDC-2): an outside-coverage loan is never read, so its
+        # acceleration, justified or not, never blocks the file
         self.item_frozen: dict[str, date] = self._coverage()
         stops = [d for d in (self.frozen, facts.servicing_end) if d is not None]
         self.stop_day: date | None = min(stops, default=None)
         self.end = min([through, *stops])
+        self.schedule_of, self.accelerated, self.outcomes = self._loans()
 
     # -- helpers -----------------------------------------------------------------------------------
 
@@ -331,18 +704,575 @@ class _Run:
             self.statuses.append(Status("hors_calcul", hc[1], since=hc[0], detail=hc[2]))
         return hc[0] if hc else None
 
-    def _loans(self) -> tuple[dict[str, list[ScheduleLine]], dict[str, date]]:
-        """Each loan's schedule and the date of its effective acceleration (design §2.2 #17, §8.6
-        step 1)."""
+    def _delay_day(self, day: date) -> bool:
+        working = (self.working_day or calendar.working_day)(day)
+        self.calendar_read[day] = working
+        return working
+
+    def _loans(
+        self,
+    ) -> tuple[dict[str, list[ScheduleLine]], dict[str, date], dict[str, readings.Outcome]]:
+        """Each loan's schedule, the date of its counted acceleration (design §2.2 #17, §8.6 step 1)
+        and what was decided of its accelerations (M3b-3, brief B2): only the covered items are
+        read (EDC-2); a file hors calcul from our start reads none (review round 1, ENG-5)."""
         schedule: dict[str, list[ScheduleLine]] = {}
         for line in self.facts.schedule:
             schedule.setdefault(line.item_id, []).append(line)
+        for lines in schedule.values():
+            lines.sort(key=lambda x: x.seq)
+        self.schedule_of = schedule
+        covered = [i for i in self.items if i.id not in self.item_frozen]
+        self.loans = [i for i in covered if i.kind == "loan_principal" or i.id in schedule]
+        computed = (
+            self.frozen is None or self.frozen > self.start
+        )  # hors calcul from our start: nothing missing
+        if (
+            computed
+            and not self.probe
+            and any(r.get("source") == "schedule" for r in self.content["streams"])
+        ):
+            why = dict(self.facts.schedule_missing)
+            for i in self.loans:
+                if i.id not in schedule:
+                    # the capital not yet due cannot be told from the arrears: never a guess; the
+                    # loader's reason says what to do (review round 1, UI-6)
+                    self._status(
+                        "blocked",
+                        "schedule_missing",
+                        i.id,
+                        "contractual_interest",
+                        detail=why.get(i.id, ""),
+                    )
+        outcomes = self._outcomes(covered, computed=computed)
         accelerated: dict[str, date] = {}
-        for i in self.items:
-            acc = rules.acceleration(self.events, self.requires, i.id)
-            if isinstance(acc, Event):
-                accelerated[i.id] = acc.date
-        return schedule, accelerated
+        for i in covered:
+            out = outcomes[i.id]
+            if out.state == readings.COUNTED and out.date is not None:
+                accelerated[i.id] = out.date
+            for code, day, detail in out.notes:
+                self._note(code, i.id, None, day, detail)
+        if self.requires is not None and not self.probe:
+            self._pending_notes()
+        return schedule, accelerated, outcomes
+
+    def _outcomes(self, covered: Sequence[Item], *, computed: bool) -> dict[str, readings.Outcome]:
+        if self.probe:
+            return {
+                i.id: self.decided.get(i.id, readings.Outcome(readings.NOT_STARTED))
+                for i in covered
+            }
+        if not computed:
+            return {i.id: readings.Outcome(readings.NOT_STARTED) for i in covered}
+        if self.requires is None:
+            return {i.id: self._plain(i) for i in covered}
+        return self._decide(covered)
+
+    def _pending_notes(self) -> None:
+        """Money pending is in no figure (brief B3): one note per money (review round 1, ENG-7),
+        led by the loan whose undetermined acceleration it may change (UI-7); the card counts
+        them, refused direct payments included."""
+        for p in sorted(self.facts.pending, key=lambda p: (p.days(), p.id)):
+            detail = f"{p.state}:{p.id}"
+            items: list[str | None] = [*sorted(self.pending_deciding.get(p.id, ()))]
+            for item_id in items or [None]:
+                self._note("payment_pending", item_id, None, p.days()[0], detail)
+
+    # -- the acceleration (M3b-3, brief B2; plan docs/design/m3b-3-plan.md §5.2) -----------------
+
+    def _plain(self, item: Item) -> readings.Outcome:
+        """A pack whose acceleration reads no notice (the M3a-2 fixtures): the first effective
+        one, as before."""
+        recorded = rules.of_kind(self.events, "acceleration", item.id)
+        if not recorded:
+            return readings.Outcome(readings.NOT_STARTED)
+        acc = rules.acceleration(self.events, None, item.id)
+        if isinstance(acc, Event):
+            return readings.Outcome(readings.COUNTED, acc.date)
+        if acc.reason == "acceleration_missing":
+            return readings.Outcome(readings.MISSING)
+        return readings.Outcome(readings.NOT_JUSTIFIED)
+
+    def _decide(self, covered: Sequence[Item]) -> dict[str, readings.Outcome]:
+        """Whether each loan's recorded accelerations count: the first whose notice justifies it
+        and every reading of its delay leaves the arrears unpaid. Every loan's accelerations are
+        decided in date order (review round 1, ENG-1), so a reading counts another loan's
+        acceleration only as the file counts it; one the file decides on its own notice supersedes
+        the loan's earlier ones (review round 2; round 3: those dated strictly before it, and in a
+        reading as in the file); one neither decided nor superseded — ours not justified, or known
+        from the tape only — says why, by its date (ENG-8). A tape acceleration dated the day of one
+        of ours is that one, recorded with its document (review round 3); one superseded is said,
+        « à vérifier » (OQ-106). A loan's accelerations of one day are all read, whatever their ids,
+        and decided together (review round 4, `_decide_day`)."""
+        assert self.requires is not None  # noqa: S101 - only for a pack that reads a notice
+        loans = {i.id: _Loan() for i in covered}
+        order: list[tuple[date, str, str, Item, Event, str | None]] = []
+        for i in covered:
+            st = loans[i.id]
+            recorded = [
+                e
+                for e in rules.of_kind(self.events, "acceleration", i.id)
+                if self.frozen is None or e.date < self.frozen  # hors calcul by then: not read
+            ]
+            st.recorded = sorted((e.date, e.id) for e in recorded)
+            ours = {e.date for e in recorded if e.source != "tape"}
+            for e in recorded:
+                if e.source == "tape" and e.date in ours:
+                    st.matched += (e.id,)  # ours of its day is it, with its document (round 3)
+                elif e.source == "tape":
+                    st.tape[e.id] = e.date
+                    st.open.append(((e.date, e.id), readings.MISSING, ""))
+                else:
+                    # each cause known before any reading: supersession reads them (round 3)
+                    why = rules.acceleration_cause(
+                        e, self.events, self.requires, i.id, self._delay_day
+                    )
+                    if why is None:
+                        st.justified.append((e.date, e.id))
+                    order.append((e.date, i.id, e.id, i, e, why))
+        days: dict[tuple[date, str], list[tuple[Item, Event, str | None]]] = {}
+        for day, iid, _eid, item, acc, why in sorted(order, key=lambda x: x[:3]):
+            days.setdefault((day, iid), []).append((item, acc, why))
+        for (day, iid), group in days.items():
+            st = loans[iid]
+            if st.final is not None:
+                continue  # decided: its later days are not read
+            read: list[tuple[str, readings.Outcome, date | None]] = []
+            for item, acc, why in group:
+                st.notes += self._extended(acc, why, iid)
+                if why is not None:
+                    st.open.append(((acc.date, acc.id), readings.NOT_JUSTIFIED, why))
+                    continue
+                out, deciding = self._readings(item, acc, loans)
+                st.notes += out.notes
+                st.decided = (acc.date, acc.id)
+                read.append((acc.id, out, deciding))
+            self._decide_day(st, day, group[0][0], read)
+        return {i.id: loans[i.id].outcome() for i in covered}
+
+    def _decide_day(
+        self,
+        st: _Loan,
+        day: date,
+        item: Item,
+        read: Sequence[tuple[str, readings.Outcome, date | None]],
+    ) -> None:
+        """One day's accelerations of a loan read on their notices — every one, whatever their ids
+        (review round 4; on 7f61f42 the first final one by id stopped the others): counted when one
+        counts — its readings read every other notice of the loan whose delay ran past its own
+        notice's (review round 5, `rules.expired_notices`), each left without effect, so another's
+        notice, whose delay ended no later, is no reason not to count it; else undetermined when
+        one is, each said with what decides it, the money pending by the last day its readings read
+        able to change it; else each is regularised and said (by its own notice, or by another
+        complied with: round 5). One regularised beside a counted or undetermined one is not said:
+        « le prêt continue selon son tableau » would be false."""
+        counted = [o for _i, o, _l in read if o.state == readings.COUNTED]
+        undetermined = [(o, last) for _i, o, last in read if o.state == readings.UNDETERMINED]
+        if counted:
+            st.final, st.at = counted[0], day
+            return
+        if undetermined:
+            details = sorted({o.detail for o, _l in undetermined})
+            first = next(o for o, _l in undetermined if o.detail == details[0])
+            also = tuple((readings.UNDETERMINED, day, d) for d in details[1:])
+            st.final, st.at = replace(first, also=also), day
+            for _o, last in undetermined:
+                if last is not None:
+                    self._deciding(item, last)
+            return
+        for acc_id, out, _l in read:
+            st.regularised.append(acc_id)
+            if out.nothing_due:  # never « réglé »: no instalment was unpaid (review round 6)
+                code = "other_notice_nothing_due" if out.other else "acceleration_nothing_due"
+            else:
+                code = "other_notice_regularised" if out.other else "acceleration_regularised"
+            st.notes += ((code, out.date, out.detail),)
+            st.last = out
+
+    def _extended(
+        self, acc: Event, why: str | None, acc_item: str
+    ) -> tuple[tuple[str, Day | None, str], ...]:
+        """A note per notice whose delay this acceleration's cause read extended to the next
+        working day (C. proc. civ. 642 by analogy; OQ-109): its own, or the other one whose delay
+        defeats it (review round 5: received before it too). The other notices its readings read
+        are said by `_readings`."""
+        assert self.requires is not None  # noqa: S101 - only for a pack that reads a notice
+        named = acc.details.get("notice_event_id")
+        notices = [e for e in self.events if e.id == named and e.kind == "formal_notice"]
+        if why is not None and why.split(":")[0] in {"later_notice", "earlier_notice"}:
+            # the notice the cause read (rules.running_notice), never another loan's received the
+            # same day (review round 2)
+            other = rules.running_notice(
+                acc, notices[0], self.events, self.requires, acc_item, self._delay_day
+            )
+            notices = [] if other is None else [other]
+        elif why is not None and not why.startswith("delay_not_expired:"):
+            return ()
+        return tuple(x for n in notices for x in self._extension(n))
+
+    def _extension(self, notice: Event) -> tuple[tuple[str, Day | None, str], ...]:
+        """`notice_delay_extended` for a notice whose delay was read extended past a closed day."""
+        assert self.requires is not None  # noqa: S101 - only for a pack that reads a notice
+        moved = rules.delay_extension(notice, self.requires, self._delay_day)
+        receipt = rules.received_on(notice)
+        if moved is None or receipt is None:
+            return ()
+        return (
+            ("notice_delay_extended", moved[1], f"{receipt.isoformat()}:{moved[0].isoformat()}"),
+        )
+
+    def _readings(
+        self, item: Item, acc: Event, loans: Mapping[str, _Loan]
+    ) -> tuple[readings.Outcome, date | None]:
+        """Every reading of the notice's delay, each replayed from the file's own dates, and the
+        last day of the delay whose readings decide — the money pending by it may change an
+        undetermined outcome (UI-7) — or None when no reading is made (no schedule, or another
+        loan's acceleration undetermined: no money pending changes it).
+
+        Review round 5 (new:other-notice-delay-default-claims-more): counted on its own notice, the
+        acceleration still reads each other notice of the loan whose delay ran past that notice's
+        and ended before it (`rules.expired_notices`, in order), within its probe budget: one
+        complied with in every reading makes it not counted (the conservative default, OQ-106:
+        regularised by that notice, `Outcome.other`); else one whose readings differ, or that a
+        bound or the budget leaves unread, makes it undetermined (its tokens and
+        `other_notice:<received>:<last day>`); else it counts. On 045af94 none was read."""
+        assert self.requires is not None  # noqa: S101 - only for a pack that reads a notice
+        notice = next(e for e in self.events if e.id == acc.details.get("notice_event_id"))
+        receipt = rules.received_on(notice)
+        last = rules.delay_last_day(notice, self.requires, self._delay_day)
+        assert receipt is not None and last is not None  # noqa: S101 - acceleration_cause
+        if item.id not in self.schedule_of:
+            return readings.Outcome(readings.UNDETERMINED, detail="schedule_missing"), None
+        unreceived = rules.unreceived_notice(notice, self.events, self.requires, item.id)
+        if unreceived is not None:
+            # read both ways whatever this notice's readings give (review round 6, founder
+            # question 33): undetermined until its receipt is recorded, no money pending changes it
+            sent = rules.sent_on(unreceived).isoformat()
+            return (
+                readings.Outcome(readings.UNDETERMINED, detail=f"other_notice_no_receipt:{sent}"),
+                None,
+            )
+        own, deciding, spent = self._read_delay(item, acc.date, loans, receipt, last, 0)
+        if own.state != readings.COUNTED:
+            return own, deciding
+        notes = list(own.notes)
+        first: tuple[readings.Outcome, date | None] | None = None
+        others = rules.expired_notices(
+            acc, notice, self.events, self.requires, item.id, self._delay_day
+        )
+        for other in others:
+            got = rules.received_on(other)
+            end = rules.delay_last_day(other, self.requires, self._delay_day)
+            assert got is not None and end is not None  # noqa: S101 - expired_notices
+            notes += [n for n in self._extension(other) if n not in notes]
+            out, day, used = self._read_delay(item, acc.date, loans, got, end, spent)
+            spent += used
+            notes += [n for n in out.notes if n not in notes]
+            if out.state == readings.REGULARISED:
+                # complied with in every reading — or nothing unpaid at its receipt in every one
+                # (review round 6) —: not counted, whatever the others (OQ-106)
+                detail = f"{got.isoformat()}:{receipt.isoformat()}"
+                if out.nothing_due:
+                    detail += f":{max(got, self.start).isoformat()}"
+                found = readings.Outcome(
+                    readings.REGULARISED,
+                    end,
+                    detail,
+                    notes=tuple(notes),
+                    other=True,
+                    nothing_due=out.nothing_due,
+                )
+                return found, end
+            if out.state == readings.UNDETERMINED and first is None:
+                detail = f"{out.detail},{readings.other_notice(got, end)}"
+                first = (readings.Outcome(readings.UNDETERMINED, detail=detail), day)
+        if first is not None:
+            return replace(first[0], notes=tuple(notes)), first[1]
+        return replace(own, notes=tuple(notes)), deciding
+
+    def _read_delay(  # noqa: PLR0913, PLR0917 - the loan, its acceleration, a notice's delay
+        self,
+        item: Item,
+        day: date,
+        loans: Mapping[str, _Loan],
+        receipt: date,
+        last: date,
+        spent: int,
+    ) -> tuple[readings.Outcome, date | None, int]:
+        """The readings of one notice's delay (received `receipt`, last day `last`) for the
+        acceleration of `day`, and the probe replays it planned: counted (unpaid in every
+        reading), regularised (paid in every one), else undetermined with what decides — a bound
+        or, past the acceleration's budget with the `spent` replays of its other readings, no
+        reading at all (claims less)."""
+        at = max(last, self.start)
+        decided = self._so_far(loans, item, day, at)
+        if decided is None:
+            return (
+                readings.Outcome(readings.UNDETERMINED, detail="several_loans_undetermined"),
+                None,
+                0,
+            )
+        # each payment at its own date, never as paid on our start (review round 10)
+        cash = [self._own_date(c) for c in self.facts.cash]
+        notes: list[tuple[str, date | None, str]] = []
+        for entries in readings.moves(cash).values():
+            days = readings.moved(entries)
+            if days and min(c.date for c in entries) <= last:
+                shown = ",".join(d.isoformat() for d in days)
+                notes.append(("payment_moved", min(c.days()[0] for c in entries), shown))
+        found = readings.uncertain(
+            cash,
+            self.facts.pending,
+            last,
+            several_loans=len(self.loans) > 1,
+            receipt=receipt if last >= self.start else None,
+        )
+        if isinstance(found, readings.Outcome):
+            return replace(found, notes=tuple(notes)), last, 0
+        results, n, made = self._probes(
+            list(readings.readings(cash, found)), item, receipt, last, decided, spent
+        )
+        if results is None:
+            # beyond this acceleration's probe budget (review round 1, PERF-1; round 2: each
+            # acceleration's, never spent by another's readings; round 5: its other notices'
+            # readings included): not counted, claims less
+            out = readings.Outcome(
+                readings.UNDETERMINED,
+                detail=f"readings_beyond_budget:{spent + n}",
+                notes=tuple(notes),
+            )
+            return out, last, made
+        # the day a reading finding nothing due read the arrears: its receipt, or our start when
+        # received before it — a delay ended before our start leaves the receipt (review round 7)
+        seen = max(receipt, self.start) if last >= self.start else receipt
+        out = readings.combine(
+            [
+                frozenset(outcome for steps in way for outcome, _share in steps)
+                for orders in results
+                for read in orders
+                for way in read.ways
+            ],
+            found,
+            day,
+            last,
+            receipt,
+            seen,
+            imputation=any(r.ways[0] != r.ways[1] for orders in results for r in orders),
+            several_debts=any(r.ways != orders[0].ways for orders in results for r in orders),
+            in_delay=any(receipt <= d <= last for c in cash for d in c.days())
+            or any(receipt <= d <= last for p in self.facts.pending for d in p.days()),
+        )
+        if out.state == readings.REGULARISED:
+            # nothing due: the day the arrears were read too, its receipt or our start (round 6)
+            read = f":{max(receipt, self.start).isoformat()}" if out.nothing_due else ""
+            out = replace(out, detail=receipt.isoformat() + read)
+        return replace(out, notes=tuple(notes)), last, n
+
+    def _deciding(self, item: Item, last: date) -> None:
+        """The money pending by `last` may change `item`'s undetermined acceleration (UI-7)."""
+        for p in self.facts.pending:
+            if p.days()[0] <= last:
+                self.pending_deciding.setdefault(p.id, set()).add(item.id)
+
+    def _so_far(
+        self, loans: Mapping[str, _Loan], item: Item, day: date, at: date
+    ) -> dict[str, readings.Outcome] | None:
+        """The accelerations a reading of `item`'s delay counts (review round 1, ENG-1): another
+        loan's counted one dated before `day` and by the reading's end `at`, as the file counts it;
+        never `item`'s own; None when another loan's acceleration in that window is undetermined
+        (which way it goes would decide this one: claims less). Another loan's regularised ones and
+        those the file supersedes end nothing — the superseded known from the facts and `day`,
+        whatever the order in which the readings decide (review round 3), never past a final one
+        (round 4: `_Loan.superseded_in_reading`); its others end its schedule, as in the file."""
+        out: dict[str, readings.Outcome] = {item.id: readings.Outcome(readings.READING)}
+        for other, st in loans.items():
+            if other == item.id:
+                continue
+            if st.final is not None and st.at is not None and st.at < day and st.at <= at:
+                if st.final.state == readings.UNDETERMINED:
+                    return None
+                out[other] = st.final
+                continue
+            out[other] = readings.Outcome(
+                readings.NOT_JUSTIFIED,
+                regularised=tuple(st.regularised),
+                superseded=st.superseded_in_reading(day),
+            )
+        return out
+
+    def _own_date(self, c: CashEvent) -> CashEvent:
+        """`c` on the day a notice's delay reads it at (`CashEvent.made_on`; review round 10,
+        new:pre-start-payment-in-a-delay-ended-before-our-start-read-at-our-start): one taken back
+        since (« désimputé ») is live no day, there either."""
+        day = c.made_on(self.start)
+        return replace(c, date=day, returned_on=c.returned_on if c.undone_on is None else day)
+
+    def _probes(  # noqa: PLR0913, PLR0917 - as `_read_delay`, its readings' cash
+        self,
+        plan: Sequence[Sequence[CashEvent]],
+        item: Item,
+        receipt: date,
+        last: date,
+        decided: Mapping[str, readings.Outcome],
+        spent: int,
+    ) -> tuple[list[list[_Reading]] | None, int, int]:
+        """Each reading of `plan` replayed in every order of the file's debts that may change it
+        (`debts`), within the acceleration's budget — else None —, the replays they take (at least)
+        and those made. Every planned reading is read, so the card names each outcome and what
+        decides it (review round 7), an `unknown` one before them or not (round 9: an imputation
+        only another reading gives). An order is read only where the first leaves a payment short
+        of the debts it could pay: elsewhere every order pays the same."""
+        n = len(plan)
+        if spent + n > readings.PROBE_BUDGET:
+            return None, n, 0
+        orders = [self._debts(cash, item, receipt, last) for cash in plan]
+        out = [
+            [self._probe(cash, item, receipt, last, decided, o.first())]
+            for cash, o in zip(plan, orders, strict=True)
+        ]
+        made = n
+        more: list[list[dict[str, debts.Order]]] = []
+        for (r,), o in zip(out, orders, strict=True):
+            others = [] if r.contested is None else o.others(r.contested)
+            if others is None:  # more than the budget, not counted
+                return None, readings.PROBE_BUDGET - spent + 1, made
+            more.append(others)
+            n += len(others)
+        if spent + n > readings.PROBE_BUDGET:
+            return None, n, made
+        for reads, cash, others in zip(out, plan, more, strict=True):
+            reads += [self._probe(cash, item, receipt, last, decided, order) for order in others]
+        return out, n, n
+
+    def _booked_order(self, cash: Sequence[CashEvent], *, probe: bool = False) -> list[CashEvent]:
+        """`cash` as the replay books it: by day, on our start what came before it, as posted — in a
+        reading, in the order of its own dates (review round 10)."""
+        read = probe or self.probe
+        return sorted(
+            cash,
+            key=lambda c: (
+                max(c.date, self.start),
+                c.date if read else self.start,
+                c.order,
+                c.id,
+            ),
+        )
+
+    def _debts(
+        self, cash: Sequence[CashEvent], item: Item, receipt: date, last: date
+    ) -> debts.Debts:
+        """The payments of `cash` made by the delay's last day, with the debts each may pay: those
+        it names, the others due on its day (C. civ. 1342-10 « […] d'abord sur les dettes échues
+        […] »), and what fell due by our start of the other loans since a payment made before it
+        (`_since`). None for a file of one debt; never a netting (what it was set against) nor a
+        payment live no day."""
+        claimed = max(
+            (x.due_date for x in self.schedule_of[item.id] if x.due_date <= receipt),
+            default=self.start,
+        )
+
+        def early(c: CashEvent) -> bool:
+            return c.date < self.start
+
+        payments = [
+            debts.Payment(
+                c.id,
+                tuple(i.id for i in self.items if i.id in c.designation),
+                (
+                    *(
+                        i.id
+                        for i in self.items
+                        if i.id not in c.designation
+                        and (
+                            i.id in self.schedule_of
+                            or i.due_date is None
+                            or i.due_date <= max(c.date, self.start)
+                        )
+                    ),
+                    *(debts.since(i) for i in self.schedule_of if i != item.id and early(c)),
+                ),
+                ahead=tuple(
+                    i.id
+                    for i in sorted(self.items, key=lambda i: i.due_date or self.start)[::-1]
+                    if i.id in c.designation
+                    and i.id not in self.schedule_of
+                    and i.due_date is not None
+                    and i.due_date > max(c.date, self.start)
+                ),
+                before_claim=max(c.date, self.start) < claimed,
+                returned=c.returned_on is not None and c.returned_on <= last,
+            )
+            for c in self._booked_order(cash, probe=True)
+            if len(self.items) > 1
+            and c.kind != "netting"
+            and c.date <= last
+            and c.returned_on != c.date
+        ]
+        return debts.Debts(item.id, tuple(payments))
+
+    def _probe(  # noqa: PLR0913, PLR0917 - the reading: its cash, notice and orders
+        self,
+        cash: Sequence[CashEvent],
+        item: Item,
+        receipt: date,
+        last: date,
+        decided: Mapping[str, readings.Outcome],
+        orders: Mapping[str, debts.Order],
+    ) -> _Reading:
+        """One reading: the file replayed through the delay's last day (or our start, when the
+        delay ends before it) with `cash`, the acceleration being decided never counted, each
+        payment on the file's debts as `orders` says; the outcomes it may give, by each imputation
+        of the payments and credits (`_Arrears`), the seller's declared interest read as no
+        instalment's then as one's — `unpaid`, `paid` when the arrears due at the receipt were paid
+        by then, `nothing_due` —, `unknown` when the seller's undated payments before our start
+        decide. A payment of ours after the delay's last day was not in time: a delay that ended
+        before our start is read with the money there on that day alone (review round 1, ENG-2;
+        `readings.in_time`, round 10).
+
+        Review round 6 (new:nothing-due-notice-said-paid): `nothing_due` when no instalment was
+        unpaid at the receipt (the arrears then, before that day's payments; received before our
+        start, at our start) — the notice claimed nothing left unpaid, never « paid »; received
+        before our start, `paid` only when the opening shows some of its arrears unpaid then.
+
+        Review round 9: the seller's declared interest (EU 3.10, `SELLER_INTEREST`) is read both
+        ways too, an instalment's or none's: a real file's opening holds no other interest, and a
+        notice that claimed it did not find nothing due."""
+        at = max(last, self.start)
+        if last < self.start:
+            cash = readings.in_time(cash, last)
+        run = _Run(
+            replace(self.facts, cash=tuple(cash), pending=()),
+            self.packs,
+            self.book,
+            at,
+            self.known_at,
+            self.given_conventions,
+            self.working_day,
+            probe=True,
+            decided=decided,
+            watch=(item.id, max(receipt, self.start)),
+            orders=orders,
+        )
+        if run.blocked:
+            blocked = (((readings.UNKNOWN, 0),),)
+            return _Reading((blocked, blocked), None)
+        run.run()
+        declared = any(
+            d.item_id == item.id and d.component == SELLER_INTEREST for d in self.facts.deltas
+        )
+        kinds = [ARREARS_INTEREST, (*ARREARS_INTEREST, SELLER_INTEREST)][: 1 + declared]
+        ways = [
+            _Arrears(run, item, receipt, at, cash, kind).outcomes(known=last >= self.start)
+            for kind in kinds
+        ]
+        packs, oldest = zip(*ways, strict=True)
+        return _Reading((packs, oldest), run.contested)
+
+    def arrears_balances(self, item_id: str, day: date) -> dict[str, int]:
+        """A loan's balances at the end of `day`, by component, a notice's arrears are read from
+        (`_Arrears`): below nothing for an interest a correction or the opening credits (review
+        round 8)."""
+        read = dict.fromkeys(("principal", *ARREARS_INTEREST, SELLER_INTEREST), 0)
+        return read | {c: self.balance_at((i, c), day) for i, c in self.moves if i == item_id}
 
     def _note(
         self,
@@ -370,19 +1300,37 @@ class _Run:
             self.statuses.append(s)
 
     def _coverage(self) -> dict[str, date]:
+        """The items outside the pack's coverage, hors calcul from our start: an invoice whose
+        first late day is before `first_late_day_from`; a loan whose own contract date — its issue
+        date — is before `contract_date_from`, for a pack applied by contract date (review round
+        1, LAW-5: ord. 2016-131 art. 9 « Les contrats conclus avant cette date demeurent soumis à
+        la loi ancienne […] »; a file already hors calcul from our start is not split)."""
         out: dict[str, date] = {}
-        first_late = self.content.get("coverage", {}).get("first_late_day_from")
-        if first_late is None:
-            return out
+        coverage = self.content.get("coverage", {})
+        first_late = coverage.get("first_late_day_from")
         assert self.conventions is not None  # noqa: S101
-        limit = date.fromisoformat(first_late)
-        for i in self.items:
-            if (
-                i.due_date is not None
-                and i.due_date + timedelta(days=self.conventions.first_day_offset) < limit
-            ):
-                out[i.id] = self.start
-                self._status("hors_calcul", "outside_coverage", i.id, None, self.start)
+        if first_late is not None:
+            limit = date.fromisoformat(str(first_late))
+            for i in self.items:
+                if (
+                    i.due_date is not None
+                    and i.due_date + timedelta(days=self.conventions.first_day_offset) < limit
+                ):
+                    out[i.id] = self.start
+                    self._status("hors_calcul", "outside_coverage", i.id, None, self.start)
+        since = coverage.get("contract_date_from")
+        whole = self.frozen is not None and self.frozen <= self.start
+        if since is not None and self.pack is not None and self.pack.applies_by == "contract_date":
+            limit = date.fromisoformat(str(since))
+            for i in self.items:
+                if (
+                    not whole
+                    and i.kind == "loan_principal"
+                    and i.issue_date is not None
+                    and i.issue_date < limit
+                ):
+                    out[i.id] = self.start
+                    self._status("hors_calcul", "outside_coverage", i.id, None, self.start)
         return out
 
     def _move(self, key: Key, day: date, amount: int) -> None:
@@ -471,6 +1419,15 @@ class _Run:
         if "requires_one_of" in rule and all(
             term(terms, p) is None for p in rule["requires_one_of"]
         ):
+            needed = sorted(rule["requires_one_of"])
+            if any(
+                sorted(other.get("enabled_if_absent", ())) == needed
+                for other in self.content["streams"]
+            ):
+                # the pack's own fallback takes over (review round 1, LAW-3: legal interest from a
+                # received notice, C. civ. 1231-6): nothing is missing, the card says why
+                self._note("late_clause_absent", item.id, component)
+                return None
             self._status(
                 "blocked",
                 "input_missing",
@@ -484,12 +1441,8 @@ class _Run:
             for e in rules.of_kind(self.events, rule["start"].get("event", ""), item.id)
         ):
             self._note("tape_event_ignored", item.id, component)
-        begin = rules.first_day(
-            rule["start"], item, self.events, self.conventions.first_day_offset, self.requires
-        )
-        if isinstance(begin, rules.Blocked):
-            if begin.reason != "not_started":
-                self._status("blocked", begin.reason, item.id, component)
+        begin = self._begin(rule, item, component)
+        if begin is None:
             return None
         year = self.conventions.year
         contract_count = term(terms, "contract_terms.day_count")
@@ -519,6 +1472,25 @@ class _Run:
         if rule.get("steps"):
             self._step(stream)
         return stream
+
+    def _begin(self, rule: Mapping[str, Any], item: Item, component: str) -> date | None:
+        """A stream's first day, or None (and why, as a status) when it does not start."""
+        assert self.conventions is not None  # noqa: S101
+        if rule["start"].get("event") == "acceleration":
+            # decided once per loan (M3b-3, brief B2): the readings of its notice's delay
+            out = self.outcomes.get(item.id, readings.Outcome(readings.NOT_STARTED))
+            if out.state != readings.COUNTED or out.date is None:
+                self._acceleration_status(out, item, component)
+                return None
+            return out.date + timedelta(days=self.conventions.first_day_offset)
+        begin = rules.first_day(
+            rule["start"], item, self.events, self.conventions.first_day_offset, self.requires
+        )
+        if isinstance(begin, rules.Blocked):
+            if begin.reason != "not_started":
+                self._status("blocked", begin.reason, item.id, component)
+            return None
+        return begin
 
     def _step(self, stream: _Stream) -> None:
         if not l313_3.applies_to(stream.rate):
@@ -697,21 +1669,36 @@ class _Run:
                 if line.due_date < self.start or line.due_date > self.through:
                     continue
                 if line.item_id not in limits:
-                    # the events of the instalment's loan and the file's (an acceleration of
-                    # another loan ends nothing here)
-                    limits[line.item_id] = min(
-                        (
-                            e.date
-                            for u in rule.get("until", ())
-                            for e in rules.of_kind(self.events, u["event"], line.item_id)
-                        ),
-                        default=None,
-                    )
+                    limits[line.item_id] = self._until_day(rule, line.item_id)
                 limit = limits[line.item_id]
                 if limit is not None and line.due_date > limit:
                     continue  # due on the day of the event: échu before it (day order, §8.2)
                 out.setdefault(line.due_date, []).append((rule, line))
         return out
+
+    def _until_day(self, rule: Mapping[str, Any], item_id: str) -> date | None:
+        """The day a schedule stream's `until` ends it for a loan: the events of the instalment's
+        loan and the file's (an acceleration of another loan ends nothing here). Any recorded
+        acceleration ends it (claiming less), except, where the pack reads a notice (M3b-3, brief
+        B2), that the counted one does, one the debtor regularised within its notice's delay ends
+        nothing (the loan runs on its schedule), nor does one a later acceleration decided on its
+        own notice supersedes (review round 2; round 3: dated strictly before it, or the tape's of
+        one of ours's day): those that end it are each said (`_Loan.outcome`)."""
+        decided = self.outcomes.get(item_id)
+        found: list[date] = []
+        for u in rule.get("until", ()):
+            events = rules.of_kind(self.events, u["event"], item_id)
+            if u["event"] == "acceleration" and self.requires is not None and decided is not None:
+                if decided.state == readings.COUNTED and decided.date is not None:
+                    found.append(decided.date)
+                    continue
+                if decided.state == readings.READING:
+                    continue  # a reading of its own delay: the loan runs on its schedule
+                ended = {*decided.regularised, *decided.superseded}
+                found.extend(e.date for e in events if e.id not in ended)
+                continue
+            found.extend(e.date for e in events)
+        return min(found, default=None)
 
     def _schedule(self, day: date, todo: Sequence[tuple[Mapping[str, Any], Any]]) -> None:
         for rule, line in todo:
@@ -765,25 +1752,50 @@ class _Run:
                         out, rule, item, item.due_date + timedelta(days=at["offset_days"])
                     )
                 continue
-            target = self._file_item(rule)
-            if target is None:
-                continue
             if at["event"] == "acceleration":
-                acc = rules.acceleration(self.events, self.requires, target.id)
-                if isinstance(acc, rules.Blocked):
-                    if acc.reason != "not_started" and self._ever_claimed(component):
-                        self._status("blocked", acc.reason, target.id, component)
-                    continue
-                self._candidate(out, rule, target, acc.date)
-            else:
-                found = [
-                    e
-                    for e in rules.of_kind(self.events, at["event"], target.id)
-                    if e.source != "tape"
-                ]
-                if found:
-                    self._candidate(out, rule, target, found[0].date)
+                # per loan, each at its own acceleration (M3b-3; the M3a-4 limit: the first only)
+                for target in self._acceleration_items(rule):
+                    decided = self.outcomes.get(target.id, readings.Outcome(readings.NOT_STARTED))
+                    if decided.state == readings.COUNTED and decided.date is not None:
+                        self._candidate(out, rule, target, decided.date)
+                    elif self._ever_claimed(component):
+                        self._acceleration_status(decided, target, component)
+                continue
+            first = self._file_item(rule)
+            if first is None:
+                continue
+            found = [
+                e for e in rules.of_kind(self.events, at["event"], first.id) if e.source != "tape"
+            ]
+            if found:
+                self._candidate(out, rule, first, found[0].date)
         return out
+
+    def _acceleration_items(self, rule: Mapping[str, Any]) -> list[Item]:
+        """The items an acceleration-anchored charge is computed for: every covered loan of the
+        rule's kinds (each at its own acceleration), else the rule's first item."""
+        kinds = rule.get("items")
+        pool = [
+            i
+            for i in self.items
+            if (kinds is None or i.kind in kinds) and i.id not in self.item_frozen
+        ]
+        loans = [i for i in pool if i.kind == "loan_principal"]
+        return loans or pool[:1]
+
+    def _acceleration_status(self, out: readings.Outcome, item: Item, component: str) -> None:
+        """Why an acceleration-anchored rule is not computed (each worded on the card, B6): one
+        status per acceleration neither decided nor superseded (review round 2)."""
+        for state, day, detail in ((out.state, out.date, out.detail), *out.also):
+            reason = {
+                readings.NOT_JUSTIFIED: "acceleration_not_justified",
+                readings.UNDETERMINED: "acceleration_undetermined",
+                readings.MISSING: "acceleration_missing",
+            }.get(state)
+            if reason is not None:
+                # the acceleration's date (`since`) when one was read: the card names which (ENG-8)
+                since = day if state != readings.MISSING else None
+                self._status("blocked", reason, item.id, component, since, detail)
 
     def _file_item(self, rule: Mapping[str, Any]) -> Item | None:
         kinds = rule.get("items")
@@ -820,7 +1832,7 @@ class _Run:
         rule: Mapping[str, Any],
         item: Item,
         trigger: date,
-        groups: set[str],
+        groups: set[tuple[str, str]],
     ) -> None:
         component = rule["component"]
         if self._until(item, day) or component not in REGIME_WHITELIST[self.facts.legal_regime]:
@@ -833,14 +1845,15 @@ class _Run:
         if rules.charge_stopped(day, item.id, self.events):
             self._note("charge_in_stop", item.id, component, day)
             return
-        if rule.get("exclusive_group") in groups:
+        # one charge per exclusive group and loan (M3b-3: each loan its own acceleration and group)
+        if (rule.get("exclusive_group"), item.id) in groups:
             return
         self._crystallise(streams, day, item.id)
         amount, base, pct = self._charge_amount(rule, item, day)
         if amount is None:
             return
         if "exclusive_group" in rule:
-            groups.add(rule["exclusive_group"])
+            groups.add((rule["exclusive_group"], item.id))
         held = any(
             h.kind in {w["hold"] for w in rule.get("hold_while", ())}
             and (h.item_id is None or h.item_id == item.id)
@@ -889,7 +1902,10 @@ class _Run:
                     self._note("barred", item.id, component, day, cond["event"])
                     return False
         if "requires_term" in rule and not term(self.facts.contract_terms, rule["requires_term"]):
-            self._note("term_missing", item.id, component, day, rule["requires_term"])
+            # a term recorded « non » is not a term missing (brief B6)
+            given = term(self.facts.contract_terms, rule["requires_term"])
+            code = "term_false" if given is False else "term_missing"
+            self._note(code, item.id, component, day, rule["requires_term"])
             return False
         for kind in rule.get("requires_event", ()):
             if not any(
@@ -918,11 +1934,32 @@ class _Run:
         if pct_spec["base"] == "capital_after_last_due_instalment":
             lines = [x for x in self.facts.schedule if x.item_id == item.id]
             if not lines:
-                self._status("blocked", "schedule_missing", item.id, rule["component"], day)
+                why = dict(self.facts.schedule_missing).get(item.id, "")
+                self._status("blocked", "schedule_missing", item.id, rule["component"], day, why)
                 return None, None, None
             base = sched.capital_after_last_due(lines, day)
         else:
-            base = sum(max(self.cur.get((item.id, c), 0), 0) for c in pct_spec["base"])
+            bases = list(pct_spec["base"])
+            if "term" in pct_spec:
+                # the clause's own base, within the pack's (review round 1, MONEY-1: C. civ. 1231-5
+                # al. 1 « […] il ne peut être alloué à l'autre partie une somme plus forte ni
+                # moindre. »); one outside it is never guessed
+                path = pct_spec["term"].rsplit(".", 1)[0]
+                clause = term(self.facts.contract_terms, path)
+                own = clause.get("base") if isinstance(clause, Mapping) else None
+                if own is not None:
+                    if not set(own) <= set(bases):
+                        self._status(
+                            "blocked",
+                            "input_not_allowed",
+                            item.id,
+                            rule["component"],
+                            day,
+                            f"{path}.base",
+                        )
+                        return None, None, None
+                    bases = [c for c in bases if c in own]
+            base = sum(max(self.cur.get((item.id, c), 0), 0) for c in bases)
         return percent_of(base, pct), base, pct
 
     # -- capitalisation (design §8.5, OQ-63) -------------------------------------------------------
@@ -932,10 +1969,19 @@ class _Run:
         out: dict[date, list[_Stream]] = {}
         if not isinstance(cap, dict) or self.facts.legal_regime in NO_CAPITALISATION:
             return out  # the validator already refuses it (§7.6 rule 5); never for these regimes
-        if not term(
-            self.facts.contract_terms,
-            cap.get("requires_term", "contract_terms.capitalisation_clause"),
-        ):
+        clause = cap.get("requires_term", "contract_terms.capitalisation_clause")
+        if not term(self.facts.contract_terms, clause):
+            # capitalisation only with the clause (C. civ. 1343-2 « […] si le contrat l'a prévu
+            # […] »):
+            # said on the card where interest would bear interest (brief B6: « non » ≠ absent)
+            code = (
+                "term_false" if term(self.facts.contract_terms, clause) is False else "term_missing"
+            )
+            for s in streams:
+                if "capitalised_interest" in s.base and self.claimed(
+                    "capitalised_interest", s.begin
+                ):
+                    self._note(code, s.item.id, "capitalised_interest", None, clause)
             return out
         since = self.content.get("coverage", {}).get("contract_date_from")
         if since and (
@@ -1038,6 +2084,38 @@ class _Run:
             return 0
         return sched.capital_after_last_due(lines, day)
 
+    def _since(self, slots: Sequence[Slot], made: date) -> list[Slot]:
+        """What a reading's payment made on `made`, before our start, may pay: of the file's other
+        loans, what fell due since then is a debt of its own (`debts.since`)."""
+        out: list[Slot] = []
+        for s in slots:
+            own = self.watch is None or s.item_id == self.watch[0]
+            later = 0 if own else min(self._due_since(s, made), s.available_minor)
+            if s.available_minor > later:
+                out.append(replace(s, available_minor=s.available_minor - later))
+            if later > 0:
+                out.append(replace(s, item_id=debts.since(s.item_id), available_minor=later))
+        return out
+
+    def _due_since(self, slot: Slot, made: date) -> int:
+        """Of what a loan owes at our start, its instalments due after `made`, and what an
+        acceleration after it made due."""
+        item = self.item_by_id[slot.item_id]
+        if slot.component == "principal":
+            return self._not_yet_due(item, made) - self._not_yet_due(item, self.start)
+        if slot.component == "contractual_interest":
+            lines = self.schedule_of.get(item.id, [])
+            return sum(x.interest_minor for x in lines if made < x.due_date <= self.start)
+        acc = self.accelerated.get(item.id)
+        return sum(
+            c.amount_minor
+            for c in self.charges
+            if (c.item_id, c.component) == (item.id, slot.component)
+            and not c.held
+            and acc is not None
+            and acc > made
+        )
+
     def _allocate(self, streams: Sequence[_Stream], cash: CashEvent, day: date) -> None:
         self._crystallise(streams, day)
         policy = self._policy(cash)
@@ -1047,7 +2125,13 @@ class _Run:
         else:
             slots, nets = self._slots(day)
             capped = cap_items(slots, nets, policy)
-            result = allocate(cash.amount_minor, capped, policy, cash.designation, as_of=day)
+            order = self.orders.get(cash.id)
+            if order is None:
+                result = allocate(cash.amount_minor, capped, policy, cash.designation, as_of=day)
+            else:
+                if cash.date < self.start:
+                    capped = self._since(capped, cash.date)
+                result = self._in_order(cash, capped, policy, day, order)
             lines, remainder = result.lines, result.remainder_minor
         for x in lines:
             self._move((x.item_id, x.component), day, -x.amount_minor)
@@ -1066,6 +2150,33 @@ class _Run:
                 changed,
             )
         )
+
+    def _in_order(
+        self,
+        cash: CashEvent,
+        slots: Sequence[Slot],
+        policy: Policy,
+        day: date,
+        order: debts.Order,
+    ) -> Allocation:
+        """The payment on the debts of `order`, one group after the other, then on the rest, in
+        each as the pack does; the first one short of the debts it could pay is `contested`."""
+        lines: list[Line] = []
+        left = cash.amount_minor
+        read = {d for block in order for group in block for d in group}
+        rest = tuple({s.item_id for s in slots} - read)
+        for block in (*order, (rest,)):
+            owed: dict[str, int] = {}
+            for s in slots:
+                if s.item_id in read and any(s.item_id in group for group in block):
+                    owed[s.item_id] = owed.get(s.item_id, 0) + s.available_minor
+            if self.contested is None and len(owed) > 1 and 0 < left < sum(owed.values()):
+                self.contested = cash.id
+            for group in block:
+                now = allocate(left, [s for s in slots if s.item_id in group], policy, as_of=day)
+                lines += [replace(x, item_id=debts.debt(x.item_id)) for x in now.lines]
+                left = now.remainder_minor
+        return Allocation(tuple(lines), left)
 
     def _return(self, result: CashResult, day: date) -> None:
         for x in result.lines:
@@ -1110,7 +2221,7 @@ class _Run:
         charges = self._charge_candidates()
         anniversaries = self._anniversaries(streams)
         cash_by_day: dict[date, list[CashEvent]] = {}
-        for c in sorted(self.facts.cash, key=lambda c: (max(c.date, self.start), c.order, c.id)):
+        for c in self._booked_order(self.facts.cash):
             cash_by_day.setdefault(max(c.date, self.start), []).append(c)
         deltas_by_day: dict[date, list[Delta]] = {}
         for d in sorted(
@@ -1121,7 +2232,7 @@ class _Run:
         everyone = self._global_days(streams)
         own = {id(s): self._own_days(s) for s in streams}
         returns: dict[date, list[CashResult]] = {}
-        groups: set[str] = set()
+        groups: set[tuple[str, str]] = set()
         for day in days:
             self.touched = set()
             for d in deltas_by_day.get(day, ()):
@@ -1133,6 +2244,8 @@ class _Run:
                 self._charge(streams, day, rule, item, trigger, groups)
             for anchor in anniversaries.get(day, ()):
                 self._capitalise(streams, day, anchor)
+            if self.watch is not None and day == self.watch[1]:
+                self.watched = self.arrears_balances(self.watch[0], day)
             for cash in cash_by_day.get(day, ()):
                 if self.frozen is not None and day >= self.frozen:
                     self._note("allocation_outside_engine", None, None, day, cash.id)
@@ -1146,9 +2259,33 @@ class _Run:
             for s in streams:
                 if day in everyone or s.item.id in self.touched or day in own[id(s)]:
                     self._advance(s, day)
+        if self.watch is not None and self.watched is None:
+            # no breakpoint on the watched day: nothing moved on it, its end is its start
+            self.watched = self.arrears_balances(*self.watch)
         for s in streams:
             self._close(s, self.through)
         self._stopped_notes(streams)
+        if not self.probe:
+            self._held_notes()
+
+    def _held_notes(self) -> None:
+        """A loan's capital not yet due at `through`, held out of the waterfall until an effective
+        acceleration (design §2.2 #17; the pack's `not_yet_due_capital`): the card says so."""
+        for i in self.loans:
+            lines = self.schedule_of.get(i.id)
+            acc = self.accelerated.get(i.id)
+            if (
+                not lines
+                or (acc is not None and acc <= self.through)
+                or self._until(i, self.through)
+            ):
+                continue
+            held = min(
+                self.cur.get((i.id, "principal"), 0),
+                sched.capital_after_last_due(lines, self.through),
+            )
+            if held > 0:
+                self._note("not_yet_due_capital", i.id, "principal", self.through, str(held))
 
     def _global_days(self, streams: Sequence[_Stream]) -> set[date]:
         """Days a value may change for every stream: a semester or an owner (rates), a year
@@ -1186,6 +2323,18 @@ class _Run:
                 self._note(
                     "stopped", s.item.id, s.component, s.stops.stop, ",".join(s.stops.reasons)
                 )
+            if (
+                s.stops.keep_from is not None
+                and s.stops.keep_rate != s.rate
+                and any(
+                    x.kept and (x.item_id, x.component) == (s.item.id, s.component)
+                    for x in self.lines
+                )
+            ):
+                # L622-28's loan exception kept the contract rate only: the late margin is not
+                # computed after the opening — the conservative default, « à vérifier » (review
+                # round 1, LAW-2; Cass. com. 16 juin 2021, 20-13.989; OQ-58)
+                self._note("margin_not_counted", s.item.id, s.component, s.stops.keep_from)
 
     # -- limitation (M3-06) ------------------------------------------------------------------------
 
@@ -1302,6 +2451,7 @@ class _Run:
                 through=self.through,
                 known_at=self.known_at,
                 engine=ENGINE_VERSION,
+                calendar=self.calendar_read,
             ),
         )
 

@@ -1,0 +1,118 @@
+# Review round 2 (the probe budget is each acceleration's): ten loans of 1 000,00 € in one file, each with its notice
+# (received 2025-09-15, 8 days: last day 2025-09-23, a Tuesday) and its acceleration on 2025-10-31, no payment: each
+# acceleration needs one reading, and each is counted — another loan's readings never spend this one's budget (on
+# d060f11 the tenth was « readings_beyond_budget:1 »). By hand, per loan: #1 (2025-09-05) and #2 (2025-10-05) interest
+# 5,00 + 2,50 = 7,50; indemnity 5 % × (1 000,00 + 7,50) = 50,375 → 50,38; late interest 2025-11-01 → 2025-12-31,
+# 60 days: 1 000,00 × 7,2 % × 60 / 365 = 4 320 / 365 = 11,8356… → 11,84. Per loan 1 069,72 €; ten: 10 697,20 €.
+# TO VALIDATE.
+schema: golden-case/1
+case: pack-ten-loans
+status: TO_VALIDATE
+source: "M3b-3 review round 2 (probe budget per acceleration); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-10, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-01-15}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L00, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L01, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L02, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L03, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L04, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L05, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L06, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L07, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L08, kind: loan_principal, issue_date: 2023-01-15}
+    - {id: L09, kind: loan_principal, issue_date: 2023-01-15}
+  openings:
+    - {item: L00, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L01, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L02, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L03, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L04, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L05, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L06, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L07, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L08, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: L09, component: principal, date: 2025-08-20, amount: "1000.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule:
+    - {item: L00, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L00, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L01, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L01, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L02, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L02, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L03, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L03, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L04, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L04, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L05, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L05, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L06, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L06, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L07, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L07, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L08, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L08, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: L09, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: L09, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+  events:
+    - {id: M00, kind: formal_notice, date: 2025-09-15, item: L00, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D00, kind: acceleration, date: 2025-10-31, item: L00, details: {notice_event_id: M00}}
+    - {id: M01, kind: formal_notice, date: 2025-09-15, item: L01, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D01, kind: acceleration, date: 2025-10-31, item: L01, details: {notice_event_id: M01}}
+    - {id: M02, kind: formal_notice, date: 2025-09-15, item: L02, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D02, kind: acceleration, date: 2025-10-31, item: L02, details: {notice_event_id: M02}}
+    - {id: M03, kind: formal_notice, date: 2025-09-15, item: L03, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D03, kind: acceleration, date: 2025-10-31, item: L03, details: {notice_event_id: M03}}
+    - {id: M04, kind: formal_notice, date: 2025-09-15, item: L04, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D04, kind: acceleration, date: 2025-10-31, item: L04, details: {notice_event_id: M04}}
+    - {id: M05, kind: formal_notice, date: 2025-09-15, item: L05, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D05, kind: acceleration, date: 2025-10-31, item: L05, details: {notice_event_id: M05}}
+    - {id: M06, kind: formal_notice, date: 2025-09-15, item: L06, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D06, kind: acceleration, date: 2025-10-31, item: L06, details: {notice_event_id: M06}}
+    - {id: M07, kind: formal_notice, date: 2025-09-15, item: L07, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D07, kind: acceleration, date: 2025-10-31, item: L07, details: {notice_event_id: M07}}
+    - {id: M08, kind: formal_notice, date: 2025-09-15, item: L08, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D08, kind: acceleration, date: 2025-10-31, item: L08, details: {notice_event_id: M08}}
+    - {id: M09, kind: formal_notice, date: 2025-09-15, item: L09, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: D09, kind: acceleration, date: 2025-10-31, item: L09, details: {notice_event_id: M09}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges:
+    - {item: L00, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L01, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L02, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L03, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L04, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L05, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L06, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L07, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L08, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+    - {item: L09, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+  lines:
+    - {item: L00, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L01, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L02, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L03, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L04, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L05, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L06, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L07, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L08, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+    - {item: L09, component: late_interest, from: 2025-11-01, to: 2025-12-31, days: 60, base: "1000.00", rate: "7.2", amount: "11.84"}
+  totals: {principal: "10000.00", interest: "193.40", indemnity: "503.80", total: "10697.20"}
+  statuses: []

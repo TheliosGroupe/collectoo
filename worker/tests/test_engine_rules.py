@@ -334,9 +334,15 @@ def test_a_variable_rate_consumer_loan_is_hors_calcul() -> None:
     assert ("hors_calcul", "rate_type", None, None) in statuses(r)
 
 
-def test_a_loan_signed_before_every_version_of_its_pack_is_blocked() -> None:
-    """applies_by contract_date (ord. 2016-131 art. 9): no version covers a 2015 contract."""
+def test_a_loan_signed_before_its_packs_coverage_is_hors_calcul() -> None:
+    """applies_by contract_date (ord. 2016-131 art. 9): the professional pack says a 2015 contract
+    is outside its coverage (`coverage.contract_date_from`, M3b-3), hors calcul; a pack that does
+    not declare its coverage (the consumer fixture, from 2016-10-10) still blocks
+    (`pack_version_missing`)."""
     r = run(pro(contract_date=date(2015, 6, 1)), PRO, date(2026, 3, 10))
+    assert r.lines == () and r.charges == ()
+    assert ("hors_calcul", "outside_coverage", None, None) in statuses(r)
+    r = run(with_(consumer(), contract_date=date(2015, 6, 1)), CONSUMER, date(2026, 3, 10))
     assert r.lines == () and r.charges == ()
     assert ("blocked", "pack_version_missing", None, None) in statuses(r)
 
@@ -1147,14 +1153,28 @@ def test_legal_interest_from_a_notice_bears_on_the_loan_capital_due_when_it_was_
         (date(2025, 12, 16), _capital(facts, 39, 40, 41, 42)),
         (date(2026, 1, 1), _capital(facts, 39, 40, 41, 42)),
     ]
-    # an acceleration before the notice makes the whole capital due
-    acc = f.Event("DT", "acceleration", date(2025, 9, 30))
+    # an acceleration before the notice makes the whole capital due (M3b-3: the acceleration rests
+    # on its own notice, whose delay expired; the later notice gives no new delay)
+    acc = f.Event("DT", "acceleration", date(2025, 9, 30), details={"notice_event_id": "MED"})
     r3 = run(
-        pro(events=(acc, notice(date(2025, 10, 15), days=8)), terms=_no_late_clause()),
+        pro(events=(med, acc, notice(date(2025, 10, 15), id="MED2")), terms=_no_late_clause()),
         PRO,
         date(2026, 3, 1),
     )
-    assert {x[2] for x in spans(r3, "legal_interest")} == {facts.deltas[0].amount_minor}
+    assert [(x[0], x[2]) for x in spans(r3, "legal_interest")] == [
+        (date(2025, 9, 16), due),
+        (date(2025, 10, 16), facts.deltas[0].amount_minor),
+        (date(2026, 1, 1), facts.deltas[0].amount_minor),
+    ]
+    # an acceleration resting on no notice is not counted (brief B2): the later notice bears on the
+    # capital due when it was received only
+    bare = f.Event("DT", "acceleration", date(2025, 9, 30))
+    r4 = run(
+        pro(events=(bare, notice(date(2025, 10, 15), id="MED2")), terms=_no_late_clause()),
+        PRO,
+        date(2026, 3, 1),
+    )
+    assert {x[2] for x in spans(r4, "legal_interest")} == {_capital(facts, 39, 40)}
 
 
 def test_before_the_acceleration_a_professional_loans_capital_not_yet_due_is_held() -> None:
@@ -1258,7 +1278,10 @@ def test_the_pre_cutoff_base_ignores_a_later_principal_increase() -> None:
 def test_interest_due_exactly_a_year_before_the_anniversary_is_capitalised() -> None:
     """OQ-63 default: interest due for a year or more moves, the boundary day included."""
     start = date(2025, 8, 20)
-    facts = pro(start=start, events=loan_events(date(2025, 6, 10), date(2025, 6, 20), days=8))
+    events = loan_events(date(2025, 6, 10), date(2025, 6, 20), days=8)
+    # the opening still shows instalment 36 unpaid, so the June acceleration, before our start,
+    # counts (plan docs/design/m3b-3-plan.md §5.2 step 3)
+    facts = pro(start=start, principal=_crd(pro(), 35), events=events)
     opening = f.Delta("P-1", "contractual_interest", start, 50_000)
     r = run(with_(facts, deltas=(*facts.deltas, opening)), PRO, date(2026, 9, 1))
     (cap,) = r.capitalisations

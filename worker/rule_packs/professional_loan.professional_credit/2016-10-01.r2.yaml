@@ -1,0 +1,287 @@
+# Rule pack professional_loan.professional_credit, version 2016-10-01, revision 1 — a loan to a professional borrower
+# (M3b-3; ROADMAP M3-10; design docs/design/m3-calculation.md §7.4; plan docs/design/m3b-3-plan.md).
+#
+# TO VALIDATE. Only the founder validates a pack: by signing worker/tests/golden/professional_loan/SIGNOFF.yaml
+# (unsigned) and a migration inserting public.rule_pack_validation (none). Until then no servicer can activate it and
+# every figure it computes is « indicatif » (public.account_engine_summary.final is false).
+#
+# Every reference was read on LibreJustice on 2026-12-12 (those added by r2 on 2026-12-13), in the versions it lists (a decision's one version is its
+# date); every quote is word for word, a cut written « […] » (the plan's reading table, §1). The rules:
+# - contracts from 2016-10-01 (ord. 2016-131 art. 9: earlier ones keep the old law, its art. 1154 not encoded): hors
+#   calcul before (`outside_coverage`);
+# - the schedule's contract interest falls due at each instalment until the acceleration; the capital not yet due is
+#   held out of the waterfall until then (design §2.2 #17); interest first (C. civ. 1343-1);
+# - the acceleration counts only after a recorded notice that states a delay, received, left without effect until its
+#   last day (Cass. 1re civ. 3 juin 2015; OQ-101's conservative default), a payment counting once credited (Cass. 1re
+#   civ. 23 juin 1993; OQ-62), a later notice with an unexpired delay defeating it (CA Angers 16 juin 2026; OQ-106);
+#   a delay ending on a closed day ends on the next working day (C. proc. civ. 642 by analogy; OQ-109); what
+#   regularises is OQ-108;
+# - after it, late interest at the contract's late rate, or its rate plus the late margin, on the capital (and on the
+#   capitalised interest); without a late clause, legal interest from a received notice (C. civ. 1231-6);
+# - the contractual indemnity once, at the acceleration, the clause's percent of principal and échu contract interest,
+#   after a notice (C. civ. 1231-5);
+# - capitalisation only with the contract's clause, a whole year after the late interest's first day, then yearly
+#   (C. civ. 1343-2; OQ-63), never after an opening judgment (C. com. L622-28);
+# - an opening judgment stops every stream; in sauvegarde or redressement a loan of a year or more keeps its contract
+#   rate on the capital, capitalisation stopping (L622-28); the late margin is not computed after the opening, the
+#   conservative default (OQ-58: the exception covers the late interest too, Cass. com. 16 juin 2021); liquidation,
+#   whose effects include L622-28's first sentence with its loan exception (L641-3; Cass. com. 9 sept. 2026), is hors
+#   calcul from its date, the conservative default (OQ-58), and so is a judgment (C. civ. 1231-7);
+# - one indicative prescription (back office): five years (C. com. L110-4 I) from the earlier of the first unpaid
+#   instalment the replay finds and the acceleration (OQ-107), interrupted by an acknowledgement or a court claim.
+# A version never changes once committed: a correction is a revision (r2), in a new migration (`make rule-packs`).
+schema: rule-pack/1
+pack: professional_loan.professional_credit
+label_fr: "Prêt professionnel (contrat écrit, taux fixe)"
+effective_from: 2016-10-01
+revision: 2
+applies_by: contract_date
+transitional_ref: ord_2016_131_art_9
+coverage:
+  contract_date_from: 2016-10-01
+legal_references:
+  ord_2016_131_art_9:
+    title: "Ord. n° 2016-131 du 10 février 2016, art. 9"
+    url: https://librejustice.fr/norm/fr/ordonnance-n-2016-131-du-10-fevrier-2016-portant-reforme-du-droit-des-contrats/9
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Les contrats conclus avant cette date demeurent soumis à la loi ancienne, y compris pour leurs effets légaux et pour les dispositions d'ordre public."
+    note: "A loan applies by its contract date; before 2016-10-01 the old art. 1154 governs capitalisation and is not encoded: such files are hors calcul."
+  c_civ_1343_1:
+    title: "C. civ. art. 1343-1 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Le paiement partiel s'impute d'abord sur les intérêts."
+  c_civ_1343_1_rate:
+    title: "C. civ. art. 1343-1 al. 2"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Le taux de l'intérêt conventionnel doit être fixé par écrit. Il est réputé annuel par défaut."
+  c_civ_1343_2:
+    title: "C. civ. art. 1343-2"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-2
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Les intérêts échus, dus au moins pour une année entière, produisent intérêt si le contrat l'a prévu ou si une décision de justice le précise."
+    note: "Built: a whole year after the late interest's first day, then yearly; the unpaid interest of the year and the contract interest due a year or more (OQ-63)."
+  c_civ_1231_5:
+    title: "C. civ. art. 1231-5 al. 5"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-5
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Sauf inexécution définitive, la pénalité n'est encourue que lorsque le débiteur est mis en demeure."
+  c_civ_1231_5_sum:
+    title: "C. civ. art. 1231-5 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-5
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Lorsque le contrat stipule que celui qui manquera de l'exécuter paiera une certaine somme à titre de dommages et intérêts, il ne peut être alloué à l'autre partie une somme plus forte ni moindre."
+  c_civ_1231_6:
+    title: "C. civ. art. 1231-6 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-6
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Les dommages et intérêts dus à raison du retard dans le paiement d'une obligation de somme d'argent consistent dans l'intérêt au taux légal, à compter de la mise en demeure."
+  c_civ_1344:
+    title: "C. civ. art. 1344"
+    url: https://librejustice.fr/norm/fr/code-civil/1344
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Le débiteur est mis en demeure de payer soit par une sommation ou un acte portant interpellation suffisante, soit, si le contrat le prévoit, par la seule exigibilité de l'obligation."
+    note: "Built: a notice recorded with its document and its receipt date; the contract's exigibility route is not used (the acceleration needs a notice stating a delay, OQ-101)."
+  cass_1re_2015_06_03:
+    title: "Cass. 1re civ. 3 juin 2015, 14-15.655"
+    url: https://librejustice.fr/decision/4RFRvshPTEfg
+    versions_read: ["2015-06-03/"]
+    read_on: 2026-12-12
+    quote: "[…] si le contrat de prêt d'une somme d'argent peut prévoir que la défaillance de l'emprunteur non commerçant entraînera la déchéance du terme, celle-ci ne peut, sauf disposition expresse et non équivoque, être déclarée acquise au créancier sans la délivrance d'une mise en demeure restée sans effet, précisant le délai dont dispose le débiteur pour y faire obstacle […]"
+    note: "Held for a borrower « non commerçant »; required here of every professional loan (OQ-101, conservative): a notice recorded with its document, received, stating a delay that expired before the acceleration, left without effect (OQ-108)."
+  cass_1re_1993_06_23:
+    title: "Cass. 1re civ. 23 juin 1993, 91-14.472"
+    url: https://librejustice.fr/decision/hovxDP5fLQV-
+    versions_read: ["1993-06-23/"]
+    read_on: 2026-12-12
+    quote: "[…] le virement ne vaut paiement que lorsqu'il a été effectivement réalisé par l'inscription de son montant au compte du bénéficiaire ; que la cour d'appel, qui a constaté que la somme due […] n'avait été inscrite que le 11 juin 1985 au crédit du compte […], en a justement déduit que le paiement était tardif et que l'intéressée était fondée à se prévaloir de la clause résolutoire […]"
+    note: "A transfer ordered on 5 June within a delay expiring on 6 June, credited on 11 June: the payment was held late. Which of the bank's two dates is the crediting is OQ-62: a payment whose two dates straddle a delay's last day is read both ways."
+  ca_angers_2026_06_16:
+    title: "CA Angers, ch. A commerciale, 16 juin 2026, 21/01605"
+    url: https://librejustice.fr/decision/r7d7KN_ePsWT
+    versions_read: ["2026-06-16/"]
+    read_on: 2026-12-12
+    quote: "[…] le délai de 15 jours qu'elle lui avait accordé pour régulariser le montant de l'impayé dans son courrier du 9 septembre 2019, reçu au vu de la signature de l'avis de réception, n'était pas expiré, de sorte que les conditions de l'acquisition d'une nouvelle déchéance du terme du prêt n'étaient pas réunies […]"
+    note: "The court held a tacit waiver of an earlier acceleration on its own facts; the engine judges no waiver: a later notice whose delay had not expired on an acceleration's date makes it not counted (claims less, OQ-106)."
+  l622_28:
+    title: "C. com. art. L622-28 al. 1"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Le jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous intérêts de retard et majorations, à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un an ou de contrats assortis d'un paiement différé d'un an ou plus."
+    note: "Built: in sauvegarde or redressement, a loan of a year or more keeps its contract rate on the capital. The late margin is not computed after the opening: the conservative default (OQ-58), the Cour de cassation reading the exception as covering the contract's late interest too (cass_com_2021_06_16); the card says « à vérifier »."
+  l622_28_capitalisation:
+    title: "C. com. art. L622-28 al. 1"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l622-28
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Nonobstant les dispositions de l'article 1343-2 du code civil, les intérêts échus de ces créances ne peuvent produire des intérêts."
+  l641_3:
+    title: "C. com. art. L641-3 al. 1"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l641-3
+    versions_read: ["2016-01-01/2019-05-23", "2019-05-24/"]
+    read_on: 2026-12-12
+    quote: "Le jugement qui ouvre la liquidation judiciaire a les mêmes effets que ceux qui sont prévus en cas de sauvegarde par les premier et troisième alinéas du I et par le III de l'article L. 622-7, par les articles L. 622-21 et L. 622-22, par la première phrase de l'article L. 622-28 et par l'article L. 622-30."
+    note: "L641-3 applies the first sentence of L622-28 to a liquidation, its loan exception included (cass_com_2026_09_09). Hors calcul from the liquidation is the conservative default (OQ-58: L643-1 makes the claims due; whether the contract's interest keeps running is for counsel); the card says « à vérifier »."
+  cass_com_2026_09_09:
+    title: "Cass. com. 9 sept. 2026, 25-16.955"
+    url: https://librejustice.fr/decision/dtNX7phDeAg2
+    versions_read: ["2026-09-09/"]
+    read_on: 2026-12-13
+    quote: "Seuls les intérêts résultant d'un contrat de prêt conclu pour une durée égale ou supérieure à un an ou d'un contrat assorti d'un paiement différé d'un an ou plus échappent à la règle de l'arrêt du cours des intérêts édictée par le premier de ces textes et rendue applicable au redressement et à la liquidation judiciaires par les deuxième et troisième."
+    note: "Inédit, cassation: a company in redressement then liquidation (13 March and 8 June 2023) whose sole shareholder declared the interest to fall due on advances; the court of appeal admitted it, reading three agreements together as a loan of a year or more; quashed, the funds having been paid under an agreement of 1 June 2020 that set no repayment term. The texts are L622-28, L631-14 and L641-3: the loan exception applies in liquidation. Liquidation hors calcul stays the conservative default (OQ-58)."
+  cass_com_2021_06_16:
+    title: "Cass. com. 16 juin 2021, 20-13.989"
+    url: https://librejustice.fr/decision/ODs-ZDZsuVBB
+    versions_read: ["2021-06-16/"]
+    read_on: 2026-12-13
+    quote: "Il résulte de ces textes que l'exception à la règle de l'arrêt du cours des intérêts, édictée à l'article L. 622-28, alinéa 1er, du code de commerce en faveur de ceux résultant de contrats de prêts conclus pour une durée égale ou supérieure à un an, vise, aux termes même de ce texte, tous intérêts, sans en exclure les intérêts de retard prévus par ces conventions."
+    note: "Inédit, cassation partielle: a pharmacy in redressement since 4 January 2017; the lender declared the instalments to fall due, late interest at 2,98 % plus three points and a 5 % indemnity; the court of appeal refused the late interest, no instalment being unpaid; quashed on that point. The late margin stopped at an opening is the conservative default (OQ-58), never the text's rule."
+  cpc_642:
+    title: "C. proc. civ. art. 642"
+    url: https://librejustice.fr/norm/fr/code-de-procedure-civile/642
+    versions_read: ["1976-01-01/"]
+    read_on: 2026-12-13
+    quote: "Le délai qui expirerait normalement un samedi, un dimanche ou un jour férié ou chômé est prorogé jusqu'au premier jour ouvrable suivant."
+    note: "Read by analogy for a notice's regularisation delay, the conservative default (OQ-109): its last day falling on a Saturday, a Sunday or a closed day of the FR-conservative calendar (C. trav. L3133-1's holidays, Good Friday, 26 December) is moved to the next working day."
+  cass_3e_2018_03_08:
+    title: "Cass. 3e civ. 8 mars 2018, 17-11.312"
+    url: https://librejustice.fr/decision/DQDoLHsTEX9v
+    versions_read: ["2018-03-08/"]
+    read_on: 2026-12-13
+    quote: "[…] la prorogation prévue à l'article 642 du code de procédure civile ne s'applique que lorsqu'un acte ou une formalité doit être accompli avant l'expiration d'un délai […]"
+    note: "Publié, rejet: a tenant's notice served on 2 April 2013 to leave a commercial lease on 30 September 2013 was held to take effect only on 30 September 2016, the six months' notice not being extended. Whether paying within a notice's delay is « un acte ou une formalité » no text read says (OQ-109)."
+  c_civ_1231_7:
+    title: "C. civ. art. 1231-7 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-7
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "En toute matière, la condamnation à une indemnité emporte intérêts au taux légal même en l'absence de demande ou de disposition spéciale du jugement."
+  l110_4:
+    title: "C. com. art. L110-4 I"
+    url: https://librejustice.fr/norm/fr/code-de-commerce/l110-4
+    versions_read: ["2013-06-17/"]
+    read_on: 2026-12-12
+    quote: "I.-Les obligations nées à l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se prescrivent par cinq ans si elles ne sont pas soumises à des prescriptions spéciales plus courtes."
+    note: "Indicative, from the earlier of the first unpaid instalment and the acceleration (OQ-107)."
+  c_civ_2224:
+    title: "C. civ. art. 2224"
+    url: https://librejustice.fr/norm/fr/code-civil/2224
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "Les actions personnelles ou mobilières se prescrivent par cinq ans à compter du jour où le titulaire d'un droit a connu ou aurait dû connaître les faits lui permettant de l'exercer."
+  c_civ_2231:
+    title: "C. civ. art. 2231"
+    url: https://librejustice.fr/norm/fr/code-civil/2231
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "L'interruption efface le délai de prescription acquis. Elle fait courir un nouveau délai de même durée que l'ancien."
+  c_civ_2240:
+    title: "C. civ. art. 2240"
+    url: https://librejustice.fr/norm/fr/code-civil/2240
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "La reconnaissance par le débiteur du droit de celui contre lequel il prescrivait interrompt le délai de prescription."
+  c_civ_2241:
+    title: "C. civ. art. 2241 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/2241
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "La demande en justice, même en référé, interrompt le délai de prescription ainsi que le délai de forclusion."
+  c_civ_2242:
+    title: "C. civ. art. 2242"
+    url: https://librejustice.fr/norm/fr/code-civil/2242
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "L'interruption résultant de la demande en justice produit ses effets jusqu'à l'extinction de l'instance."
+inputs:
+  contract_terms.contract_rate_percent: {type: rate, required: true}
+  contract_terms.rate_type: {type: enum, required: true, allowed: [fixed]}        # variable → hors calcul
+  contract_terms.term_months: {type: integer, required: true}                      # L622-28's year
+  contract_terms.late_rate_percent: {type: rate, required: false}
+  contract_terms.late_margin_pp: {type: rate, required: false}
+  contract_terms.contractual_indemnity: {type: object, required: false}
+  contract_terms.capitalisation_clause: {type: boolean, required: false}
+conventions: {first_day_offset: 1, period: half_open, year: calendar, rounding: half_up_per_line}   # D1, D2
+components:
+  contractual_interest: {family: interest, ref: c_civ_1343_1_rate}
+  late_interest: {family: interest, ref: c_civ_1343_1_rate}
+  legal_interest: {family: interest, ref: c_civ_1231_6}
+  capitalised_interest: {family: interest, ref: c_civ_1343_2}
+  contractual_indemnity: {family: indemnity, ref: [c_civ_1231_5_sum, c_civ_1231_5]}
+streams:
+  - id: schedule_interest
+    component: contractual_interest
+    source: schedule
+    until: [{event: acceleration, ref: cass_1re_2015_06_03}]
+    ref: c_civ_1343_1_rate
+  - id: late
+    component: late_interest
+    items: [loan_principal, instalment]
+    base: [principal, capitalised_interest]
+    start:
+      event: acceleration
+      requires: {notice_event: formal_notice, with: regularisation_days, expired_before: acceleration}
+      ref: [cass_1re_2015_06_03, cass_1re_1993_06_23, ca_angers_2026_06_16, cpc_642, cass_3e_2018_03_08]
+    requires_one_of: [contract_terms.late_rate_percent, contract_terms.late_margin_pp]
+    rate:
+      one_of:
+        - {term: contract_terms.late_rate_percent}
+        - {term: contract_terms.contract_rate_percent, plus_term_pp: contract_terms.late_margin_pp}
+    stop:
+      - event: collective_proceeding_opened
+        keep_if: {kinds: [sauvegarde, redressement], loan_term_ge: P1Y}
+        keep_rate: {term: contract_terms.contract_rate_percent}
+        ref: [l622_28, cass_com_2021_06_16]
+    ref: c_civ_1343_1_rate
+    open_questions: [OQ-58, OQ-101, OQ-106, OQ-108, OQ-109]
+  - id: legal_fallback
+    component: legal_interest
+    base: [principal]
+    start: {event: formal_notice, date: received_on, requires_evidence: true, ref: [c_civ_1231_6, c_civ_1344]}
+    rate: {index: legal_rate, category: creditor, per: semester}
+    enabled_if_absent: [contract_terms.late_rate_percent, contract_terms.late_margin_pp]
+    stop: [{event: collective_proceeding_opened, ref: l622_28}]
+    ref: c_civ_1231_6
+    open_questions: [OQ-102]
+charges:
+  - id: indemnity
+    component: contractual_indemnity
+    percent_of: {term: contract_terms.contractual_indemnity.percent, base: [principal, contractual_interest], at_date: acceleration}
+    at: {event: acceleration}
+    requires_term: contract_terms.contractual_indemnity
+    requires_event: [formal_notice]
+    bears_interest: false
+    ref: [c_civ_1231_5_sum, c_civ_1231_5]
+    open_questions: [OQ-61]
+capitalisation:
+  source: contract_clause
+  requires_term: contract_terms.capitalisation_clause
+  period: P1Y
+  anchor: stream_start
+  moves: unpaid_interest_of_elapsed_year_and_interest_due_1y
+  never_after: [collective_proceeding_opened]
+  ref: [c_civ_1343_2, l622_28_capitalisation]
+  open_questions: [OQ-63]
+allocation:
+  accessory_rank: {default: before_principal, overridable: true}
+  unclassified: last
+  not_yet_due_capital: held_until_acceleration            # design §2.2 #17
+  ref: c_civ_1343_1
+limitation:
+  - kind: prescription                                     # the earlier of the first unpaid instalment and the acceleration (OQ-107)
+    period: P5Y
+    from: [first_unregularised_incident_computed, acceleration]
+    interrupted_by: [acknowledgement, court_claim_filed]
+    ref: [l110_4, c_civ_2224, c_civ_2231, c_civ_2240, c_civ_2241, c_civ_2242]
+    basis: [l110_4]
+hors_calcul_if: [{event: collective_proceeding_opened, kind: liquidation, ref: [l641_3, cass_com_2026_09_09]}, {event: judgment, ref: c_civ_1231_7}]
