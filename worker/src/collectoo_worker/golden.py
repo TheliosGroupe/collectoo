@@ -38,7 +38,8 @@ from typing import Any
 import yaml
 
 from collectoo_worker import rate_tables, rule_packs
-from collectoo_worker.engine import harness, packs
+from collectoo_worker.engine import harness, packs, value_dates
+from collectoo_worker.engine.facts import Facts
 from collectoo_worker.engine.packs import Pack
 from collectoo_worker.engine.rates import RateBook
 from collectoo_worker.engine.replay import Replay, replay
@@ -136,16 +137,24 @@ class Outcome:
     diffs: list[str]
 
 
+def replay_case(case: harness.Case) -> value_dates.Chosen:
+    """The case replayed through its `as_of`: at its booking dates, or each bank payment at the
+    earlier of its booking and value dates when that reading claims no more on any day (M3b-1
+    follow-up review round 5, `value_dates.choose`), with the value-date notes."""
+    packs, book = [pack_for(case)], book_for(case)
+
+    def run(facts: Facts, daily: bool) -> Replay:
+        return replay(
+            facts, packs, book, through=case.as_of, conventions=case.conventions, daily=daily
+        )
+
+    return value_dates.choose(case.facts, case.earlier, case.moved, run)
+
+
 def run_case(path: Path) -> Outcome:
     case = read_case(path)
     try:
-        result = replay(
-            case.facts,
-            [pack_for(case)],
-            book_for(case),
-            through=case.as_of,
-            conventions=case.conventions,
-        )
+        result = replay_case(case).result
     except ValueError as exc:  # inputs the engine refuses (a day count its pack refuses …)
         raise harness.CaseInvalid([f"{path.name}: {exc}"]) from exc
     return Outcome(path, case, result, harness.compare(case, result))

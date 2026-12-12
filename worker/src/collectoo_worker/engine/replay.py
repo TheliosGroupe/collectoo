@@ -196,6 +196,12 @@ class Replay:
     balances: Mapping[Key, int]
     posting_dates: tuple[date, ...]
     inputs_hash: str
+    #: When asked (`replay(…, daily=True)`), the file's total claim (`totals()["total"]`) on each
+    #: day from its servicing start to `through`, the first day first: what a replay through that
+    #: day gives (the days before it accrued, everything dated on or before it applied; design
+    #: §8.3). Empty otherwise, and for a file blocked as a whole. M3b-1 follow-up review round 5:
+    #: `value_dates.choose` compares two readings of a file on every day with it.
+    daily: tuple[int, ...] = ()
 
     def totals(self) -> dict[str, int]:
         out = dict.fromkeys(("principal", "interest", "indemnity", "cost", "unclassified"), 0)
@@ -236,11 +242,16 @@ def replay(  # noqa: PLR0913 - every input of a replay, all but the facts by key
     known_at: datetime | None = None,
     conventions: Conventions | None = None,
     working_day: Callable[[date], bool] | None = None,
+    daily: bool = False,
 ) -> Replay:
-    return _Run(facts, packs, book, through, known_at, conventions, working_day).result()
+    run = _Run(facts, packs, book, through, known_at, conventions, working_day)
+    run.claims = [] if daily else None
+    return run.result()
 
 
 class _Run:
+    claims: list[int] | None = None  # `replay(…, daily=True)`: the claim of each day (`_claims`)
+
     def __init__(  # noqa: PLR0913, PLR0917 - the replay's inputs, from replay() only
         self,
         facts: Facts,
@@ -271,7 +282,7 @@ class _Run:
         self.cur: dict[Key, int] = {}
         self.moves: dict[Key, dict[date, int]] = {}
         self.touched: set[str] = set()  # items moved on the day being processed
-        self.future: dict[Key, list[tuple[date, int]]] = {}  # non-engine deltas, by date
+        self.future: dict[Key, list[tuple[date, int]]] = {}  # non-engine deltas, nettings, by date
         self.schedule_stops: dict[tuple[str, str], rules.Stops] = {}
         self.rater = Rater(
             book,
@@ -396,8 +407,9 @@ class _Run:
         self.touched.add(key[0])
 
     def _future_low(self, deltas: Sequence[tuple[date, int]], day: date) -> int:
-        """The lowest running sum (≤ 0) of the non-engine deltas dated after `day`: what a later
-        credit note takes back (M2b's availability, min over t ≥ D of the running balance)."""
+        """The lowest running sum (≤ 0) of the non-engine deltas and nettings dated after `day`:
+        what a later credit note takes back (M2b's availability, min over t ≥ D of the running
+        balance)."""
         running = low = 0
         for d, amount in deltas:
             if d > day:
@@ -1102,9 +1114,34 @@ class _Run:
         days.add(self.end)
         return sorted(d for d in days if first <= d <= self.through)
 
+    def _reserve_nettings(self) -> None:
+        """A netting's lines are facts (OQ-68), applied on its day whatever a payment took before
+        it: a payment dated earlier may take only what they leave (M3b-1 follow-up review round 1,
+        F1), as the ledger's availability does (min over t ≥ D of the running balance, every posted
+        entry, I6) — e.g. a payment booked before a netting's date but allocated after ops applied
+        it, or one read at its value date before a netting the ledger applied first (review round
+        2: this alone keeps it, whatever was posted first). So each netting's lines go to `future`
+        like a non-engine delta, at its date (one before our servicing start is never after a
+        payment's day, which the replay clamps to it), its return giving them back; one taken back
+        on its own day changes nothing. A netting dated on a payment's own day and applied after it
+        on that day is not reserved from it (`_future_low` counts later dates only): unreachable
+        while the ledger's allocations take principal only, a precondition of M3c-1 (review round
+        4's « not a finding »; docs/PROGRESS.md « M3c-1 »)."""
+        for c in self.facts.cash:
+            if c.kind != "netting" or (c.returned_on is not None and c.returned_on <= c.date):
+                continue
+            for item_id, component, amount in c.lines:
+                per = self.future.setdefault((item_id, component), [])
+                per.append((c.date, -amount))
+                if c.returned_on is not None:
+                    per.append((c.returned_on, amount))
+        for per in self.future.values():
+            per.sort()  # by date, then amount: the deltas' own order
+
     def run(self) -> None:  # noqa: PLR0912 - the day order of design §8.2, step by step
         for d in sorted(self.facts.deltas, key=lambda d: (d.date, d.amount_minor)):
             self.future.setdefault((d.item_id, d.component), []).append((d.date, d.amount_minor))
+        self._reserve_nettings()
         streams = self._streams()
         points = self._schedule_points()
         charges = self._charge_candidates()
@@ -1122,7 +1159,7 @@ class _Run:
         own = {id(s): self._own_days(s) for s in streams}
         returns: dict[date, list[CashResult]] = {}
         groups: set[str] = set()
-        for day in days:
+        for k, day in enumerate(days):
             self.touched = set()
             for d in deltas_by_day.get(day, ()):
                 self._move((d.item_id, d.component), day, d.amount_minor)
@@ -1146,9 +1183,25 @@ class _Run:
             for s in streams:
                 if day in everyone or s.item.id in self.touched or day in own[id(s)]:
                     self._advance(s, day)
+            if self.claims is not None:
+                self._claims(streams, day, days[k + 1] if k + 1 < len(days) else self.through)
         for s in streams:
             self._close(s, self.through)
         self._stopped_notes(streams)
+
+    def _claims(self, streams: Sequence[_Stream], day: date, until: date) -> None:
+        """The claim on each day from `day` (a breakpoint, everything dated on it applied) to the
+        next breakpoint `until` (excluded; `through` included when `day` is the last), from our
+        start: nothing moves in between but the open segments' interest, `round(exact[a, D))` less
+        what each credited already (timeline: a total never depends on when it was read)."""
+        assert self.claims is not None  # noqa: S101 - asked for
+        held = sum(self.cur.values())
+        segments = [s.open for s in streams if s.open is not None]
+        last = until - ONE_DAY if until > day else day
+        d = max(day, self.start)
+        while d <= last:
+            self.claims.append(held + sum(o.amount_to(d) - o.credited for o in segments))
+            d += ONE_DAY
 
     def _global_days(self, streams: Sequence[_Stream]) -> set[date]:
         """Days a value may change for every stream: a semester or an owner (rates), a year
@@ -1292,6 +1345,7 @@ class _Run:
             limitation=tuple(self._limitation()) if not self.blocked else (),
             balances=balances,
             posting_dates=posting,
+            daily=tuple(self.claims or ()),
             inputs_hash=hashing.inputs_hash(
                 facts=self.facts,
                 packs=self.packs,

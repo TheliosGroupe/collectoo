@@ -1,0 +1,79 @@
+# A netting taken back between a bank payment's value date and its booking date (M3b-1 follow-up review rounds 2 and
+# 5, new:reversed-netting-bounds-and-reserves). F-A 1 000,00 € (due 2026-05-01), F-B 500,00 € (due 2026-09-30, not yet
+# due when P is booked), credit note AV-C -200,00 € issued 2026-06-10. N sets AV-C off against F-A on 2026-06-10 and
+# is taken back on 2026-06-12 (no product path reverses a netting: the service role's private.ledger_reverse). P,
+# 1 300,00 € by RF, is booked on 2026-06-15 and valued on 2026-06-05; the ledger allocates it on 2026-06-15, after
+# N's return, to F-A 1 000,00 and F-B 300,00. Review round 5: the file is replayed at P's value date and at its
+# booking date, and read at the booking date because the value date claims more from 2026-07-24
+# (`value_dates.choose`; round 2 read P at N's return, 48,74 €, a third date question 25 does not name).
+# Penalties at 3 × the legal rate (7,86 % to 06-30, 8,25 % from 07-01), in exact fractions (minor units, half-up per
+# line). At the booking date (the reading used):
+#   F-A: 100000 × 786/10000 × 39/365 = 61308/73 = 839,83… → 8,40 (2026-05-02 → 06-10);
+#        80000 × 786/10000 × 2/365 = 12576/365 = 34,45… → 0,34 (06-10 → 06-12, N's 200,00 set off);
+#        100000 × 786/10000 × 3/365 = 4716/73 = 64,60… → 0,65 (06-12 → 06-15, N taken back);
+#        on 06-15 P pays 9,39 + 40,00 + 1 000,00, then F-B 250,61.
+#   F-B: not due before 2026-10-01: no penalty, no €40 by 08-31; 249,39 left.
+# Totals left: principal 249,39 − 200,00 (AV-C, a credit again) = 49,39; interest 0; indemnity 0; 49,39.
+# At the value date (2026-06-05), P takes of F-A only what N leaves (N's lines are kept from its date, OQ-68: 800,00):
+# F-A 100000 × 786/10000 × 34/365 = 53448/73 = 732,16… → 7,32 (05-02 → 06-05) paid, then the €40, 800,00 of F-A and
+# 452,68 of F-B; F-A owes 200,00 from 06-05 (20000 × 786/10000 × 5/365 = 1572/73 = 21,53… → 0,22 to N's date) and again
+# from N's return on 06-12: 20000 × 786/10000 × 19/365 = 29868/365 = 81,83… → 0,82 (06-12 → 07-01) and, by 07-24,
+# 20000 × 825/10000 × 23/365 = 7590/73 = 103,97… → 1,04: 47,32 + 200,00 − 200,00 + 2,08 = 49,40 € against 49,39 € on
+# 2026-07-24, the first day it claims more (49,35 € on 07-23); 51,12 € on 08-31. The note: « payment_booking_date »,
+# dated 07-24, « 1:4940:4939:EUR ».
+# TO VALIDATE; synthetic.
+schema: golden-case/1
+case: netting-returned-between-value-and-booking
+status: TO_VALIDATE
+source: "docs/design/m3b-1-followup-plan.md §7 (review round 2) and §10 (review round 5); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-08-31
+inputs:
+  account: {id: M-4200, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-A, kind: invoice, issue_date: 2026-04-01, due_date: 2026-05-01}
+    - {id: F-B, kind: invoice, issue_date: 2026-04-15, due_date: 2026-09-30}
+    - {id: AV-C, kind: credit_note, issue_date: 2026-06-10}
+  openings:
+    - {item: F-A, component: principal, date: 2026-04-20, amount: "1000.00"}
+    - {item: F-B, component: principal, date: 2026-04-20, amount: "500.00"}
+    - {item: AV-C, component: principal, date: 2026-04-20, amount: "-200.00"}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  cash:
+    - id: N
+      kind: netting
+      date: 2026-06-10
+      returned_on: 2026-06-12
+      amount: "0.00"
+      lines:
+        - {item: F-A, component: principal, amount: "200.00"}
+        - {item: AV-C, component: principal, amount: "-200.00"}
+    - {id: P, date: 2026-06-15, value_date: 2026-06-05, amount: "1300.00"}
+expected:
+  lines:
+    - {item: F-A, component: late_penalty, from: 2026-05-02, to: 2026-06-10, days: 39, base: "1000.00", rate: "7.86", amount: "8.40"}
+    - {item: F-A, component: late_penalty, from: 2026-06-10, to: 2026-06-12, days: 2, base: "800.00", rate: "7.86", amount: "0.34"}
+    - {item: F-A, component: late_penalty, from: 2026-06-12, to: 2026-06-15, days: 3, base: "1000.00", rate: "7.86", amount: "0.65"}
+  charges:
+    - {item: F-A, component: b2b_flat_indemnity, date: 2026-05-02, amount: "40.00"}
+  allocations:
+    - cash: N
+      lines:
+        - {item: F-A, component: principal, amount: "200.00"}
+        - {item: AV-C, component: principal, amount: "-200.00"}
+      remainder: "0.00"
+    - cash: P
+      lines:
+        - {item: F-A, component: late_penalty, amount: "9.39"}
+        - {item: F-A, component: b2b_flat_indemnity, amount: "40.00"}
+        - {item: F-A, component: principal, amount: "1000.00"}
+        - {item: F-B, component: principal, amount: "250.61"}
+      remainder: "0.00"
+  totals: {principal: "49.39", interest: "0.00", indemnity: "0.00", total: "49.39"}
+  statuses: []
+  notes:
+    - {code: payment_booking_date, date: 2026-07-24, detail: "1:4940:4939:EUR"}

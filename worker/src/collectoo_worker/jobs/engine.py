@@ -45,6 +45,8 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from collectoo_worker import engine_db
+from collectoo_worker.engine import value_dates
+from collectoo_worker.engine.facts import Facts
 from collectoo_worker.engine.rates import RateBook
 from collectoo_worker.engine.replay import ENGINE_VERSION, Replay, replay
 
@@ -171,7 +173,7 @@ def summary_row(
             )
             if v
         }
-        for n in result.notes
+        for n in result.notes  # the value-date notes after the replay's own (`value_dates.choose`)
     ]
     if status in ("ok", "provisional"):
         t = result.totals()
@@ -285,7 +287,7 @@ def summarize(  # noqa: PLR0913 - the job's inputs, the test hooks by keyword
             result = None
             if not x.blocked and x.facts is not None:
                 try:
-                    result = replay(x.facts, x.packs, book, through=today)
+                    result = _replay(x, book, today)
                 except ValueError as e:  # facts the engine refuses (facts.check): this file only
                     x = replace(x, blocked=(engine_db.Block("facts_refused", str(e)[:500]),))
             r = summary_row(x, result, as_of=today, stamp=stamp, states=states)
@@ -297,6 +299,18 @@ def summarize(  # noqa: PLR0913 - the job's inputs, the test hooks by keyword
         if len(dirty) == chunk:  # more to do: the next chunk
             _send(conn, organization_id)
     return int(written[0]) if written is not None else 0
+
+
+def _replay(loaded: engine_db.Loaded, book: RateBook, today: date) -> Replay:
+    """The file through today: at its booking dates, or each bank payment counted before its
+    booking date at its value date when that reading claims no more on any day (M3b-1 follow-up
+    review round 5, `value_dates.choose`: replayed twice only then)."""
+    assert loaded.facts is not None  # noqa: S101 - the caller checked it
+
+    def run(facts: Facts, daily: bool) -> Replay:
+        return replay(facts, loaded.packs, book, through=today, daily=daily)
+
+    return value_dates.choose(loaded.facts, loaded.earlier, loaded.moved, run).result
 
 
 def make_handler(conninfo: str) -> Callable[[dict[str, Any], Conn], None]:
