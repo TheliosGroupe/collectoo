@@ -1,0 +1,47 @@
+# The first rescheduling restarts, a second does not (R312-35 « […] après le premier aménagement ou rééchelonnement
+# conclu entre les intéressés […] »; CA Paris 1er déc. 2022): the first (2025-09-20) put in place a table of 4 246,66 €
+# over 24 months from 2025-10-20 (instalment 188,21 €, the schedule recorded); its #1 and #2 paid on their dates, #3
+# (2025-12-20) unpaid; a second rescheduling on 2026-01-10 has no effect (note), and the table is never read past it.
+# The loan was concluded on 2023-10-01: no instalment fell due before, so the forclusion cannot have been acquired
+# before the first rescheduling (review round 1: the contract's own table, in force before it, is not recorded). The
+# forclusion runs from 2025-12-20: 2027-12-20. The second rescheduling's table is not recorded: the loan's figures stop
+# at it (provisional, schedule_replaced; review round 5), no capital not yet due held or noted after it. TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-second-rescheduling
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §8"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-06-30
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-10-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-10-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  cash:
+    - {id: VIR-1, date: 2025-10-20, amount: "188.21"}
+    - {id: VIR-2, date: 2025-11-20, amount: "188.21"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-11-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "4246.66", rate_percent: "6", months: 24, first_due_date: 2025-10-20}}
+  events:
+    - {id: RES-1, kind: rescheduling, date: 2025-09-20, details: {}}
+    - {id: RES-2, kind: rescheduling, date: 2026-01-10, details: {}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest]}
+expected:
+  statuses:
+    - {state: provisional, reason: schedule_replaced, item: L-2023-001, since: 2026-01-10, detail: rescheduling}
+  notes:
+    - {code: forclusion_second_rescheduling, item: L-2023-001, date: 2026-01-10, detail: rescheduling}
+    - {code: not_claimed, item: L-2023-001, component: late_interest}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-12-20, date: 2027-12-20, uninterrupted: 2027-12-20}

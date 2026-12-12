@@ -1,0 +1,47 @@
+# A restart after the forclusion's uninterrupted last day, a recorded court claim having interrupted it (review round 2,
+# LAW-2; the reviewer's probe p1): pack-forclusion-acquired's facts (our start 2023-06-10, the opening the CRD after #2,
+# nothing ever paid, the incident #3 of 2023-06-05, uninterrupted last day 2025-06-05), a court claim recorded on
+# 2024-01-10 (a new period from it, last day 2026-01-10, a lower bound while the instance lasts) and a first
+# rescheduling on 2026-03-01. « L'interruption résultant de la demande en justice produit ses effets jusqu'à l'extinction
+# de l'instance. » (C. civ. 2242) and « L'interruption est non avenue si le demandeur se désiste de sa demande ou laisse
+# périmer l'instance, ou si sa demande est définitivement rejetée. » (2243): no event records the instance's end, so our
+# records cannot say whether the forclusion was acquired before the rescheduling — never « expirait le 10/01/2026 »; the
+# earlier start is kept (claims less; founder question 17 a), the note names the claim. The line 2023-06-05 →
+# 2026-01-10 (uninterrupted 2025-06-05). The rescheduling's table is not recorded: the loan's figures stop at it
+# (provisional, schedule_replaced; review round 5), so no capital not yet due is held or noted after it. TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-claim-then-rescheduling
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §8, §11 (review round 2)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2023-06-10, contract_date: 2023-03-01}
+  owners: [{from: 2023-06-10, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2023-06-10, amount: "9629.38"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: CLAIM-1, kind: court_claim_filed, date: 2024-01-10, details: {}}
+    - {id: RES-1, kind: rescheduling, date: 2026-03-01, details: {}}
+  claim_policy:
+    - {from: 2023-06-10, claimed: [contractual_interest]}
+expected:
+  statuses:
+    - {state: provisional, reason: schedule_replaced, item: L-2023-001, since: 2026-03-01, detail: rescheduling}
+  notes:
+    - {code: forclusion_restart_during_instance, item: L-2023-001, date: 2026-03-01, detail: "rescheduling:2025-06-05:2024-01-10"}
+    - {code: not_claimed, item: L-2023-001, component: late_interest}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2023-06-05, date: 2026-01-10, uninterrupted: 2025-06-05}

@@ -707,6 +707,872 @@
   "total_minor": 2119301
  },
  {
+  "case": "pack-example-1.d1",
+  "computable": true,
+  "interest_minor": 14063,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 465815
+ },
+ {
+  "case": "pack-no-acceleration-notice",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2026-03-10",
+    "detail": "272872",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "L-2023-001",
+    "reason": "acceleration_not_justified",
+    "state": "blocked"
+   },
+   {
+    "component": "statutory_indemnity",
+    "detail": "no_notice",
+    "item_id": "L-2023-001",
+    "reason": "acceleration_not_justified",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-before-cutoff",
+  "computable": true,
+  "interest_minor": 16903,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_before_servicing_start",
+    "component": "statutory_indemnity",
+    "date": "2025-07-01",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-07-01",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 525958
+ },
+ {
+  "case": "pack-seller-included",
+  "computable": true,
+  "interest_minor": 14063,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "seller_included",
+    "component": "statutory_indemnity",
+    "date": "2025-12-10",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 438729
+ },
+ {
+  "case": "pack-clause-false",
+  "computable": true,
+  "interest_minor": 14063,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "term_false",
+    "component": "statutory_indemnity",
+    "date": "2025-12-10",
+    "detail": "contract_terms.statutory_indemnity_clause",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 438729
+ },
+ {
+  "case": "pack-clause-absent",
+  "computable": true,
+  "interest_minor": 14063,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "term_missing",
+    "component": "statutory_indemnity",
+    "date": "2025-12-10",
+    "detail": "contract_terms.statutory_indemnity_clause",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 438729
+ },
+ {
+  "case": "pack-d312-16-base-nil",
+  "computable": true,
+  "interest_minor": 23575,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "indemnity_base_nil",
+    "component": "statutory_indemnity",
+    "date": "2027-04-10",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2027-04-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 448241
+ },
+ {
+  "case": "pack-forclusion-second-rescheduling",
+  "computable": true,
+  "interest_minor": 1956,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_second_rescheduling",
+    "date": "2026-01-10",
+    "detail": "rescheduling",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2026-01-10",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 393143
+ },
+ {
+  "case": "pack-forclusion-plan-after-acceleration",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_after_acceleration",
+    "date": "2026-01-15",
+    "detail": "surendettement_measures:2025-12-10:counted",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "statutory_indemnity",
+    "date": "2025-12-10",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "reason": "surendettement_measures",
+    "since": "2026-01-15",
+    "state": "hors_calcul"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-forclusion-acquired",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_after_acquired",
+    "date": "2025-09-01",
+    "detail": "rescheduling:2025-06-05",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "reason": "surendettement_measures",
+    "since": "2025-10-15",
+    "state": "hors_calcul"
+   },
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2025-09-01",
+    "state": "provisional"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-forclusion-replaced-schedule",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_unread",
+    "date": "2025-10-20",
+    "detail": "rescheduling:not_recorded:none",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2025-10-20",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 381836
+ },
+ {
+  "case": "pack-forclusion-restart-before-start",
+  "computable": true,
+  "interest_minor": 10290,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_start_unread",
+    "date": "2025-06-20",
+    "detail": "rescheduling:not_recorded",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "355490",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 477361
+ },
+ {
+  "case": "pack-forclusion-same-day-rescheduling",
+  "computable": true,
+  "interest_minor": 7850,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_after_acceleration",
+    "date": "2025-12-10",
+    "detail": "rescheduling:2025-12-10:not_counted",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2025-12-10",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 432516
+ },
+ {
+  "case": "pack-forclusion-restart-after-uncounted-acceleration",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_after_acceleration",
+    "date": "2026-01-15",
+    "detail": "rescheduling:2025-12-10:not_counted",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "L-2023-001",
+    "reason": "acceleration_not_justified",
+    "state": "blocked"
+   },
+   {
+    "component": "statutory_indemnity",
+    "detail": "no_notice",
+    "item_id": "L-2023-001",
+    "reason": "acceleration_not_justified",
+    "state": "blocked"
+   },
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2026-01-15",
+    "state": "provisional"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-forclusion-start-unread",
+  "computable": true,
+  "interest_minor": 27544,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_start_unread",
+    "date": "2025-09-01",
+    "detail": "rescheduling:not_recorded",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2026-03-10",
+    "detail": "854792",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 990482
+ },
+ {
+  "case": "pack-forclusion-measures",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_unread",
+    "date": "2025-09-20",
+    "detail": "surendettement_measures:hors_calcul:kept",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "reason": "surendettement_measures",
+    "since": "2025-09-20",
+    "state": "hors_calcul"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-forclusion-returned-payment",
+  "computable": true,
+  "interest_minor": 13940,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_returned_payment",
+    "date": "2025-09-05",
+    "detail": "2025-09-05:2026-01-15",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 465692
+ },
+ {
+  "case": "pack-rate-missing",
+  "computable": false,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "detail": "contract_terms.contract_rate_percent",
+    "reason": "input_missing",
+    "since": "2025-08-20",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-cutoff-ccd2-before",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2026-026",
+    "ref": "N° L-2026-026"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "detail": "contract_date_from:2026-11-20:2026-11-19",
+    "reason": "outside_coverage",
+    "since": "2026-11-20",
+    "state": "hors_calcul"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-cutoff-pre-on-ccd2-date",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2026-026",
+    "ref": "N° L-2026-026"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "detail": "contract_date_before:2026-11-20:2026-11-20",
+    "reason": "outside_coverage",
+    "since": "2026-11-20",
+    "state": "hors_calcul"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-forclusion-claim-then-rescheduling",
+  "computable": true,
+  "interest_minor": 102135,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_during_instance",
+    "date": "2026-03-01",
+    "detail": "rescheduling:2025-06-05:2024-01-10",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2026-03-01",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 1065073
+ },
+ {
+  "case": "pack-forclusion-two-returned-payments",
+  "computable": true,
+  "interest_minor": 13813,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_returned_payment",
+    "date": "2025-09-05",
+    "detail": "2025-09-05:2026-01-15",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "forclusion_returned_payment",
+    "date": "2025-10-05",
+    "detail": "2025-10-05:2026-01-16",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "notice_delay_not_assessed",
+    "date": "2025-12-10",
+    "detail": "15",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 465565
+ },
+ {
+  "case": "pack-forclusion-restart-before-start-recent",
+  "computable": true,
+  "interest_minor": 10290,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_before_start",
+    "date": "2025-06-20",
+    "detail": "rescheduling:2023-09-01",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "355490",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 477361
+ },
+ {
+  "case": "pack-forclusion-schedule-missing",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_start_unread",
+    "detail": "schedule_missing",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "late_interest",
+    "detail": "schedule_missing",
+    "item_id": "L-2023-001",
+    "reason": "acceleration_undetermined",
+    "state": "blocked"
+   },
+   {
+    "component": "statutory_indemnity",
+    "detail": "schedule_missing",
+    "item_id": "L-2023-001",
+    "reason": "acceleration_undetermined",
+    "state": "blocked"
+   },
+   {
+    "component": "contractual_interest",
+    "item_id": "L-2023-001",
+    "reason": "schedule_missing",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-forclusion-restart-unread-no-incident",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_unread",
+    "date": "2025-09-20",
+    "detail": "rescheduling:not_recorded:none",
+    "item_id": "L-2023-001"
+   },
+   {
+    "code": "not_claimed",
+    "component": "late_interest",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2025-09-20",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 403304
+ },
+ {
+  "case": "pack-schedule-replaced",
+  "computable": true,
+  "interest_minor": 4140,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_restart_unread",
+    "date": "2025-10-20",
+    "detail": "rescheduling:not_recorded:kept",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2025-10-20",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 428806
+ },
+ {
+  "case": "pack-forclusion-restart-before-start-unread",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "L-2023-001",
+    "ref": "N° L-2023-001"
+   }
+  ],
+  "notes": [
+   {
+    "code": "forclusion_start_unread",
+    "date": "2025-06-20",
+    "detail": "rescheduling:before_start:2023-03-01",
+    "item_id": "L-2023-001"
+   }
+  ],
+  "reasons": [
+   {
+    "detail": "rescheduling",
+    "item_id": "L-2023-001",
+    "reason": "schedule_replaced",
+    "since": "2025-06-20",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 470000
+ },
+ {
   "case": "example-3.d1+legal_date_missing",
   "computable": false,
   "interest_minor": null,

@@ -133,6 +133,9 @@ const INPUT_WORDS: Record<string, string> = {
   "creditor_terms.penalty_clause": "clause de pénalités des CGV non enregistrée",
   "creditor_terms.cgv_rate_percent": "taux des CGV non enregistré",
   "creditor_terms.cgv_legal_multiple": "multiple du taux légal des CGV non enregistré",
+  // M3b-4 review round 1 (UI-7): the loan packs' required terms
+  "contract_terms.contract_rate_percent": "taux du contrat non enregistré",
+  "contract_terms.rate_type": "nature du taux du contrat (fixe ou variable) non enregistrée",
 };
 
 /** One reason in words, an item named by its reference. */
@@ -180,10 +183,21 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
       return "écriture comptable non prise en charge par le calcul";
     case "servicing_start_missing":
       return "date de reprise inconnue";
-    case "outside_coverage":
-      return "période hors du champ du barème";
+    case "outside_coverage": {
+      // M3b-4 review round 1 (UI-8): `contract_date_from|contract_date_before:<limit>:<the contract's date>`
+      const [bound, limit, contract] = detail.split(":");
+      if (!limit || !contract) return "période hors du champ du barème";
+      const span = bound === "contract_date_before" ? `avant le ${frDate(limit)}` : `à partir du ${frDate(limit)}`;
+      return `contrat conclu le ${frDate(contract)}, hors du champ de ce barème (contrats conclus ${span}) : vérifiez la date du contrat et le régime du dossier`;
+    }
     case "schedule_missing":
       return `tableau d'amortissement manquant${of(ref)} : importez celui du contrat ou enregistrez le capital emprunté dans ses conditions`;
+    case "schedule_replaced": {
+      // M3b-4 review round 5 (new:figures-read-a-replaced-table): the loan's recorded table replaced on `since` by a
+      // rescheduling or measures (`detail`: its kind) whose own table is not recorded; the figures stop at that day
+      const w = restartWords(detail);
+      return `${w.name} du ${frDate(r.since ?? "")}${of(ref)} : le tableau d'amortissement ${w.puts} n'est pas importé ; rien n'est plus calculé du prêt à partir de cette date : importez ce tableau (« Importer le tableau d'amortissement », dans « Conditions »)`;
+    }
     case "not_computable":
       return "calcul impossible";
     case "facts_refused":
@@ -328,6 +342,8 @@ const INPUT_ACTION: Record<string, string> = {
   "creditor_terms.penalty_clause": "enregistrer la clause de pénalités des CGV du client",
   "creditor_terms.cgv_rate_percent": "enregistrer le taux des CGV du client",
   "creditor_terms.cgv_legal_multiple": "enregistrer le multiple du taux légal des CGV du client",
+  "contract_terms.contract_rate_percent": "enregistrer le taux du contrat dans ses conditions",
+  "contract_terms.rate_type": "enregistrer la nature du taux (fixe ou variable) dans les conditions du contrat",
 };
 
 /** The card's status, worded from its first reason (the worst state first). An expected state (no pack yet for the
@@ -379,6 +395,21 @@ export const NOTE_CODES = [
   "payment_moved",
   "not_yet_due_capital",
   "term_false",
+  // M3b-4: the consumer instalment loan
+  "notice_delay_not_assessed",
+  "indemnity_base_nil",
+  "forclusion_restart_unread",
+  "forclusion_restart_after_acquired",
+  "forclusion_restart_after_acceleration",
+  "forclusion_second_rescheduling",
+  "forclusion_restart_before_start",
+  // M3b-4 review round 1
+  "forclusion_start_unread",
+  "forclusion_tape_fact",
+  "forclusion_returned_payment",
+  "indemnity_rounds_to_nil",
+  // M3b-4 review round 2
+  "forclusion_restart_during_instance",
 ] as const;
 
 /** A note the page shows without blocking, led by its item's reference. */
@@ -400,7 +431,10 @@ function noteSentence(n: Note, currency = "EUR"): string {
       return `intérêts arrêtés le ${frDate(n.date ?? "")} (${causes.join(", ")}).`;
     }
     case "seller_included":
-      return "indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.";
+      // M3b-4 (B6): the indemnity the note is about, never the B2B €40 for the consumer's D312-16
+      return n.component === "statutory_indemnity"
+        ? `${D312_16_WORDS} déjà comprise dans les montants du cédant : non réclamée une seconde fois.`
+        : "indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.";
     case "charge_held":
       return "indemnité forfaitaire suspendue tant que la facture est contestée.";
     case "not_claimed":
@@ -408,7 +442,9 @@ function noteSentence(n: Note, currency = "EUR"): string {
     case "before_cutoff":
       return "avant la date de reprise : montants du cédant seulement.";
     case "barred":
-      return "indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).";
+      return detail === "surendettement_admissible"
+        ? `${D312_16_WORDS} non due : recevabilité en surendettement au plus tard à la déchéance du terme (C. conso L722-14).`
+        : "indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).";
     case "charge_in_stop":
       return "indemnité non comptée : procédure collective, surendettement ou délai de grâce en cours à sa date.";
     case "allocation_outside_engine":
@@ -445,6 +481,119 @@ function noteSentence(n: Note, currency = "EUR"): string {
       return `dont capital non échu ${money(detail, currency)} : retenu jusqu'à la déchéance du terme, aucun paiement ne l'impute avant elle.`;
     case "acceleration_before_servicing_start":
       return "déchéance du terme antérieure à la reprise : accessoire non compté.";
+    case "notice_delay_not_assessed": {
+      // M3b-4 (Cass. 1re civ. 29 mai 2024; OQ-61): written only where the run counts the acceleration
+      const days = Number(detail);
+      return `déchéance du terme retenue après une mise en demeure laissant ${detail} jour${days > 1 ? "s" : ""} pour régulariser : le calcul n'apprécie pas si ce délai est raisonnable (Cass. 1re civ. 29 mai 2024), à vérifier (question ouverte OQ-61).`;
+    }
+    case "indemnity_base_nil":
+      return `${D312_16_WORDS} non comptée : aucun capital ne restait dû après la dernière échéance échue à la déchéance du terme.`;
+    case "forclusion_second_rescheduling":
+      // review round 1 (ENG-4): a first one known from the seller's file makes a recorded one the second
+      return detail.endsWith(":tape")
+        ? `réaménagement ou rééchelonnement du ${frDate(n.date ?? "")} : un réaménagement antérieur est connu du fichier du cédant et seul le premier reporte le point de départ de la forclusion (C. conso R312-35 ; CA Paris 1er déc. 2022) : tenu sans effet par défaut, à vérifier (question ouverte OQ-120).`
+        : `réaménagement ou rééchelonnement du ${frDate(n.date ?? "")} : seul le premier reporte le point de départ de la forclusion (C. conso R312-35 ; CA Paris 1er déc. 2022).`;
+    case "forclusion_restart_after_acceleration": {
+      // review round 1 (LAW-4, UI-2): `<kind>:<the first acceleration's date>:<counted|not_counted|tape>`; on its day
+      // the restart is never « postérieur », and after one the run does not count, the default is « à vérifier »
+      const [kind, acc, state] = detail.split(":");
+      const r = restartWords(kind ?? "");
+      const day = n.date ?? "";
+      const when = acc && acc !== day ? `postérieur${r.plural} à la déchéance du terme du ${frDate(acc)}` : "du même jour que la déchéance du terme";
+      if (state === "counted" && acc && acc !== day) {
+        return `${r.name} du ${frDate(day)}, ${when} : sans effet sur la forclusion (Cass. 1re civ. 1er oct. 2014 ; question ouverte OQ-112).`;
+      }
+      const which =
+        state === "tape" ? ", connue du seul fichier du cédant" : state === "not_counted" ? ", que le calcul ne retient pas" : "";
+      return `${r.name} du ${frDate(day)}, ${when}${which} : tenu${r.plural} sans effet sur la forclusion par défaut, à vérifier (question ouverte OQ-112).`;
+    }
+    case "forclusion_restart_after_acquired": {
+      const [kind, expired] = detail.split(":");
+      // review round 1 (LAW-6): a last day on a Saturday, a Sunday or a holiday is never prorogued (CPC 642 al. 2 set
+      // aside): OQ-119 named too (review round 2: holidays as well)
+      const r = restartWords(kind ?? "");
+      return `${r.name} du ${frDate(n.date ?? "")} : le délai de forclusion indicatif expirait le ${frDate(expired ?? "")} ; sans effet sur ${r.them} (${lastDayQuestions(expired ?? "")}), à vérifier.`;
+    }
+    case "forclusion_restart_during_instance": {
+      // review round 2 (LAW-2): `<kind>:<the uninterrupted last day>:<the court claim>`; whether the forclusion was
+      // acquired depends on the instance's end and outcome (C. civ. 2242, 2243), which no event records: never
+      // « expirait », the earlier start kept (founder question 17 a)
+      const [kind, expired, claim] = detail.split(":");
+      const r = restartWords(kind ?? "");
+      return `${r.name} du ${frDate(n.date ?? "")} : le délai de forclusion indicatif, qui expirait le ${frDate(expired ?? "")} sans interruption, a été interrompu par la demande en justice du ${frDate(claim ?? "")} jusqu'à l'extinction de l'instance (C. civ. 2241, 2242), et cette interruption est non avenue en cas de désistement, de péremption ou de rejet définitif (C. civ. 2243) : la fin de l'instance n'étant pas enregistrée, nos données ne disent pas si la forclusion était acquise avant ${r.them} ; la forclusion indicative garde le point de départ précédent, à vérifier (${lastDayQuestions(expired ?? "")}).`;
+    }
+    case "forclusion_restart_unread": {
+      // review round 1 (UI-4, UI-5): `<kind>:<cause>:<kept|none>`, the cause named, the date kept or none given
+      const [kind, cause, kept] = detail.split(":");
+      const r = restartWords(kind ?? "");
+      const why = {
+        not_recorded: `le tableau d'amortissement ${r.puts} n'est pas enregistré`,
+        replaced: `le tableau d'amortissement ${r.puts} a été remplacé depuis par un tableau non enregistré`,
+        hors_calcul: "le dossier est hors calcul depuis",
+        servicing_end: "la gestion du dossier a pris fin depuis",
+      }[cause ?? ""];
+      const then =
+        kept === "kept"
+          ? "la forclusion indicative (C. conso R312-35) garde le point de départ précédent, à vérifier."
+          : "aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.";
+      return `${r.name} du ${frDate(n.date ?? "")} : le premier incident non régularisé qui ${r.follows} n'est pas daté${why ? ` (${why})` : ""} ; ${then}`;
+    }
+    case "forclusion_start_unread": {
+      // review round 1 (LAW-3): the start before a restart cannot be read on the table recorded: no date, never a later;
+      // review round 3: `schedule_missing` alone, no restart named — without a schedule no incident is read at all;
+      // review round 4: the table in force, and what the contract's rebuild needs (engine/schedule.py `from_terms`, a
+      // file's only loan: engine_db `_schedules`)
+      if (detail === "schedule_missing")
+        return "premier incident non régularisé non daté : le tableau d'amortissement du prêt manque (importez le tableau en vigueur ; à défaut, celui du contrat n'est reconstitué de ses conditions que pour un prêt seul au dossier, à échéances mensuelles sans différé, avec le capital emprunté, le taux du contrat, la durée et la première échéance) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.";
+      // review round 5 (new:forclusion-note-on-non-loan-items): a line that is not a loan has no table to import
+      if (detail === "not_a_loan")
+        return "premier incident non régularisé non daté : cette ligne n'est pas un prêt, et seul le tableau d'amortissement d'un prêt le date ; aucune date de forclusion indicative n'est calculée pour elle (C. conso R312-35), à vérifier.";
+      const [kind, cause, contract] = detail.split(":");
+      const r = restartWords(kind ?? "");
+      // review round 5 (new:pre-start-restart-keeps-opening-estimate): `<kind>:before_start:<the contract's date>`, no
+      // day of ours before the restart and the contract more than two years old at it (or its date not recorded)
+      const before = contract
+        ? `${r.plural ? "ils précèdent" : "il précède"} la reprise et le contrat du ${frDate(contract)} avait alors plus de deux ans`
+        : `${r.plural ? "ils précèdent" : "il précède"} la reprise et la date du contrat n'est pas enregistrée`;
+      const why = {
+        not_recorded: `le tableau d'amortissement en vigueur avant ${r.them} n'est pas celui enregistré`,
+        replaced: `le tableau d'amortissement enregistré a été remplacé avant ${r.them}`,
+        hors_calcul: `le dossier est hors calcul avant ${r.them}`,
+        servicing_end: `la gestion du dossier a pris fin avant ${r.them}`,
+        before_start: `${before} : nos données ne disent pas si la forclusion était acquise avant ${r.them}`,
+      }[cause ?? ""];
+      return `${r.name} du ${frDate(n.date ?? "")} : le premier incident non régularisé avant ${r.them} n'est pas daté${why ? ` (${why})` : ""} ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.`;
+    }
+    case "forclusion_restart_before_start": {
+      // review round 1 (ENG-1): read on the table it put in place, before our start too, never before it; review round
+      // 2: `<kind>:<the contract's date>`, written only when the contract is at most two years old at the restart (else
+      // no date: `forclusion_start_unread`); a row written before it, without the date, keeps its earlier words
+      const [kind, contract] = detail.split(":");
+      const r = restartWords(kind ?? "");
+      return contract
+        ? `${r.name} du ${frDate(n.date ?? "")}, antérieur${r.plural} à la reprise et au plus deux ans après le contrat du ${frDate(contract)} : la forclusion ne pouvait être acquise avant ${r.them} ; elle part du premier incident non régularisé qui ${r.follows}, lu sur le tableau d'amortissement ${r.puts}, à vérifier.`
+        : `${r.name} du ${frDate(n.date ?? "")}, antérieur${r.plural} à la reprise : la forclusion indicative part du premier incident non régularisé qui ${r.follows}, lu sur le tableau d'amortissement ${r.puts} ; nos données ne disent pas si elle était acquise avant ${r.them}, à vérifier (question ouverte OQ-112).`;
+    }
+    case "forclusion_tape_fact": {
+      // review round 1 (UI-6; OQ-113): the seller's file says it happened, it proves nothing: never read
+      const r = restartWords(detail);
+      return detail === "surendettement_measures"
+        ? `${r.name} du ${frDate(n.date ?? "")} connus du seul fichier du cédant : sans effet sur la forclusion indicative tant qu'ils ne sont pas enregistrés avec leur pièce (question ouverte OQ-113), à vérifier.`
+        : `${r.name} du ${frDate(n.date ?? "")} connu du seul fichier du cédant : sans effet sur la forclusion indicative tant qu'il n'est pas enregistré avec l'avenant signé (question ouverte OQ-113), à vérifier.`;
+    }
+    case "forclusion_returned_payment": {
+      // review round 1 (UI-6; OQ-118): the payment's date and its return's; review round 2: dated at the first
+      // instalment the payment was imputed on (oldest first), the last one in the detail when it reached several
+      const [paid, returned, last] = detail.split(":");
+      const why = "(C. conso R312-35 ; CA Paris 26 oct. 2023 ; question ouverte OQ-118), à vérifier.";
+      const payment = `le paiement du ${frDate(paid ?? "")} rejeté ou repris le ${frDate(returned ?? "")}`;
+      return last
+        ? `échéances du ${frDate(n.date ?? "")} au ${frDate(last)}, sur lesquelles s'imputait ${payment} : lues comme jamais réglées par lui ${why}`
+        : `échéance du ${frDate(n.date ?? "")}, sur laquelle s'imputait ${payment} : lue comme jamais réglée par lui ${why}`;
+    }
+    case "indemnity_rounds_to_nil":
+      // review round 1 (ENG-6): never a line of 0,00
+      return `${n.component === "statutory_indemnity" ? D312_16_WORDS : "indemnité"} non comptée : son pourcentage de ${money(detail, currency)} arrondi au centime donne 0,00 €.`;
     case "payment_value_date":
       // M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment read at the earlier of its booking and
       // value dates (never before our start); the date is the day the calculation counts it from, the detail its booking
@@ -452,6 +601,61 @@ function noteSentence(n: Note, currency = "EUR"): string {
     default:
       return `${n.code}${detail ? ` (${detail})` : ""}`;
   }
+}
+
+/** The open questions a forclusion's last day raises (review round 2): OQ-112 always; OQ-119 too when CPC 642 al. 2
+ * (« Le délai qui expirerait normalement un samedi, un dimanche ou un jour férié ou chômé est prorogé jusqu'au premier
+ * jour ouvrable suivant. »), set aside for the forclusion, would have moved it. */
+function lastDayQuestions(day: string): string {
+  return notWorkingDay(day) ? "questions ouvertes OQ-112, OQ-119" : "question ouverte OQ-112";
+}
+
+/** A Saturday, a Sunday or a holiday (review round 2): the « fêtes légales » of C. trav. L3133-1 (version from 2016-08-10,
+ * read 2026-12-13: « 1° Le 1er janvier ; 2° Le lundi de Pâques ; 3° Le 1er mai ; 4° Le 8 mai ; 5° L'Ascension ; 6° Le
+ * lundi de Pentecôte ; 7° Le 14 juillet ; 8° L'Assomption ; 9° La Toussaint ; 10° Le 11 novembre ; 11° Le jour de
+ * Noël. ») and the two more of C. trav. L3134-13 in Moselle, Bas-Rhin and Haut-Rhin (« 2° Le Vendredi Saint dans les
+ * communes ayant un temple protestant ou une église mixte ; » · « 12° Le premier et le second jour de Noël. »), named
+ * everywhere: the court a file goes to is not known. A day only « chômé » locally is not known either. */
+function notWorkingDay(iso: string): boolean {
+  const day = new Date(`${iso}T00:00:00Z`);
+  if (Number.isNaN(day.getTime())) return false;
+  if ([0, 6].includes(day.getUTCDay())) return true;
+  const year = day.getUTCFullYear();
+  const fixed = ["01-01", "05-01", "05-08", "07-14", "08-15", "11-01", "11-11", "12-25", "12-26"];
+  if (fixed.includes(iso.slice(5, 10))) return true;
+  const easter = easterSunday(year).getTime();
+  const DAY = 86_400_000;
+  // Good Friday (L3134-13), Easter Monday, Ascension, Whit Monday
+  return [-2, 1, 39, 50].some((offset) => easter + offset * DAY === day.getTime());
+}
+
+/** Gregorian Easter Sunday (the anonymous algorithm, as `remittance/calendar.py` `easter_sunday`), at 00:00 UTC. */
+function easterSunday(year: number): Date {
+  const a = year % 19;
+  const b = Math.floor(year / 100);
+  const c = year % 100;
+  const d = Math.floor(b / 4);
+  const e = b % 4;
+  const f = Math.floor((b + 8) / 25);
+  const g = Math.floor((b - f + 1) / 3);
+  const h = (19 * a + b - d - g + 15) % 30;
+  const i = Math.floor(c / 4);
+  const k = c % 4;
+  const l = (32 + 2 * e + 2 * i - h - k) % 7;
+  const m = Math.floor((a + 11 * h + 22 * l) / 451);
+  const month = Math.floor((h + l - 7 * m + 114) / 31);
+  const dayOfMonth = ((h + l - 7 * m + 114) % 31) + 1;
+  return new Date(Date.UTC(year, month - 1, dayOfMonth));
+}
+
+/** The consumer's D312-16 indemnity, named as the card names it (M3b-4). */
+const D312_16_WORDS = "indemnité légale de défaillance (C. conso D312-16)";
+
+/** A forclusion's restart (C. conso R312-35) named for the card, with its agreement. */
+function restartWords(kind: string): { name: string; plural: string; follows: string; puts: string; them: string } {
+  return kind === "surendettement_measures"
+    ? { name: "plan ou mesures de surendettement", plural: "s", follows: "les suit", puts: "qu'ils mettent en place", them: "eux" }
+    : { name: "réaménagement ou rééchelonnement", plural: "", follows: "le suit", puts: "qu'il met en place", them: "lui" };
 }
 
 /** A term of the contract named for the card (the `requires_term` paths the packs read). */
@@ -466,8 +670,10 @@ const termLabel = (path: string) => {
 };
 const termConsequence = (path: string) =>
   path === "contract_terms.capitalisation_clause"
-    ? "pas de capitalisation des intérêts (C. civ. 1343-2 : « … si le contrat l'a prévu … »)."
-    : "accessoire non compté.";
+    ? "pas de capitalisation des intérêts (C. civ. 1343-2 : « […] si le contrat l'a prévu […] »)."
+    : path === "contract_terms.statutory_indemnity_clause"
+      ? `${D312_16_WORDS} non comptée.`
+      : "accessoire non compté.";
 
 export type CardLines = { reasons: string[]; notes: string[] };
 
@@ -489,6 +695,7 @@ export function cardLines(s: Summary, refs: Map<string, string>, currency = "EUR
   }
   for (const n of s.notes) {
     if (n.code === "payment_pending") continue;
+    if (n.code === "notice_delay_not_assessed" && staleDelayNote(s, n)) continue;
     const sentence = noteSentence(n, currency);
     const ref = itemRef(n.item_id, refs);
     const list = items.get(sentence) ?? [];
@@ -500,6 +707,14 @@ export function cardLines(s: Summary, refs: Map<string, string>, currency = "EUR
     return named.length > 0 ? `${named.join(", ")} : ${sentence}` : sentence;
   });
   return { reasons, notes };
+}
+
+/** M3b-4: the note on a counted acceleration's notice delay is shown only while the same summary counts it: no
+ * `acceleration_*` reason for its loan, the file not hors calcul, the note dated on or before the summary's day. */
+function staleDelayNote(s: Summary, n: Note): boolean {
+  if (s.status === "hors_calcul") return true;
+  if ((n.date ?? "") > s.as_of) return true;
+  return s.reasons.some((r) => r.reason.startsWith("acceleration_") && (r.item_id ?? null) === (n.item_id ?? null));
 }
 
 /** The packs whose acceleration reads a notice, so money not yet allocated (collectoo_worker.engine_db.pending_reading,
@@ -543,6 +758,7 @@ const KIND_LABEL: Record<string, string> = {
   acknowledgement: "Reconnaissance de dette",
   court_claim_filed: "Demande en justice",
   interest_forfeiture: "Déchéance du droit aux intérêts",
+  // review round 1 (UI-9): a short label the select shows whole; R312-35's words on a consumer loan's date, pièce and effect
   rescheduling: "Rééchelonnement",
   surendettement_measures: "Mesures de surendettement",
   surendettement_admissible: "Recevabilité en surendettement",
@@ -561,9 +777,27 @@ const DATE_LABEL: Record<string, string> = {
   jex_decision: "Date de la décision",
   acknowledgement: "Date de la reconnaissance",
   court_claim_filed: "Date de la demande en justice",
+  rescheduling: "Date du réaménagement ou rééchelonnement",
+  surendettement_measures: "Date des mesures de surendettement",
 };
 
-export const eventDateLabel = (kind: string) => DATE_LABEL[kind] ?? "Date du fait";
+/** M3b-4 (C. conso R312-35; OQ-113, OQ-115): on a consumer instalment loan, the date that moves the forclusion. */
+const CONSUMER_DATE_LABEL: Record<string, string> = {
+  rescheduling: "Date de conclusion de l'avenant entre les intéressés",
+  surendettement_measures:
+    "Date à laquelle les mesures s'imposent (adoption du plan, mesures imposées ou décision du juge leur conférant force exécutoire)",
+};
+
+const isConsumerLoan = (pack: FormPack | null | undefined) => (pack?.code ?? "").startsWith("consumer_instalment_loan.");
+
+/** A fact's date, as the file's pack reads it (review round 1, UI-9: R312-35's words on a consumer loan only). */
+export const eventDateLabel = (kind: string, pack: FormPack | null = null) =>
+  (isConsumerLoan(pack) ? CONSUMER_DATE_LABEL[kind] : undefined) ?? DATE_LABEL[kind] ?? "Date du fait";
+
+/** The pièce a fact needs (every fact ops record needs one, public.account_event_evidence): on a consumer instalment
+ * loan, a rescheduling's is the signed agreement (« conclu entre les intéressés », C. conso R312-35; OQ-113). */
+export const evidenceLabel = (kind: string, pack: FormPack | null = null) =>
+  kind === "rescheduling" && isConsumerLoan(pack) ? "Avenant signé entre les intéressés (pièce du dossier)" : "Pièce du dossier";
 
 const text = (fd: FormData, name: string) => String(fd.get(name) ?? "").trim();
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -734,12 +968,26 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
   const b2b = pack.code.startsWith("b2b_invoice.");
   const b2c = pack.code.startsWith("b2c_invoice.");
   const loan = isLoanPack(pack.code);
+  const consumer = pack.code.startsWith("consumer_instalment_loan.");
   const frozen = (why: string) => `Le dossier passe hors calcul à partir du ${frDate(day)} (${why}) : plus rien n'est calculé après cette date. ${again}`;
   switch (kind) {
     case "judgment":
       return `Le dossier passe hors calcul à partir du ${frDate(day)} : plus rien n'est calculé après cette date. ${again}`;
     case "surendettement_measures":
-      return frozen("mesures de surendettement : non calculées");
+      return consumer
+        ? `Le dossier passe hors calcul à partir du ${frDate(day)} (mesures de surendettement : non calculées) : plus rien n'est calculé après cette date. La date est celle de l'adoption du plan, des mesures imposées ou de la décision du juge leur conférant force exécutoire, jamais la recommandation de la commission (Cass. 2e civ. 8 juin 2023 ; question ouverte OQ-115). ${again}`
+        : frozen("mesures de surendettement : non calculées");
+    case "rescheduling":
+      // M3b-4: R312-35 moves a consumer loan's forclusion. Review round 4: its table not imported, the date keeps only an
+      // incident read before it, never the acceleration after it. Review round 5: every loan pack stops the loan's
+      // figures at a rescheduling whose table is not imported (provisional, `schedule_replaced`); the incident kept is
+      // one our data date before it (new:rescheduling-effect-incident-unread); before our start, the contract more than
+      // two years old at it, no date (new:pre-start-restart-keeps-opening-estimate)
+      if (consumer)
+        return `Seul le premier réaménagement ou rééchelonnement conclu entre les intéressés, avant toute déchéance du terme, reporte le point de départ de la forclusion (C. conso R312-35) au premier incident non régularisé qui le suit, si elle n'est pas déjà acquise (questions ouvertes OQ-112, OQ-113), lu sur le tableau d'amortissement qu'il met en place : importez ce tableau (« Importer le tableau d'amortissement », dans « Conditions »). Tant qu'il ne l'est pas, rien n'est plus calculé du prêt à partir du ${frDate(day)} (calcul provisoire), et la date indicative part du premier incident non régularisé que nos données datent avant lui s'il en est un, sinon aucune n'est calculée, à vérifier. Quand nos données ne permettent pas d'écarter une forclusion acquise avant le réaménagement (antérieur à la reprise, ou le tableau d'avant n'étant plus lu une fois le sien importé), aucune date indicative n'est calculée, à vérifier. Joignez l'avenant signé. ${again}`;
+      return loan
+        ? `Le tableau d'amortissement qu'il met en place remplace le précédent à partir de sa date : importez-le (« Importer le tableau d'amortissement », dans « Conditions ») ; tant qu'il ne l'est pas, rien n'est plus calculé du prêt à partir du ${frDate(day)} (calcul provisoire). ${again}`
+        : again;
     case "interest_forfeiture":
       return frozen("déchéance du droit aux intérêts : non calculée");
     case "judicial_delay": {

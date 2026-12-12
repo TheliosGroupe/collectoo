@@ -20,6 +20,7 @@ import {
   eventDetailsFromForm,
   eventEffect,
   eventKindLabel,
+  evidenceLabel,
   floorWords,
   headline,
   limitationEffect,
@@ -699,10 +700,10 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
 
   it("tells a term recorded « non » from a term not recorded (B6)", () => {
     expect(rendered("pack-capitalisation-clause-false").notes).toEqual([
-      "N° PRO-2022-7 : Clause de capitalisation des intérêts enregistrée « non » dans les conditions du contrat : pas de capitalisation des intérêts (C. civ. 1343-2 : « … si le contrat l'a prévu … »).",
+      "N° PRO-2022-7 : Clause de capitalisation des intérêts enregistrée « non » dans les conditions du contrat : pas de capitalisation des intérêts (C. civ. 1343-2 : « […] si le contrat l'a prévu […] »).",
     ]);
     expect(rendered("pack-capitalisation-clause-absent").notes).toEqual([
-      "N° PRO-2022-7 : Clause de capitalisation des intérêts non enregistrée dans les conditions du contrat : pas de capitalisation des intérêts (C. civ. 1343-2 : « … si le contrat l'a prévu … »).",
+      "N° PRO-2022-7 : Clause de capitalisation des intérêts non enregistrée dans les conditions du contrat : pas de capitalisation des intérêts (C. civ. 1343-2 : « […] si le contrat l'a prévu […] »).",
     ]);
     expect(noteText({ code: "term_false", item_id: "i", detail: "contract_terms.contractual_indemnity" }, new Map([["i", "P-1"]]))).toBe(
       "P-1 : Clause d'indemnité contractuelle enregistrée « non » dans les conditions du contrat : accessoire non compté.",
@@ -778,3 +779,428 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
   });
 });
 
+
+describe("M3b-4: the consumer instalment loan on the card and the fact form (brief B6, B7; OQ-112, OQ-113, OQ-115, OQ-118)", () => {
+  type Row = {
+    case: string;
+    items: { id: string; ref: string }[];
+    status: string;
+    computable: boolean;
+    interest_minor: number | null;
+    total_minor: number | null;
+    reasons: Reason[];
+    notes: Note[];
+  };
+  const rows = summaryRows_ as unknown as Row[];
+  const rendered = (name: string, over: Partial<Summary> = {}) => {
+    const r = rows.find((x) => x.case === name);
+    if (!r) throw new Error(name);
+    const refs = new Map(r.items.map((i) => [i.id, i.ref]));
+    const s = summary({
+      as_of: "2026-03-10",
+      pack: { code: "consumer_instalment_loan.consumer_credit_pre_ccd2", effective_from: "2016-10-01", revision: 1 },
+      status: r.status,
+      computable: r.computable,
+      interest_minor: r.interest_minor === null ? null : String(r.interest_minor),
+      total_minor: r.total_minor === null ? null : String(r.total_minor),
+      reasons: r.reasons,
+      notes: r.notes,
+      ...over,
+    });
+    return { chip: statusChip(s, refs).label, ...cardLines(s, refs) };
+  };
+  const consumer: FormPack = {
+    code: "consumer_instalment_loan.consumer_credit_pre_ccd2",
+    limitation: LINES["consumer_instalment_loan.consumer_credit_pre_ccd2"],
+  };
+  const NOT_ASSESSED =
+    "N° L-2023-001 : déchéance du terme retenue après une mise en demeure laissant 15 jours pour régulariser : le calcul n'apprécie pas si ce délai est raisonnable (Cass. 1re civ. 29 mai 2024), à vérifier (question ouverte OQ-61).";
+  /** A rescheduling's effect on a consumer loan (review rounds 1, 4 and 5). */
+  const RESCHEDULING_EFFECT =
+    "Seul le premier réaménagement ou rééchelonnement conclu entre les intéressés, avant toute déchéance du terme, reporte le point de départ de la forclusion (C. conso R312-35) au premier incident non régularisé qui le suit, si elle n'est pas déjà acquise (questions ouvertes OQ-112, OQ-113), lu sur le tableau d'amortissement qu'il met en place : importez ce tableau (« Importer le tableau d'amortissement », dans « Conditions »). Tant qu'il ne l'est pas, rien n'est plus calculé du prêt à partir du 20/10/2025 (calcul provisoire), et la date indicative part du premier incident non régularisé que nos données datent avant lui s'il en est un, sinon aucune n'est calculée, à vérifier. Quand nos données ne permettent pas d'écarter une forclusion acquise avant le réaménagement (antérieur à la reprise, ou le tableau d'avant n'étant plus lu une fois le sien importé), aucune date indicative n'est calculée, à vérifier. Joignez l'avenant signé. Recalcul automatique.";
+
+  it("says a counted acceleration's notice delay is not judged, with its days", () => {
+    expect(rendered("pack-example-1.d1").notes).toEqual([NOT_ASSESSED]);
+    expect(noteText({ code: "notice_delay_not_assessed", item_id: "i", date: "2027-04-20", detail: "1" }, new Map([["i", "L-1"]]))).toBe(
+      "L-1 : déchéance du terme retenue après une mise en demeure laissant 1 jour pour régulariser : le calcul n'apprécie pas si ce délai est raisonnable (Cass. 1re civ. 29 mai 2024), à vérifier (question ouverte OQ-61).",
+    );
+  });
+
+  it("hides a stale delay note: the acceleration no longer counted, the file hors calcul, a note after the date shown", () => {
+    const note: Note = { code: "notice_delay_not_assessed", item_id: "L-1", date: "2025-12-10", detail: "15" };
+    const refs = new Map([["L-1", "N° L-1"]]);
+    const lines = (over: Partial<Summary>) => cardLines(summary({ as_of: "2026-03-10", notes: [note], ...over }), refs).notes;
+    expect(lines({})).toHaveLength(1);
+    expect(
+      lines({ status: "blocked", reasons: [{ state: "blocked", reason: "acceleration_undetermined", item_id: "L-1", component: "late_interest", detail: "payment_date:2025-12-01:2025-12-08" }] }),
+    ).toEqual([]);
+    expect(lines({ status: "hors_calcul", reasons: [{ state: "hors_calcul", reason: "judgment", since: "2026-01-02" }] })).toEqual([]);
+    expect(lines({ as_of: "2025-12-01" })).toEqual([]);
+    // another loan's blocked acceleration hides nothing of this one
+    expect(
+      lines({ status: "blocked", reasons: [{ state: "blocked", reason: "acceleration_not_justified", item_id: "L-2", component: "late_interest", detail: "no_notice" }] }),
+    ).toHaveLength(1);
+  });
+
+  it("words the D312-16 indemnity's notes as its own, never the B2B €40's", () => {
+    expect(rendered("pack-seller-included").notes).toEqual([
+      NOT_ASSESSED,
+      "N° L-2023-001 : indemnité légale de défaillance (C. conso D312-16) déjà comprise dans les montants du cédant : non réclamée une seconde fois.",
+    ]);
+    expect(rendered("pack-clause-false").notes).toEqual([
+      NOT_ASSESSED,
+      "N° L-2023-001 : Clause d'indemnité légale enregistrée « non » dans les conditions du contrat : indemnité légale de défaillance (C. conso D312-16) non comptée.",
+    ]);
+    expect(rendered("pack-clause-absent").notes[1]).toBe(
+      "N° L-2023-001 : Clause d'indemnité légale non enregistrée dans les conditions du contrat : indemnité légale de défaillance (C. conso D312-16) non comptée.",
+    );
+    expect(rendered("pack-d312-16-base-nil", { as_of: "2027-05-10" }).notes[0]).toBe(
+      "N° L-2023-001 : indemnité légale de défaillance (C. conso D312-16) non comptée : aucun capital ne restait dû après la dernière échéance échue à la déchéance du terme.",
+    );
+    const refs = new Map([["L-1", "L-1"]]);
+    expect(noteText({ code: "barred", item_id: "L-1", component: "statutory_indemnity", detail: "surendettement_admissible" }, refs)).toBe(
+      "L-1 : indemnité légale de défaillance (C. conso D312-16) non due : recevabilité en surendettement au plus tard à la déchéance du terme (C. conso L722-14).",
+    );
+    expect(noteText({ code: "barred", item_id: "F-1", component: "b2b_flat_indemnity", detail: "collective_proceeding_opened" }, new Map())).toBe(
+      "F-1 : indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).",
+    );
+    expect(noteText({ code: "seller_included", item_id: "F-1", component: "b2b_flat_indemnity" }, new Map())).toBe(
+      "F-1 : indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.",
+    );
+  });
+
+  it("says nothing is added without a notice, and the indemnity is never charged for a seller's acceleration", () => {
+    const none = rendered("pack-no-acceleration-notice");
+    expect(none.chip).toBe(
+      "Bloqué : déchéance du terme (N° L-2023-001) non retenue : aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).",
+    );
+    expect(none.reasons).toEqual([]);
+    expect(rendered("pack-before-cutoff").notes).toEqual([
+      "N° L-2023-001 : déchéance du terme antérieure à la reprise : accessoire non compté.",
+      "N° L-2023-001 : déchéance du terme retenue après une mise en demeure laissant 15 jours pour régulariser : le calcul n'apprécie pas si ce délai est raisonnable (Cass. 1re civ. 29 mai 2024), à vérifier (question ouverte OQ-61).",
+    ]);
+  });
+
+  it("words what the forclusion's restarts did, each with its date and what the facts are (review round 1)", () => {
+    const refs = new Map([["L-1", "L-1"]]);
+    const say = (code: string, date: string, detail: string) => noteText({ code, item_id: "L-1", date, detail }, refs);
+    expect(say("forclusion_second_rescheduling", "2026-01-10", "rescheduling")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 10/01/2026 : seul le premier reporte le point de départ de la forclusion (C. conso R312-35 ; CA Paris 1er déc. 2022).",
+    );
+    // ENG-4: the first is known from the seller's file only
+    expect(say("forclusion_second_rescheduling", "2025-09-20", "rescheduling:tape")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 20/09/2025 : un réaménagement antérieur est connu du fichier du cédant et seul le premier reporte le point de départ de la forclusion (C. conso R312-35 ; CA Paris 1er déc. 2022) : tenu sans effet par défaut, à vérifier (question ouverte OQ-120).",
+    );
+    // LAW-4, UI-2: after the acceleration the run counts, on its day, after one it does not count or the tape's
+    expect(say("forclusion_restart_after_acceleration", "2026-01-15", "surendettement_measures:2025-12-10:counted")).toBe(
+      "L-1 : plan ou mesures de surendettement du 15/01/2026, postérieurs à la déchéance du terme du 10/12/2025 : sans effet sur la forclusion (Cass. 1re civ. 1er oct. 2014 ; question ouverte OQ-112).",
+    );
+    const sameDay = say("forclusion_restart_after_acceleration", "2025-12-10", "rescheduling:2025-12-10:counted");
+    expect(sameDay).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 10/12/2025, du même jour que la déchéance du terme : tenu sans effet sur la forclusion par défaut, à vérifier (question ouverte OQ-112).",
+    );
+    expect(sameDay).not.toContain("postérieur");
+    expect(say("forclusion_restart_after_acceleration", "2026-01-15", "rescheduling:2025-12-10:not_counted")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 15/01/2026, postérieur à la déchéance du terme du 10/12/2025, que le calcul ne retient pas : tenu sans effet sur la forclusion par défaut, à vérifier (question ouverte OQ-112).",
+    );
+    expect(say("forclusion_restart_after_acceleration", "2025-10-20", "rescheduling:2025-10-01:tape")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 20/10/2025, postérieur à la déchéance du terme du 01/10/2025, connue du seul fichier du cédant : tenu sans effet sur la forclusion par défaut, à vérifier (question ouverte OQ-112).",
+    );
+    expect(say("forclusion_restart_after_acquired", "2025-09-01", "rescheduling:2025-06-05")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 01/09/2025 : le délai de forclusion indicatif expirait le 05/06/2025 ; sans effet sur lui (question ouverte OQ-112), à vérifier.",
+    );
+    // LAW-6: a last day on a Sunday (05/09/2027) is never prorogued to the Monday: OQ-119 too
+    expect(say("forclusion_restart_after_acquired", "2027-09-06", "rescheduling:2027-09-05")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 06/09/2027 : le délai de forclusion indicatif expirait le 05/09/2027 ; sans effet sur lui (questions ouvertes OQ-112, OQ-119), à vérifier.",
+    );
+    // review round 2 (CM11): the kind of the restart, measures as measures
+    expect(say("forclusion_restart_after_acquired", "2025-10-15", "surendettement_measures:2025-06-05")).toBe(
+      "L-1 : plan ou mesures de surendettement du 15/10/2025 : le délai de forclusion indicatif expirait le 05/06/2025 ; sans effet sur eux (question ouverte OQ-112), à vérifier.",
+    );
+    // review round 2 (LAW-2): a court claim interrupted it, the instance's end not recorded (C. civ. 2241-2243)
+    expect(say("forclusion_restart_during_instance", "2026-03-01", "rescheduling:2025-06-05:2024-01-10")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 01/03/2026 : le délai de forclusion indicatif, qui expirait le 05/06/2025 sans interruption, a été interrompu par la demande en justice du 10/01/2024 jusqu'à l'extinction de l'instance (C. civ. 2241, 2242), et cette interruption est non avenue en cas de désistement, de péremption ou de rejet définitif (C. civ. 2243) : la fin de l'instance n'étant pas enregistrée, nos données ne disent pas si la forclusion était acquise avant lui ; la forclusion indicative garde le point de départ précédent, à vérifier (question ouverte OQ-112).",
+    );
+    expect(say("forclusion_restart_during_instance", "2025-10-15", "surendettement_measures:2027-09-05:2026-01-15")).toContain(
+      "plan ou mesures de surendettement du 15/10/2025 : le délai de forclusion indicatif, qui expirait le 05/09/2027 sans interruption,",
+    );
+    expect(say("forclusion_restart_during_instance", "2025-10-15", "surendettement_measures:2027-09-05:2026-01-15")).toContain(
+      "si la forclusion était acquise avant eux ; la forclusion indicative garde le point de départ précédent, à vérifier (questions ouvertes OQ-112, OQ-119).",
+    );
+    // UI-4, UI-5: the cause, and whether a date is kept
+    expect(say("forclusion_restart_unread", "2025-10-20", "rescheduling:not_recorded:kept")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 20/10/2025 : le premier incident non régularisé qui le suit n'est pas daté (le tableau d'amortissement qu'il met en place n'est pas enregistré) ; la forclusion indicative (C. conso R312-35) garde le point de départ précédent, à vérifier.",
+    );
+    expect(say("forclusion_restart_unread", "2025-10-20", "rescheduling:not_recorded:none")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 20/10/2025 : le premier incident non régularisé qui le suit n'est pas daté (le tableau d'amortissement qu'il met en place n'est pas enregistré) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(say("forclusion_restart_unread", "2025-09-20", "surendettement_measures:hors_calcul:kept")).toBe(
+      "L-1 : plan ou mesures de surendettement du 20/09/2025 : le premier incident non régularisé qui les suit n'est pas daté (le dossier est hors calcul depuis) ; la forclusion indicative (C. conso R312-35) garde le point de départ précédent, à vérifier.",
+    );
+    expect(say("forclusion_restart_unread", "2025-09-20", "rescheduling:replaced:kept")).toContain(
+      "(le tableau d'amortissement qu'il met en place a été remplacé depuis par un tableau non enregistré)",
+    );
+    expect(say("forclusion_restart_unread", "2025-09-20", "rescheduling:servicing_end:kept")).toContain("(la gestion du dossier a pris fin depuis)");
+    // LAW-3: no date when the start before a restart cannot be read
+    expect(say("forclusion_start_unread", "2025-09-01", "rescheduling:not_recorded")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 01/09/2025 : le premier incident non régularisé avant lui n'est pas daté (le tableau d'amortissement en vigueur avant lui n'est pas celui enregistré) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(say("forclusion_start_unread", "2025-09-20", "surendettement_measures:replaced")).toBe(
+      "L-1 : plan ou mesures de surendettement du 20/09/2025 : le premier incident non régularisé avant eux n'est pas daté (le tableau d'amortissement enregistré a été remplacé avant eux) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(say("forclusion_start_unread", "2025-09-20", "rescheduling:hors_calcul")).toContain("(le dossier est hors calcul avant lui)");
+    // ENG-1: read from the restart, before our start; review round 2: written only for a contract at most two years
+    // old at the restart, whose date the note carries (a summary written before it, without the date, keeps its words)
+    expect(say("forclusion_restart_before_start", "2025-06-20", "rescheduling:2023-09-01")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 20/06/2025, antérieur à la reprise et au plus deux ans après le contrat du 01/09/2023 : la forclusion ne pouvait être acquise avant lui ; elle part du premier incident non régularisé qui le suit, lu sur le tableau d'amortissement qu'il met en place, à vérifier.",
+    );
+    expect(say("forclusion_restart_before_start", "2025-06-20", "surendettement_measures:2023-09-01")).toBe(
+      "L-1 : plan ou mesures de surendettement du 20/06/2025, antérieurs à la reprise et au plus deux ans après le contrat du 01/09/2023 : la forclusion ne pouvait être acquise avant eux ; elle part du premier incident non régularisé qui les suit, lu sur le tableau d'amortissement qu'ils mettent en place, à vérifier.",
+    );
+    expect(say("forclusion_restart_before_start", "2025-06-20", "rescheduling")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 20/06/2025, antérieur à la reprise : la forclusion indicative part du premier incident non régularisé qui le suit, lu sur le tableau d'amortissement qu'il met en place ; nos données ne disent pas si elle était acquise avant lui, à vérifier (question ouverte OQ-112).",
+    );
+    // UI-6: the tape's restarts, a returned payment
+    expect(say("forclusion_tape_fact", "2024-03-01", "rescheduling")).toBe(
+      "L-1 : réaménagement ou rééchelonnement du 01/03/2024 connu du seul fichier du cédant : sans effet sur la forclusion indicative tant qu'il n'est pas enregistré avec l'avenant signé (question ouverte OQ-113), à vérifier.",
+    );
+    expect(say("forclusion_tape_fact", "2025-10-01", "surendettement_measures")).toBe(
+      "L-1 : plan ou mesures de surendettement du 01/10/2025 connus du seul fichier du cédant : sans effet sur la forclusion indicative tant qu'ils ne sont pas enregistrés avec leur pièce (question ouverte OQ-113), à vérifier.",
+    );
+    // review round 2: the instalment the payment was imputed on (oldest first), or the first and the last of them
+    expect(say("forclusion_returned_payment", "2025-10-05", "2025-10-05:2026-01-16")).toBe(
+      "L-1 : échéance du 05/10/2025, sur laquelle s'imputait le paiement du 05/10/2025 rejeté ou repris le 16/01/2026 : lue comme jamais réglée par lui (C. conso R312-35 ; CA Paris 26 oct. 2023 ; question ouverte OQ-118), à vérifier.",
+    );
+    expect(say("forclusion_returned_payment", "2025-09-05", "2025-10-05:2026-01-15:2025-10-05")).toBe(
+      "L-1 : échéances du 05/09/2025 au 05/10/2025, sur lesquelles s'imputait le paiement du 05/10/2025 rejeté ou repris le 15/01/2026 : lues comme jamais réglées par lui (C. conso R312-35 ; CA Paris 26 oct. 2023 ; question ouverte OQ-118), à vérifier.",
+    );
+    // ENG-6: never a line of 0,00
+    expect(noteText({ code: "indemnity_rounds_to_nil", item_id: "L-1", component: "statutory_indemnity", date: "2026-03-01", detail: "5" }, refs)).toBe(
+      `L-1 : indemnité légale de défaillance (C. conso D312-16) non comptée : son pourcentage de ${money("5", "EUR")} arrondi au centime donne 0,00 €.`,
+    );
+    expect(noteText({ code: "indemnity_rounds_to_nil", item_id: "L-1", component: "contractual_indemnity", date: "2026-03-01", detail: "5" }, refs)).toBe(
+      `L-1 : indemnité non comptée : son pourcentage de ${money("5", "EUR")} arrondi au centime donne 0,00 €.`,
+    );
+  });
+
+  it("names OQ-119 when the forclusion's last day is a Saturday, a Sunday or a holiday (CPC 642 al. 2; review round 2)", () => {
+    const refs = new Map([["L-1", "L-1"]]);
+    const questions = (expired: string) =>
+      noteText({ code: "forclusion_restart_after_acquired", item_id: "L-1", date: "2028-01-10", detail: `rescheduling:${expired}` }, refs).includes(
+        "questions ouvertes OQ-112, OQ-119",
+      );
+    // a Saturday (CM1), a Sunday
+    expect(questions("2027-09-04")).toBe(true);
+    expect(questions("2027-09-05")).toBe(true);
+    // C. trav. L3133-1: 1 January, Easter Monday, 1 and 8 May, Ascension, Whit Monday, 14 July, 15 August, 1 and
+    // 11 November, Christmas (each on a weekday in 2027 or 2028)
+    for (const day of ["2027-01-01", "2027-03-29", "2028-05-01", "2028-05-08", "2027-05-06", "2027-05-17", "2027-07-14", "2028-08-15", "2027-11-01", "2027-11-11", "2028-12-25"]) {
+      expect([day, questions(day)]).toEqual([day, true]);
+    }
+    // C. trav. L3134-13 (Moselle, Bas-Rhin, Haut-Rhin): Good Friday where chômé and 26 December — the file's court is not
+    // known, so they are named everywhere
+    expect(questions("2027-03-26")).toBe(true);
+    expect(questions("2028-12-26")).toBe(true);
+    // a working weekday: OQ-112 only
+    expect(questions("2027-10-05")).toBe(false);
+    expect(questions("2027-03-30")).toBe(false);
+    expect(questions("2027-05-07")).toBe(false);
+  });
+
+  it("words a missing rate type in a reason as what is missing (CM10)", () => {
+    expect(reasonText({ state: "blocked", reason: "input_missing", detail: "contract_terms.rate_type" }, new Map())).toBe(
+      "nature du taux du contrat (fixe ou variable) non enregistrée",
+    );
+  });
+
+  it("renders the forclusion's notes the summary writes, each saying what the facts are (review round 1)", () => {
+    // review round 5: its table not imported, nothing is computed from that day — the acceleration of that day is not
+    // counted, never « postérieur »
+    expect(rendered("pack-forclusion-same-day-rescheduling").notes).toEqual([
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 10/12/2025, du même jour que la déchéance du terme, que le calcul ne retient pas : tenu sans effet sur la forclusion par défaut, à vérifier (question ouverte OQ-112).",
+    ]);
+    const uncounted = rendered("pack-forclusion-restart-after-uncounted-acceleration");
+    expect(uncounted.chip).toContain("déchéance du terme (N° L-2023-001) non retenue");
+    expect(uncounted.notes[0]).toBe(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 15/01/2026, postérieur à la déchéance du terme du 10/12/2025, que le calcul ne retient pas : tenu sans effet sur la forclusion par défaut, à vérifier (question ouverte OQ-112).",
+    );
+    expect(rendered("pack-forclusion-start-unread").notes[0]).toBe(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 01/09/2025 : le premier incident non régularisé avant lui n'est pas daté (le tableau d'amortissement en vigueur avant lui n'est pas celui enregistré) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(rendered("pack-forclusion-measures").notes[0]).toBe(
+      "N° L-2023-001 : plan ou mesures de surendettement du 20/09/2025 : le premier incident non régularisé qui les suit n'est pas daté (le dossier est hors calcul depuis) ; la forclusion indicative (C. conso R312-35) garde le point de départ précédent, à vérifier.",
+    );
+    expect(rendered("pack-forclusion-replaced-schedule").notes[0]).toBe(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 20/10/2025 : le premier incident non régularisé qui le suit n'est pas daté (le tableau d'amortissement qu'il met en place n'est pas enregistré) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(rendered("pack-forclusion-returned-payment").notes).toEqual([
+      "N° L-2023-001 : échéance du 05/09/2025, sur laquelle s'imputait le paiement du 05/09/2025 rejeté ou repris le 15/01/2026 : lue comme jamais réglée par lui (C. conso R312-35 ; CA Paris 26 oct. 2023 ; question ouverte OQ-118), à vérifier.",
+      NOT_ASSESSED,
+    ]);
+    // review round 2: each returned payment on the instalment it paid
+    expect(rendered("pack-forclusion-two-returned-payments").notes).toEqual([
+      "N° L-2023-001 : échéance du 05/09/2025, sur laquelle s'imputait le paiement du 05/09/2025 rejeté ou repris le 15/01/2026 : lue comme jamais réglée par lui (C. conso R312-35 ; CA Paris 26 oct. 2023 ; question ouverte OQ-118), à vérifier.",
+      "N° L-2023-001 : échéance du 05/10/2025, sur laquelle s'imputait le paiement du 05/10/2025 rejeté ou repris le 16/01/2026 : lue comme jamais réglée par lui (C. conso R312-35 ; CA Paris 26 oct. 2023 ; question ouverte OQ-118), à vérifier.",
+      NOT_ASSESSED,
+    ]);
+    // review round 2 (LAW-2): never « expirait le 10/01/2026 » while the claim's instance may run
+    const claim = rendered("pack-forclusion-claim-then-rescheduling").notes.join(" ");
+    expect(claim).toContain(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 01/03/2026 : le délai de forclusion indicatif, qui expirait le 05/06/2025 sans interruption, a été interrompu par la demande en justice du 10/01/2024 jusqu'à l'extinction de l'instance",
+    );
+    expect(claim).not.toContain("expirait le 10/01/2026");
+    // review round 2: a restart before our start, the contract more than two years old: no date, never « acquise » unsaid
+    expect(rendered("pack-forclusion-restart-before-start").notes[0]).toBe(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 20/06/2025 : le premier incident non régularisé avant lui n'est pas daté (le tableau d'amortissement en vigueur avant lui n'est pas celui enregistré) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(rendered("pack-forclusion-restart-before-start-recent").notes[0]).toBe(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 20/06/2025, antérieur à la reprise et au plus deux ans après le contrat du 01/09/2023 : la forclusion ne pouvait être acquise avant lui ; elle part du premier incident non régularisé qui le suit, lu sur le tableau d'amortissement qu'il met en place, à vérifier.",
+    );
+  });
+
+  it("gives no forclusion date without a schedule, never a table said read (review round 3)", () => {
+    // new:before-start-note-without-schedule: no schedule, a rescheduling before our start, a contract more than two years
+    // old then: never « au plus deux ans après le contrat », never « lu sur le tableau d'amortissement qu'il met en place »
+    // review round 4 (new:schedule-missing-note-remedy): the table in force, and what the contract's rebuild needs
+    const none =
+      "premier incident non régularisé non daté : le tableau d'amortissement du prêt manque (importez le tableau en vigueur ; à défaut, celui du contrat n'est reconstitué de ses conditions que pour un prêt seul au dossier, à échéances mensuelles sans différé, avec le capital emprunté, le taux du contrat, la durée et la première échéance) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.";
+    const missing = rendered("pack-forclusion-schedule-missing");
+    expect(missing.notes).toEqual([`N° L-2023-001 : ${none}`]);
+    expect(JSON.stringify(missing)).not.toContain("au plus deux ans après le contrat");
+    expect(noteText({ code: "forclusion_start_unread", item_id: "L-1", date: null, detail: "schedule_missing" }, new Map([["L-1", "L-1"]]))).toBe(
+      `L-1 : ${none}`,
+    );
+  });
+
+  it("gives no forclusion date after an unread restart when no incident is read before it (review round 4)", () => {
+    // new:kept-start-is-a-later-acceleration: #30 paid, a rescheduling whose table is not recorded, the acceleration after
+    // it — never « garde le point de départ précédent » (no start precedes it), never the acceleration's date
+    const unread = rendered("pack-forclusion-restart-unread-no-incident");
+    expect(unread.notes[0]).toBe(
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 20/09/2025 : le premier incident non régularisé qui le suit n'est pas daté (le tableau d'amortissement qu'il met en place n'est pas enregistré) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    expect(JSON.stringify(unread)).not.toContain("point de départ précédent");
+    // new:schedule-missing-note-remedy: never « importez celui du contrat » alone, nor the capital as the only term
+    const missing = noteText({ code: "forclusion_start_unread", item_id: "L-1", date: null, detail: "schedule_missing" }, new Map());
+    expect(missing).toContain("importez le tableau en vigueur");
+    for (const term of ["prêt seul au dossier", "mensuelles", "sans différé", "capital emprunté", "taux du contrat", "la durée", "première échéance"]) {
+      expect([term, missing.includes(term)]).toEqual([term, true]);
+    }
+    expect(missing).not.toContain("importez celui du contrat ou enregistrez le capital emprunté dans ses conditions");
+  });
+
+  it("names the contract term to record and the contract's date outside the pack's span (UI-7, UI-8)", () => {
+    expect(rendered("pack-rate-missing").chip).toBe("À compléter : enregistrer le taux du contrat dans ses conditions");
+    const blocked = (detail: string) =>
+      statusChip(summary({ status: "blocked", reasons: [{ state: "blocked", reason: "input_missing", detail }] })).label;
+    expect(blocked("contract_terms.rate_type")).toBe(
+      "À compléter : enregistrer la nature du taux (fixe ou variable) dans les conditions du contrat",
+    );
+    expect(reasonText({ state: "blocked", reason: "input_missing", detail: "contract_terms.contract_rate_percent" }, new Map())).toBe(
+      "taux du contrat non enregistré",
+    );
+    expect(rendered("pack-cutoff-ccd2-before").chip).toBe(
+      "Hors calcul : contrat conclu le 19/11/2026, hors du champ de ce barème (contrats conclus à partir du 20/11/2026) : vérifiez la date du contrat et le régime du dossier",
+    );
+    expect(rendered("pack-cutoff-pre-on-ccd2-date").chip).toBe(
+      "Hors calcul : contrat conclu le 20/11/2026, hors du champ de ce barème (contrats conclus avant le 20/11/2026) : vérifiez la date du contrat et le régime du dossier",
+    );
+    expect(reasonText({ state: "hors_calcul", reason: "outside_coverage", detail: "contract_date_before:2026-11-20:2026-11-20" }, new Map())).toBe(
+      "contrat conclu le 20/11/2026, hors du champ de ce barème (contrats conclus avant le 20/11/2026) : vérifiez la date du contrat et le régime du dossier",
+    );
+    expect(reasonText({ state: "hors_calcul", reason: "outside_coverage" }, new Map())).toBe("période hors du champ du barème");
+  });
+
+  it("shows a delay note dated on the summary's day (UI-12, C2)", () => {
+    const note: Note = { code: "notice_delay_not_assessed", item_id: "L-1", date: "2026-03-10", detail: "15" };
+    expect(cardLines(summary({ as_of: "2026-03-10", notes: [note] }), new Map()).notes).toHaveLength(1);
+  });
+
+  it("states a rescheduling's and measures' effect on a consumer loan, with the pièce they need (OQ-113, OQ-115; UI-3, UI-9)", () => {
+    expect(eventKindLabel("rescheduling")).toBe("Rééchelonnement");
+    expect(eventDateLabel("rescheduling", consumer)).toBe("Date de conclusion de l'avenant entre les intéressés");
+    expect(eventDateLabel("rescheduling", null)).toBe("Date du réaménagement ou rééchelonnement");
+    expect(eventDateLabel("surendettement_measures", consumer)).toBe(
+      "Date à laquelle les mesures s'imposent (adoption du plan, mesures imposées ou décision du juge leur conférant force exécutoire)",
+    );
+    expect(eventDateLabel("surendettement_measures", null)).toBe("Date des mesures de surendettement");
+    expect(evidenceLabel("rescheduling", consumer)).toBe("Avenant signé entre les intéressés (pièce du dossier)");
+    expect(evidenceLabel("rescheduling", null)).toBe("Pièce du dossier");
+    expect(evidenceLabel("formal_notice", consumer)).toBe("Pièce du dossier");
+    expect(eventEffect("rescheduling", "2025-10-20", {}, consumer)).toBe(RESCHEDULING_EFFECT);
+    expect(eventEffect("surendettement_measures", "2026-01-15", { kind: "plan" }, consumer)).toBe(
+      "Le dossier passe hors calcul à partir du 15/01/2026 (mesures de surendettement : non calculées) : plus rien n'est calculé après cette date. La date est celle de l'adoption du plan, des mesures imposées ou de la décision du juge leur conférant force exécutoire, jamais la recommandation de la commission (Cass. 2e civ. 8 juin 2023 ; question ouverte OQ-115). Recalcul automatique.",
+    );
+    // UI-12 (C5, C6): no other pack dates the measures for a forclusion; review round 5: every loan pack stops the
+    // loan's figures at a rescheduling whose table is not imported
+    const professional: FormPack = { code: "professional_loan.professional_credit", limitation: [] };
+    expect(eventEffect("rescheduling", "2025-10-20", {}, professional)).toBe(
+      "Le tableau d'amortissement qu'il met en place remplace le précédent à partir de sa date : importez-le (« Importer le tableau d'amortissement », dans « Conditions ») ; tant qu'il ne l'est pas, rien n'est plus calculé du prêt à partir du 20/10/2025 (calcul provisoire). Recalcul automatique.",
+    );
+    expect(eventEffect("rescheduling", "2025-10-20", {}, b2b)).toBe("Recalcul automatique.");
+    expect(eventEffect("surendettement_measures", "2026-01-15", { kind: "plan" }, professional)).toBe(
+      "Le dossier passe hors calcul à partir du 15/01/2026 (mesures de surendettement : non calculées) : plus rien n'est calculé après cette date. Recalcul automatique.",
+    );
+    expect(limitationEffect("acknowledgement", "2026-01-15", consumer.limitation)).toBe(
+      "Forclusion de deux ans (C. conso R312-35) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-67).",
+    );
+    expect(limitationEffect("court_claim_filed", "2026-01-15", consumer.limitation)).toBe(
+      "Forclusion de deux ans (C. conso R312-35) : interrompue par la demande en justice du 15/01/2026 si son délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242).",
+    );
+  });
+
+  it("stops a loan's figures at a rescheduling whose table is not imported, and says why no forclusion date is given (review round 5)", () => {
+    // new:figures-read-a-replaced-table: provisional, the figures until the rescheduling only, what to import named
+    const replaced = rendered("pack-schedule-replaced");
+    expect(replaced.chip).toBe(
+      "Provisoire : réaménagement ou rééchelonnement du 20/10/2025 (N° L-2023-001) : le tableau d'amortissement qu'il met en place n'est pas importé ; rien n'est plus calculé du prêt à partir de cette date : importez ce tableau (« Importer le tableau d'amortissement », dans « Conditions »)",
+    );
+    expect(replaced.notes).toEqual([
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 20/10/2025 : le premier incident non régularisé qui le suit n'est pas daté (le tableau d'amortissement qu'il met en place n'est pas enregistré) ; la forclusion indicative (C. conso R312-35) garde le point de départ précédent, à vérifier.",
+    ]);
+    const row = rows.find((x) => x.case === "pack-schedule-replaced");
+    expect([row?.status, row?.interest_minor, row?.total_minor]).toEqual(["provisional", 4140, 428806]);
+    expect(
+      reasonText({ state: "provisional", reason: "schedule_replaced", item_id: "L-1", since: "2026-01-15", detail: "surendettement_measures" }, new Map([["L-1", "L-1"]])),
+    ).toBe(
+      "plan ou mesures de surendettement du 15/01/2026 (L-1) : le tableau d'amortissement qu'ils mettent en place n'est pas importé ; rien n'est plus calculé du prêt à partir de cette date : importez ce tableau (« Importer le tableau d'amortissement », dans « Conditions »)",
+    );
+    // new:pre-start-restart-keeps-opening-estimate: before our start, the contract more than two years old: no date
+    expect(rendered("pack-forclusion-restart-before-start-unread").notes).toEqual([
+      "N° L-2023-001 : réaménagement ou rééchelonnement du 20/06/2025 : le premier incident non régularisé avant lui n'est pas daté (il précède la reprise et le contrat du 01/03/2023 avait alors plus de deux ans : nos données ne disent pas si la forclusion était acquise avant lui) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    ]);
+    expect(
+      noteText({ code: "forclusion_start_unread", item_id: null, date: "2025-08-20", detail: "surendettement_measures:before_start:" }, new Map()),
+    ).toBe(
+      "plan ou mesures de surendettement du 20/08/2025 : le premier incident non régularisé avant eux n'est pas daté (ils précèdent la reprise et la date du contrat n'est pas enregistrée : nos données ne disent pas si la forclusion était acquise avant eux) ; aucune date de forclusion indicative n'est calculée (C. conso R312-35), à vérifier.",
+    );
+    // new:forclusion-note-on-non-loan-items: a line that is not a loan, never « importez le tableau »
+    const line = noteText({ code: "forclusion_start_unread", item_id: "J-1", date: null, detail: "not_a_loan" }, new Map([["J-1", "N° J-1"]]));
+    expect(line).toBe(
+      "N° J-1 : premier incident non régularisé non daté : cette ligne n'est pas un prêt, et seul le tableau d'amortissement d'un prêt le date ; aucune date de forclusion indicative n'est calculée pour elle (C. conso R312-35), à vérifier.",
+    );
+    expect(line).not.toContain("importez");
+    // new:rescheduling-effect-incident-unread: an incident our data date before it, never any incident before it
+    expect(RESCHEDULING_EFFECT).toContain("que nos données datent avant lui");
+    expect(RESCHEDULING_EFFECT).not.toContain("part du premier incident non régularisé avant lui");
+  });
+
+  it("the fact form names the date and the pièce by the kind and the file's pack (UI-9)", () => {
+    const form = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/fact-form.tsx"), "utf-8");
+    expect(form).toContain("{evidenceLabel(kind, pack)}");
+    expect(form).toContain("eventDateLabel(kind, pack)");
+    const cards = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf-8");
+    // a fact row names its kind only: a tape's rescheduling is never « conclu entre les intéressés »
+    expect(cards).not.toContain("conclu entre les intéressés");
+  });
+
+  it("quotes a text with its cuts written « […] », never « … », in every string of the card (UI-11, LAW-9)", () => {
+    const source = readFileSync(join(__dirname, "card.ts"), "utf-8").replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+    const quotes = source.match(/«[^»]*»/g) ?? [];
+    const cuts = quotes.filter((q) => /(?:\s|«)…(?=\s|»|$)/.test(q));
+    expect(quotes).toContain("« […] si le contrat l'a prévu […] »");
+    expect(cuts).toEqual([]);
+    // a UI ellipsis follows a word: no cut
+    expect(/(?:\s|«)…(?=\s|»|$)/.test("« Choisissez… »")).toBe(false);
+  });
+});

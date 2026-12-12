@@ -154,6 +154,44 @@ CASES = (
     "professional_loan/pack-capitalisation-clause-false",
     "professional_loan/pack-capitalisation-clause-absent",
     "professional_loan/pack-l622-28-short-loan",
+    # M3b-4: the consumer instalment loan's reasons and notes
+    "consumer_instalment_loan/pack-example-1.d1",
+    "consumer_instalment_loan/pack-no-acceleration-notice",
+    "consumer_instalment_loan/pack-before-cutoff",
+    "consumer_instalment_loan/pack-seller-included",
+    "consumer_instalment_loan/pack-clause-false",
+    "consumer_instalment_loan/pack-clause-absent",
+    "consumer_instalment_loan/pack-d312-16-base-nil",
+    "consumer_instalment_loan/pack-forclusion-second-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-plan-after-acceleration",
+    "consumer_instalment_loan/pack-forclusion-acquired",
+    "consumer_instalment_loan/pack-forclusion-replaced-schedule",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start",
+    # M3b-4 review round 1: what each forclusion note and the consumer's chips say (LAW-3, LAW-4,
+    # UI-2, UI-4 to UI-8)
+    "consumer_instalment_loan/pack-forclusion-same-day-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-restart-after-uncounted-acceleration",
+    "consumer_instalment_loan/pack-forclusion-start-unread",
+    "consumer_instalment_loan/pack-forclusion-measures",
+    "consumer_instalment_loan/pack-forclusion-returned-payment",
+    "consumer_instalment_loan/pack-rate-missing",
+    "consumer_instalment_loan/pack-cutoff-ccd2-before",
+    "consumer_instalment_loan/pack-cutoff-pre-on-ccd2-date",
+    # M3b-4 review round 2: a restart while a court claim's instance may run (LAW-2), each returned
+    # payment on the instalment it paid, a restart before our start with a recent contract
+    "consumer_instalment_loan/pack-forclusion-claim-then-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-two-returned-payments",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-recent",
+    # M3b-4 review round 3: no schedule, no forclusion date (new:before-start-note-without-schedule)
+    "consumer_instalment_loan/pack-forclusion-schedule-missing",
+    # M3b-4 review round 4: an unread restart with no incident read before it gives no date
+    # (new:kept-start-is-a-later-acceleration)
+    "consumer_instalment_loan/pack-forclusion-restart-unread-no-incident",
+    # M3b-4 review round 5: the figures stop at a replacement whose table is not recorded
+    # (new:figures-read-a-replaced-table), a restart before our start on the contract's table
+    # (new:pre-start-restart-keeps-opening-estimate)
+    "consumer_instalment_loan/pack-schedule-replaced",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-unread",
 )
 
 

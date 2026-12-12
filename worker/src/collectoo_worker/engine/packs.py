@@ -112,10 +112,10 @@ OPENING_COMPONENTS = frozenset(
     {"principal", "accrued_interest", "other_balances", "balancing_line"}
 )
 #: What the engine may post per regime (design §5.3; INT-05 for consumer credit: L312-38 allows only
-#: what L312-39 and L312-40 name, and « … le remboursement des frais taxables … », the taxable costs
-#: on a title — not the enforcement costs of CPCE L111-8 al. 1, which no quoted text makes « frais
-#: taxables »: design §7.5's whitelist, M3a-3 review round 1, COMPLIANCE OQ-100). Regimes whose
-#: texts M3 has not read (mortgage L313-50/51, rents, private loans, judgments) get only the
+#: what L312-39 and L312-40 name, and « […] le remboursement des frais taxables […] », the taxable
+#: costs on a title — not the enforcement costs of CPCE L111-8 al. 1, which no quoted text makes «
+#: frais taxables »: design §7.5's whitelist, M3a-3 review round 1, COMPLIANCE OQ-100). Regimes
+#: whose texts M3 has not read (mortgage L313-50/51, rents, private loans, judgments) get only the
 #: enforcement cost (on a title), the row every other regime has.
 _CONSUMER_CREDIT_POSTS = frozenset(
     {
@@ -147,13 +147,13 @@ REGIME_WHITELIST: Mapping[str, frozenset[str]] = {
 #: Indemnities a debtor owes only once put on notice (C. civ. 1231-5 al. 5; D312-16 through
 #: L312-39's « sans préjudice de l'application de l'article 1231-5 »): design §7.6 rule 10.
 NOTICE_INDEMNITIES = frozenset({"contractual_indemnity", "statutory_indemnity"})
-#: D441-5 « … est fixé à 40 euros. » (design §3.1: « 4 000 minor units, EUR only »).
+#: D441-5 « […] est fixé à 40 euros. » (design §3.1: « 4 000 minor units, EUR only »).
 FLAT_INDEMNITY_MINOR = 4000
 #: Capitalisation covers contracts from this date only: ord. 2016-131 art. 9 keeps earlier contracts
 #: under the old art. 1154, which is not encoded (design §3.1).
 CAPITALISATION_CONTRACTS_FROM = "2016-10-01"
 #: The events after which a limitation runs anew (`restart_after`), each named by a text design §3.1
-#: quotes. An interruption « … fait courir un nouveau délai de même durée que l'ancien. » (C. civ.
+#: quotes. An interruption « […] fait courir un nouveau délai de même durée que l'ancien. » (C. civ.
 #: 2231, read on LibreJustice 2026-11-30, in force since 2008-06-19), so a restart is an
 #: interruption: a prescription restarts only after its interrupting causes, an acknowledgement
 #: (2240 « La reconnaissance par le débiteur du droit de celui contre lequel il prescrivait
@@ -163,19 +163,21 @@ CAPITALISATION_CONTRACTS_FROM = "2016-10-01"
 #: rescheduling, a plan or measures (C. conso R312-35; design §3.1, §7.5) and it runs anew after a
 #: court claim (2241); an acknowledgement never touches it (C. civ. 2220).
 PRESCRIPTION_RESTARTS = frozenset({"acknowledgement", "court_claim_filed"})
-FORCLUSION_RESTARTS = frozenset({"rescheduling", "surendettement_measures", "court_claim_filed"})
+#: M3b-4 (plan docs/design/m3b-4-plan.md §3): a forclusion restarts only after R312-35's events; a
+#: court claim interrupts it (C. civ. 2241, `interrupted_by`), it never restarts it.
+FORCLUSION_RESTARTS = frozenset({"rescheduling", "surendettement_measures"})
 #: What names a limitation line (M3b-1 review round 2, carried from M3b-2 so that PR #59's pack
 #: migration is final when it merges; the verifier's lows on cb9cb7b fixed): `basis`, the texts that
 #: state its period, and `scope_fr`, the claims it covers when not all. A text of the basis states
-#: the line's period in its quote — « … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ.
-#: 2224), « … dans un délai d'un an … » (C. postes et comm. électr. L34-2 al. 2), « … se prescrit
-#: par deux ans. » (C. conso L218-2), « … dans les deux ans … » (C. conso R312-35), each read on
-#: LibreJustice 2026-12-01 — never an interruption's text (C. civ. 2240 « La reconnaissance …
-#: interrompt le délai de prescription. » states none). The schema's periods are whole years
-#: (`P<n>Y`); a text states one by its number, in words or digits, then « an » or « ans », at
-#: word boundaries (« vingt-deux ans » is not « deux ans »). The words below cover the periods the
-#: packs and fixtures use (one, two, five years) and the others to ten, twenty and thirty; any other
-#: period is matched in digits only, until its words are added here with a test.
+#: the line's period in its quote — « […] se prescrivent par cinq ans […] » (C. com. L110-4 I; C.
+#: civ. 2224), « […] dans un délai d'un an […] » (C. postes et comm. électr. L34-2 al. 2), « […] se
+#: prescrit par deux ans. » (C. conso L218-2), « […] dans les deux ans […] » (C. conso R312-35),
+#: each read on LibreJustice 2026-12-01 — never an interruption's text (C. civ. 2240 « La
+#: reconnaissance […] interrompt le délai de prescription. » states none). The schema's periods are
+#: whole years (`P<n>Y`); a text states one by its number, in words or digits, then « an » or « ans
+#: », at word boundaries (« vingt-deux ans » is not « deux ans »). The words below cover the periods
+#: the packs and fixtures use (one, two, five years) and the others to ten, twenty and thirty; any
+#: other period is matched in digits only, until its words are added here with a test.
 PERIOD_WORDS: Mapping[int, str] = {
     1: "un",
     2: "deux",
@@ -193,9 +195,9 @@ PERIOD_WORDS: Mapping[int, str] = {
 #: A scope is printed after the period, as the complement of « prescription » or « forclusion »
 #: (« prescription d'un an des prestations de communications électroniques d'un opérateur »): it
 #: opens with the preposition that makes it one, « de » (or its forms « des », « du », « d' ») or
-#: « pour » (C. conso L218-2 « … pour les biens ou les services … »), and names a class of claims —
-#: a preposition or article, a noun and what qualifies it: three words or more (« des », « un an »
-#: name nothing) — never the period again (the line's `period`, printed before it).
+#: « pour » (C. conso L218-2 « […] pour les biens ou les services […] »), and names a class of
+#: claims — a preposition or article, a noun and what qualifies it: three words or more (« des », «
+#: un an » name nothing) — never the period again (the line's `period`, printed before it).
 SCOPE_OPENERS = frozenset({"de", "des", "du", "pour"})
 SCOPE_ELIDED_OPENER = "d'"
 SCOPE_MIN_WORDS = 3
@@ -208,7 +210,7 @@ SCOPE_MIN_WORDS = 3
 CONTRACTUAL_INDEMNITY_CLAUSE = "contract_terms.contractual_indemnity"
 CONTRACTUAL_INDEMNITY_PERCENT = "contract_terms.contractual_indemnity.percent"
 #: The families a contractual indemnity's base may hold: principal and échu interest (design §3.3
-#: #1 « Percentage-charge bases … may include échu interest »; §7.4 `base: [principal,
+#: #1 « Percentage-charge bases […] may include échu interest »; §7.4 `base: [principal,
 #: contractual_interest]`), the seller's declared interest (`accrued_interest`) and capitalised
 #: interest included; never the indemnity itself, another indemnity, a cost or the seller's
 #: unclassified openings (review round 3). Reading the base from the clause instead (design §5.2
@@ -218,24 +220,24 @@ DAY_COUNTS_360 = frozenset({"ACT/360", "30/360", "30E/360"})
 #: The regimes whose debtors are professionals, whom a collective proceeding can reach: every
 #: computed interest stream of their packs stops at the opening judgment (C. com. L622-28 « Le
 #: jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous
-#: intérêts de retard et majorations … »; L641-3 for a liquidation). M3b-1 (ADR-0015 « Left open »,
-#: LR-5); the consumer regimes' stops (L722-14) come with their packs.
+#: intérêts de retard et majorations […] »; L641-3 for a liquidation). M3b-1 (ADR-0015 « Left open
+#: », LR-5); the consumer regimes' stops (L722-14) come with their packs.
 OPENING_STOP_REGIMES = frozenset({"commercial_b2b", "professional_credit"})
 #: The statutory constants of a B2B pack (M3b-1, new:statutory-constants), each its text's:
-#: penalties « … exigibles le jour suivant la date de règlement figurant sur la facture … » (L441-10
-#: II: the first day is the day after the due date); the €40 « … due au créancier dans le cas où les
-#: sommes dues sont réglées après cette date » (L441-10 II: owed the day after); « … se prescrivent
-#: par cinq ans … » (C. com. L110-4 I; C. civ. 2224).
+#: penalties « […] exigibles le jour suivant la date de règlement figurant sur la facture […] »
+#: (L441-10 II: the first day is the day after the due date); the €40 « […] due au créancier dans le
+#: cas où les sommes dues sont réglées après cette date » (L441-10 II: owed the day after); « […] se
+#: prescrivent par cinq ans […] » (C. com. L110-4 I; C. civ. 2224).
 B2B_FIRST_DAY_OFFSET = 1
 B2B_FLAT_INDEMNITY_OFFSET_DAYS = 1
 B2B_PRESCRIPTION = "P5Y"
 #: The B2B prescriptions, each with its text (M3b-1 review round 2): period → (the path of the text
-#: that states it on LibreJustice, the anchors it runs from — None: any). L110-4 I's five years « …
-#: si elles ne sont pas soumises à des prescriptions spéciales plus courtes. »; C. postes et comm.
-#: électr. L34-2 al. 2's one year « … au profit de l'usager, pour les sommes dues en paiement des
-#: prestations de communications électroniques d'un opérateur … », its professional customers too
-#: (Cass. com. 4 déc. 2024, 23-18.743), « … dans un délai d'un an courant à compter de la date de
-#: leur exigibilité. »: from the due date.
+#: that states it on LibreJustice, the anchors it runs from — None: any). L110-4 I's five years «
+#: […] si elles ne sont pas soumises à des prescriptions spéciales plus courtes. »; C. postes et
+#: comm. électr. L34-2 al. 2's one year « […] au profit de l'usager, pour les sommes dues en
+#: paiement des prestations de communications électroniques d'un opérateur […] », its professional
+#: customers too (Cass. com. 4 déc. 2024, 23-18.743), « […] dans un délai d'un an courant à compter
+#: de la date de leur exigibilité. »: from the due date.
 B2B_PRESCRIPTIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = {
     B2B_PRESCRIPTION: ("code-de-commerce/l110-4", None),
     "P1Y": ("code-des-postes-et-des-communications-electroniques/l34-2", ("item.due_date",)),
@@ -243,10 +245,10 @@ B2B_PRESCRIPTIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = {
 #: The B2C prescriptions (M3b-2, plan docs/design/m3b-2-plan.md §1-§3): period → (the path of the
 #: text that states it, the anchors the line may run from). « L'action des professionnels, pour les
 #: biens ou les services qu'ils fournissent aux consommateurs, se prescrit par deux ans. » (C. conso
-#: L218-2), from « … la date de la connaissance des faits qui permet au professionnel d'exercer son
-#: action, laquelle peut être caractérisée par l'achèvement des travaux ou l'exécution des
+#: L218-2), from « […] la date de la connaissance des faits qui permet au professionnel d'exercer
+#: son action, laquelle peut être caractérisée par l'achèvement des travaux ou l'exécution des
 #: prestations. » (Cass. 1re civ. 19 mai 2021, 20-12.520): the file holds no performance date, so a
-#: line runs from the item's issue or due date, the earlier (OQ-104); one year « … à compter de la
+#: line runs from the item's issue or due date, the earlier (OQ-104); one year « […] à compter de la
 #: date de leur exigibilité. » for the sums due for an operator's electronic communications services
 #: (C. postes et comm. électr. L34-2 al. 2): from the due date.
 B2C_PRESCRIPTIONS: Mapping[str, tuple[str, frozenset[str], tuple[str, ...] | None]] = {
@@ -261,12 +263,12 @@ B2C_PRESCRIPTIONS: Mapping[str, tuple[str, frozenset[str], tuple[str, ...] | Non
         ("item.due_date",),
     ),
 }
-#: L441-10 II's rates (M3b-1 review round 1, LM-3): « … ce taux est égal au taux d'intérêt appliqué
-#: par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10
-#: points de pourcentage. … le taux en vigueur au 1er janvier … au 1er juillet … » (no clause);
-#: « … qui ne peut toutefois fixer un taux inférieur à trois fois le taux d'intérêt légal … » (the
-#: floor, per semester as the legal rate is); « inconnue »: the lower of the two (OQ-54's
-#: conservative default, design §2.2 #5).
+#: L441-10 II's rates (M3b-1 review round 1, LM-3): « […] ce taux est égal au taux d'intérêt
+#: appliqué par la Banque centrale européenne à son opération de refinancement la plus récente
+#: majoré de 10 points de pourcentage. […] le taux en vigueur au 1er janvier […] au 1er juillet […]
+#: » (no clause); « […] qui ne peut toutefois fixer un taux inférieur à trois fois le taux d'intérêt
+#: légal […] » (the floor, per semester as the legal rate is); « inconnue »: the lower of the two
+#: (OQ-54's conservative default, design §2.2 #5).
 B2B_NO_CLAUSE_RATE: dict[str, str] = {
     "index": "ecb_mro",
     "fixing": "semester_start",
@@ -295,6 +297,46 @@ OPENING_KEEP_TERM = "P1Y"
 OPENING_KEEP_RATE: Mapping[str, str] = {"term": "contract_terms.contract_rate_percent"}
 #: C. com. L110-4 I's five years for a professional loan (M3b-3).
 PROFESSIONAL_PRESCRIPTION = "P5Y"
+#: M3b-4 (plan docs/design/m3b-4-plan.md §1, §3): the consumer instalment loan's regimes and
+#: R312-35's forclusion, read on LibreJustice on 2026-12-12 (versions 2016-07-01 → 2019-12-31 and
+#: from 2020-01-01, the same words but the court's name): « Les actions en paiement engagées devant
+#: lui à l'occasion de la défaillance de l'emprunteur doivent être formées dans les deux ans de
+#: l'événement qui leur a donné naissance à peine de forclusion. » — for an instalment loan, « le
+#: non-paiement des sommes dues à la suite de la résiliation du contrat ou de son terme » or « ou le
+#: premier incident de paiement non régularisé » (the two anchors, the earlier), its start moving «
+#: […] après le premier aménagement ou rééchelonnement conclu entre les intéressés ou après adoption
+#: du plan conventionnel de redressement […] ou après décision de la commission imposant les mesures
+#: […] ou la décision du juge de l'exécution homologuant les mesures […] » (the two restarts).
+CONSUMER_INSTALMENT_REGIMES = frozenset({"consumer_credit_pre_ccd2", "consumer_credit_ccd2"})
+CONSUMER_FORCLUSION = "P2Y"
+CONSUMER_FORCLUSION_TEXT = "code-de-la-consommation/r312-35"
+CONSUMER_FORCLUSION_ANCHORS = (
+    "first_unregularised_incident_computed",
+    "non_payment_after_termination",
+)
+CONSUMER_FORCLUSION_RESTARTS = ("rescheduling", "surendettement_measures")
+#: Ord. n° 2025-880 du 3 septembre 2025, art. 99 (read 2026-12-12): « I. - La présente ordonnance
+#: entre en vigueur le 20 novembre 2026. » · « Les contrats de crédit en cours au 20 novembre 2026
+#: restent régis par les dispositions du code de la consommation et du code monétaire et financier
+#: dans leur rédaction antérieure à l'entrée en vigueur de la présente ordonnance. » The pre-CCD2
+#: pack covers contracts concluded before that day, the CCD2 pack those from it (boarding's
+#: `ccd2_from`).
+CCD2_FROM = "2026-11-20"
+#: Ord. n° 2016-131 du 10 février 2016, art. 9 (read 2026-12-12): « Les contrats conclus avant
+#: cette date demeurent soumis à la loi ancienne, y compris pour leurs effets légaux et pour les
+#: dispositions d'ordre public. » — the pre-CCD2 pack covers contracts from 2016-10-01 (C. civ.
+#: 1231-5 and 1343-2 as reformed; M3b-4 review round 1, LAW-7).
+CONTRACT_LAW_FROM = "2016-10-01"
+#: D312-16's indemnity is charged by the contract's clause (plan docs/design/m3b-4-plan.md §2.1).
+D312_16_CLAUSE = "contract_terms.statutory_indemnity_clause"
+#: Cass. 1re civ. 29 mai 2024, 23-12.904 (read 2026-12-12): « […] la clause qui prévoit la
+#: résiliation de plein droit du contrat de prêt après une mise en demeure de régler une ou
+#: plusieurs échéances impayées sans préavis d'une durée raisonnable, crée un déséquilibre
+#: significatif entre les droits et obligations des parties au détriment du consommateur […] » — the
+#: unfair-terms rule of consumer contracts. The engine never judges a delay « raisonnable » (OQ-61):
+#: for these regimes each acceleration it counts carries the note `notice_delay_not_assessed` with
+#: the notice's delay.
+DELAY_NOT_ASSESSED_REGIMES = CONSUMER_CREDIT
 ALLOCATION_KEYS = frozenset({"accessory_rank", "unclassified", "not_yet_due_capital", "ref"})
 #: Keys that would state a version's validation, which only public.rule_pack_validation does (design
 #: §7.6 rule 15).
@@ -392,7 +434,9 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         " clause (the lower of both), the €40 bearing no penalty; a B2C prescription other than"
         " its text's (two years, C. conso L218-2, from the item's issue or due date; one year"
         " from the due date, C. postes et comm. électr. L34-2 — each citing its text); a"
-        " professional loan's prescription other than five years citing C. com. L110-4 (M3b-3)",
+        " professional loan's prescription other than five years citing C. com. L110-4 (M3b-3); a"
+        " consumer instalment loan's forclusion other than two years citing C. conso R312-35"
+        " (M3b-4)",
     ),
     "opening_keep_scope": (
         6,
@@ -437,7 +481,43 @@ ERRORS: Mapping[str, tuple[int, str]] = {
     ),
     "forclusion_restart": (
         11,
-        "a forclusion restarting after an event neither R312-35 nor C. civ. 2241 names",
+        "a forclusion restarting after an event R312-35 does not name (a court claim interrupts it,"
+        " C. civ. 2241, never restarts it); a consumer instalment loan's without R312-35's two"
+        " restarts (M3b-4)",
+    ),
+    "forclusion_anchors": (
+        11,
+        "a consumer instalment loan's forclusion running from other anchors than R312-35's two: the"
+        " first unregularised incident and the non-payment after termination (M3b-4)",
+    ),
+    "forclusion_interruption": (
+        11,
+        "a consumer instalment loan's forclusion not interrupted by a court claim (C. civ. 2241:"
+        " « La demande en justice, même en référé, interrompt le délai de prescription ainsi que le"
+        " délai de forclusion. »; M3b-4 review round 2)",
+    ),
+    "forclusion_required": (
+        11,
+        "a consumer instalment loan's pack without exactly one forclusion (C. conso R312-35; M3b-4"
+        " review round 1)",
+    ),
+    "consumer_hors_calcul": (
+        3,
+        "a consumer instalment loan's pack computing what it cannot: surendettement measures (C."
+        " conso L733-1 2°, the payments imputed on the capital first) or a variable rate, which"
+        " must be hors calcul (M3b-4 review round 1), the measures whatever their kind or flags"
+        " (review round 2)",
+    ),
+    "ccd2_cut_off": (
+        14,
+        "a consumer credit pack whose coverage does not follow ord. 2025-880 art. 99: the pre-CCD2"
+        " pack for contracts before 2026-11-20, the CCD2 pack from 2026-11-20; nor ord. 2016-131"
+        " art. 9: the pre-CCD2 pack for contracts from 2016-10-01 (M3b-4)",
+    ),
+    "seller_skip": (
+        6,
+        "a charge's seller skip naming another component than its own, or the D312-16 indemnity"
+        " without its seller skip (never charged twice; M3b-4)",
     ),
     "prescription_restart": (
         11,
@@ -846,6 +926,7 @@ class _Checker:
         self.status_keys()
         self.recovery_fee()
         self.applies_by()
+        self.ccd2_cut_off()
         self.references_()
         self.open_questions_()
         self.components()
@@ -919,6 +1000,48 @@ class _Checker:
                 "applies_by_missing",
                 ("transitional_ref",),
                 "a pack cites the transitional reference of its applies_by (`transitional_ref`)",
+            )
+
+    # rule 14 (M3b-4): the regime's contract-date cut
+    def ccd2_cut_off(self) -> None:
+        """Ord. 2025-880 art. 99: the pre-CCD2 pack covers contracts concluded before 2026-11-20
+        (« Les contrats de crédit en cours au 20 novembre 2026 restent régis par les dispositions
+        […] dans leur rédaction antérieure […] »), the CCD2 pack those from that day (« I. - La
+        présente ordonnance entre en vigueur le 20 novembre 2026. »)."""
+        coverage = _dict(self.doc.get("coverage"))
+        if (
+            self.regime == "consumer_credit_pre_ccd2"
+            and coverage.get("contract_date_before") != CCD2_FROM
+        ):
+            self.add(
+                "ccd2_cut_off",
+                ("coverage", "contract_date_before"),
+                "« Les contrats de crédit en cours au 20 novembre 2026 restent régis par les"
+                " dispositions […] dans leur rédaction antérieure […] » (ord. 2025-880 art. 99"
+                " II): the pre-CCD2 pack covers contracts before it, `contract_date_before:"
+                f" {CCD2_FROM}`, not {coverage.get('contract_date_before')!r}",
+            )
+        start = coverage.get("contract_date_from")
+        if self.regime == "consumer_credit_pre_ccd2" and not (
+            isinstance(start, str) and _ISO_DATE.match(start) and start >= CONTRACT_LAW_FROM
+        ):
+            self.add(
+                "ccd2_cut_off",
+                ("coverage", "contract_date_from"),
+                "« Les contrats conclus avant cette date demeurent soumis à la loi ancienne, y"
+                " compris pour leurs effets légaux et pour les dispositions d'ordre public. » (ord."
+                " 2016-131 art. 9; review round 1, LAW-7): the pre-CCD2 pack covers contracts from"
+                f" `contract_date_from: {CONTRACT_LAW_FROM}` or later, not {start!r}",
+            )
+        if self.regime == "consumer_credit_ccd2" and not (
+            isinstance(start, str) and _ISO_DATE.match(start) and start >= CCD2_FROM
+        ):
+            self.add(
+                "ccd2_cut_off",
+                ("coverage", "contract_date_from"),
+                "« I. - La présente ordonnance entre en vigueur le 20 novembre 2026. » (ord."
+                " 2025-880 art. 99): the CCD2 pack covers contracts from it, `contract_date_from:"
+                f" {CCD2_FROM}` or later, not {start!r}",
             )
 
     # rule 3
@@ -1141,7 +1264,7 @@ class _Checker:
                 " jugement"
                 " d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de"
                 " tous intérêts"
-                " de retard et majorations … » (C. com. L622-28): `stop: [{event:"
+                " de retard et majorations […] » (C. com. L622-28): `stop: [{event:"
                 " collective_proceeding_opened, ref: …}]`",
             )
 
@@ -1158,16 +1281,16 @@ class _Checker:
             self.add(
                 "admissibility_stop_missing",
                 (*path, "stop"),
-                "a consumer debtor's claims « … ne peuvent produire d'intérêts ou générer de"
+                "a consumer debtor's claims « […] ne peuvent produire d'intérêts ou générer de"
                 " pénalités de retard à compter de la date de recevabilité […] » (C. conso"
                 " L722-14): `stop: [{event: surendettement_admissible, ref: …}]` (or the same in"
                 " `until`)",
             )
 
     def _consumer_notice_start(self, s: dict[str, Any], path: Path_) -> None:
-        """A consumer's legal interest runs « … à compter de la mise en demeure. » (C. civ.
+        """A consumer's legal interest runs « […] à compter de la mise en demeure. » (C. civ.
         1231-6): from its receipt, the notice recorded with its document (M3b-2). Never from the
-        due date — C. civ. 1344's « … si le contrat le prévoit, par la seule exigibilité de
+        due date — C. civ. 1344's « […] si le contrat le prévoit, par la seule exigibilité de
         l'obligation. » is not used for a consumer (OQ-3) —, never from the day it was sent, never
         from the seller's tape."""
         if self.regime != "consumer_b2c" or "rate" not in s:
@@ -1178,7 +1301,7 @@ class _Checker:
             self.add(
                 "consumer_notice_start",
                 where,
-                "a consumer's legal interest runs « … à compter de la mise en demeure. » (C. civ."
+                "a consumer's legal interest runs « […] à compter de la mise en demeure. » (C. civ."
                 " 1231-6); the contract's exigibility as the notice (C. civ. 1344) is not used"
                 " for a consumer (OQ-3): `start: {event: formal_notice, date: received_on,"
                 " requires_evidence: true, ref: …}`",
@@ -1217,11 +1340,11 @@ class _Checker:
             )
 
     def _opening_keep(self, s: dict[str, Any], path: Path_) -> None:
-        """L622-28's loan exception as its text states it (M3b-3): « … à moins qu'il ne s'agisse
+        """L622-28's loan exception as its text states it (M3b-3): « […] à moins qu'il ne s'agisse
         des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un
-        an … » — in sauvegarde or redressement (a liquidation applies « … la première phrase de
-        l'article L. 622-28 … » alone, L641-3), the contract's rate, never the late margin (« … de
-        tous intérêts de retard et majorations … »; OQ-58)."""
+        an […] » — in sauvegarde or redressement (a liquidation applies « […] la première phrase de
+        l'article L. 622-28 […] » alone, L641-3), the contract's rate, never the late margin (« […]
+        de tous intérêts de retard et majorations […] »; OQ-58)."""
         for j, stop in enumerate(_list(s.get("stop"))):
             st = _dict(stop)
             if "keep_if" not in st:
@@ -1234,14 +1357,16 @@ class _Checker:
                     "opening_keep_scope",
                     (*where, "keep_if", "kinds"),
                     "the loan exception is for sauvegarde and redressement only: a liquidation"
-                    " has « … les mêmes effets … par la première phrase de l'article L. 622-28 … »"
+                    " has « […] les mêmes effets […] par la première phrase de l'article L. 622-28"
+                    " […] »"
                     f" (C. com. L641-3), not {kinds!r}",
                 )
             if keep.get("loan_term_ge") != OPENING_KEEP_TERM:
                 self.add(
                     "opening_keep_scope",
                     (*where, "keep_if", "loan_term_ge"),
-                    "« … contrats de prêt conclus pour une durée égale ou supérieure à un an … »"
+                    "« […] contrats de prêt conclus pour une durée égale ou supérieure à un an […]"
+                    " »"
                     f" (C. com. L622-28): `loan_term_ge: {OPENING_KEEP_TERM}`, not"
                     f" {keep.get('loan_term_ge')!r}",
                 )
@@ -1249,7 +1374,7 @@ class _Checker:
                 self.add(
                     "opening_keep_scope",
                     (*where, "keep_rate"),
-                    "the opening stops « … tous intérêts de retard et majorations … » (C. com."
+                    "the opening stops « […] tous intérêts de retard et majorations […] » (C. com."
                     " L622-28): the contract's rate is kept, never the late margin (OQ-58):"
                     f" `keep_rate: {OPENING_KEEP_RATE}`",
                 )
@@ -1259,6 +1384,8 @@ class _Checker:
         causes = _list(self.doc.get("hors_calcul_if"))
         for i, cause in enumerate(causes):
             self._require_ref(cause, ("hors_calcul_if", i))
+        if self.regime in CONSUMER_INSTALMENT_REGIMES:
+            self._consumer_hors_calcul(causes)
         if self.regime == "professional_credit" and not any(
             _dict(c).get("event") == "collective_proceeding_opened"
             and _dict(c).get("kind") == "liquidation"
@@ -1267,9 +1394,42 @@ class _Checker:
             self.add(
                 "liquidation_hors_calcul",
                 ("hors_calcul_if",),
-                "a liquidation has « … les mêmes effets … par la première phrase de l'article L."
-                " 622-28 … » (C. com. L641-3), without the loan exception: `{event:"
+                "a liquidation has « […] les mêmes effets […] par la première phrase de l'article"
+                " L."
+                " 622-28 […] » (C. com. L641-3), without the loan exception: `{event:"
                 " collective_proceeding_opened, kind: liquidation, ref: …}` (OQ-58)",
+            )
+
+    def _consumer_hors_calcul(self, causes: list[Any]) -> None:
+        """M3b-4 review round 1 (LAW-7): what the consumer instalment loan's engine cannot compute
+        stays hors calcul — surendettement measures (C. conso L733-1 2° « Imputer les paiements,
+        d'abord sur le capital ; ») and a variable rate (the schedule's interest is the fixed
+        rate's). The measures whatever their kind or flags (review round 2): a cause that reads
+        only some (`kind`, `any`) would compute the others."""
+        if not any(
+            _dict(c).get("event") == "surendettement_measures"
+            and not {"kind", "any"} & set(_dict(c))
+            for c in causes
+        ):
+            self.add(
+                "consumer_hors_calcul",
+                ("hors_calcul_if",),
+                "« Imputer les paiements, d'abord sur le capital ; » (C. conso L733-1 2°): the"
+                " measures are hors calcul whatever their kind or flags,"
+                " `{event: surendettement_measures, ref: …}`",
+            )
+        if not any(_dict(_dict(c).get("terms")).get("rate_type") == "variable" for c in causes):
+            self.add(
+                "consumer_hors_calcul",
+                ("hors_calcul_if",),
+                "a variable rate is hors calcul: `{terms: {rate_type: variable}, ref: …}`",
+            )
+        rate_type = _dict(_dict(self.doc.get("inputs")).get("contract_terms.rate_type"))
+        if "variable" in _list(rate_type.get("allowed")):
+            self.add(
+                "consumer_hors_calcul",
+                ("inputs", "contract_terms.rate_type", "allowed"),
+                "a variable rate is hors calcul: never an allowed `rate_type`",
             )
 
     # rule 10, rule 7, rule 3 (charges)
@@ -1295,6 +1455,32 @@ class _Checker:
                 included = _dict(cond).get("seller_included")
                 if included is not None:
                     self._component_ref(included, (*path, "unless", j, "seller_included"))
+                    if (
+                        declared
+                        and isinstance(component, str)
+                        and COMPONENTS.get(component) == "indemnity"
+                        and included in COMPONENTS
+                        and included != component
+                    ):
+                        self.add(
+                            "seller_skip",
+                            (*path, "unless", j, "seller_included"),
+                            f"a charge is skipped when the seller already included its own"
+                            f" indemnity, {component}, never another one ({included!r}): it would"
+                            " be charged twice, or skipped for nothing (M3b-4)",
+                        )
+            if (
+                component == "statutory_indemnity"
+                and declared
+                and posted.get(component) == i
+                and not any("seller_included" in _dict(u) for u in _list(c.get("unless")))
+            ):
+                self.add(
+                    "seller_skip",
+                    (*path, "unless"),
+                    "the D312-16 indemnity the seller already included is never charged twice:"
+                    " `unless: [{seller_included: statutory_indemnity}]` (design §7.5)",
+                )
             if component in NOTICE_INDEMNITIES and "formal_notice" not in _list(
                 c.get("requires_event")
             ):
@@ -1356,7 +1542,7 @@ class _Checker:
             self.add(
                 "flat_indemnity_amount",
                 (*path, "amount", "fixed_minor"),
-                f"D441-5 « … est fixé à 40 euros. »: fixed_minor is {FLAT_INDEMNITY_MINOR}"
+                f"D441-5 « […] est fixé à 40 euros. »: fixed_minor is {FLAT_INDEMNITY_MINOR}"
                 f" (minor units), not {amount['fixed_minor']!r}; another figure needs"
                 " its text and an engine change",
             )
@@ -1396,7 +1582,8 @@ class _Checker:
             self.add(
                 "flat_indemnity_dispute_hold",
                 (*path, "hold_while"),
-                "the €40 is owed « … à moins que le débiteur ne soit pas responsable de ces retards"
+                "the €40 is owed « […] à moins que le débiteur ne soit pas responsable de ces"
+                " retards"
                 " » (CJUE"
                 " C-370/21 pt 26; OQ-56 default: held while disputed): `hold_while:"
                 " [{hold: dispute}]`",
@@ -1405,9 +1592,9 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 (*path, "bears_interest"),
-                "the €40 is a fixed sum (D441-5 « … est fixé à 40 euros. »), not a sum due on the"
-                " invoice on which L441-10 II's penalties run « … le jour suivant la date de"
-                " règlement figurant sur la facture … »: `bears_interest: false`",
+                "the €40 is a fixed sum (D441-5 « […] est fixé à 40 euros. »), not a sum due on the"
+                " invoice on which L441-10 II's penalties run « […] le jour suivant la date de"
+                " règlement figurant sur la facture […] »: `bears_interest: false`",
             )
         at = _dict(charge.get("at"))
         if (
@@ -1418,7 +1605,8 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 (*path, "at", "offset_days"),
-                "the €40 is « … due au créancier dans le cas où les sommes dues sont réglées après"
+                "the €40 is « […] due au créancier dans le cas où les sommes dues sont réglées"
+                " après"
                 " cette date"
                 " » (C. com. L441-10 II): the day after the due date, `offset_days:"
                 f" {B2B_FLAT_INDEMNITY_OFFSET_DAYS}`,"
@@ -1437,7 +1625,7 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 (*where, "no_clause"),
-                "without a clause the rate « … est égal au taux d'intérêt appliqué par la Banque"
+                "without a clause the rate « […] est égal au taux d'intérêt appliqué par la Banque"
                 " centrale européenne à son opération de refinancement la plus récente majoré de 10"
                 " points de pourcentage » (C. com. L441-10 II), fixed on 1 January and 1 July:"
                 f" `{B2B_NO_CLAUSE_RATE}`, not {cases['no_clause']!r}",
@@ -1448,8 +1636,8 @@ class _Checker:
                 self.add(
                     "statutory_constant",
                     (*where, name, "floor_check"),
-                    "a clause « … ne peut toutefois fixer un taux inférieur à trois fois le taux"
-                    " d'intérêt légal … » (C. com. L441-10 II): the floor is"
+                    "a clause « […] ne peut toutefois fixer un taux inférieur à trois fois le taux"
+                    " d'intérêt légal […] » (C. com. L441-10 II): the floor is"
                     f" `{B2B_FLOOR_RATE}`, not {floor!r}",
                 )
         if "unknown" in cases:
@@ -1460,7 +1648,7 @@ class _Checker:
                     "statutory_constant",
                     (*where, "unknown"),
                     "a clause not known is the lower of « trois fois le taux d'intérêt légal » and"
-                    " the ECB rate « … majoré de 10 points de pourcentage » (C. com. L441-10 II;"
+                    " the ECB rate « […] majoré de 10 points de pourcentage » (C. com. L441-10 II;"
                     " OQ-54's conservative default, design §2.2 #5): `lowest_of:"
                     f" [{B2B_FLOOR_RATE}, {B2B_NO_CLAUSE_RATE}]`",
                 )
@@ -1540,9 +1728,25 @@ class _Checker:
             )
 
     def _d312_16(self, charge: dict[str, Any], path: Path_, *, declared: bool) -> None:
-        """The D312-16 indemnity as the decree fixes it (design §3.1, §7.5; the base: OQ-5)."""
+        """The D312-16 indemnity as the decree fixes it (design §3.1, §7.5; the base: OQ-5), by
+        the contract's clause, never for an acceleration before our servicing start (design D8;
+        review round 1, LAW-7)."""
         if declared:
             self._once_at_acceleration(charge, path, _ONCE["statutory_indemnity"])
+            if charge.get("requires_term") != D312_16_CLAUSE:
+                self.add(
+                    "statutory_indemnity_amount",
+                    (*path, "requires_term"),
+                    f"{_D312_16}: by the contract's clause, `requires_term: {D312_16_CLAUSE}`, not"
+                    f" {charge.get('requires_term')!r}",
+                )
+            if "acceleration_before_servicing_start" not in _list(charge.get("unless")):
+                self.add(
+                    "indemnity_frequency",
+                    (*path, "unless"),
+                    "D312-16 is never charged for an acceleration before our servicing start"
+                    " (design D8): `unless: [acceleration_before_servicing_start, …]`",
+                )
         pct = charge.get("percent_of")
         if not isinstance(pct, dict) or "percent" not in pct:
             self.add("statutory_indemnity_amount", path, _D312_16)
@@ -1627,7 +1831,7 @@ class _Checker:
                 "capitalisation_forbidden",
                 ("capitalisation", "never_after"),
                 "never_after names collective_proceeding_opened: after an opening judgment"
-                " « … les intérêts échus de ces créances ne peuvent produire des intérêts. »"
+                " « […] les intérêts échus de ces créances ne peuvent produire des intérêts. »"
                 " (C. com. L622-28)",
             )
         if cap.get("requires_term") != "contract_terms.capitalisation_clause":
@@ -1635,7 +1839,8 @@ class _Checker:
                 "capitalisation_forbidden",
                 ("capitalisation", "requires_term"),
                 "requires_term is contract_terms.capitalisation_clause: interest bears interest"
-                " « … si le contrat l'a prévu … » (C. civ. 1343-2; a judgment's is hors calcul)",
+                " « […] si le contrat l'a prévu […] » (C. civ. 1343-2; a judgment's is hors"
+                " calcul)",
             )
         start = _dict(self.doc.get("coverage")).get("contract_date_from")
         if not (
@@ -1685,7 +1890,18 @@ class _Checker:
 
     # rule 11
     def limitation(self) -> None:
-        for i, rule in enumerate(_list(self.doc.get("limitation"))):
+        rules_ = _list(self.doc.get("limitation"))
+        forclusions = [r for r in rules_ if _dict(r).get("kind") == "forclusion"]
+        if self.regime in CONSUMER_INSTALMENT_REGIMES and len(forclusions) != 1:
+            self.add(
+                "forclusion_required",
+                ("limitation",),
+                "« Les actions en paiement engagées devant lui à l'occasion de la défaillance de"
+                " l'emprunteur doivent être formées dans les deux ans de l'événement qui leur a"
+                " donné naissance à peine de forclusion. » (C. conso R312-35): exactly one"
+                f" forclusion, not {len(forclusions)}",
+            )
+        for i, rule in enumerate(rules_):
             r = _dict(rule)
             self._require_ref(rule, ("limitation", i))
             if r.get("kind") == "forclusion":
@@ -1711,12 +1927,16 @@ class _Checker:
                         self.add(
                             "forclusion_restart",
                             where,
-                            f"{what}: a forclusion's start moves only after a rescheduling or"
-                            " surendettement measures (C. conso R312-35 « … le premier incident"
-                            " non régularisé intervenu après le premier aménagement ou"
-                            " rééchelonnement … »; design §3.1, §7.5), and it runs anew after a"
-                            f" court claim ({_C_CIV_2241})",
+                            f"{what}: a forclusion's start moves only after a rescheduling or a"
+                            " plan or measures (C. conso R312-35 « […] le premier incident non"
+                            " régularisé intervenu après le premier aménagement ou"
+                            " rééchelonnement conclu entre les intéressés ou après adoption du"
+                            " plan conventionnel de redressement […] »); a court claim"
+                            " interrupts it, never restarts it: `interrupted_by`"
+                            f" ({_C_CIV_2241})",
                         )
+                if self.regime in CONSUMER_INSTALMENT_REGIMES:
+                    self._consumer_forclusion(i, r)
             elif r.get("kind") == "prescription":
                 {
                     "commercial_b2b": self._b2b_prescription,
@@ -1732,19 +1952,78 @@ class _Checker:
                             " it, an acknowledgement (C. civ. 2240 « La reconnaissance par le"
                             " débiteur du droit de celui contre lequel il prescrivait interrompt le"
                             f" délai de prescription. ») or a court claim ({_C_CIV_2241}); a"
-                            " restart is an interruption (C. civ. 2231 « … fait courir un nouveau"
+                            " restart is an interruption (C. civ. 2231 « […] fait courir un nouveau"
                             " délai de même durée que l'ancien. »)",
                         )
             self._limitation_name(i, r)
 
+    def _consumer_forclusion(self, i: int, r: dict[str, Any]) -> None:
+        """A consumer instalment loan's forclusion is R312-35's (M3b-4, plan §3): two years citing
+        it, from its two anchors exactly, restarted after its two events, both listed."""
+        where: Path_ = ("limitation", i)
+        listed = [x for x in _list(r.get("restart_after")) if isinstance(x, str)]
+        missing = [x for x in CONSUMER_FORCLUSION_RESTARTS if x not in listed]
+        # one error per cause: a restart R312-35 does not name is already refused by its index
+        if missing and all(x in FORCLUSION_RESTARTS for x in listed):
+            self.add(
+                "forclusion_restart",
+                (*where, "restart_after"),
+                "R312-35 moves the start after « […] le premier aménagement ou rééchelonnement"
+                " conclu entre les intéressés ou après adoption du plan conventionnel de"
+                " redressement […] » and the measures: `restart_after:"
+                f" {list(CONSUMER_FORCLUSION_RESTARTS)}`, {missing} missing",
+            )
+        # review round 2: interrupted by a court claim (C. civ. 2241); an acknowledgement listed
+        # there is refused by `forclusion_acknowledgement`
+        if "court_claim_filed" not in _list(r.get("interrupted_by")):
+            self.add(
+                "forclusion_interruption",
+                (*where, "interrupted_by"),
+                f"{_C_CIV_2241}: a consumer instalment loan's forclusion is interrupted by a court"
+                " claim, `interrupted_by: [court_claim_filed]`",
+            )
+        raw = r.get("from")
+        froms: list[Any] = raw if isinstance(raw, list) else [raw]
+        if len(froms) != len(CONSUMER_FORCLUSION_ANCHORS) or set(froms) != set(
+            CONSUMER_FORCLUSION_ANCHORS
+        ):
+            self.add(
+                "forclusion_anchors",
+                (*where, "from"),
+                "R312-35's events for an instalment loan are « le non-paiement des sommes dues à"
+                " la suite de la résiliation du contrat ou de son terme » and « ou le premier"
+                " incident de paiement non régularisé », the earlier:"
+                f" `from: {list(CONSUMER_FORCLUSION_ANCHORS)}`, not {r.get('from')!r}",
+            )
+        if r.get("period") != CONSUMER_FORCLUSION:
+            self.add(
+                "statutory_constant",
+                (*where, "period"),
+                "« […] doivent être formées dans les deux ans de l'événement qui leur a donné"
+                " naissance à peine de forclusion. » (C. conso R312-35): `period:"
+                f" {CONSUMER_FORCLUSION}`, not {r.get('period')!r}",
+            )
+            return
+        urls = [
+            str(_dict(self.references.get(key)).get("url", "")).rstrip("/")
+            for _, key in _refs(r.get("ref"))
+            if isinstance(key, str)
+        ]
+        if not any(u.endswith(f"/{CONSUMER_FORCLUSION_TEXT}") for u in urls):
+            self.add(
+                "statutory_constant",
+                (*where, "ref"),
+                "a consumer instalment loan's two years are C. conso R312-35's: cite it",
+            )
+
     def _limitation_name(self, i: int, r: dict[str, Any]) -> None:
         """What names a line on the fact form is the pack's (carried from M3b-2's cb9cb7b, PR #59's
         copy fixes 328c838; the verifier's lows on it fixed): the texts that state its period
-        (`basis`, alternatives — C. com. L110-4 I « … entre commerçants ou entre commerçants et
-        non-commerçants … » or, between two non-commerçants, C. civ. 2224, the same five years)
+        (`basis`, alternatives — C. com. L110-4 I « […] entre commerçants ou entre commerçants et
+        non-commerçants […] » or, between two non-commerçants, C. civ. 2224, the same five years)
         and, when it covers only some claims, those claims as one of those texts words them
-        (`scope_fr`: C. postes et comm. électr. L34-2 al. 2 « … des prestations de communications
-        électroniques d'un opérateur … »). The basis is led by the line's first reference — the
+        (`scope_fr`: C. postes et comm. électr. L34-2 al. 2 « […] des prestations de communications
+        électroniques d'un opérateur […] »). The basis is led by the line's first reference — the
         key the golden harness matches a line by — cites nothing the line does not, and each of its
         texts states the line's period; the scope is quoted, never paraphrased. A prescription's
         and a forclusion's alike. Runs before the JSON Schema: any shape is refused by name, never
@@ -1814,7 +2093,8 @@ class _Checker:
                 "limitation_scope",
                 where,
                 f"{scope!r}: a scope is printed after the period, as the complement of"
-                " « prescription » or « forclusion » (« prescription d'un an des prestations … »):"
+                " « prescription » or « forclusion » (« prescription d'un an des prestations […]"
+                " »):"
                 " it opens with « de », « des », « du », « d' » or « pour »",
             )
         elif len(words) < SCOPE_MIN_WORDS:
@@ -1836,19 +2116,20 @@ class _Checker:
         return str(_dict(self.references.get(key)).get("quote", ""))
 
     def _b2b_prescription(self, i: int, r: dict[str, Any]) -> None:
-        """A B2B prescription is one of its texts', citing it (M3b-1 review round 2): « … se
-        prescrivent par cinq ans … » (C. com. L110-4 I), or, for the sums due for an operator's
+        """A B2B prescription is one of its texts', citing it (M3b-1 review round 2): « […] se
+        prescrivent par cinq ans […] » (C. com. L110-4 I), or, for the sums due for an operator's
         electronic communications services, its professional customers' too (Cass. com. 4 déc.
-        2024, 23-18.743), one year « … à compter de la date de leur exigibilité. » (C. postes et
+        2024, 23-18.743), one year « […] à compter de la date de leur exigibilité. » (C. postes et
         comm. électr. L34-2 al. 2): from the due date."""
         period = r.get("period")
         if not isinstance(period, str) or period not in B2B_PRESCRIPTIONS:
             self.add(
                 "statutory_constant",
                 ("limitation", i, "period"),
-                "« … se prescrivent par cinq ans … » (C. com. L110-4 I; C. civ. 2224); « … les"
+                "« […] se prescrivent par cinq ans […] » (C. com. L110-4 I; C. civ. 2224); « […]"
+                " les"
                 " sommes dues en paiement des prestations de communications électroniques d'un"
-                " opérateur … dans un délai d'un an courant à compter de la date de leur"
+                " opérateur […] dans un délai d'un an courant à compter de la date de leur"
                 " exigibilité. » (C. postes et comm. électr. L34-2 al. 2; its professional"
                 " customers too: Cass. com. 4 déc. 2024, 23-18.743):"
                 f" `period: {B2B_PRESCRIPTION}` or `P1Y`, not {period!r}",
@@ -1873,7 +2154,7 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 ("limitation", i, "from"),
-                "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
+                "« […] dans un délai d'un an courant à compter de la date de leur exigibilité. »"
                 " (C. postes et comm. électr. L34-2 al. 2):"
                 f" `from: {list(anchors)}`, not {r.get('from')!r}",
             )
@@ -1881,12 +2162,13 @@ class _Checker:
     def _professional_prescription(self, i: int, r: dict[str, Any]) -> None:
         """A professional loan's prescription is L110-4's (M3b-3): « I.-Les obligations nées à
         l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se
-        prescrivent par cinq ans … » (C. com. L110-4 I), citing it."""
+        prescrivent par cinq ans […] » (C. com. L110-4 I), citing it."""
         if r.get("period") != PROFESSIONAL_PRESCRIPTION:
             self.add(
                 "statutory_constant",
                 ("limitation", i, "period"),
-                "« … se prescrivent par cinq ans si elles ne sont pas soumises à des prescriptions"
+                "« […] se prescrivent par cinq ans si elles ne sont pas soumises à des"
+                " prescriptions"
                 " spéciales plus courtes. » (C. com. L110-4 I): `period:"
                 f" {PROFESSIONAL_PRESCRIPTION}`, not {r.get('period')!r}",
             )
@@ -1904,10 +2186,10 @@ class _Checker:
             )
 
     def _b2c_prescription(self, i: int, r: dict[str, Any]) -> None:
-        """A B2C prescription is one of its texts', citing it (M3b-2): « … se prescrit par deux
+        """A B2C prescription is one of its texts', citing it (M3b-2): « […] se prescrit par deux
         ans. » (C. conso L218-2), from the item's issue or due date (the file holds no performance
         date, Cass. 1re civ. 19 mai 2021; OQ-104); or, for the sums due for an operator's
-        electronic communications services, one year « … à compter de la date de leur
+        electronic communications services, one year « […] à compter de la date de leur
         exigibilité. » (C. postes et comm. électr. L34-2 al. 2): from the due date."""
         period = r.get("period")
         if not isinstance(period, str) or period not in B2C_PRESCRIPTIONS:
@@ -1915,7 +2197,7 @@ class _Checker:
                 "statutory_constant",
                 ("limitation", i, "period"),
                 "« L'action des professionnels, pour les biens ou les services qu'ils fournissent"
-                " aux consommateurs, se prescrit par deux ans. » (C. conso L218-2); « … dans un"
+                " aux consommateurs, se prescrit par deux ans. » (C. conso L218-2); « […] dans un"
                 " délai d'un an courant à compter de la date de leur exigibilité. » (C. postes et"
                 f" comm. électr. L34-2 al. 2): `period: P2Y` or `P1Y`, not {period!r}",
             )
@@ -1940,7 +2222,7 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 ("limitation", i, "from"),
-                "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
+                "« […] dans un délai d'un an courant à compter de la date de leur exigibilité. »"
                 " (C. postes et comm. électr. L34-2 al. 2):"
                 f" `from: {list(exact)}`, not {r.get('from')!r}",
             )
@@ -1948,7 +2230,7 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 ("limitation", i, "from"),
-                "two years from « … la date de la connaissance des faits qui permet au"
+                "two years from « […] la date de la connaissance des faits qui permet au"
                 " professionnel d'exercer son action, laquelle peut être caractérisée par"
                 " l'achèvement des travaux ou l'exécution des prestations. » (Cass. 1re civ. 19 mai"
                 " 2021, 20-12.520): the file holds no performance date, so the line runs from"
@@ -1962,8 +2244,8 @@ class _Checker:
             self.add(
                 "statutory_constant",
                 ("conventions", "first_day_offset"),
-                "penalties are « … exigibles le jour suivant la date de règlement figurant sur la"
-                " facture … »"
+                "penalties are « […] exigibles le jour suivant la date de règlement figurant sur la"
+                " facture […] »"
                 f" (C. com. L441-10 II): `first_day_offset: {B2B_FIRST_DAY_OFFSET}`, not"
                 f" {conv.get('first_day_offset')!r} (a golden case may still test another"
                 " convention)",
@@ -2009,12 +2291,12 @@ _RECOVERY_FEE = (
 _COST_CHARGE = (
     "no pack rule posts a cost. A charge posts an indemnity only; a cost is posted only from an act"
     " with its evidence (M3a-3, LG009), never from a pack amount: « Les frais de recouvrement"
-    " entrepris sans titre exécutoire restent à la charge du créancier … » (CPCE L111-8 al. 2);"
-    " « … à l'exclusion de tout remboursement forfaitaire de frais de recouvrement. »"
+    " entrepris sans titre exécutoire restent à la charge du créancier […] » (CPCE L111-8 al. 2);"
+    " « […] à l'exclusion de tout remboursement forfaitaire de frais de recouvrement. »"
     " (C. conso L312-38; design §3.1: nothing posts to them in M3)"
 )
 _D312_16 = (
-    "the D312-16 indemnity is « … une indemnité égale à 8 % du capital restant dû à la date de la"
+    "the D312-16 indemnity is « […] une indemnité égale à 8 % du capital restant dû à la date de la"
     ' défaillance. »: `percent_of: {percent: "8", base: capital_after_last_due_instalment,'
     " at_date: acceleration}` (design §7.5, OQ-5); another figure needs its text and an engine"
     " change"
@@ -2031,24 +2313,24 @@ _CLAUSE = (
 )
 _CONTRACTUAL_ONCE = (
     "the contract's indemnity is one sum, posted once at the acceleration (design §3.2"
-    " « One-off », §7.4 `at: {event: acceleration}`): the sum the clause stipulates, « … il ne"
+    " « One-off », §7.4 `at: {event: acceleration}`): the sum the clause stipulates, « […] il ne"
     " peut être alloué à l'autre partie une somme plus forte ni moindre. » (C. civ. 1231-5 al. 1)"
 )
 _CONTRACTUAL_BASE = (
     "a contractual indemnity's base holds principal and échu interest only (design §3.3 #1"
-    " « Percentage-charge bases … may include échu interest »; §7.4 `base: [principal,"
+    " « Percentage-charge bases […] may include échu interest »; §7.4 `base: [principal,"
     " contractual_interest]`), never the indemnity itself, another indemnity, a cost or the"
     " seller's unclassified openings (founder question 5: the base read from the clause, §5.2)"
 )
 #: Why an indemnity is posted by one charge (design §3.1; review round 2).
 _ONCE: Mapping[str, str] = {
     "b2b_flat_indemnity": (
-        "the €40 is owed once per late claim item, « … pour chaque paiement non effectué à"
-        " l'échéance … » (CJUE C-370/21 pt 26; pt 25 « … est exigible pour chaque tranche de"
+        "the €40 is owed once per late claim item, « […] pour chaque paiement non effectué à"
+        " l'échéance […] » (CJUE C-370/21 pt 26; pt 25 « […] est exigible pour chaque tranche de"
         " paiement non réglée à l'échéance. »; OQ-56)"
     ),
     "statutory_indemnity": (
-        "D312-16 is one indemnity, owed « Lorsque le prêteur exige le remboursement immédiat … »"
+        "D312-16 is one indemnity, owed « Lorsque le prêteur exige le remboursement immédiat […] »"
         " (the acceleration)"
     ),
     "contractual_indemnity": _CLAUSE,

@@ -27,7 +27,7 @@ from engine_helpers import (
     with_,
 )
 from engine_strategies import days
-from hypothesis import HealthCheck, assume, find, given, settings
+from hypothesis import HealthCheck, assume, example, find, given, settings
 from hypothesis import strategies as st
 
 from collectoo_worker.engine import facts as f
@@ -856,23 +856,29 @@ def _whole_years(first: date, through: date) -> list[date]:
 
 @PROPS
 @given(
-    st.one_of(st.sampled_from(LEAP_EDGES), days(date(2023, 2, 1), date(2027, 3, 31))),
-    st.sampled_from([0, 1]),
-    st.integers(10_000, 3_000_000),
-    st.data(),
+    trigger=st.one_of(st.sampled_from(LEAP_EDGES), days(date(2023, 2, 1), date(2027, 3, 31))),
+    offset=st.sampled_from([0, 1]),
+    above=st.integers(1, 3_000_000),
+    span=st.integers(0, 2_100),
 )
+@example(trigger=date(2023, 2, 1), offset=0, above=1, span=365)
 def test_capitalisation_comes_a_whole_year_after_the_first_day_under_both_offsets(
-    trigger: date, offset: int, principal: int, data: st.DataObject
+    trigger: date, offset: int, above: int, span: int
 ) -> None:
-    """C. civ. 1343-2 « … dus au moins pour une année entière … »: the late stream capitalises a
-    whole year after its first day (the acceleration, plus the offset), then a whole year after
-    each capitalisation — never a day early under either offset."""
+    """C. civ. 1343-2 « […] dus au moins pour une année entière […] »: the late stream capitalises
+    a whole year after its first day (the acceleration, plus the offset), then a whole year after
+    each capitalisation — never a day early under either offset. The acceleration counts: the
+    principal is above the schedule's capital after the last instalment due at the notice's receipt
+    (M3b-4 review round 1, UI-10: drawn below it, the arrears were nil, the acceleration
+    regularised and nothing capitalised, e.g. a trigger of 2023-02-01 and 100,00 €)."""
+    received = trigger - timedelta(days=18)
+    floor = sched.capital_after_last_due(pro().schedule, received)
     facts = pro(
         start=date(2023, 1, 15),
-        principal=principal,
-        events=loan_events(trigger - timedelta(days=18), trigger, days=8),
+        principal=floor + above,
+        events=loan_events(received, trigger, days=8),
     )
-    through = data.draw(days(trigger, date(2028, 6, 30)))
+    through = min(trigger + timedelta(days=span), date(2028, 6, 30))
     r = _run(PRO, facts, through, conventions=Conventions(first_day_offset=offset))
     first = trigger + timedelta(days=offset)
     assert [c.date for c in r.capitalisations] == _whole_years(first, through)

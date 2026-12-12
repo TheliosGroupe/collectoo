@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from collectoo_worker import engine_db, golden
-from collectoo_worker.engine.replay import Note
+from collectoo_worker.engine.replay import Note, Status
 from collectoo_worker.jobs import engine as engine_job
 
 B2B = Path(__file__).parent / "golden" / "b2b_invoice"
@@ -230,3 +230,25 @@ def test_a_notice_reason_still_yields_to_a_worse_state() -> None:
     status, reasons = engine_job._status(_loaded(case), other)
     assert status == "blocked"
     assert [r["reason"] for r in reasons] == ["input_missing"]
+
+
+def test_the_reasons_are_listed_worst_state_first_whatever_the_replay_s_order() -> None:
+    """M3b-4 review round 1 (UI-15, mutant S3): the card's chip reads the first reason, so the row
+    lists the blocked ones first even when the replay gives a provisional status before a blocked
+    one (the replay sorts its own statuses: the summary must not rely on it)."""
+    case = golden.run_case(B2B / "no-clause-before-ecb.yaml")
+    statuses = (
+        Status("provisional", "rate_missing", "F-1", "late_penalty", date(2026, 7, 1)),
+        Status("blocked", "currency", "F-1", "b2b_flat_indemnity", date(2026, 7, 1)),
+    )
+    result = replace(case.result, statuses=statuses)
+    version = str(golden.pack_for(case.case).version_id)
+    row = engine_job.summary_row(
+        _loaded(case),
+        result,
+        as_of=case.case.as_of,
+        stamp=1,
+        states={version: ("to_validate", date(2019, 4, 26), 1)},
+    )
+    assert [r["state"] for r in row["reasons"]] == ["blocked", "provisional"]
+    assert row["status"] == "blocked"
