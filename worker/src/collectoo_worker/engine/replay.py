@@ -1246,6 +1246,8 @@ class _Run:
         def anchor(name: str, item: Item, after: date | None) -> date | None:
             if name == "item.due_date":
                 return item.due_date
+            if name == "item.issue_date":
+                return item.issue_date
             if name in ("acceleration", "non_payment_after_termination"):
                 # the loan's own acceleration, or the file's: never another loan's
                 found = [

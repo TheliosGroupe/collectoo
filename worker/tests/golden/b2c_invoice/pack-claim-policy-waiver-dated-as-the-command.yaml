@@ -1,0 +1,43 @@
+# M3b-2 review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions), on the COMMITTED
+# pack (TO VALIDATE): public.set_claim_policy dates a waiver from origin from its scope's FIRST version (pgTAP 051), not
+# from the day it is recorded. The claim policy claims legal interest from 2026-01-01 (version 1) and from 2026-02-01
+# (version 2), then version 3 waives it from origin, dated 2026-01-01 as the command dates it. The waiver lowers every
+# version recorded before it in its scope (a lower version number, whatever its day: rules.claims `waived_by`), so
+# version 2, dated after the waiver, claims nothing either. Our start 2026-01-01; the notice, recorded with its
+# document, was received on 2026-01-20. No day is claimed, so no line; the replay notes `not_claimed`. Total 480,00 €.
+# The fact form says « Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien
+# n'est calculé. » (card.ts claimRuns, vitest against this case). Lowering only the versions sorted before the waiver
+# (65ae754) left version 2's days from 2026-02-01 counted:
+#   2026-02-01 → 2026-07-01, 150 days: 48000 × 262/10000 × 150/365 = 37 728/73 = 516,82… → 5,17;
+#   2026-07-01 → 2026-09-30, 91 days: 48000 × 275/10000 × 91/365 = 24 024/73 = 329,09… → 3,29;
+#   488,46 € instead of 480,00 €, with no not_claimed note.
+schema: golden-case/1
+case: pack-claim-policy-waiver-dated-as-the-command
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; public.set_claim_policy; M3b-2 review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480W, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-01-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-W, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-10}
+  openings:
+    - {item: FAC-W, component: principal, date: 2026-01-01, amount: "480.00"}
+  events:
+    - {id: MED-W, kind: formal_notice, date: 2026-01-20, details: {sent_on: "2026-01-17", received_on: "2026-01-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [legal_interest]}
+    - {from: 2026-02-01, claimed: [legal_interest], version: 2}
+    - {from: 2026-01-01, claimed: [], waiver: from_origin, version: 3}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "480.00", interest: "0.00", indemnity: "0.00", total: "480.00"}
+  statuses: []
+  notes:
+    - {code: not_claimed, item: FAC-W, component: legal_interest}
+  limitation:
+    - {item: FAC-W, kind: prescription, ref: l218_2, from: 2026-01-05, date: 2028-01-05, uninterrupted: 2028-01-05}
+    - {item: FAC-W, kind: prescription, ref: cpce_l34_2, from: 2026-01-10, date: 2027-01-10, uninterrupted: 2027-01-10}

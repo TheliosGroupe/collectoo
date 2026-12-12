@@ -1,0 +1,171 @@
+# TEST VARIANT — not a rule pack (M3b-2 review round 5, new:engine-seller-skip-flag-mutant-survives). The committed pack
+# worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml from its `schema:` line on, with one change:
+# `pre_cutoff.skip_if_seller_included: false`, which the schema and design §8.5 allow and no committed pack declares.
+# Never in worker/rule_packs/, never in a migration, never activated. Read only by the golden cases whose `pack.from`
+# is `variant` (collectoo_worker.golden.pack_for); test_engine_golden checks that it differs from the committed pack by
+# that line only.
+schema: rule-pack/1
+pack: b2c_invoice.consumer_b2c
+label_fr: "Facture à un particulier (C. civ. 1231-6)"
+effective_from: 2016-10-01
+revision: 1
+applies_by: accrual_day
+transitional_ref: ord_2016_131_art_9
+coverage:
+  first_late_day_from: 2016-10-01
+legal_references:
+  c_civ_1231_6:
+    title: "C. civ. art. 1231-6 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-6
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Les dommages et intérêts dus à raison du retard dans le paiement d'une obligation de somme d'argent consistent dans l'intérêt au taux légal, à compter de la mise en demeure."
+  c_civ_1344:
+    title: "C. civ. art. 1344"
+    url: https://librejustice.fr/norm/fr/code-civil/1344
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Le débiteur est mis en demeure de payer soit par une sommation ou un acte portant interpellation suffisante, soit, si le contrat le prévoit, par la seule exigibilité de l'obligation."
+    note: "The contract's route (« […] si le contrat le prévoit, par la seule exigibilité de l'obligation. ») is not used for a consumer (OQ-3): the start is a notice recorded with its document. Before 2016-10-01 the rule is 1139's (c_civ_1139_old)."
+  ord_2016_131_art_9:
+    title: "Ord. n° 2016-131 du 10 février 2016, art. 9"
+    url: https://librejustice.fr/norm/fr/ordonnance-n-2016-131-du-10-fevrier-2016-portant-reforme-du-droit-des-contrats/9
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Les contrats conclus avant cette date demeurent soumis à la loi ancienne, y compris pour leurs effets légaux et pour les dispositions d'ordre public."
+    note: "A B2C file holds no contract date (a civil tape gives none): the pack applies by accrual day; the old law starts legal interest at the same act, the notice (c_civ_1153_old, c_civ_1139_old), at the same legal rate."
+  c_civ_1153_old:
+    title: "C. civ. art. 1153 al. 3 (version du 14 juillet 1992 au 30 septembre 2016)"
+    url: https://librejustice.fr/norm/fr/code-civil/1153
+    versions_read: ["1992-07-14/2016-09-30"]
+    read_on: 2026-12-12
+    quote: "Ils ne sont dus que du jour de la sommation de payer, ou d'un autre acte équivalent telle une lettre missive s'il en ressort une interpellation suffisante, excepté dans le cas où la loi les fait courir de plein droit."
+  c_civ_1139_old:
+    title: "C. civ. art. 1139 (version du 1er août 1992 au 30 septembre 2016)"
+    url: https://librejustice.fr/norm/fr/code-civil/1139
+    versions_read: ["1992-08-01/2016-09-30"]
+    read_on: 2026-12-12
+    quote: "Le débiteur est constitué en demeure, soit par une sommation ou par autre acte équivalent, telle une lettre missive lorsqu'il ressort de ses termes une interpellation suffisante, soit par l'effet de la convention, lorsqu'elle porte que, sans qu'il soit besoin d'acte et par la seule échéance du terme, le débiteur sera en demeure."
+  l722_14:
+    title: "C. conso art. L722-14"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l722-14
+    versions_read: ["2016-07-01/2017-12-31", "2018-01-01/"]
+    read_on: 2026-12-12
+    quote: "Les créances figurant dans l'état d'endettement du débiteur dressé par la commission ne peuvent produire d'intérêts ou générer de pénalités de retard à compter de la date de recevabilité […]"
+    note: "Both versions are word for word the same from « Les créances figurant » to « L. 733-1, »; only the measures that end the stop differ (« L. 733-7 et L. 733-8. », then « L. 733-4 et L. 733-7. »). The engine stops at the admissibility and computes nothing after surendettement measures (hors calcul)."
+  cmf_l313_2:
+    title: "CMF art. L313-2 al. 2"
+    url: https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-2
+    versions_read: ["2015-01-01/"]
+    read_on: 2026-12-12
+    quote: "Il comprend un taux applicable lorsque le créancier est une personne physique n'agissant pas pour des besoins professionnels et un taux applicable dans tous les autres cas."
+    note: "C. civ. 1231-6 grants « l'intérêt au taux légal »: its rate is the creditor's category's at each day, per semester (al. 3 « Il est calculé semestriellement […] »): `category: creditor` (statutory_constant refuses any other rate on a B2C stream)."
+  c_civ_1343_1:
+    title: "C. civ. art. 1343-1 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1343-1
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "Le paiement partiel s'impute d'abord sur les intérêts."
+  l218_2:
+    title: "C. conso art. L218-2"
+    url: https://librejustice.fr/norm/fr/code-de-la-consommation/l218-2
+    versions_read: ["2016-07-01/"]
+    read_on: 2026-12-12
+    quote: "L'action des professionnels, pour les biens ou les services qu'ils fournissent aux consommateurs, se prescrit par deux ans."
+    note: "The same words in L137-2 (2008-06-19 to 2016-06-30). Its start is « la date de la connaissance des faits qui permet au professionnel d'exercer son action », which the completion of the works or the performance of the services « peut » characterise (cass_1re_2021_05_19, pt 7); the file holds neither. The line runs from the earlier of the invoice's issue and due dates: à vérifier (OQ-104) — if the invoice is issued once the services are performed, its issue date is the latest known bound of that start, but whether it is (advance billing, a subscription) is OQ-104's question, and a knowledge of the facts before the issue date starts the two years earlier."
+  c_civ_2224:
+    title: "C. civ. art. 2224"
+    url: https://librejustice.fr/norm/fr/code-civil/2224
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "Les actions personnelles ou mobilières se prescrivent par cinq ans à compter du jour où le titulaire d'un droit a connu ou aurait dû connaître les faits lui permettant de l'exercer."
+    note: "Its start (« […] a connu ou aurait dû connaître les faits lui permettant de l'exercer. ») is L218-2's (cass_1re_2021_05_19, pt 7); its five years are not the line's period."
+  cass_1re_2021_05_19:
+    title: "Cass. 1re civ. 19 mai 2021, 20-12.520 (publié), pt 7"
+    url: https://librejustice.fr/decision/PcLiPGaF9cSv
+    versions_read: ["2021-05-19/"]
+    read_on: 2026-12-12
+    quote: "[…] il y a donc lieu de prendre en compte la date de la connaissance des faits qui permet au professionnel d'exercer son action, laquelle peut être caractérisée par l'achèvement des travaux ou l'exécution des prestations."
+    note: "Pt 7: L218-2 runs from « la date de la connaissance des faits qui permet au professionnel d'exercer son action, laquelle peut être caractérisée par l'achèvement des travaux ou l'exécution des prestations », reversing the earlier case law that started it at the date of the invoice (pt 5). In that very case the court did not apply the new rule, which would have denied the professional access to a court: pt 11 « […] en prenant en compte la date d'établissement de la facture comme constituant le point de départ de la prescription au jour de l'assignation de M. et Mme [T]. »; pt 12 quashes the appeal ruling, which « […] a fait abstraction de la date d'établissement de la facture […] ». The file holds neither that knowledge nor a performance date: the line's start is à vérifier (OQ-104)."
+  c_civ_2231:
+    title: "C. civ. art. 2231"
+    url: https://librejustice.fr/norm/fr/code-civil/2231
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "L'interruption efface le délai de prescription acquis. Elle fait courir un nouveau délai de même durée que l'ancien."
+  c_civ_2240:
+    title: "C. civ. art. 2240"
+    url: https://librejustice.fr/norm/fr/code-civil/2240
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "La reconnaissance par le débiteur du droit de celui contre lequel il prescrivait interrompt le délai de prescription."
+  c_civ_2241:
+    title: "C. civ. art. 2241 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/2241
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "La demande en justice, même en référé, interrompt le délai de prescription ainsi que le délai de forclusion."
+  c_civ_2242:
+    title: "C. civ. art. 2242"
+    url: https://librejustice.fr/norm/fr/code-civil/2242
+    versions_read: ["2008-06-19/"]
+    read_on: 2026-12-12
+    quote: "L'interruption résultant de la demande en justice produit ses effets jusqu'à l'extinction de l'instance."
+    note: "The engine starts a new period from the claim's date: a lower bound of the law's (COMPLIANCE INT-14)."
+  cpce_l34_2:
+    title: "C. postes et comm. électr. art. L34-2 al. 2"
+    url: https://librejustice.fr/norm/fr/code-des-postes-et-des-communications-electroniques/l34-2
+    versions_read: ["2004-07-10/"]
+    read_on: 2026-12-12
+    quote: "La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des prestations de communications électroniques d'un opérateur appartenant aux catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an courant à compter de la date de leur exigibilité."
+    note: "Only an operator of L33-1's categories (al. 1). The file does not say whether its creditor is one (OQ-105): every invoice carries this one-year line beside L218-2's two years; the earlier is the conservative bound. Nothing shows these dates yet: the M3-06 alerts will."
+  cass_2e_2009_05_14:
+    title: "Cass. 2e civ. 14 mai 2009, 08-17.063 (publié)"
+    url: https://librejustice.fr/decision/la_J1STpuzFg
+    versions_read: ["2009-05-14/"]
+    read_on: 2026-12-12
+    quote: "[…] la prescription ainsi que le délai pour agir sont interrompus par une citation en justice, même en référé, un commandement ou une saisie signifiés à celui qu'on veut empêcher de prescrire et que cette énumération est limitative […]"
+    note: "Orange's invoices to a user, Mme X... (« l'usager »), judged under C. civ. 2244 « dans sa rédaction alors applicable »: a registered letter does not interrupt L34-2's year. The line counts only a court claim (C. civ. 2241); an acknowledgement is not counted, the conservative reading (OQ-105)."
+  c_civ_1231_7:
+    title: "C. civ. art. 1231-7 al. 1"
+    url: https://librejustice.fr/norm/fr/code-civil/1231-7
+    versions_read: ["2016-10-01/"]
+    read_on: 2026-12-12
+    quote: "En toute matière, la condamnation à une indemnité emporte intérêts au taux légal même en l'absence de demande ou de disposition spéciale du jugement."
+    note: "A judgment's own interest is the later judgment_debt pack (design §1, D11): from the judgment the file is hors calcul."
+inputs:
+  item.due_date: {type: date, required: true}          # a sum is late only once due; OQ-102 reads it
+conventions: {first_day_offset: 1, period: half_open, year: calendar, rounding: half_up_per_line}   # D1, D2
+components:
+  legal_interest: {family: interest, ref: c_civ_1231_6}
+streams:
+  - id: legal_interest
+    component: legal_interest
+    items: [invoice]
+    base: [principal]
+    start: {event: formal_notice, date: received_on, requires_evidence: true, ref: [c_civ_1231_6, c_civ_1344, c_civ_1153_old, c_civ_1139_old]}
+    stop: [{event: surendettement_admissible, ref: l722_14}]
+    rate: {index: legal_rate, category: creditor, per: semester}
+    ref: [c_civ_1231_6, c_civ_1344, ord_2016_131_art_9, cmf_l313_2]
+    open_questions: [OQ-3, OQ-102]
+charges: []                                             # no €40: L441-10 II binds « Tout professionnel »
+capitalisation: false
+pre_cutoff: {by_claim_policy: true, base: cutoff_principal, skip_if_seller_included: false}
+allocation:
+  accessory_rank: {default: before_principal, overridable: true}   # OQ-7
+  unclassified: last
+  ref: [c_civ_1343_1]
+limitation:
+  - kind: prescription                                  # C. conso L218-2, from the earlier of the issue and due dates (OQ-104)
+    period: P2Y
+    from: [item.issue_date, item.due_date]
+    interrupted_by: [acknowledgement, court_claim_filed]
+    ref: [l218_2, cass_1re_2021_05_19, c_civ_2224, c_civ_2231, c_civ_2240, c_civ_2241, c_civ_2242]
+    basis: [l218_2]
+  - kind: prescription                                  # an operator's electronic communications services (OQ-105)
+    period: P1Y
+    from: [item.due_date]
+    interrupted_by: [court_claim_filed]
+    ref: [cpce_l34_2, cass_2e_2009_05_14, c_civ_2241, c_civ_2242]
+    scope_fr: des prestations de communications électroniques d'un opérateur
+hors_calcul_if: [{event: judgment, ref: c_civ_1231_7}]

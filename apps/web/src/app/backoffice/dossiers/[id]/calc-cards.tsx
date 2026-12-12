@@ -3,8 +3,15 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { Badge, Section } from "@/components/ui";
 import { type CreditorTerms, creditorTermsInWords } from "@/lib/calc/accessories";
 import {
+  type AppliedClaimPolicy,
   type ClaimPolicyVersion,
+  type FormPack,
+  type LimitationLine,
+  type PreCutoff,
   type Summary,
+  beforeStartWords,
+  cardLines,
+  cgvWithoutEffect,
   claimPolicyInForce,
   contractTermsWords,
   eventKindLabel,
@@ -12,12 +19,12 @@ import {
   frDate,
   headline,
   multipleFloorWords,
-  noteText,
   packLabel,
   packNotice,
-  reasonText,
+  sellerIncluded,
   statusChip,
   summaryRows,
+  unallocatedWords,
 } from "@/lib/calc/card";
 import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
@@ -29,7 +36,16 @@ export type CalcCard = {
   today: string;
   can_act: boolean;
   dirty: boolean;
-  pack: { code: string; effective_from: string; revision: number; state: string } | null;
+  pack: {
+    code: string;
+    effective_from: string;
+    revision: number;
+    state: string;
+    limitation: LimitationLine[];
+    pre_cutoff: PreCutoff | null;
+    /** the components the version computes (review round 11; private.rule_pack_components) */
+    components: string[];
+  } | null;
   summary: Summary | null;
   items: { id: string; ref: string; kind: string; issue_date: string | null; due_date: string | null }[];
   events: {
@@ -50,12 +66,21 @@ export type CalcCard = {
   claim_policy: ClaimPolicyVersion[];
 };
 
-/** « Accessoires réclamés … » of one claim-policy version. */
-function policyWords(p: ClaimPolicyVersion): string {
-  const claimed = p.claimed_components.map((c) => componentLabel(c).toLowerCase()).join(", ") || "aucun";
-  const before = p.pre_cutoff === "from_legal_start" ? " ; avant la reprise, depuis leur point de départ légal" : "";
+const labels = (components: string[]) => components.map((c) => componentLabel(c).toLowerCase()).join(", ");
+
+/** The words after « Accessoires réclamés » for one claim-policy version, as it applies (claimPolicyInForce): what it
+ * claims once the waivers from origin are applied, and what they removed from it (review round 7), with the clauses of
+ * the waivers that removed a component (review round 9). A waiver from origin is no version of its own, so it is never
+ * the one shown (review round 8). Never the days before our start: only the version in force AT the file's servicing
+ * start decides them, said once on their own line (beforeStartWords; review round 10,
+ * new:conditions-pre-start-words-not-from-the-version-at-start: each listed version said its own). */
+function policyWords(p: AppliedClaimPolicy): string {
+  const claimed = labels(p.claimed_components) || "aucun";
   const clause = p.mandate_clause_ref ? ` (mandat, ${p.mandate_clause_ref})` : "";
-  return `${claimed}${before}${clause}`;
+  const refs = (clauses: string[]) => (clauses.length > 0 ? `, mandat, ${clauses.join(", ")}` : "");
+  const waived =
+    p.waived.length > 0 ? ` ; non réclamés depuis l'origine (renonciation${refs(p.waiver_clause_refs)}) : ${labels(p.waived)}` : "";
+  return `${claimed}${clause}${waived}`;
 }
 
 const STATE_LABEL: Record<string, string> = { to_validate: "à valider", validated: "validé, non activé", active: "activé" };
@@ -71,11 +96,28 @@ export function CalcCards({ card }: { card: CalcCard }) {
   const cur = card.account.currency;
   const refs = new Map(card.items.map((i) => [i.id, i.ref]));
   const s = card.summary;
+  const lines = s ? cardLines(s, refs) : { reasons: [], notes: [] };
   const chip = s ? statusChip(s, refs) : null;
   const notice = s ? packNotice(s) : null;
   const rows = s ? summaryRows(s, cur) : [];
   const docs = card.documents.map((d) => ({ id: d.id, file_name: d.file_name }));
   const policy = claimPolicyInForce(card.claim_policy, card.today);
+  // what the file's claims depend on, for the fact form and the days before our start (review round 10)
+  const formPack: FormPack | null = card.pack
+    ? {
+        code: card.pack.code,
+        limitation: card.pack.limitation,
+        servicing_start: card.account.servicing_start,
+        claim_policy: card.claim_policy,
+        pre_cutoff: card.pack.pre_cutoff,
+        seller_included: sellerIncluded(card.contract_terms),
+        components: card.pack.components,
+      }
+    : null;
+  const beforeStart = formPack ? beforeStartWords(formPack) : null;
+  const packCode = card.pack?.code ?? null;
+  const unallocated = unallocatedWords(s?.pack?.code ?? packCode);
+  const cgvNoEffect = cgvWithoutEffect(packCode);
   return (
     <>
       <AutoRefresh active={card.dirty} abandonable={false} everyMs={2000} maxMs={120_000} />
@@ -133,17 +175,22 @@ export function CalcCards({ card }: { card: CalcCard }) {
                 Couru, non comptabilisé : {money(s.pending_minor, cur)}. Les jours avant le {frDate(s.as_of)} sont comptés.
               </p>
             ) : null}
-            {s.reasons.length > 1 ? (
+            {unallocated ? (
+              <p className="text-xs text-zinc-600 dark:text-zinc-400" data-testid="calc-unallocated">
+                {unallocated}
+              </p>
+            ) : null}
+            {lines.reasons.length > 0 ? (
               <ul className="list-disc pl-5 text-xs" data-testid="calc-reasons">
-                {s.reasons.slice(1).map((r, i) => (
-                  <li key={i}>{reasonText(r, refs)}</li>
+                {lines.reasons.map((text) => (
+                  <li key={text}>{text}</li>
                 ))}
               </ul>
             ) : null}
-            {s.notes.length > 0 ? (
+            {lines.notes.length > 0 ? (
               <ul className="list-disc pl-5 text-xs text-zinc-700 dark:text-zinc-300" data-testid="calc-notes">
-                {s.notes.map((n, i) => (
-                  <li key={i}>{noteText(n, refs)}</li>
+                {lines.notes.map((text) => (
+                  <li key={text}>{text}</li>
                 ))}
               </ul>
             ) : null}
@@ -187,7 +234,7 @@ export function CalcCards({ card }: { card: CalcCard }) {
               documents={docs}
               today={card.today}
               idempotencyKey={randomUUID()}
-              packCode={card.pack?.code ?? null}
+              pack={formPack}
             />
           </details>
         ) : null}
@@ -199,7 +246,9 @@ export function CalcCards({ card }: { card: CalcCard }) {
             Barème :{" "}
             {card.pack ? `${packLabel(card.pack)}, ${STATE_LABEL[card.pack.state] ?? card.pack.state}` : "aucun pour ce type de créance"}
           </li>
-          {card.creditor_terms.length === 0 ? (
+          {cgvNoEffect ? (
+            <li data-testid="calc-cgv">{cgvNoEffect}</li>
+          ) : card.creditor_terms.length === 0 ? (
             <li>CGV du client : aucune clause enregistrée.</li>
           ) : (
             card.creditor_terms.map((t) => (
@@ -224,11 +273,12 @@ export function CalcCards({ card }: { card: CalcCard }) {
               Accessoires réclamés depuis le {frDate(policy.current.effective_from)} : {policyWords(policy.current)}.
             </li>
           )}
-          {policy.next !== null ? (
-            <li data-testid="calc-policy-next">
-              À partir du {frDate(policy.next.effective_from)} : {policyWords(policy.next)}.
+          {policy.upcoming.map((next) => (
+            <li data-testid="calc-policy-next" key={`${next.scope}-${next.version}`}>
+              À partir du {frDate(next.effective_from)} : {policyWords(next)}.
             </li>
-          ) : null}
+          ))}
+          {beforeStart ? <li data-testid="calc-policy-before">{beforeStart}</li> : null}
           {card.contract_terms.length === 0 ? (
             <li>Conditions du contrat : aucune enregistrée.</li>
           ) : (

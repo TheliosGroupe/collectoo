@@ -1,0 +1,49 @@
+# M3b-2 (plan docs/design/m3b-2-plan.md §2, §4; brief B8): a consumer's two invoices and a credit note, the two
+# indicative prescriptions of the committed pack and what interrupts each.
+# C. conso L218-2: « L'action des professionnels, pour les biens ou les services qu'ils fournissent aux consommateurs,
+# se prescrit par deux ans. », from the knowledge of the facts, which the completion of the works or the performance of
+# the services can characterise (Cass. 1re civ. 19 mai 2021, 20-12.520, pt 7), which the file does not hold: from the
+# earlier of the issue and due dates (à vérifier, OQ-104); interrupted by an acknowledgement (C. civ. 2240) and a court
+# claim (2241), each starting a new period of the same length (2231).
+# C. postes et comm. électr. L34-2 al. 2: one year « […] à compter de la date de leur exigibilité. » for the sums due
+# for an operator's electronic communications services, interrupted, as the engine counts it, only by a court claim
+# (no letter interrupts it: Cass. 2e civ. 14 mai 2009, 08-17.063; an acknowledgement not counted, OQ-105).
+# A fact the seller's tape reports, without its document, interrupts nothing (brief B8): T-CLAIM. A credit note gets no
+# line (no claim on the debtor). Computed by hand (CPC 641: the same day N years later); events concern every item:
+#   FAC-P1 (issued 2025-01-15, due 2025-02-14): L218-2 2027-01-15 uninterrupted; ACK 2025-12-01 → 2027-12-01; CLAIM
+#     2026-05-01 → 2028-05-01. L34-2 2026-02-14 uninterrupted; ACK not counted; T-CLAIM (2026-01-20, inside the year)
+#     not counted — counted it would give 2027-01-20; CLAIM 2026-05-01 after 2026-02-14 changes nothing: 2026-02-14.
+#   FAC-P2 (issued 2025-06-15, due 2025-07-15): L218-2 2027-06-15; ACK → 2027-12-01; CLAIM → 2028-05-01. L34-2
+#     2026-07-15; CLAIM 2026-05-01, inside the year → 2027-05-01.
+# The mandate claims nothing beyond the principal (no claim policy): no line. Synthetic; TO VALIDATE.
+schema: golden-case/1
+case: pack-prescriptions
+status: TO_VALIDATE
+source: "C. conso L218-2; Cass. 1re civ. 19 mai 2021; C. postes et comm. électr. L34-2 al. 2; C. civ. 2231, 2240, 2241; synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-06-30
+inputs:
+  account: {id: E-0218, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2025-08-01}
+  owners: [{from: 2025-01-01, category: other}]
+  items:
+    - {id: FAC-P1, kind: invoice, issue_date: 2025-01-15, due_date: 2025-02-14}
+    - {id: FAC-P2, kind: invoice, issue_date: 2025-06-15, due_date: 2025-07-15}
+    - {id: AV-P3, kind: credit_note, issue_date: 2025-06-20, due_date: 2025-07-20}
+  openings:
+    - {item: FAC-P1, component: principal, date: 2025-08-01, amount: "150.00"}
+    - {item: FAC-P2, component: principal, date: 2025-08-01, amount: "90.00"}
+  events:
+    - {id: ACK, kind: acknowledgement, date: 2025-12-01}
+    - {id: T-CLAIM, kind: court_claim_filed, date: 2026-01-20, source: tape}
+    - {id: CLAIM, kind: court_claim_filed, date: 2026-05-01}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "240.00", interest: "0.00", indemnity: "0.00", total: "240.00"}
+  statuses: []
+  limitation:
+    - {item: FAC-P1, kind: prescription, ref: l218_2, from: 2025-01-15, date: 2028-05-01, uninterrupted: 2027-01-15}
+    - {item: FAC-P2, kind: prescription, ref: l218_2, from: 2025-06-15, date: 2028-05-01, uninterrupted: 2027-06-15}
+    - {item: FAC-P1, kind: prescription, ref: cpce_l34_2, from: 2025-02-14, date: 2026-02-14, uninterrupted: 2026-02-14}
+    - {item: FAC-P2, kind: prescription, ref: cpce_l34_2, from: 2025-07-15, date: 2027-05-01, uninterrupted: 2026-07-15}

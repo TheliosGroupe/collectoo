@@ -1,0 +1,360 @@
+[
+ {
+  "case": "pack-no-notice",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "FAC-C",
+    "ref": "N° FAC-C"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_missing",
+    "component": "legal_interest",
+    "item_id": "FAC-C"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 48000
+ },
+ {
+  "case": "pack-notice-without-receipt",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "FAC-D",
+    "ref": "N° FAC-D"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_without_receipt",
+    "component": "legal_interest",
+    "item_id": "FAC-D"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 48000
+ },
+ {
+  "case": "pack-notice-without-receipt-beside-an-early-one",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "FAC-R",
+    "ref": "N° FAC-R"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_without_receipt",
+    "component": "legal_interest",
+    "item_id": "FAC-R"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 48000
+ },
+ {
+  "case": "pack-tape-notice",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "FAC-T",
+    "ref": "N° FAC-T"
+   }
+  ],
+  "notes": [
+   {
+    "code": "tape_event_ignored",
+    "component": "legal_interest",
+    "item_id": "FAC-T"
+   },
+   {
+    "code": "notice_missing",
+    "component": "legal_interest",
+    "item_id": "FAC-T"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 48000
+ },
+ {
+  "case": "pack-notice-before-due-date",
+  "computable": true,
+  "interest_minor": 680,
+  "items": [
+   {
+    "id": "FAC-2026-480",
+    "ref": "N° FAC-2026-480"
+   },
+   {
+    "id": "FAC-2026-481",
+    "ref": "N° FAC-2026-481"
+   }
+  ],
+  "notes": [
+   {
+    "code": "notice_before_due_date",
+    "component": "legal_interest",
+    "item_id": "FAC-2026-481"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 78680
+ },
+ {
+  "case": "pack-l722-14",
+  "computable": true,
+  "interest_minor": 190,
+  "items": [
+   {
+    "id": "FAC-E",
+    "ref": "N° FAC-E"
+   }
+  ],
+  "notes": [
+   {
+    "code": "stopped",
+    "component": "legal_interest",
+    "date": "2026-05-15",
+    "detail": "surendettement_admissible",
+    "item_id": "FAC-E"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 48190
+ },
+ {
+  "case": "judgment",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "FAC-2026-480",
+    "ref": "N° FAC-2026-480"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "reason": "judgment",
+    "since": "2026-06-01",
+    "state": "hors_calcul"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-prescriptions",
+  "computable": true,
+  "interest_minor": 0,
+  "items": [
+   {
+    "id": "FAC-P1",
+    "ref": "N° FAC-P1"
+   },
+   {
+    "id": "FAC-P2",
+    "ref": "N° FAC-P2"
+   },
+   {
+    "id": "AV-P3",
+    "ref": "N° AV-P3"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_claimed",
+    "component": "legal_interest",
+    "item_id": "FAC-P1"
+   },
+   {
+    "code": "not_claimed",
+    "component": "legal_interest",
+    "item_id": "FAC-P2"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 24000
+ },
+ {
+  "case": "missing-rate",
+  "computable": true,
+  "interest_minor": 184,
+  "items": [
+   {
+    "id": "FAC-B",
+    "ref": "N° FAC-B"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "component": "legal_interest",
+    "detail": "legal_rate_other 2027-H1",
+    "item_id": "FAC-B",
+    "reason": "rate_missing",
+    "since": "2027-01-01",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 48184
+ },
+ {
+  "case": "pack-payment-value-date",
+  "computable": true,
+  "interest_minor": 247,
+  "items": [
+   {
+    "id": "FAC-2026-480",
+    "ref": "N° FAC-2026-480"
+   }
+  ],
+  "notes": [
+   {
+    "code": "payment_value_date",
+    "date": "2026-06-05",
+    "detail": "2026-06-15:2026-06-05:value"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 28509
+ },
+ {
+  "case": "no-clause-before-ecb",
+  "computable": true,
+  "interest_minor": 26159,
+  "items": [
+   {
+    "id": "F-2000",
+    "ref": "N° F-2000"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "component": "late_penalty",
+    "detail": "ecb_mro 2027-H1",
+    "item_id": "F-2000",
+    "reason": "rate_missing",
+    "since": "2027-01-01",
+    "state": "provisional"
+   }
+  ],
+  "status": "provisional",
+  "total_minor": 1030159
+ },
+ {
+  "case": "cgv-below-floor",
+  "computable": true,
+  "interest_minor": 2068,
+  "items": [
+   {
+    "id": "F-3000",
+    "ref": "N° F-3000"
+   }
+  ],
+  "notes": [
+   {
+    "code": "below_floor",
+    "component": "late_penalty",
+    "date": "2026-01-01",
+    "detail": "5.00 % < 7.86 %",
+    "item_id": "F-3000"
+   },
+   {
+    "code": "below_floor",
+    "component": "late_penalty",
+    "date": "2026-07-01",
+    "detail": "5.00 % < 8.25 %",
+    "item_id": "F-3000"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 106068
+ },
+ {
+  "case": "flat-indemnity-dispute",
+  "computable": true,
+  "interest_minor": 3349,
+  "items": [
+   {
+    "id": "F-1000",
+    "ref": "N° F-1000"
+   }
+  ],
+  "notes": [
+   {
+    "code": "charge_held",
+    "component": "b2b_flat_indemnity",
+    "date": "2026-05-02",
+    "item_id": "F-1000"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 103349
+ },
+ {
+  "case": "example-3.d1+legal_date_missing",
+  "computable": false,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "F-2026-118",
+    "ref": "N° F-2026-118"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "reason": "legal_date_missing",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "example-3.d1+two_reasons",
+  "computable": false,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "F-2026-118",
+    "ref": "N° F-2026-118"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "reason": "legal_date_missing",
+    "state": "blocked"
+   },
+   {
+    "item_id": "F-2026-118",
+    "reason": "invoice_issue_date_missing",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ }
+]

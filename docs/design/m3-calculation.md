@@ -329,7 +329,16 @@ public.claim_policy(id, client_organization_id, mandate_id, portfolio_id null, a
                     claimed_components text[] (subset of the pack's), pre_cutoff from_legal_start|from_servicing_start,
                     waiver_scope null|from_origin|from_date, mandate_clause_ref, evidence_document_id, reason)
   most specific scope wins (item > account > portfolio > mandate); no row → principal + seller-declared
-  openings only; a waiver « depuis l'origine » is the only retroactive instruction (it can only lower amounts)
+  openings only; a waiver « depuis l'origine » is the only retroactive instruction (it can only lower amounts):
+  stored from its scope's first version (set_claim_policy), it lowers every version recorded before it in its scope
+  (a lower version, whatever its day) and the broader scopes' versions the file reads before that scope's first day,
+  whatever their number and whenever they were recorded (no order of recording across scopes: claims less), never a
+  version of its own scope recorded after it nor a narrower scope's (M3b-2 review round 7, rules.waived_by). It is no
+  version of its own (never in force, so it never raises a day) and lowers what it does not claim and, unless it says
+  from_legal_start too, the days before the servicing start (M3b-2 review round 8). Versions are read by their days
+  (the one from the latest day on or before it; of two from one day, the higher version), in the engine, on the
+  file's card and on the client's page alike (M3b-2 review round 8); a scope's first day, from which it replaces the
+  broader scopes for the file, is its first version's, never a waiver's (M3b-2 review round 8)
 
 public.enforceable_title(id, account_id, kind judgment|injonction_de_payer|notarial_deed, decision_date,
                          enforceable_on, basis, evidence_document_id)     -- for the cost guard only
@@ -584,6 +593,18 @@ capitalisation: false                        # judgment only; judgments hors cal
 limitation: [{kind: prescription, period: P2Y, from: item.due_date, ref: l218_2}]
 ```
 
+*As built (M3b-2, plan `docs/design/m3b-2-plan.md`; TO VALIDATE):* the committed pack
+`worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml` follows this sketch, with `coverage.first_late_day_from:
+2016-10-01`, `transitional_ref: ord_2016_131_art_9` (the old 1153 al. 3 and 1139 start at the same act), `pre_cutoff`
+as B2B, the legal rate of the creditor's category per semester (CMF L313-2 al. 2), and two limitation lines: L218-2's
+two years from `[item.issue_date, item.due_date]` (the earlier; the law's start is the knowledge of the facts, which
+the completion of the works or the performance of the services can characterise, Cass. 1re civ. 19 mai 2021, pt 7 — a
+date the file does not hold: à vérifier, OQ-104), interrupted by an acknowledgement or a court claim, and L34-2's one
+year from `[item.due_date]` for an operator's electronic communications services, a court claim only (OQ-105). No
+notice recorded with its document; none received after the due date and one without its receipt date; or every one
+received on or before the due date: that invoice's interest is 0 and the summary says why in a note (« 0 with the
+reason »), the file not blocked (review round 1 corrected the start's description and the notice reasons).
+
 ### 7.4 Professional loan (differences)
 
 ```yaml
@@ -812,6 +833,14 @@ No I/O and no clock (`through` is a parameter). A static test bans `float`, floa
   - B2B items with `pre_cutoff: from_legal_start`: computed from the first late day on the **cut-off principal** (never higher; undated earlier partial payments ignored, debtor-favourable), posted at the servicing start with the true periods on the décompte.
   - B2C: only from a notice in evidence.
   - Loans: the seller's 3.10 as declared; the engine starts at the servicing start.
+  - A pack declares `pre_cutoff: {by_claim_policy: true, base: cutoff_principal, skip_if_seller_included: true|false}`
+    or none: with it, a day before our start counts only through the claim policy in force at our start
+    (`from_legal_start`), and with `skip_if_seller_included` not for a component the seller billed (that component
+    only); without it, no day before our start. `by_claim_policy` has no other value
+    (the schema's `const`, M3b-2 review round 4: no reader gave `false` a meaning). A waiver « depuis l'origine » is
+    the only one that reaches back; one from a date is prospective, as a version without one (§5.2, `rules.claims`).
+    The version in force at our start claims its days before it only when every waiver from origin reaching it says
+    `from_legal_start` too; a waiver's own `from_legal_start` never gives them (M3b-2 review round 8).
 - **States:**
   - `provisional`: a rate is missing after X; lines stop at X.
   - `blocked`: an input needed now is missing (ECB value, due date, contract rate, notice), for that item and component only.
@@ -1051,7 +1080,7 @@ année civile ; chaque ligne arrondie au centime.  Barème b2b_invoice 2019-04-2
 - **« Conditions »:**
   - contract terms with their source (tape, ops, CGV);
   - creditor terms (« Pénalités : taux des CGV 10,00 % (factures émises à partir du 01/09/2026). » then « plancher légal ce semestre 8,25 % : conforme »; below the floor: « plancher légal ce semestre 8,25 % : inférieur au plancher, appliqué tel quel, à vérifier »; M3b-1 follow-up: the card's own words);
-  - the claim policy (« Accessoires réclamés selon le mandat, clause 4.2 »).
+  - the claim policy (« Accessoires réclamés selon le mandat, clause 4.2 »), and once the days before the servicing start, from the version in force at it (M3b-2 review round 10: never on another version's line).
 - **Mandate terms** (M2c-2 page, new section « Accessoires réclamés »): an explicit choice per component, with **no pre-ticked box**; « Calcul avant la date de reprise »; « Taux des pénalités (CGV) » with document.
 - **« Recalcul à valider »** (`/backoffice/calcul/a-valider`): cards per §10.3, plus the bulk card for `restate_all`.
 - **« Taux »** (read-only): index × semester, value, arrêté link; banner from 1 June / 1 December when the next semester is missing.
@@ -1224,7 +1253,7 @@ After each step:
 | **M3a-3** Facts and ledger vocabulary (M3-04 data, M3-05 ledger) | `account_event`, `contract_terms`, `creditor_terms`, `claim_policy`, `enforceable_title`, `schedule_line`, `party.public_body`, `engine_state`, commands with evidence, hold ↔ event, legacy-hold migration; components, `component_regime`, entry types `accrual`/`charge`/`capitalisation`, `LG009` guards, `ledger_post` refusal, `ledger_post_set` with reversal rows, shared `check_allocation_lines()`; boarding targets; mandate « Accessoires réclamés » section | pgTAP `calc_facts`, `engine_ledger`; §3.3 guards refuse what they must; change log on fact tables; mapping eval ≥ threshold; M2b suites and the 50k allocation green with the extracted check |
 | **M3a-4** Engine core + golden harness (M3-03, M3-04 engine, M3-06, M3-12) | `numbers`, `daycount`, `rates`, `timeline`, segments and merging, rounding, starts/stops/suspend/hors calcul, charges, capitalisation, limitation, L313-3 primitive, replay and plan (pure, no writes), harness with `conventions:` and SIGNOFF | examples 1–4 to the cent under both conventions; §14.2 properties 1–19, 23–24 green; static tests; readable diff; a new case needs no code |
 | **M3b-1** B2B pack (M3-08) + live calculation | `b2b_invoice` pack; `engine.summary` (nightly + on change, no lock); file-page cards « Solde et calcul », « Faits de calcul », « Conditions »; statuses | example 3 per D1 ✓; `no_clause` blocked until ECB; €40 rules; an event changes the page within seconds (E2E); 50k nightly ≤ 5 min; screenshots |
-| **M3b-2** B2C pack (M3-09) | `b2c_invoice` pack | example 4; no notice or no receipt proof → 0 with the reason; no €40; L722-14 stop |
+| **M3b-2** B2C pack (M3-09) | `b2c_invoice` pack | example 4; no notice or no receipt proof → 0 with the reason; no €40; L722-14 stop — *built (TO VALIDATE): example 4 486,80 € / 486,84 € pure and through the database; plan `docs/design/m3b-2-plan.md`* |
 | **M3b-3** Schedules + professional loan (M3-07, M3-10) | schedule import and rebuild, instalment items, `not_yet_due_capital` held, `professional_loan` pack | rebuilt schedule = example 2 extract to the cent; example 2; capitalisation only with a clause at the anniversary; L622-28 (contract rate kept, margin and capitalisation stopped; liquidation hors calcul) |
 | **M3b-4** Consumer instalment loan (M3-11) | `consumer_instalment_loan` pre_ccd2 + ccd2 packs | example 1; regime by contract date (2026-11-19 vs 2026-11-20); no acceleration notice → nothing added; no indemnity when accelerated before the cut-off; whitelist guard; capitalisation property; forclusion date |
 | **M3c-1** Posting (M3-13) | posting dates, `engine_post_begin`/`engine_post_plan`, stored plans and keys, `engine.close` gated on statements, dirty triggers, `engine.recompute` (accrual corrections), drift check and « Contrôles » rows | every seeded account: I-E1 at every posting date; close idempotent; re-run with no change → empty plan; A→B→A posts correctly; 50k close ≤ 2 min; a planted drift is found |

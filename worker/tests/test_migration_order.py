@@ -97,6 +97,34 @@ def test_a_new_migration_before_the_latest_fails(tmp_path: Path) -> None:
     assert "sorts before 20300102000000_b.sql" in got.stderr
 
 
+def test_a_new_migration_sharing_the_latest_version_fails(tmp_path: Path) -> None:
+    """M3b-2 review round 2 (new:migration-version-shared-with-amended-base): Supabase records an
+    applied migration by its version, the timestamp before the first underscore. A new file with
+    the base's latest version sorts after it by name (« rule_pack » after « engine ») yet would
+    collide with it on a reset and in production: refused, by version."""
+    repo = _repo(
+        tmp_path,
+        {"20300101000000_a.sql": "select 1;\n", "20300102000000_engine.sql": "select 3;\n"},
+    )
+    (repo / "supabase/migrations/20300102000000_rule_pack.sql").write_text("select 4;\n", "utf-8")
+    _commit(repo)
+    got = _check(repo)
+    assert got.returncode == 1, got.stdout
+    assert "20300102000000_rule_pack.sql shares version 20300102000000" in got.stderr, got.stderr
+
+
+def test_two_migrations_sharing_a_version_fail(tmp_path: Path) -> None:
+    """Review round 2: two files of the tree with one version (whichever branch added them) are
+    refused, as after a rebase onto a base that added the other."""
+    repo = _repo(tmp_path, BASE)
+    for name in ("20300103000000_c.sql", "20300103000000_d.sql"):
+        (repo / "supabase/migrations" / name).write_text("select 3;\n", encoding="utf-8")
+    _commit(repo)
+    got = _check(repo)
+    assert got.returncode == 1, got.stdout
+    assert "2 migrations share version 20300103000000" in got.stderr, got.stderr
+
+
 @pytest.mark.parametrize(
     ("change", "named"),
     [

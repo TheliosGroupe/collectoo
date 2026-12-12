@@ -146,7 +146,8 @@ function tomorrow(): string {
   return addDays(parisToday(), 1);
 }
 
-/** A claim-policy version 2 from tomorrow that claims nothing (the command's prospective rule), through psql. */
+/** A claim-policy version 2 from tomorrow that claims nothing and a version 3 ten days later claiming the penalties again
+ * (the command's prospective rule), through psql. */
 function scheduleNoAccessories(tenant: Tenant, mandate: string) {
   for (const id of [mandate, tenant.portfolioId]) if (!UUID.test(id)) throw new Error(`not a uuid: ${id}`);
   execFileSync(
@@ -160,8 +161,12 @@ function scheduleNoAccessories(tenant: Tenant, mandate: string) {
       "-c",
       `insert into public.claim_policy (mandate_id, portfolio_id, version, effective_from, claimed_components, pre_cutoff,
          mandate_clause_ref, evidence_document_id, reason)
-       select mandate_id, portfolio_id, 2, '${tomorrow()}', '{}', 'from_servicing_start', 'art. 4.3', evidence_document_id,
-              'Plus d''accessoires (fixture E2E)'
+       select mandate_id, portfolio_id, 2, '${tomorrow()}'::date, '{}'::text[], 'from_servicing_start', 'art. 4.3',
+              evidence_document_id, 'Plus d''accessoires (fixture E2E)'
+       from public.claim_policy where mandate_id = '${mandate}' and version = 1
+       union all
+       select mandate_id, portfolio_id, 3, '${addDays(tomorrow(), 10)}'::date, array['late_penalty'], 'from_servicing_start',
+              'art. 4.4', evidence_document_id, 'Pénalités de nouveau (fixture E2E)'
        from public.claim_policy where mandate_id = '${mandate}' and version = 1`,
     ],
     { encoding: "utf-8" },
@@ -202,6 +207,10 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   // the €40 from the day after the due date, penalties at 3 × the legal rate from then (claimed from the legal start)
   await expect(card.getByTestId("calc-row-indemnity")).toContainText("40,00 €");
   await expect(card.getByTestId("calc-row-interest")).not.toContainText("–");
+  // the invoice packs read no money pending (brief B3; M3b-2 review round 1, LAW-8)
+  await expect(card.getByTestId("calc-unallocated")).toHaveText(
+    "Paiements rattachés au dossier mais non encore imputés : ce barème ne les lit pas, ils ne figurent dans aucun montant.",
+  );
   await expect(page.getByTestId("calc-terms")).toContainText("3 fois le taux d'intérêt légal");
   // the floor (3 × the legal rate): a clause of 3 times it complies
   await expect(page.getByTestId("calc-terms")).toContainText("plancher légal : 3 fois le taux d'intérêt légal : conforme");
@@ -209,13 +218,27 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   const policy = page.getByTestId("calc-policy");
   await expect(policy).toContainText("Accessoires réclamés depuis le 01/01/2026 : pénalités de retard");
   await expect(policy).toContainText("(mandat, art. 4.2)");
+  // M3b-2 review round 10: the days before our start (the batch's cut-off, 30/09/2026) said once, from the version in
+  // force at it, never on a version's own line
+  const beforeStart = page.getByTestId("calc-policy-before");
+  const fromLegalStart =
+    "Avant la date de reprise (30/09/2026) : pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal (mandat, art. 4.2).";
+  await expect(beforeStart).toHaveText(fromLegalStart);
+  await expect(policy).not.toContainText("avant la reprise");
   await card.scrollIntoViewIfNeeded();
   await reviewShot(page, testInfo, "m3-file-calc");
-  // a new version from tomorrow claiming nothing: the card keeps today's, the new one shown apart, the €40 still counted
+  // a new version from tomorrow claiming nothing: the card keeps today's, the new one shown apart, the €40 still counted;
+  // every scheduled version listed in the order they take over (M3b-2 review round 8: the card showed the first only)
   scheduleNoAccessories(tenant, mandate);
   await page.reload();
   await expect(policy).toContainText("Accessoires réclamés depuis le 01/01/2026 : pénalités de retard");
-  await expect(page.getByTestId("calc-policy-next")).toContainText(`À partir du ${fr(tomorrow())} : aucun`);
+  const scheduled = page.getByTestId("calc-policy-next");
+  await expect(scheduled).toHaveCount(2);
+  await expect(scheduled.nth(0)).toHaveText(`À partir du ${fr(tomorrow())} : aucun (mandat, art. 4.3).`);
+  await expect(scheduled.nth(1)).toHaveText(`À partir du ${fr(addDays(tomorrow(), 10))} : pénalités de retard (mandat, art. 4.4).`);
+  // version 1 still decides the days before our start, whatever the versions to come (4f47ee0: once a later version took
+  // over, the card said nothing of them while version 1's pre-start penalties stayed in the figures)
+  await expect(beforeStart).toHaveText(fromLegalStart);
   await expect(card.getByTestId("calc-row-indemnity")).toContainText("40,00 €");
   await reviewElementShot(page.getByTestId("calc-terms"), testInfo, "m3-file-terms");
 

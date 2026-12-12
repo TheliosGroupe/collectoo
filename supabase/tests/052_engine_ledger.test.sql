@@ -28,8 +28,15 @@ insert into public.bank_account (id, organization_id, iban, currency, label, fee
   ('52800000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000052aa', 'FR3430001007940000000001001', 'EUR',
    'Fonds de tiers', 'camt053', '2026-01-01');
 
+-- M3b-2: the committed B2C pack (migration 20261210080000) set aside in this rolled-back transaction: these tests'
+-- version of it has its date and revision (the table owner may switch the append-only triggers off; they are switched
+-- back on, ALWAYS, before any test)
+alter table private.rule_pack_version disable trigger rule_pack_version_append_only;
+delete from private.rule_pack_version where pack_code = 'b2c_invoice.consumer_b2c';
+alter table private.rule_pack_version enable always trigger rule_pack_version_append_only;
+
 -- The packs of the four regimes, as a generated migration writes them (the table owner)
--- (M3b-1: the B2B pack is committed, migration 20261208090100: its identity is there already, these versions beside it)
+-- (M3b-1, M3b-2: the B2B and B2C packs are committed: their identities are there already, these versions beside them)
 insert into private.rule_pack (code, claim_type_code, legal_regime, label_fr) values
   ('b2b_invoice.commercial_b2b', 'b2b_invoice', 'commercial_b2b', 'Facture (test)'),
   ('b2c_invoice.consumer_b2c', 'b2c_invoice', 'consumer_b2c', 'Facture particulier (test)'),
