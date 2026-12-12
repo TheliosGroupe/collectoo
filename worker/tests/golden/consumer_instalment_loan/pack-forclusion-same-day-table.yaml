@@ -1,0 +1,49 @@
+# A table whose first due date is its rescheduling's day, read both ways (review round 7,
+# new:contract-table-replaced-on-its-first-due-date-read-as-put-in-place; round 6 read it as put in place): a first
+# rescheduling concluded on 2025-10-20 and a table recorded whose first instalment falls on 2025-10-20 (4 246,66 € at
+# 6 % over 24 months). The dates cannot tell the table the rescheduling put in place from the one it replaced on its
+# first day — a contract's table is in force from the contract's date, before its first instalment, and import_schedule
+# records no agreement — so both readings are made. The figures take the one that claims less: replaced on its first day,
+# nothing more of the loan is computed from 2025-10-20 (no interest: the table has no instalment before it; round 6's
+# 97,78 € read it as in force), the capital not yet due on the eve (2025-10-19: the whole table, 4 246,66 €) held, the
+# file provisional (schedule_same_day_replacement, the date conflict named, never « n'est pas importé »). Total 4 246,66
+# €. Forclusion (R312-35): read as put in place, the contract (2024-03-01) at most two years old at it, #1 (2025-10-20)
+# unpaid would be the first incident after it (2025-10-20 → 2027-10-20, round 6); read as replaced, no instalment of the
+# table falls before the replacement and its own table is not recorded: no incident dated after it. A date only when both
+# readings give it: none, the note naming the date conflict (« à vérifier »). TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-same-day-table
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5.1, §11 (review rounds 6 and 7)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2024-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2024-001, kind: loan_principal, issue_date: 2024-03-01}
+  openings:
+    - {item: L-2024-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 24
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2024-001, principal: "4246.66", rate_percent: "6", months: 24, first_due_date: 2025-10-20}}
+  events:
+    - {id: RES-1, kind: rescheduling, date: 2025-10-20, details: {}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  schedule_interest: []
+  lines: []
+  charges: []
+  totals: {principal: "4246.66", interest: "0", indemnity: "0", total: "4246.66"}
+  statuses:
+    - {state: provisional, reason: schedule_same_day_replacement, item: L-2024-001, since: 2025-10-20, detail: rescheduling}
+  notes:
+    - {code: forclusion_start_unread, item: L-2024-001, date: 2025-10-20, detail: "rescheduling:same_day"}
+    - {code: not_yet_due_capital, item: L-2024-001, component: principal, date: 2025-10-20, detail: "424666:rescheduling:same_day"}
+  limitation: []

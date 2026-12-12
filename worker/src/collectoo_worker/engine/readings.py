@@ -55,6 +55,8 @@ class Outcome:
     date: Day | None = None
     detail: str = ""
     notes: tuple[tuple[str, Day | None, str], ...] = ()  # (code, date, detail) of the loan
+    #: the acceleration read (M3b-4 review round 1, UI-1): the one counted, never another of its day
+    event_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +117,7 @@ def _moves_bound(cash: Sequence[CashEvent], last: date, *, several_loans: bool) 
         if not days or min(c.date for c in entries) > last:
             continue
         if len(days) > BOUND:
-            first = min(c.date for c in entries)
+            first = min(c.days()[0] for c in entries)
             return Outcome(UNDETERMINED, detail=f"payment_moves_beyond_three:{first.isoformat()}")
         if several_loans:
             return Outcome(UNDETERMINED, detail="several_loans_taken_back")
@@ -147,7 +149,9 @@ def uncertain(
             if again and again[-1] is not c and again[-1].undone_on is None:
                 continue  # allocated again to the loan: its live allocation is read
             out.append(
-                Uncertain(f"payment_taken_back:{c.date.isoformat()}", "payment_taken_back", c.id)
+                Uncertain(
+                    f"payment_taken_back:{c.days()[0].isoformat()}", "payment_taken_back", c.id
+                )
             )
             continue
         if c.booking is None or c.value is None or c.booking == c.value:
@@ -188,6 +192,26 @@ def readings(cash: Sequence[CashEvent], inputs: Sequence[Uncertain]) -> Iterator
         yield current
 
 
+def in_time(cash: Sequence[CashEvent], last: date) -> list[CashEvent]:
+    """The money there on `last`, a delay's last day, which the replay reads then, or at our
+    servicing start when it is later (M3b-4 review round 11): each payment made by then (`date`,
+    its own: `CashEvent.made_on`), never one made after it. A bank return after it leaves the
+    payment there — the ledger dates it our start at the earliest for a payment booked before it,
+    so the file does not say it came by then: read there, claiming less —, whole: what is left of
+    it allocated again is the same money, never read twice. A désimputation is no return: its two
+    readings are `Uncertain.variants`."""
+    by_then = [c for c in cash if c.date <= last]
+    whole: dict[str, str] = {}  # by payment, its first allocation returned after `last`
+    for c in sorted(by_then, key=lambda c: (c.order, c.id)):
+        if c.undone_on is None and c.returned_on is not None and c.returned_on > last:
+            whole.setdefault(c.payment_id or c.id, c.id)
+    return [
+        replace(c, returned_on=None) if (c.payment_id or c.id) in whole else c
+        for c in by_then
+        if whole.get(c.payment_id or c.id, c.id) == c.id
+    ]
+
+
 def combine(
     found: Sequence[str], inputs: Sequence[Uncertain], acceleration: date, last: date
 ) -> Outcome:
@@ -216,6 +240,7 @@ __all__ = [
     "Outcome",
     "Uncertain",
     "combine",
+    "in_time",
     "moved",
     "moves",
     "readings",

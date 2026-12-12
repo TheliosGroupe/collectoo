@@ -382,8 +382,10 @@ def _marks(account: str) -> int:
         )
 
 
-def _judgment(tenant: dict[str, Any], account: str, case_ref: str) -> None:
-    """A judgment recorded through its command (the file hors calcul from 2026-11-02)."""
+def _judgment(
+    tenant: dict[str, Any], account: str, case_ref: str, day: date = date(2026, 11, 2)
+) -> None:
+    """A judgment recorded through its command (the file hors calcul from its day)."""
     doc = evidence(tenant, account)
     with psycopg.connect(DB) as conn:
         last = one(
@@ -394,7 +396,7 @@ def _judgment(tenant: dict[str, Any], account: str, case_ref: str) -> None:
         "select public.record_account_event(%s, %s, 'judgment', %s, %s, %s, null, %s)",
         str(uuid.uuid4()),
         account,
-        date(2026, 11, 2),
+        day,
         json.dumps({"court": "TC Lyon", "case_ref": case_ref}),
         doc,
         last,
@@ -1280,6 +1282,65 @@ def test_the_summary_notes_a_payment_read_at_its_value_date() -> None:
     assert _run(tenant) >= 1
     notes = _summary(f["id"])["notes"]
     assert {"code": "payment_value_date", "date": "2026-06-05", "detail": "2026-06-15"} in notes
+
+
+def test_a_payment_a_file_hors_calcul_does_not_impute_is_noted_at_its_own_date() -> None:
+    """M3b-4 review round 10 (new:hors-calcul-day-payment-called-posterieur): a payment booked on 2026-04-15, before our
+    servicing start (2026-04-20), imputed once ops released it — the ledger dates the allocation on our start —, and one
+    of 2026-05-04; a judgment of 2026-04-10: the summary's notes name each by its own date."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"H-{uuid.uuid4().hex[:6]}",
+        date(2026, 4, 20),
+        [("F-2026-301", 100_000, date(2026, 3, 2), date(2026, 4, 1))],
+    )
+    _cgv(tenant, doc, date(2026, 1, 1), "legal_rate_multiple", multiple="3")
+    _policy(tenant, mandate, doc, date(2026, 4, 20))
+    store = storage()
+    paid = {}
+    for prefix, day in (("HCA", date(2026, 4, 15)), ("HCB", date(2026, 5, 4))):
+        ids = statement(
+            tenant, store, [credit(20_000, "REGLEMENT F-2026-301", rf=f["rf"])], prefix, day
+        )
+        (paid[prefix],) = ids.values()
+    ops(
+        tenant,
+        "select public.allocate_payment(%s, %s, 'before_servicing_start', null, null, %s)",
+        str(uuid.uuid4()),
+        paid["HCA"],
+        "solde du cédant vérifié",
+    )
+    drain(store)
+    with psycopg.connect(DB) as conn:
+        entries = {
+            key: conn.execute(
+                """select id::text, effective_date from public.ledger_entry
+                   where payment_id = %s and entry_type = 'allocation'""",
+                (payment,),
+            ).fetchone()
+            for key, payment in paid.items()
+        }
+    first, second = entries["HCA"], entries["HCB"]
+    assert first is not None and second is not None
+    assert (first[1], second[1]) == (date(2026, 4, 20), date(2026, 5, 4))
+    _judgment(tenant, f["id"], "26/00301", date(2026, 4, 10))
+    assert _run(tenant) >= 1
+    s = _summary(f["id"])
+    assert (s["status"], s["frozen_from"]) == ("hors_calcul", "2026-04-10")
+    assert [n for n in s["notes"] if n["code"] == "allocation_outside_engine"] == [
+        {
+            "code": "allocation_outside_engine",
+            "date": "2026-04-15",
+            "detail": f"2026-04-10:2026-04-20:payment:{first[0]}",
+        },
+        {
+            "code": "allocation_outside_engine",
+            "date": "2026-05-04",
+            "detail": f"2026-04-10:2026-05-04:payment:{second[0]}",
+        },
+    ]
 
 
 def test_a_desimputed_payment_allocated_again_is_read_at_its_value_date_once() -> None:

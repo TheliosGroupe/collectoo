@@ -141,9 +141,10 @@ recorded accelerations (the seller's tape never counts: `acceleration_missing`):
    - money pending (§5.3) dated by `L`: rejected, or allocated at each of its dates;
    - a payment taken back (désimputé) with its day by `L`: never allocated, or allocated at its day;
    - a notice received before our servicing start whose delay ends before it: the seller's payments in the delay are
-     not in the file: counted only when the opening at our start still shows the claimed arrears unpaid
-     (`arrears(start) − due_in(r, start] + our payments dated in (L, start] > 0`), else undetermined
-     (`before_servicing_start:<L>`); a payment before our start is read at its own date, never as paid on our start.
+     not in the file: counted only when the opening at our start, less our own payments made by `L`, still shows the
+     claimed arrears unpaid (`arrears(start) − due_in(r, start] > 0`, replayed without our payments made in
+     (L, start]), else undetermined (`before_servicing_start:<L>`); a payment before our start is read at its own date,
+     never as paid on our start (`CashEvent.made_on`, `readings.in_time`; M3b-4 review round 11).
    An outcome is stated only when **every reading** gives it: all unpaid → the acceleration **counts**; all paid → it
    does not (note `acceleration_regularised`, the file computed without it, « à vérifier »); otherwise
    `blocked: acceleration_undetermined`, its detail the tokens of what decides (`payment_date:<booking>:<value>`,

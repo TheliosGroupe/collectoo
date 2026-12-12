@@ -36,11 +36,13 @@ def _fixtures() -> list[packs.Pack]:
 
 #: The committed packs whose versions the fixtures are named as: M3b-1's b2b_invoice.commercial_b2b
 #: 2019-04-26 r1 (migration 20261208090100), M3b-2's b2c_invoice.consumer_b2c 2016-10-01 r1
-#: (migration 20261209090100) and M3b-3's professional_loan.professional_credit 2016-10-01 r1
-#: (migration 20261211090100).
+#: (migration 20261209090100), M3b-3's professional_loan.professional_credit 2016-10-01 r1
+#: (migration 20261211090100) and M3b-4's consumer_instalment_loan.consumer_credit_pre_ccd2
+#: 2016-10-01 r1 (migration 20261213090100; the fixture is 2016-10-10 r1 of the same pack).
 COMMITTED = [
     "b2b_invoice.commercial_b2b",
     "b2c_invoice.consumer_b2c",
+    "consumer_instalment_loan.consumer_credit_pre_ccd2",
     "professional_loan.professional_credit",
 ]
 

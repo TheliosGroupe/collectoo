@@ -1,0 +1,37 @@
+# As pack-forclusion-measures, the table the measures put in place recorded (4 246,66 € over 24 months from 2025-10-20;
+# review round 1, UI-5): the file is hors calcul from the measures, so no incident after them is read; and the days
+# from our start to them fall before that table, whose predecessor (the contract's) is no longer the one recorded:
+# neither start can be dated, so no forclusion date (founder question 13), the note says why (« à vérifier »). TO
+# VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-measures-table
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §8, §11 (review round 1)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-06-30
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "4246.66", rate_percent: "6", months: 24, first_due_date: 2025-10-20}}
+  events:
+    - {id: MES-1, kind: surendettement_measures, date: 2025-09-20, details: {kind: mesures imposées}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest]}
+expected:
+  notes:
+    - {code: forclusion_start_unread, item: L-2023-001, date: 2025-09-20, detail: "surendettement_measures:not_recorded"}
+    - {code: not_claimed, item: L-2023-001, component: late_interest}
+  limitation: []

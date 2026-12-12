@@ -4,7 +4,7 @@ docs/design/m3a-4-plan.md §1).
 Every rate is an integer number of micro-percent, evaluated exactly: `times` and `plus_pp` in
 rationals, the result refused if it needs more than six decimals (design §8.4). A rate is read per
 day; it changes only at a semester's first day (legal and ECB rates, design §6.4) or where the
-owner's category changes (CMF L313-2: « … un taux applicable lorsque le créancier est une personne
+owner's category changes (CMF L313-2: « […] un taux applicable lorsque le créancier est une personne
 physique n'agissant pas pour des besoins professionnels et un taux applicable dans tous les autres
 cas »).
 

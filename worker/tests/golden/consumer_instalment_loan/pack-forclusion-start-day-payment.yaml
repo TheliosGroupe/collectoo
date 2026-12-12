@@ -1,0 +1,39 @@
+# The arrears read on a day before our start count only the payments made by that day (review round 1, ENG-3; brief B2:
+# a pre-start payment is read at its own date, never as paid on our start): pack-forclusion-opening-estimate's facts
+# (the opening on 2025-08-20 the CRD after #27, #28 and #29 unpaid) and the seller's acceleration of 2025-08-10, known
+# from the tape (any source dates the forclusion, earlier, never later). The incident is read on 2025-08-09; a payment
+# of 469,70 € on our start day, after it, did not pay #28 then: the first unpaid is #28 (2025-07-05), before the
+# acceleration: 2027-07-05 (read at the end of our start day, nothing was unpaid and the start would have been the
+# acceleration, 2027-08-10). TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-start-day-payment
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §8, §11 (review round 1)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4670.71"}
+  cash:
+    - {id: VIR-1, date: 2025-08-20, amount: "469.70"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: DT-T, kind: acceleration, date: 2025-08-10, source: tape, details: {}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest]}
+expected:
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-07-05, date: 2027-07-05, uninterrupted: 2027-07-05}

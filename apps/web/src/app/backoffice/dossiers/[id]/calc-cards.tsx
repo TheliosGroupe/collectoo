@@ -152,7 +152,7 @@ export function CalcCards({ card }: { card: CalcCard }) {
               {card.dirty ? <span className="text-xs text-zinc-600 dark:text-zinc-400">Recalcul en cours…</span> : null}
             </div>
             {notice ? (
-              <p className="rounded-md bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="calc-pack">
+              <p className="rounded-md bg-amber-50 p-2 break-words text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="calc-pack">
                 {notice}
               </p>
             ) : null}
@@ -262,7 +262,9 @@ export function CalcCards({ card }: { card: CalcCard }) {
 
       <Section title="Conditions" testId="calc-terms">
         <ul className="flex flex-col gap-1 text-sm">
-          <li>
+          {/* M3b-4: a pack's code is one long word (consumer_instalment_loan.consumer_credit_pre_ccd2): broken at the
+              card's edge on a phone */}
+          <li className="break-words">
             Barème :{" "}
             {card.pack ? `${packLabel(card.pack)}, ${STATE_LABEL[card.pack.state] ?? card.pack.state}` : "aucun pour ce type de créance"}
           </li>

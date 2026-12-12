@@ -253,6 +253,65 @@ def test_the_bounds_claim_less() -> None:
     assert readings.uncertain((), after, L, several_loans=True) == []
 
 
+def test_a_movement_s_own_dates_are_distinct_the_earlier_first() -> None:
+    """M3b-4 review round 10: a bank payment's own dates, and money pending's: one when the bank
+    gives one or both are the same day; a payment made to the client's its one date."""
+    day, later = date(2025, 9, 20), date(2025, 9, 22)
+    for value, days in ((None, (later,)), (later, (later,)), (day, (day, later))):
+        paid = CashEvent("C", date(2025, 11, 3), 5, booking=later, value=value)
+        assert paid.days() == days == PendingMoney("P", "matched", 5, later, value).days()
+    assert CashEvent("D", day, 5, "direct_payment").days() == (day,)
+
+
+def test_a_payment_moved_or_taken_back_is_named_by_its_own_date() -> None:
+    """M3b-4 review round 10: a payment booked on 2025-08-05, before our servicing start
+    (2025-08-20), on which the ledger dates its allocations: the note and the tokens name the
+    payment by its own earlier date, as money pending, never by our start."""
+    booked, start = date(2025, 8, 5), date(2025, 8, 20)
+
+    def allocated(k: int, undone: date | None) -> CashEvent:
+        return CashEvent(
+            f"A{k}",
+            start,
+            92_535,
+            payment_id="PAY",
+            booking=booked,
+            value=date(2025, 8, 6),
+            undone_on=undone,
+            returned_on=None if undone is None else start,
+            order=str(k),
+        )
+
+    taken = readings.uncertain([allocated(0, date(2025, 9, 1))], (), L, several_loans=False)
+    assert isinstance(taken, list)
+    assert [t.token for t in taken] == ["payment_taken_back:2025-08-05"]
+    moved = [allocated(k, date(2025, 9, 1 + k)) for k in range(4)] + [allocated(9, None)]
+    assert readings.uncertain(moved, (), L, several_loans=False) == readings.Outcome(
+        readings.UNDETERMINED, detail="payment_moves_beyond_three:2025-08-05"
+    )
+    facts, _pack, _book = _base()
+    again = dataclasses.replace(facts, cash=(allocated(0, date(2025, 9, 1)), allocated(1, None)))
+    assert [(n.date, n.detail) for n in _run(again).notes if n.code == "payment_moved"] == [
+        (booked, "2025-09-01")
+    ]
+    # review round 11: valued before its booking and dated on it by the ledger (allocated after a
+    # bank return): its earlier date still
+    late = [
+        dataclasses.replace(
+            a,
+            date=date(2025, 9, 22),
+            booking=date(2025, 9, 22),
+            value=date(2025, 9, 20),
+            returned_on=None if a.undone_on is None else date(2025, 9, 22),
+        )
+        for a in (allocated(0, date(2025, 10, 2)), allocated(1, None))
+    ]
+    moved_late = _run(dataclasses.replace(facts, cash=tuple(late)))
+    assert [(n.date, n.detail) for n in moved_late.notes if n.code == "payment_moved"] == [
+        (date(2025, 9, 20), "2025-10-02")
+    ]
+
+
 def test_readings_enumerate_every_way() -> None:
     p = PendingMoney("P", "matched", 10, date(2025, 9, 22), date(2025, 9, 20))
     c = CashEvent("C", date(2025, 9, 22), 5, booking=date(2025, 9, 24), value=date(2025, 9, 22))

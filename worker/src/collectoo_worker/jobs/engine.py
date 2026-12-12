@@ -83,7 +83,7 @@ def dry_run(
 
 #: An interest stream that starts at a mise en demeure bears nothing while none is recorded with its
 #: document, the one recorded has no receipt date, or it was received before the item was due
-#: (rules.first_day; C. civ. 1231-6 « … à compter de la mise en demeure. »; OQ-102). That is the
+#: (rules.first_day; C. civ. 1231-6 « […] à compter de la mise en demeure. »; OQ-102). That is the
 #: computation, not a gap in it (design §17 row M3b-2 « no notice or no receipt proof → 0 with the
 #: reason »): the summary writes the reason as a note of the item and component and shows the
 #: figures. Every other blocked status blocks.
