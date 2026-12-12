@@ -51,7 +51,10 @@ export function ActionForm<R extends ActionResult = ActionResult>({
     setError(null);
     startTransition(async () => {
       const result = await action(formData);
-      if ("error" in result) setError(errorText(result.error, { cancellationAfterDownload }));
+      if ("error" in result) {
+        const detail = "detail" in result && typeof result.detail === "string" ? ` ${result.detail}` : "";
+        setError(`${errorText(result.error, { cancellationAfterDownload })}${detail}`);
+      }
       else {
         if (resetOnSuccess) form.reset();
         onDone?.(result as Extract<R, { ok: true }>);

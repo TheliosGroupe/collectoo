@@ -63,6 +63,8 @@ _INPUTS = {
     "close_dates",
     "rates",
     "allocation_policy",
+    "pending",
+    "schedule_missing",
 }
 _EXPECTED = {
     "lines",
@@ -354,7 +356,7 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         owners=r.many(inp.get("owners"), "inputs.owners", lambda x, w: _owner(r, x, w)),
         items=r.many(inp.get("items"), "inputs.items", lambda x, w: _item(r, x, w)),
         deltas=r.many(inp.get("openings"), "inputs.openings", lambda x, w: _delta(r, x, w)),
-        cash=r.many(inp.get("cash"), "inputs.cash", lambda x, w: _cash(r, x, w)),
+        cash=r.many(inp.get("cash"), "inputs.cash", lambda x, w: _cash(r, x, w, start)),
         events=r.many(inp.get("events"), "inputs.events", lambda x, w: _event(r, x, w)),
         holds=r.many(inp.get("holds"), "inputs.holds", lambda x, w: _hold(r, x, w)),
         contract_terms=terms,
@@ -365,6 +367,10 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         schedule=_schedule(r, inp.get("schedule")),
         close_dates=tuple(r.day(d, "inputs.close_dates") for d in inp.get("close_dates") or ()),
         allocation_policy=inp.get("allocation_policy"),
+        pending=r.many(inp.get("pending"), "inputs.pending", lambda x, w: _pending(r, x, w)),
+        schedule_missing=r.many(
+            inp.get("schedule_missing"), "inputs.schedule_missing", lambda x, w: _missing(r, x, w)
+        ),
     )
     expected = r.keys(top.get("expected"), "expected", _EXPECTED)
     _check_expected(r, expected)
@@ -448,7 +454,7 @@ def _policy(r: _Reader, x: Mapping[str, Any], w: str) -> f.ClaimPolicy:
     )
 
 
-def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
+def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
     r.keys(
         x,
         w,
@@ -463,12 +469,18 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
             "returned_on",
             "lines",
             "allocated",
+            "payment",
+            "undone_on",
+            "ended",
+            "left",
         },
         ["id", "date", "amount"],
     )
     # M3b-1 follow-up (brief B4): `date` is a bank payment's booking date; its `value_date`, if
     # earlier, gives the earlier-date reading (`_earlier`, `value_dates.choose`), as engine_db's
-    # loader does
+    # loader does. One booked before our servicing start is dated on it, as the ledger dates its
+    # allocation (M3b-3 review round 10: on 216aa1f the golden cases dated it on its own date, never
+    # the loader's)
     kind = str(x.get("kind", "payment"))
     value = r.opt_day(x.get("value_date"), f"{w}.value_date")
     if value is not None and kind != "payment":
@@ -482,18 +494,31 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
     )
     allocated = x.get("allocated")
     booking = r.day(x.get("date"), f"{w}.date")
+    day = start if kind == "payment" and booking < start else booking
+    # M3b-3 (brief B2): a payment taken back (« désimputé ») on `undone_on` is live no day, as
+    # engine_db's loader reads it; `payment` groups the allocations of one bank payment (its moves),
+    # `ended` says when, in the `order` of the allocations, one was taken back or returned; `left`,
+    # what the bank had left of the whole payment from each day
+    undone = r.opt_day(x.get("undone_on"), f"{w}.undone_on")
+    returned = r.opt_day(x.get("returned_on"), f"{w}.returned_on")
+    if returned is not None:  # the ledger dates a return on its allocation's day at the earliest
+        returned = max(returned, day)
     return f.CashEvent(
         str(x.get("id")),
-        booking,
+        day,
         r.euros(x.get("amount"), f"{w}.amount"),
         kind=kind,
         designation=tuple(x.get("designation") or ()),
         order=_order(r, x.get("order"), f"{w}.order"),
-        returned_on=r.opt_day(x.get("returned_on"), f"{w}.returned_on"),
+        returned_on=day if undone is not None else returned,
         lines=lines,
         allocated_minor=None if allocated is None else r.euros(allocated, f"{w}.allocated"),
         booking=booking if kind == "payment" else None,
         value=value,
+        payment_id=None if x.get("payment") is None else str(x.get("payment")),
+        undone_on=undone,
+        ended=_order(r, x.get("ended"), f"{w}.ended"),
+        left=r.many(x.get("left"), f"{w}.left", lambda y, v: _left(r, y, v)),
     )
 
 
@@ -506,10 +531,11 @@ _ORDER = re.compile(rf"[0-9]{{1,{_ORDER_WIDTH}}}")
 
 
 def _order(r: _Reader, value: Any, where: str) -> str:
-    """A cash row's `order` among the rows of its day (the replay sorts by (day, order, id)): a
-    whole number of at most nine ASCII digits, written with leading zeros so that the replay's text
-    comparison is the numbers' (review round 2, new:harness-order-guard: as written, « 10 » came
-    before « 9 »); none, the empty text, which sorts before every order, 0 included."""
+    """A cash row's `order` among the rows of its day (the replay sorts by (day, order, id)), or an
+    allocation's `ended`, in the same order (M3b-3): a whole number of at most nine ASCII digits,
+    written with leading zeros so that the replay's text comparison is the numbers' (review round 2,
+    new:harness-order-guard: as written, « 10 » came before « 9 »); none, the empty text, which
+    sorts before every order, 0 included."""
     if value is None:
         return ""
     text = str(value)
@@ -523,16 +549,18 @@ def _earlier(
     rows: Any, cash: tuple[f.CashEvent, ...], start: date
 ) -> tuple[tuple[f.CashEvent, ...], tuple[Earlier, ...]]:
     """The cash of the earlier-date reading (M3b-1 follow-up review round 5, `value_dates.choose`):
-    each bank payment (kind `payment`) whose `value_date` counts it before its booking date (`date`)
-    from our servicing start (`value_dates.earlier`: the replay counts no cash before our start), at
-    that value date; the others as written. With those payments, one `value_dates.Earlier` each, in
-    the order written (none: the case has one reading)."""
+    each bank payment (kind `payment`, not « désimputé ») whose `value_date` counts it before its
+    booking date (`date`) from our servicing start (`value_dates.earlier`: the replay counts no cash
+    before our start), at that value date; the others as written. With those payments, one
+    `value_dates.Earlier` each, in the order written (none: the case has one reading)."""
     if not isinstance(rows, list) or len(rows) != len(cash):
         return cash, ()
     out, moved = list(cash), []
     for k, (row, c) in enumerate(zip(rows, cash, strict=True)):
         if c.kind != "payment" or not isinstance(row, Mapping) or row.get("value_date") is None:
             continue
+        if c.undone_on is not None:
+            continue  # « désimputé »: never allocated, it takes nothing either way (as the loader)
         try:
             value = _day(row["value_date"])
         except ValueError:
@@ -542,6 +570,38 @@ def _earlier(
             out[k] = replace(c, date=value)
             moved.append(x)
     return tuple(out), tuple(moved)
+
+
+def _left(r: _Reader, x: Mapping[str, Any], w: str) -> tuple[date, int]:
+    r.keys(x, w, {"date", "amount"}, ["date", "amount"])
+    return r.day(x.get("date"), f"{w}.date"), r.euros(x.get("amount"), f"{w}.amount")
+
+
+def _pending(r: _Reader, x: Mapping[str, Any], w: str) -> f.PendingMoney:
+    """Money pending on the file (M3b-3, brief B3): its state, amount and dates; `not_before`, the
+    day the bank last took back an allocation of it, on this file or another; `left`, as an
+    allocation's."""
+    keys = {"id", "state", "amount", "date", "value_date", "not_before", "left"}
+    r.keys(x, w, keys, ["id", "state", "amount", "date"])
+    if x.get("state") not in f.PENDING_STATES:
+        r.fail(f"{w}.state", f"one of {sorted(f.PENDING_STATES)}")
+    return f.PendingMoney(
+        str(x.get("id")),
+        str(x.get("state")),
+        r.euros(x.get("amount"), f"{w}.amount"),
+        r.day(x.get("date"), f"{w}.date"),
+        r.opt_day(x.get("value_date"), f"{w}.value_date"),
+        r.opt_day(x.get("not_before"), f"{w}.not_before"),
+        r.many(x.get("left"), f"{w}.left", lambda y, v: _left(r, y, v)),
+    )
+
+
+def _missing(r: _Reader, x: Mapping[str, Any], w: str) -> tuple[str, str]:
+    """Why the loader found no schedule for a loan (review round 1, UI-6; schedule.MISSING_WHY)."""
+    r.keys(x, w, {"item", "why"}, ["item", "why"])
+    if x.get("why") not in sched.MISSING_WHY:
+        r.fail(f"{w}.why", f"one of {list(sched.MISSING_WHY)}")
+    return (str(x.get("item")), str(x.get("why")))
 
 
 def _event(r: _Reader, x: Mapping[str, Any], w: str) -> f.Event:
@@ -581,7 +641,8 @@ _ENTRY_KEYS: Mapping[str, tuple[set[str], list[str]]] = {
     ),
     "capitalisations": ({"item", "date", "amount", "moves"}, ["item", "date", "amount"]),
     "allocations": ({"cash", "lines", "remainder"}, ["cash", "lines"]),
-    "statuses": ({"state", "reason", "item", "component", "since"}, ["state", "reason"]),
+    # `detail` (M3b-3): compared when given (an acceleration's cause, what decides a reading)
+    "statuses": ({"state", "reason", "item", "component", "since", "detail"}, ["state", "reason"]),
     # M3b-1 (ADR-0015 « Left open », ENG-8): what the page shows without blocking (below the CGV
     # floor, a charge held, barred or seller-included, a tape event ignored, a stream stopped)
     "notes": ({"code", "item", "component", "date", "detail"}, ["code"]),
@@ -801,15 +862,23 @@ def _statuses(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
         return " ".join(str(p) for p in k if p)
 
     wanted = {
-        (x["state"], x["reason"], x.get("item"), x.get("component")): x.get("since") for x in want
+        (x["state"], x["reason"], x.get("item"), x.get("component")): (
+            x.get("since"),
+            x.get("detail"),
+        )
+        for x in want
     }
-    got = {(s.state, s.reason, s.item_id, s.component): s.since for s in result.statuses}
+    got = {
+        (s.state, s.reason, s.item_id, s.component): (s.since, s.detail) for s in result.statuses
+    }
     out = [f"statut attendu {label(k)} : absent" for k in sorted(set(wanted) - set(got), key=str)]
     out += [f"statut inattendu {label(k)}" for k in sorted(set(got) - set(wanted), key=str)]
     for k in sorted(set(wanted) & set(got), key=str):
-        since = wanted[k]
-        if since is not None and _day(since) != got[k]:
-            out.append(f"statut {label(k)} : depuis {since} attendu, obtenu {got[k]}")
+        since, detail = wanted[k]
+        if since is not None and _day(since) != got[k][0]:
+            out.append(f"statut {label(k)} : depuis {since} attendu, obtenu {got[k][0]}")
+        if detail is not None and str(detail) != got[k][1]:
+            out.append(f"statut {label(k)} : « {detail} » attendu, obtenu « {got[k][1]} »")
     return out
 
 

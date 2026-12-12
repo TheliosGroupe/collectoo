@@ -84,6 +84,8 @@ function card(): CalcCard {
       row(2, "2027-03-01", [], "art. 4.3", "from_servicing_start"),
       row(1, "2026-01-01", ["legal_interest"], "art. 4.2", "from_legal_start"),
     ],
+    schedule: [],
+    refused_direct_payments: [],
   };
 }
 

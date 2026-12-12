@@ -246,7 +246,8 @@ select matches(pg_temp.err($$select public.record_account_event('ev-key-00018', 
     '2026-09-30', jsonb_build_object('notice_event_id', (select id from public.account_event
                                                         where account_id = pg_temp.f('02'))),
     pg_temp.doc('02'), 'déchéance', (select id from public.account_event where account_id = pg_temp.f('02')))$$),
-  '^23514 .*notice', 'nor a notice dated after it');
+  '^23514 déchéance du terme : la mise en demeure choisie est postérieure à la déchéance',
+  'nor a notice dated after it (M3b-3: its own French message)');
 select lives_ok($$select public.record_account_event('ev-key-00019', pg_temp.f('02'), 'acceleration',
     '2026-10-20', jsonb_build_object('notice_event_id', (select id from public.account_event
                                                         where account_id = pg_temp.f('02'))),

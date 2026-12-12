@@ -28,6 +28,7 @@ TERMS_KEYS = frozenset(
         "deferred_payment_months",
         "first_due_date",
         "instalment_minor",
+        "principal_minor",
         "late_rate_percent",
         "late_margin_pp",
         "contractual_indemnity",
@@ -117,6 +118,12 @@ def terms_errors(terms: object) -> list[str]:  # noqa: PLR0912 - one rule per ke
         v = t["instalment_minor"]
         if not (isinstance(v, int) and not isinstance(v, bool) and _MINOR.fullmatch(str(v))):
             errors.append("instalment_minor: integer minor units")
+    if "principal_minor" in t:  # the capital lent, the schedule's rebuild (M3b-3)
+        v = t["principal_minor"]
+        if not (
+            isinstance(v, int) and not isinstance(v, bool) and _MINOR.fullmatch(str(v)) and v > 0
+        ):
+            errors.append("principal_minor: integer minor units above 0")
     if "contractual_indemnity" in t:
         ci = t["contractual_indemnity"]
         if not (

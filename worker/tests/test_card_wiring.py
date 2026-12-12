@@ -34,6 +34,7 @@ import os
 import re
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -44,7 +45,7 @@ from engine_helpers import b2b, b2c, notice, tables
 
 from collectoo_worker import engine_db, golden, rule_packs
 from collectoo_worker.engine import rules
-from collectoo_worker.engine.facts import Event, term
+from collectoo_worker.engine.facts import ClaimPolicy, Event, term
 from collectoo_worker.engine.packs import COMPONENTS
 from collectoo_worker.engine.replay import replay
 from collectoo_worker.jobs import engine as engine_job
@@ -59,6 +60,8 @@ BEFORE_START_FIXTURE = CARD.parent / "before-start.fixture.json"
 B2B_PACK = rule_packs.RULE_PACKS / "b2b_invoice.commercial_b2b" / "2019-04-26.r1.yaml"
 CONSUMER = "b2c_invoice.consumer_b2c"
 B2C_PACK = rule_packs.RULE_PACKS / CONSUMER / "2016-10-01.r1.yaml"
+LOAN = "professional_loan.professional_credit"
+LOAN_PACK = rule_packs.RULE_PACKS / LOAN / "2016-10-01.r2.yaml"
 GOLDEN = Path(__file__).parent / "golden"
 
 #: How a code is written where it is born: `Blocked("x")`, `Block("x")`, `RateBlock("x"`,
@@ -77,7 +80,30 @@ _BORN = re.compile(
 #: the provisional rate gap (replay `_rate`), a stream stop's note (replay `_stops`), the hors
 #: calcul causes that are no event (rules.hors_calcul: `public_body`, `rate_type`; the events' are
 #: read from the committed packs and UNIVERSAL_HORS_CALCUL).
-_BY_HAND = {"rate_missing", "stopped", "public_body", "rate_type"}
+_BY_HAND = {
+    "rate_missing",
+    "stopped",
+    "public_body",
+    "rate_type",
+    # M3b-3: an acceleration's outcome (replay `_acceleration_status`), a move's note (readings,
+    # through
+    # `out.notes`), a term recorded « non » (`code = "term_false" if … else "term_missing"`)
+    "acceleration_undetermined",
+    "payment_moved",
+    "term_false",
+    # M3b-3 review round 1: the notes `_decide` gathers per loan (`st.notes += ((code, …),)`)
+    "acceleration_regularised",
+    "notice_delay_extended",
+    # review round 3: a seller's acceleration superseded by one decided on its notice
+    # (`_Loan.outcome`)
+    "tape_acceleration_superseded",
+    # review round 5: one regularised by another notice of the loan complied with (`_decide_day`:
+    # `code = "other_notice_regularised" if … else "acceleration_regularised"`)
+    "other_notice_regularised",
+    # review round 6: no instalment unpaid at a notice's receipt (`_decide_day`, the same way)
+    "acceleration_nothing_due",
+    "other_notice_nothing_due",
+}
 #: Never on a row: a stream not yet started is no reason (replay `_stream` skips it).
 _NOT_WRITTEN = {"not_started"}
 
@@ -171,6 +197,103 @@ CASES = (
     "b2b_invoice/no-clause-before-ecb",
     "b2b_invoice/cgv-below-floor",
     "b2b_invoice/flat-indemnity-dispute",
+    # M3b-3: the professional loan's reasons and notes
+    "professional_loan/pack-notice-none",
+    "professional_loan/pack-notice-not-expired",
+    "professional_loan/pack-later-notice",
+    "professional_loan/pack-regularised",
+    "professional_loan/pack-pending-matched",
+    "professional_loan/pack-pending-direct-refused",
+    "professional_loan/pack-taken-back-reallocated",
+    "professional_loan/pack-payment-moved-four-times",
+    "professional_loan/pack-two-loans-pending",
+    "professional_loan/pack-capitalisation-clause-false",
+    "professional_loan/pack-capitalisation-clause-absent",
+    "professional_loan/pack-l622-28-short-loan",
+    # M3b-3 review round 1: every reason, token and note the round added or reworded
+    "professional_loan/pack-l622-28-liquidation",
+    "professional_loan/pack-l622-28-redressement",
+    "professional_loan/pack-no-late-clause",
+    "professional_loan/pack-notice-delay-ends-saturday",
+    "professional_loan/pack-two-pending-same-day",
+    "professional_loan/pack-pending-after-delay",
+    "professional_loan/pack-four-pending-counted",
+    "professional_loan/pack-two-loans-taken-back",
+    "professional_loan/pack-payment-date-straddles",
+    "professional_loan/pack-notice-before-start-undetermined",
+    "professional_loan/pack-regularised-later-not-justified",
+    "professional_loan/pack-schedule-missing-not-monthly",
+    "professional_loan/pack-indemnity-clause-base-outside",
+    "professional_loan/pack-two-loans-other-regularised",
+    # review round 2: superseded accelerations, the extension note of the loan's own later notice
+    "professional_loan/pack-regularised-earlier-not-justified",
+    "professional_loan/pack-regularised-between-not-justified",
+    "professional_loan/pack-two-loans-notice-extended",
+    # review round 3: a seller's acceleration superseded (said), the same day's ours and the
+    # tape's, a later notice received the same day
+    "professional_loan/pack-regularised-tape-earlier",
+    "professional_loan/pack-regularised-same-day-tape-last",
+    "professional_loan/pack-regularised-same-day-not-justified-first",
+    "professional_loan/pack-regularised-same-day-not-justified-last",
+    "professional_loan/pack-later-notice-same-day",
+    # review round 5: another notice of the loan — running on the acceleration's date though
+    # received before its notice, complied with within its delay, or read both ways
+    "professional_loan/pack-earlier-notice-running",
+    "professional_loan/pack-other-notice-complied",
+    "professional_loan/pack-other-notice-complied-same-day",
+    "professional_loan/pack-other-notice-undetermined",
+    "professional_loan/pack-same-day-two-notices",
+    # review round 6: no instalment unpaid at a notice's receipt (its own, another's, before our
+    # start); another notice without a recorded receipt
+    "professional_loan/pack-notice-nothing-due",
+    "professional_loan/pack-other-notice-nothing-due",
+    "professional_loan/pack-notice-before-start-nothing-due",
+    "professional_loan/pack-other-notice-no-receipt",
+    "professional_loan/pack-other-notice-no-receipt-complied",
+    # review round 7: a notice without a recorded receipt sent after the acceleration; the readings
+    # finding nothing due at the receipt beside « paid » or « unpaid » (pending money before the
+    # receipt, the before-start opening read both ways, another notice's)
+    "professional_loan/pack-other-notice-no-receipt-sent-after",
+    "professional_loan/pack-pending-before-receipt-or-paid",
+    "professional_loan/pack-pending-before-receipt-or-unpaid",
+    "professional_loan/pack-pending-booked-before-receipt-valued-in-delay",
+    "professional_loan/pack-before-start-interest-either-paid",
+    "professional_loan/pack-before-start-interest-capital-paid",
+    "professional_loan/pack-before-start-interest-partly-paid",
+    "professional_loan/pack-other-notice-before-start-interest-capital-paid",
+    # review round 8: the imputation of a payment made after a later instalment fell due, and of a
+    # credit on the contract interest (at the receipt too), read both ways
+    "professional_loan/pack-later-instalment-interest-paid",
+    "professional_loan/pack-interest-credit-read-both-ways",
+    "professional_loan/pack-interest-credit-at-receipt",
+    # review round 9: a sum the pack pays before the capital (legal interest, the seller's late
+    # interest), the seller's declared interest, a payment naming no loan, a notice received on our
+    # start
+    "professional_loan/pack-legal-interest-paid-first-in-delay",
+    "professional_loan/pack-seller-late-interest-paid-first-in-delay",
+    "professional_loan/pack-seller-accrued-interest-at-receipt",
+    "professional_loan/pack-two-loans-undesignated-payment",
+    "professional_loan/pack-two-loans-undesignated-payment-one-short",
+    "professional_loan/pack-notice-on-start-paid-before",
+    # review round 10: which other debt a payment naming none paid first, before the receipt and in
+    # the delay; a payment made in a delay ended before our start; its two dates around the receipt
+    "professional_loan/pack-three-loans-unnamed-payment-then-named",
+    "professional_loan/pack-three-loans-unnamed-payment-then-named-in-delay",
+    "professional_loan/pack-delay-before-start-paid-in-it",
+    "professional_loan/pack-payment-dates-around-the-receipt",
+    # review round 11: a payment naming none shared among the other debts, one the bank took back on
+    # another debt; an allocated payment's two dates around an instalment's due day
+    "professional_loan/pack-three-loans-unnamed-payment-shared",
+    "professional_loan/pack-three-loans-unnamed-payment-returned",
+    "professional_loan/pack-payment-dates-around-due-date",
+    # review round 12: a payment read at two ends, whatever its allocations: taken back, the rest on
+    # another file; returned in part, the rest waiting; refunded in part, nothing waiting; early
+    # money that found nothing of the instalment claimed to pay; a value date after a bank return
+    "professional_loan/pack-taken-back-rest-elsewhere",
+    "professional_loan/pack-rest-pending-cent-returned",
+    "professional_loan/pack-rest-refunded",
+    "professional_loan/pack-two-loans-interest-only-claim-late-interest-older",
+    "professional_loan/pack-two-loans-valued-after-the-delay-and-returned",
 )
 
 
@@ -185,10 +308,15 @@ def _rows() -> list[dict[str, Any]]:
         engine_db.Block("legal_date_missing"),
         engine_db.Block("invoice_issue_date_missing", "", "F-2026-118"),
     )
+    mismatch = _row(
+        GOLDEN / "professional_loan" / "pack-example-2.d1.yaml",
+        engine_db.Block("schedule_mismatch", "", "PRO-2022-7"),
+    )
     return [
         *rows,
         {**blocked, "case": "example-3.d1+legal_date_missing"},
         {**two, "case": "example-3.d1+two_reasons"},
+        {**mismatch, "case": "pack-example-2.d1+schedule_mismatch"},
     ]
 
 
@@ -437,6 +565,13 @@ def test_the_pack_components_fixture_is_what_each_pack_computes() -> None:
     assert components == {
         "b2b_invoice.commercial_b2b": ["b2b_flat_indemnity", "late_penalty"],
         "b2c_invoice.consumer_b2c": ["legal_interest"],
+        "professional_loan.professional_credit": [
+            "capitalised_interest",
+            "contractual_indemnity",
+            "contractual_interest",
+            "late_interest",
+            "legal_interest",
+        ],
     }
     text = json.dumps(components, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
     if os.environ.get("COLLECTOO_WRITE_CARD_FIXTURE") == "1":
@@ -549,6 +684,42 @@ def test_before_our_start_a_consumer_s_claimed_legal_interest_runs_from_a_proven
     assert before(proven, seller_included=tuple(listed)) == {}
 
 
+def test_before_our_start_a_professional_loan_counts_nothing_whatever_is_claimed() -> None:
+    """M3b-3: what the client page says of loans (`beforeStartByKind`: « pour toute autre créance,
+    dont les prêts, seuls les montants déclarés par le cédant ») and the file's card (« ce barème ne
+    compte aucun accessoire avant elle »): of the committed packs only the invoices' declare a
+    `pre_cutoff`, and a loan accelerated before our start (golden `pack-notice-before-start`), every
+    component of its pack claimed from its legal start, gives the lines of one claimed from our
+    start: none before it."""
+    packs = rule_packs.load_dir(rule_packs.RULE_PACKS)
+    counting = {p.code for p in packs if p.content.get("pre_cutoff") is not None}
+    assert counting == {"b2b_invoice.commercial_b2b", CONSUMER}
+    listed = _pack_components()[LOAN]
+    case = golden.read_case(GOLDEN / "professional_loan" / "pack-notice-before-start.yaml")
+    pack = golden.pack_for(case)
+    assert pack.code == LOAN
+    start = case.facts.servicing_start
+
+    def lines(pre_cutoff: str) -> list[tuple[str, date, date | None, int]]:
+        claims = ClaimPolicy(date(2025, 1, 1), frozenset(listed), pre_cutoff)
+        facts = replace(case.facts, claim_policies=(claims,))
+        r = replay(facts, [pack], tables(), through=case.as_of, conventions=case.conventions)
+        assert r.computable
+        return [
+            *((x.component, x.start, x.end, x.amount_minor) for x in r.lines),
+            *((x.component, x.date, None, x.amount_minor) for x in r.schedule_interest),
+            *((x.component, x.date, None, x.amount_minor) for x in r.charges),
+            *(("capitalised_interest", x.date, None, x.amount_minor) for x in r.capitalisations),
+        ]
+
+    [accelerated] = [e.date for e in case.facts.events if e.kind == "acceleration"]
+    assert accelerated < start
+    counted = lines("from_legal_start")
+    assert counted == lines("from_servicing_start")
+    assert ("late_interest", start) in [x[:2] for x in counted]  # the acceleration counts
+    assert min(x[1] for x in counted) == start
+
+
 BEFORE_START = json.loads(BEFORE_START_FIXTURE.read_text(encoding="utf-8"))
 
 
@@ -579,8 +750,87 @@ def test_the_files_card_says_the_components_the_engine_counts_before_our_start(
     batch = cast(engine_db._Batch, SimpleNamespace(conn=conn, blocks=defaultdict(list)))
     file = ("a", "o", None, "p", None, None, None, None, "m")
     policies = engine_db._Batch._policies(batch, {"a": file})["a"]
-    pack = rule_packs.load_file({None: B2B_PACK, CONSUMER: B2C_PACK}[case.get("pack")])
-    claimed = rules.claims(policies, start, pack.content["pre_cutoff"], case["seller_included"])
+    path = {None: B2B_PACK, CONSUMER: B2C_PACK, LOAN: LOAN_PACK}[case.get("pack")]
+    pack = rule_packs.load_file(path)
+    # none on the loan pack (M3b-3): it counts nothing before our start
+    claimed = rules.claims(policies, start, pack.content.get("pre_cutoff"), case["seller_included"])
     listed = _pack_components()[pack.code]
     before = [c for c in listed if claimed(c, start - timedelta(days=1))]
     assert before == sorted(case["counted"])
+
+
+def _returns(function: str, path: Path) -> set[str]:
+    """The string causes a function returns (`return "x"` or `return f"x:…"`)."""
+    text = path.read_text(encoding="utf-8")
+    body = text[text.index(f"def {function}(") :]
+    body = body[: body.index("\ndef ", 1)]
+    return set(re.findall(r'return f?"([a-z_]+)', body))
+
+
+def test_every_acceleration_cause_and_reading_token_is_worded_on_the_card() -> None:
+    """M3b-3 (brief B6): `acceleration_not_justified` carries the rule's named cause and
+    `acceleration_undetermined` the tokens of what decides; each is worded in `card.ts`
+    (`accelerationCause`, `readingToken`) and listed there (ACCELERATION_CAUSES, READING_TOKENS): a
+    cause added on one side only fails."""
+    causes = _returns("acceleration_cause", SRC / "engine" / "rules.py")
+    assert causes == {
+        "no_notice",
+        "notice_not_found",
+        "notice_from_tape",
+        "other_loan",
+        "no_receipt",
+        "notice_without_delay",
+        "notice_delay_zero",
+        "delay_not_expired",
+        "later_notice",
+        "earlier_notice",  # review round 5
+    }
+    readings_src = (SRC / "engine" / "readings.py").read_text(encoding="utf-8")
+    tokens = set(re.findall(r'f?"([a-z_]+):\{', readings_src)) | set(
+        re.findall(r'detail=f?"([a-z_]+)', readings_src)
+    )
+    replay_src = (SRC / "engine" / "replay.py").read_text("utf-8")
+    tokens |= set(re.findall(r'detail=f?"([a-z_]+)', replay_src))
+    tokens |= set(re.findall(r'"(several_loans_[a-z_]+)"', replay_src))
+    assert {"several_loans_undetermined", "readings_beyond_budget"} <= tokens  # review round 1
+    assert {"several_loans_pending", "several_loans_taken_back"} <= tokens
+    assert "other_notice" in tokens  # review round 5: readings.other_notice's f-string
+    assert "other_notice_no_receipt" in tokens  # review round 6: replay `_readings`
+    assert "nothing_due" in tokens  # review round 7: readings.combine's f-string
+    assert "imputation" in tokens  # review round 8: readings.combine's f-string
+    assert "several_debts_imputation" in tokens  # review round 9: readings.combine's f-string
+    tokens |= {"before_servicing_start"}  # readings.combine's f-string
+    tokens -= {"pending"}  # `pending:<id>:<date>`: a reading's own cash id, never a token
+    text = CARD.read_text(encoding="utf-8")
+
+    def listed(name: str) -> set[str]:
+        body = text[text.index(f"export const {name}") :]
+        return set(re.findall(r'"([a-z_]+)"', body[: body.index("] as const")]))
+
+    def worded(function: str) -> set[str]:
+        body = text[text.index(f"export function {function}") :]
+        body = body[: body.index("\n}\n")]
+        return set(re.findall(r'case "([a-z_]+)":', body))
+
+    assert listed("ACCELERATION_CAUSES") == causes == worded("accelerationCause")
+    assert tokens <= listed("READING_TOKENS") == worded("readingToken"), tokens - worded(
+        "readingToken"
+    )
+
+
+def test_every_note_a_golden_case_writes_is_listed_in_the_card_s_note_codes() -> None:
+    """Review round 3 (card mutant C3, a note code dropped from `NOTE_CODES`): the vitest « words
+    every note the replay writes in French » reads `card.ts`'s `NOTE_CODES`, which says it lists the
+    note codes the replay and the loader write. Every note a golden case expects (the engine writes
+    each: `golden run`, 0 diffs) and every note of the card's fixture is listed there."""
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index("export const NOTE_CODES") :]
+    listed = set(re.findall(r'"([a-z_]+)"', body[: body.index("] as const")]))
+    written: set[str] = set()
+    for path in golden.case_paths():
+        written |= {n["code"] for n in golden.read_case(path).expected.get("notes", ())}
+    written |= {n["code"] for r in _rows() for n in r["notes"]}
+    assert {"tape_acceleration_superseded", "acceleration_regularised", "below_floor"} <= written
+    assert "other_notice_regularised" in written  # review round 5
+    assert {"acceleration_nothing_due", "other_notice_nothing_due"} <= written  # review round 6
+    assert written - listed == set(), sorted(written - listed)

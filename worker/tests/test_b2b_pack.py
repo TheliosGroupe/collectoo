@@ -51,6 +51,8 @@ def test_the_pack_loads_beside_the_b2c_pack() -> None:
     assert [p.code for p in rule_packs.load_dir(rule_packs.RULE_PACKS)] == [
         pack.code,
         "b2c_invoice.consumer_b2c",
+        "professional_loan.professional_credit",
+        "professional_loan.professional_credit",  # r1, and r2 from M3b-3's review round 1
     ]
     assert pack.indices == ("ecb_mro", "legal_rate_consumer_creditor", "legal_rate_other")
     assert pack.components == ("b2b_flat_indemnity", "late_penalty")

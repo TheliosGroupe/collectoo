@@ -1,0 +1,50 @@
+# Money pending is read on the day the ledger would allocate it too. 2 000,00 € booked on 2025-08-25 were on another file
+# of the debtor's; the bank took back 150,00 € on 2025-09-18 (`not_before`): 1 850,00 € pending here. #38's capital,
+# 853,90 €, unpaid at our start, and #39 (925,35 €, due 2025-09-10) make 1 779,25 € due on 2025-09-15. On 2025-08-25 the
+# 1 850,00 € pay #38 alone, #39 not due yet: unpaid. Allocated here today they are dated 2025-09-18, inside the delay, and
+# pay both. Undetermined, `payment_pending`. On 2b4e9a7 2025-09-18 was not read: counted, 1 024,14 € of indemnity and
+# 366,45 € of late interest claimed, 21 873,42 €. By hand: 20 414,37 € of capital + #39's interest 68,46 € = 20 482,83 €.
+# TO VALIDATE.
+schema: golden-case/1
+status: TO_VALIDATE
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+case: pack-rest-pending-returned-elsewhere
+source: "M3b-3, F5 of the shared readings' review (new:rest-pending-after-a-return-on-another-file-read-before-the-day-it-can-be-allocated); brief B3"
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "20414.37"}
+  cash: []
+  pending:
+    - {id: PAY-T, state: matched, amount: "1850.00", date: 2025-08-25, not_before: 2025-09-18}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges: []
+  lines: []
+  totals: {principal: "20414.37", interest: "68.46", total: "20482.83"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, detail: "payment_pending:2025-08-25:matched"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, detail: "payment_pending:2025-08-25:matched"}
+  notes:
+    - {code: payment_pending, item: PRO-2022-7, date: 2025-08-25, detail: "matched:PAY-T"}
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}

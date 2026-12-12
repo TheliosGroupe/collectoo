@@ -5,5 +5,12 @@
  ],
  "b2c_invoice.consumer_b2c": [
   "legal_interest"
+ ],
+ "professional_loan.professional_credit": [
+  "capitalised_interest",
+  "contractual_indemnity",
+  "contractual_interest",
+  "late_interest",
+  "legal_interest"
  ]
 }

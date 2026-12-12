@@ -342,6 +342,7 @@ def test_the_example_counts_the_payment_ten_days_earlier_and_names_it() -> None:
     first, second = (e for e in ledger.of("A").values() if e.type == "allocation")
     assert (first.day, second.day) == (BOOKED, date(2026, 6, 20))
     assert got.earlier == {first.id: VALUED}
+    assert got.again == {second.id}
     assert got.returned == {first.id: date(2026, 6, 20)}
     assert got.moved == {"P": Earlier(VALUED, BOOKED, VALUED, "value")}
     assert got.moved["P"].detail == "2026-06-15:2026-06-05:value"  # the card's « booking:value:… »
@@ -359,6 +360,8 @@ def test_a_same_day_return_keeps_a_new_allocation_at_the_booking_date() -> None:
     assert (first.day, second.day) == (BOOKED, BOOKED)
     assert got.earlier == {first.id: VALUED}
     assert got.returned == {first.id: BOOKED}
+    # said, since its day does not show it (M3b-3: a notice's delay reads it there, `made_on`)
+    assert got.again == {second.id}
 
 
 def test_a_desimputed_payment_is_neither_moved_nor_named() -> None:
