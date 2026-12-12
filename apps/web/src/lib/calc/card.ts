@@ -214,7 +214,8 @@ export function statusChip(s: Summary, refs: Map<string, string> = new Map()): C
   return { label: "Calcul à jour", tone: "ok" };
 }
 
-/** The note codes the replay writes (collectoo_worker.engine.replay `_note`), each worded below. */
+/** The note codes the replay writes (collectoo_worker.engine.replay `_note`) and the value-date reading's
+ * (collectoo_worker.engine.value_dates `choose`: `payment_value_date`, `payment_booking_date`), each worded below. */
 export const NOTE_CODES = [
   "below_floor",
   "stopped",
@@ -229,6 +230,8 @@ export const NOTE_CODES = [
   "notice_missing",
   "term_missing",
   "acceleration_before_servicing_start",
+  "payment_value_date",
+  "payment_booking_date",
 ] as const;
 
 /** A note the page shows without blocking. */
@@ -267,6 +270,51 @@ export function noteText(n: Note, refs: Map<string, string>): string {
       return `${lead}condition du contrat non enregistrée (${detail}) : accessoire non compté.`;
     case "acceleration_before_servicing_start":
       return `${lead}déchéance du terme antérieure à la reprise : accessoire non compté.`;
+    case "payment_value_date": {
+      // M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment counted from the earlier of its booking
+      // and value dates — the earlier-date reading, used because it claims no more than the booking dates on the
+      // calculation date (collectoo_worker.engine.value_dates `choose`, review rounds 5 and 6). The date is the day the
+      // calculation counts it
+      // from; the detail « booking:value:cause » says why that day (review round 2, new:card-note-retained-reason):
+      // `value` its value date; `start` our servicing start, later than the value date (the replay counts no cash
+      // before it). The value date is always shown, never taken for the day read.
+      const [booked, valued, cause] = detail.split(":");
+      const day = frDate(n.date ?? "");
+      const read =
+        cause === "value"
+          ? "retenu à sa date de valeur"
+          : cause === "start"
+            ? `retenu au ${day}, date de reprise du dossier`
+            : `retenu au ${day}`; // a cause this page does not know: the day read, never called the value date
+      return `${lead}paiement comptabilisé le ${frDate(booked ?? "")}, de date de valeur antérieure (${frDate(valued ?? "")}) : ${read}, à vérifier (question ouverte OQ-62).`;
+    }
+    case "payment_booking_date": {
+      // M3b-1 follow-up review rounds 5 and 6 (value_dates `choose`): the file's payments are counted at their booking
+      // dates, because counted at their earlier value dates the claim would be higher on the calculation date — the
+      // note's date. The detail « count:earlier:booked:currency:starts » gives how many payments have an earlier value
+      // date, both claims that day (minor units, in the file's currency) and how many of those payments the earlier
+      // reading counts from our servicing start, later than their value date (review round 6,
+      // new:fallback-note-says-value-date-when-start-was-read). A count it cannot read (round 5's rows had none): both
+      // days named, never the value date alone.
+      const [count, earlier, booked, currency, starts] = detail.split(":");
+      const many = Number(count) > 1;
+      const own = many ? "leur" : "sa";
+      const amount = /^-?\d+$/;
+      const figures =
+        amount.test(earlier ?? "") && amount.test(booked ?? "") && /^[A-Z]{3}$/.test(currency ?? "")
+          ? ` (${money(earlier, currency ?? "")} au lieu de ${money(booked, currency ?? "")})`
+          : "";
+      const counted = many
+        ? `${count} paiements comptés à leur date de comptabilisation, pas à leur date de valeur antérieure`
+        : "paiement compté à sa date de comptabilisation, pas à sa date de valeur antérieure";
+      const from =
+        starts === "0"
+          ? `à ${own} date de valeur`
+          : starts === count
+            ? `à la date de reprise du dossier, postérieure à ${own} date de valeur`
+            : `à ${own} date de valeur ou, si elle est postérieure, à la date de reprise du dossier`;
+      return `${lead}${counted} : ${from}, le montant réclamé au ${frDate(n.date ?? "")} serait plus élevé${figures}, à vérifier (question ouverte OQ-62).`;
+    }
     default:
       return `${lead}${n.code}${detail ? ` (${detail})` : ""}`;
   }

@@ -9,7 +9,8 @@ is not run:
 * `pack_version_missing`: the file's claim type and regime have no committed pack version;
 * `pack_content_mismatch`: a stored version whose content does not hash to its `compute_sha256`;
 * `ledger_unsupported`: an engine entry (posting is M3c-1) or an entry type on the file's
-  receivables that is not mapped below;
+  receivables that is not mapped below, or a reversal of an allocation that is neither
+  « désimputer » (`unalloc:`) nor a bank return (`return:`) (M3b-1 follow-up);
 * `creditor_terms_differ`: two invoices of the file under two different CGV clauses (design §2.2 #5:
   the clause is per invoice issue date; the engine reads one per file);
 * `invoice_issue_date_missing`: an invoice without its issue date while the client has CGV terms
@@ -32,6 +33,19 @@ The mapping (plan §5):
   payment's correction (`source_type = 'direct_payment'`) → a direct payment; a netting → a netting
   with its own lines (OQ-68); a reversal of a payment or a netting → its return at the reversal's
   date, of an opening or a correction → the opposite delta at the reversal's date.
+* (M3b-1 follow-up, plan docs/design/m3b-1-followup-plan.md §2 and §10; brief B4; founder question
+  25, default corrected 2026-12-04; OQ-62) the facts keep every allocation at its ledger date (the
+  booking-date reading, the reference). When an allocation the ledger dated at its payment's
+  booking date, posted before the payment's first bank return of an allocation and not
+  « désimputée », would be counted earlier at the payment's value date (never before our servicing
+  start), `Loaded.earlier` holds the same facts with each such allocation at that value date (the
+  earlier-date reading, as `private.encaissement_date`), for every pack, and `Loaded.moved` those
+  payments: the job uses that reading only if it claims no more on the calculation date (review
+  rounds 5 and 6, `value_dates.choose`). Any other allocation keeps its ledger date in both (our
+  servicing start; a new allocation dated by a return; one posted after a bank return on the
+  booking day: the money returned is never read twice; a désimputée one, never allocated). A
+  reversal « désimputer » (`unalloc:`, at the allocation's own date) or a bank return (`return:`)
+  returns the allocation at its date. `cash_days` is the pure mapping.
 * events (live and voided: the replay drops both), holds (Paris dates of start and end), the
   current contract terms of the file, the client's CGV clause by invoice issue date (a portfolio's
   own terms before the client's), the claim-policy versions of the most specific scope from its
@@ -42,7 +56,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -50,6 +64,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from collectoo_worker import rate_tables
+from collectoo_worker.engine import value_dates
 from collectoo_worker.engine.facts import (
     CashEvent,
     ClaimPolicy,
@@ -63,12 +78,16 @@ from collectoo_worker.engine.facts import (
 )
 from collectoo_worker.engine.packs import COMPONENTS, Pack, canonical_json, compute_view, sha256
 from collectoo_worker.engine.rates import RateBook
+from collectoo_worker.engine.value_dates import Earlier
 
 Conn = psycopg.Connection[Any]
 PARIS = ZoneInfo("Europe/Paris")
 #: Entry types of the engine itself (M3c-1 posts them; this slice maps none).
 ENGINE_ENTRIES = frozenset({"accrual", "charge", "capitalisation"})
 FAMILIES = ("principal", "interest", "indemnity", "other")
+#: The reversals of an allocation the loader reads (every `ledger_reverse` call site of an
+#: allocation: `public.reverse_allocation` and the bank return of `private.debit_post_rows`).
+UNALLOCATED, RETURNED = "unalloc:", "return:"
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,7 +100,10 @@ class Block:
 @dataclass(frozen=True)
 class Loaded:
     """One file: its facts and packs for the replay, what blocks it, and the ledger's figures at
-    `as_of` by family (principal, interest, indemnity, other)."""
+    `as_of` by family (principal, interest, indemnity, other). `facts` reads every payment at its
+    ledger date (the booking-date reading); `earlier`, when some payment would be counted before its
+    booking date, reads each such payment at its value date, and `moved` names those payments
+    (M3b-1 follow-up review rounds 5 and 6, `value_dates.choose`)."""
 
     account_id: str
     organization_id: str
@@ -90,10 +112,15 @@ class Loaded:
     packs: tuple[Pack, ...]
     blocked: tuple[Block, ...]
     ledger: Mapping[str, int] = field(default_factory=dict)
+    earlier: Facts | None = None
+    moved: tuple[Earlier, ...] = ()
 
 
 @dataclass
-class _Entry:
+class LedgerEntry:
+    """An entry on the file's receivables: its `effective_date` (`day`), its payment and, for a
+    reversal, its idempotency key (`key`)."""
+
     id: str
     type: str
     day: date
@@ -101,6 +128,87 @@ class _Entry:
     source_type: str | None
     reverses: str | None
     lines: list[tuple[str, str, int]] = field(default_factory=list)  # item, component, amount
+    payment_id: str | None = None
+    key: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PaymentDates:
+    """A bank payment's dates (`public.payment`) and when the first bank return of one of its
+    allocations was posted, on any file (None: none)."""
+
+    booking: date
+    value: date | None
+    first_return: datetime | None = None
+
+
+@dataclass(frozen=True)
+class CashDays:
+    """`cash_days`: each allocation the earlier-date reading counts at its payment's value date
+    (that date); each reversed allocation, netting or direct payment's return day; the reversals of
+    an allocation the loader cannot date (the file is blocked); per payment so counted earlier, its
+    `value_dates.Earlier` (the card's note)."""
+
+    earlier: dict[str, date]
+    returned: dict[str, date]
+    unread: tuple[str, ...]
+    moved: dict[str, Earlier]
+
+
+def cash_order(entry: LedgerEntry) -> str:
+    """An entry's cash order on its day (`CashEvent.order`, the replay's sort after the day): its
+    posting time, then its id."""
+    return f"{entry.posted_at.isoformat()} {entry.id}"
+
+
+def cash_days(
+    entries: Mapping[str, LedgerEntry],
+    payments: Mapping[str, PaymentDates],
+    start: date | None = None,
+) -> CashDays:
+    """The dates the engine reads one file's cash at (pure; plan docs/design/m3b-1-followup-plan.md
+    §2, §10). Every allocation keeps its ledger date in the booking-date reading. The earlier-date
+    reading counts an allocation at its payment's value date when the ledger dated it at the
+    payment's booking date (its `at = max(booking, servicing start, not_before)` was the booking
+    date), posted before the payment's first bank return of an allocation (one made after a return
+    on the booking day keeps it: the money returned is never read twice), not « désimputée »
+    (`unalloc:`: never allocated, it takes nothing either way), and that value date counts it
+    before its booking date, from our servicing start `start` (`value_dates.earlier`: the replay
+    counts no cash before it). A reversal of an allocation « désimputer » (`unalloc:`, dated by the
+    ledger at the allocation's own date) or a bank return (`return:`, on or after the booking)
+    returns it at its date; any other reversal of an allocation is reported (`unread`), never
+    guessed; a netting's or a direct payment's reversal returns it at its date."""
+    reversal = {
+        x.reverses: x for x in entries.values() if x.type == "reversal" and x.reverses is not None
+    }
+    earlier: dict[str, date] = {}
+    moved: dict[str, Earlier] = {}
+    for e in sorted(entries.values(), key=cash_order):
+        payment = payments.get(e.payment_id or "")
+        if e.type != "allocation" or payment is None or e.day != payment.booking:
+            continue
+        if payment.first_return is not None and e.posted_at >= payment.first_return:
+            continue
+        back = reversal.get(e.id)
+        if back is not None and (back.key or "").startswith(UNALLOCATED):
+            continue
+        why = value_dates.earlier(e.day, payment.value, start)
+        if why is not None:
+            earlier[e.id] = why.value
+            moved.setdefault(e.payment_id or "", why)
+    returned: dict[str, date] = {}
+    unread: list[str] = []
+    for r in reversal.values():
+        target = entries.get(r.reverses or "")
+        if (
+            target is None
+            or target.type != "allocation"
+            or (r.key or "").startswith((UNALLOCATED, RETURNED))
+        ):
+            returned[r.reverses or ""] = r.day
+        else:
+            unread.append(r.id)
+    return CashDays(earlier, returned, tuple(sorted(unread)), moved)
 
 
 def book(conn: Conn) -> RateBook:
@@ -163,6 +271,7 @@ class _Batch:
         self.ids = list(ids)
         self.as_of = as_of
         self.blocks: dict[str, list[Block]] = defaultdict(list)
+        self.dated: dict[str, CashDays] = {}
 
     def rows(self, sql: str, *args: Any) -> list[tuple[Any, ...]]:
         return self.conn.execute(sql, (self.ids, *args)).fetchall()
@@ -181,7 +290,7 @@ class _Batch:
         items = self._items()
         owners, starts, ends = self._owners(items)
         entries = self._entries()
-        cash, deltas, ledger = self._ledger(entries)
+        cash, deltas, ledger = self._ledger(entries, starts)
         events = self._events()
         holds = self._holds()
         terms = self._contract_terms()
@@ -228,8 +337,23 @@ class _Batch:
                 packs=tuple(good),
                 blocked=tuple(dict.fromkeys(self.blocks.get(account, ()))),
                 ledger=ledger.get(account, dict.fromkeys(FAMILIES, 0)),
+                **self._earlier(account, facts),
             )
         return out
+
+    def _earlier(self, account: str, facts: Facts | None) -> dict[str, Any]:
+        """The file's earlier-date reading (`Loaded.earlier`, `Loaded.moved`), if some payment would
+        be counted before its booking date."""
+        dated = self.dated.get(account)
+        if facts is None or dated is None or not dated.earlier:
+            return {}
+        cash = tuple(
+            replace(c, date=dated.earlier[c.id]) if c.id in dated.earlier else c for c in facts.cash
+        )
+        return {
+            "earlier": replace(facts, cash=cash),
+            "moved": tuple(sorted(dated.moved.values())),
+        }
 
     def _items(self) -> dict[str, list[Item]]:
         out: dict[str, list[Item]] = defaultdict(list)
@@ -269,12 +393,13 @@ class _Batch:
                 ends[account] = end
         return owners, starts, ends
 
-    def _entries(self) -> dict[str, dict[str, _Entry]]:
-        out: dict[str, dict[str, _Entry]] = defaultdict(dict)
+    def _entries(self) -> dict[str, dict[str, LedgerEntry]]:
+        out: dict[str, dict[str, LedgerEntry]] = defaultdict(dict)
         for r in self.rows(
             """select la.account_id, e.id, e.entry_type, e.effective_date, e.posted_at,
                       e.source_type, e.reverses_entry_id, la.claim_item_id, la.component,
-                      p.amount_minor
+                      p.amount_minor, e.payment_id,
+                      case when e.entry_type = 'reversal' then e.idempotency_key end
                from public.ledger_account la
                join public.ledger_posting p on p.ledger_account_id = la.id
                join public.ledger_entry e on e.id = p.entry_id
@@ -284,14 +409,61 @@ class _Batch:
             account, entry = str(r[0]), str(r[1])
             x = out[account].get(entry)
             if x is None:
-                x = out[account][entry] = _Entry(
-                    entry, str(r[2]), r[3], r[4], r[5], None if r[6] is None else str(r[6])
+                x = out[account][entry] = LedgerEntry(
+                    entry,
+                    str(r[2]),
+                    r[3],
+                    r[4],
+                    r[5],
+                    None if r[6] is None else str(r[6]),
+                    payment_id=None if r[10] is None else str(r[10]),
+                    key=r[11],
                 )
             x.lines.append((str(r[7]), str(r[8]), int(r[9])))
         return out
 
+    def _payments(
+        self, entries: Mapping[str, Mapping[str, LedgerEntry]]
+    ) -> dict[str, PaymentDates]:
+        """The allocated payments' booking and value dates, and when the first bank return of one
+        of their allocations was posted (any file): one keyed read per batch,
+        `private.engine_payment_dates` (review round 1, F4: the payment by its key, its entries by
+        `ledger_entry_payment_idx`, the reversed entry by its key, sequential scans off whatever the
+        statistics)."""
+        ids = sorted(
+            {
+                e.payment_id
+                for es in entries.values()
+                for e in es.values()
+                if e.type == "allocation" and e.payment_id is not None
+            }
+        )
+        if not ids:
+            return {}
+        return {
+            str(r[0]): PaymentDates(r[1], r[2], r[3])
+            for r in self.conn.execute(
+                """select payment_id, booking_date, value_date, first_return
+                   from private.engine_payment_dates(%s::uuid[])""",
+                (ids,),
+            ).fetchall()
+        }
+
+    def _dated(
+        self,
+        account: str,
+        es: Mapping[str, LedgerEntry],
+        payments: Mapping[str, PaymentDates],
+        start: date | None,
+    ) -> CashDays:
+        """`cash_days` for one file: a reversal it cannot date blocks the file."""
+        dated = self.dated[account] = cash_days(es, payments, start)
+        for rev in dated.unread:
+            self.blocks[account].append(Block("ledger_unsupported", f"reversal {rev}"))
+        return dated
+
     def _ledger(
-        self, entries: Mapping[str, Mapping[str, _Entry]]
+        self, entries: Mapping[str, Mapping[str, LedgerEntry]], starts: Mapping[str, date]
     ) -> tuple[dict[str, list[CashEvent]], dict[str, list[Delta]], dict[str, dict[str, int]]]:
         plans = {
             str(r[0]): (r[1], r[2])
@@ -301,12 +473,14 @@ class _Batch:
                 ([e.id for es in entries.values() for e in es.values() if e.type == "allocation"],),
             ).fetchall()
         }
+        payments = self._payments(entries)
         cash: dict[str, list[CashEvent]] = defaultdict(list)
         deltas: dict[str, list[Delta]] = defaultdict(list)
         ledger: dict[str, dict[str, int]] = {}
         for account, es in entries.items():
             sums = dict.fromkeys(FAMILIES, 0)
-            returned = {x.reverses: x.day for x in es.values() if x.type == "reversal"}
+            dated = self._dated(account, es, payments, starts.get(account))
+            returned = dated.returned
             for x in es.values():
                 for _item, component, amount in x.lines:
                     if x.day <= self.as_of:
@@ -330,7 +504,7 @@ class _Batch:
                     deltas[account].extend(Delta(i, c, x.day, a, "reversal") for i, c, a in x.lines)
                     continue
                 total = -sum(a for _i, _c, a in x.lines)
-                order = f"{x.posted_at.isoformat()} {x.id}"
+                order = cash_order(x)
                 if x.type == "allocation":
                     policy, designation = plans.get(x.id, (None, None))
                     cash[account].append(
@@ -549,4 +723,16 @@ def load(conn: Conn, ids: Sequence[str], *, as_of: date) -> dict[str, Loaded]:
     return _Batch(conn, [str(i) for i in ids], as_of).run()
 
 
-__all__ = ["Block", "Loaded", "book", "family", "load", "load_packs"]
+__all__ = [
+    "Block",
+    "CashDays",
+    "LedgerEntry",
+    "Loaded",
+    "PaymentDates",
+    "book",
+    "cash_days",
+    "cash_order",
+    "family",
+    "load",
+    "load_packs",
+]
