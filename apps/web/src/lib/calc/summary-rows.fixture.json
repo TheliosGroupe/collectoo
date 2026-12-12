@@ -271,6 +271,2087 @@
   "total_minor": 103349
  },
  {
+  "case": "pack-notice-none",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-notice-not-expired",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "delay_not_expired:2025-09-25:2025-10-03",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "delay_not_expired:2025-09-25:2025-10-03",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-later-notice",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-10-27",
+    "detail": "2025-10-10:2025-10-25",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "later_notice:2025-10-10:2025-10-27",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "later_notice:2025-10-10:2025-10-27",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-regularised",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-pending-matched",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-1",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-20:matched",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-20:matched",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-pending-direct-refused",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-21",
+    "detail": "direct_refused:DP-2",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-21:direct_refused",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-21:direct_refused",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-taken-back-reallocated",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_moved",
+    "date": "2025-09-20",
+    "detail": "2025-09-28",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-moves-beyond-three",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_moved",
+    "date": "2025-09-20",
+    "detail": "2025-09-21,2025-09-22,2025-09-23,2025-09-24",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_moves_beyond_three:2025-09-20",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_moves_beyond_three:2025-09-20",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-two-loans-pending",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   },
+   {
+    "id": "PRO-2023-8",
+    "ref": "N° PRO-2023-8"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1870358",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-6",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-6",
+    "item_id": "PRO-2023-8"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "several_loans_pending",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "several_loans_pending",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "contractual_indemnity",
+    "detail": "several_loans_pending",
+    "item_id": "PRO-2023-8",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "several_loans_pending",
+    "item_id": "PRO-2023-8",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-capitalisation-clause-false",
+  "computable": true,
+  "interest_minor": 159257,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "term_false",
+    "component": "capitalised_interest",
+    "detail": "contract_terms.capitalisation_clause",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 2213449
+ },
+ {
+  "case": "pack-capitalisation-clause-absent",
+  "computable": true,
+  "interest_minor": 159257,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "term_missing",
+    "component": "capitalised_interest",
+    "detail": "contract_terms.capitalisation_clause",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 2213449
+ },
+ {
+  "case": "pack-l622-28-short-loan",
+  "computable": true,
+  "interest_minor": 65109,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "stopped",
+    "component": "late_interest",
+    "date": "2026-03-01",
+    "detail": "collective_proceeding_opened",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 2119301
+ },
+ {
+  "case": "pack-l622-28-liquidation",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "reason": "collective_proceeding_opened",
+    "since": "2026-03-01",
+    "state": "hors_calcul"
+   }
+  ],
+  "status": "hors_calcul",
+  "total_minor": null
+ },
+ {
+  "case": "pack-l622-28-redressement",
+  "computable": true,
+  "interest_minor": 120028,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "margin_not_counted",
+    "component": "late_interest",
+    "date": "2026-03-01",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 2174220
+ },
+ {
+  "case": "pack-no-late-clause",
+  "computable": true,
+  "interest_minor": 9440,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "late_clause_absent",
+    "component": "late_interest",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 2063632
+ },
+ {
+  "case": "pack-notice-delay-ends-saturday",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-09-22",
+    "detail": "2025-09-12:2025-09-20",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "delay_not_expired:2025-09-12:2025-09-22",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-22",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "delay_not_expired:2025-09-12:2025-09-22",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-22",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-two-pending-same-day",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-1",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-2",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-20:matched,payment_pending:2025-09-20:matched",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-20:matched,payment_pending:2025-09-20:matched",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-pending-after-delay",
+  "computable": true,
+  "interest_minor": 160130,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "payment_pending",
+    "date": "2025-10-05",
+    "detail": "matched:PAY-4"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 2214322
+ },
+ {
+  "case": "pack-beyond-three-payments",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-19",
+    "detail": "matched:PAY-1",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-2",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-21",
+    "detail": "matched:PAY-3",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-22",
+    "detail": "matched:PAY-4",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payments_beyond_three:4",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payments_beyond_three:4",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-two-loans-taken-back",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   },
+   {
+    "id": "PRO-2023-8",
+    "ref": "N° PRO-2023-8"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1870358",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "several_loans_taken_back",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "several_loans_taken_back",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "contractual_indemnity",
+    "detail": "several_loans_taken_back",
+    "item_id": "PRO-2023-8",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "several_loans_taken_back",
+    "item_id": "PRO-2023-8",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-payment-date-straddles",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_date:2025-09-25:2025-09-22",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_date:2025-09-25:2025-09-22",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-notice-before-start-undetermined",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "before_servicing_start:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "before_servicing_start:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-regularised-later-not-justified",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-11-20",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-11-20",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-schedule-missing-not-monthly",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "schedule_missing",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "schedule_missing",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "contractual_interest",
+    "detail": "not_monthly",
+    "item_id": "PRO-2022-7",
+    "reason": "schedule_missing",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-indemnity-clause-base-outside",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "contract_terms.contractual_indemnity.base",
+    "item_id": "PRO-2022-7",
+    "reason": "input_not_allowed",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-two-loans-other-regularised",
+  "computable": true,
+  "interest_minor": 20234,
+  "items": [
+   {
+    "id": "PRO-A",
+    "ref": "N° PRO-A"
+   },
+   {
+    "id": "PRO-B",
+    "ref": "N° PRO-B"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-10-14",
+    "detail": "2025-09-12",
+    "item_id": "PRO-A"
+   },
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-18",
+    "detail": "2025-09-10",
+    "item_id": "PRO-B"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-A"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "60000",
+    "item_id": "PRO-B"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1980592
+ },
+ {
+  "case": "pack-regularised-earlier-not-justified",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-regularised-between-not-justified",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-11-20",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-11-20",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-two-loans-notice-extended",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   },
+   {
+    "id": "PRO-2023-8",
+    "ref": "N° PRO-2023-8"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1870358",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-10-27",
+    "detail": "2025-10-10:2025-10-25",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "later_notice:2025-10-10:2025-10-27",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "later_notice:2025-10-10:2025-10-27",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-regularised-tape-earlier",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "tape_acceleration_superseded",
+    "date": "2025-06-01",
+    "detail": "2025-09-30",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "tape_event_ignored",
+    "component": "late_interest",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-regularised-same-day-tape-last",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "tape_event_ignored",
+    "component": "late_interest",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-regularised-same-day-not-justified-first",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-regularised-same-day-not-justified-last",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "no_notice",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-later-notice-same-day",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "later_notice:2025-09-15:2025-10-15",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "later_notice:2025-09-15:2025-10-15",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-earlier-notice-running",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "earlier_notice:2025-09-15:2025-10-15",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-10-01",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "earlier_notice:2025-09-15:2025-10-15",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_not_justified",
+    "since": "2025-10-01",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-other-notice-complied",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "other_notice_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15:2025-09-11",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-other-notice-complied-same-day",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "other_notice_regularised",
+    "date": "2025-09-23",
+    "detail": "2025-09-15:2025-09-11",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-other-notice-undetermined",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-1",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-20:matched,other_notice:2025-09-15:2025-09-23",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-20:matched,other_notice:2025-09-15:2025-09-23",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-same-day-two-notices",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-20",
+    "detail": "matched:PAY-1",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-20:matched",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-20:matched,other_notice:2025-09-15:2025-09-23",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-20:matched",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-20:matched,other_notice:2025-09-15:2025-09-23",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-notice-nothing-due",
+  "computable": true,
+  "interest_minor": 25580,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_nothing_due",
+    "date": "2025-09-23",
+    "detail": "2025-09-08:2025-09-08",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1981627
+ },
+ {
+  "case": "pack-other-notice-nothing-due",
+  "computable": true,
+  "interest_minor": 25580,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-09-22",
+    "detail": "2025-09-12:2025-09-20",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "other_notice_nothing_due",
+    "date": "2025-09-23",
+    "detail": "2025-09-08:2025-09-12:2025-09-08",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1981627
+ },
+ {
+  "case": "pack-notice-before-start-nothing-due",
+  "computable": true,
+  "interest_minor": 25580,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_nothing_due",
+    "date": "2025-08-29",
+    "detail": "2025-08-14:2025-08-20",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1981627
+ },
+ {
+  "case": "pack-other-notice-no-receipt",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "other_notice_no_receipt:2025-09-12",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "other_notice_no_receipt:2025-09-12",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-other-notice-no-receipt-complied",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "other_notice_no_receipt:2025-09-12",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "other_notice_no_receipt:2025-09-12",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-other-notice-no-receipt-sent-after",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "other_notice_no_receipt:2025-10-05",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "other_notice_no_receipt:2025-10-05",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-pending-before-receipt-or-paid",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-12",
+    "detail": "matched:P",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-12:matched,nothing_due:2025-09-15:2025-09-15:paid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-12:matched,nothing_due:2025-09-15:2025-09-15:paid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-pending-before-receipt-or-unpaid",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-12",
+    "detail": "matched:P",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-12:matched,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-12:matched,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-pending-booked-before-receipt-valued-in-delay",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_pending",
+    "date": "2025-09-12",
+    "detail": "matched:P",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_pending:2025-09-12:matched,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_pending:2025-09-12:matched,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-before-start-interest-either-paid",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-08-25",
+    "detail": "2025-08-08:2025-08-23",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:paid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:paid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-before-start-interest-capital-paid",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-08-25",
+    "detail": "2025-08-08:2025-08-23",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-before-start-interest-partly-paid",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "notice_delay_extended",
+    "date": "2025-08-25",
+    "detail": "2025-08-08:2025-08-23",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:paid_or_unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:paid_or_unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-other-notice-before-start-interest-capital-paid",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "before_servicing_start:2025-09-22,nothing_due:2025-08-08:2025-08-20:unpaid,other_notice:2025-08-08:2025-09-22",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "before_servicing_start:2025-09-22,nothing_due:2025-08-08:2025-08-20:unpaid,other_notice:2025-08-08:2025-09-22",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
   "case": "example-3.d1+legal_date_missing",
   "computable": false,
   "interest_minor": null,
@@ -284,6 +2365,27 @@
   "reasons": [
    {
     "reason": "legal_date_missing",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-example-2.d1+schedule_mismatch",
+  "computable": false,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [],
+  "reasons": [
+   {
+    "item_id": "PRO-2022-7",
+    "reason": "schedule_mismatch",
     "state": "blocked"
    }
   ],

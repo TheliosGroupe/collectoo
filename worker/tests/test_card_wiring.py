@@ -42,7 +42,30 @@ _BORN = re.compile(
 #: the provisional rate gap (replay `_rate`), a stream stop's note (replay `_stops`), the hors
 #: calcul causes that are no event (rules.hors_calcul: `public_body`, `rate_type`; the events' are
 #: read from the committed packs and UNIVERSAL_HORS_CALCUL).
-_BY_HAND = {"rate_missing", "stopped", "public_body", "rate_type"}
+_BY_HAND = {
+    "rate_missing",
+    "stopped",
+    "public_body",
+    "rate_type",
+    # M3b-3: an acceleration's outcome (replay `_acceleration_status`), a move's note (readings,
+    # through
+    # `out.notes`), a term recorded « non » (`code = "term_false" if … else "term_missing"`)
+    "acceleration_undetermined",
+    "payment_moved",
+    "term_false",
+    # M3b-3 review round 1: the notes `_decide` gathers per loan (`st.notes += ((code, …),)`)
+    "acceleration_regularised",
+    "notice_delay_extended",
+    # review round 3: a seller's acceleration superseded by one decided on its notice
+    # (`_Loan.outcome`)
+    "tape_acceleration_superseded",
+    # review round 5: one regularised by another notice of the loan complied with (`_decide_day`:
+    # `code = "other_notice_regularised" if … else "acceleration_regularised"`)
+    "other_notice_regularised",
+    # review round 6: no instalment unpaid at a notice's receipt (`_decide_day`, the same way)
+    "acceleration_nothing_due",
+    "other_notice_nothing_due",
+}
 #: Never on a row: a stream not yet started is no reason (replay `_stream` skips it).
 _NOT_WRITTEN = {"not_started"}
 
@@ -130,6 +153,70 @@ CASES = (
     "b2b_invoice/no-clause-before-ecb",
     "b2b_invoice/cgv-below-floor",
     "b2b_invoice/flat-indemnity-dispute",
+    # M3b-3: the professional loan's reasons and notes
+    "professional_loan/pack-notice-none",
+    "professional_loan/pack-notice-not-expired",
+    "professional_loan/pack-later-notice",
+    "professional_loan/pack-regularised",
+    "professional_loan/pack-pending-matched",
+    "professional_loan/pack-pending-direct-refused",
+    "professional_loan/pack-taken-back-reallocated",
+    "professional_loan/pack-moves-beyond-three",
+    "professional_loan/pack-two-loans-pending",
+    "professional_loan/pack-capitalisation-clause-false",
+    "professional_loan/pack-capitalisation-clause-absent",
+    "professional_loan/pack-l622-28-short-loan",
+    # M3b-3 review round 1: every reason, token and note the round added or reworded
+    "professional_loan/pack-l622-28-liquidation",
+    "professional_loan/pack-l622-28-redressement",
+    "professional_loan/pack-no-late-clause",
+    "professional_loan/pack-notice-delay-ends-saturday",
+    "professional_loan/pack-two-pending-same-day",
+    "professional_loan/pack-pending-after-delay",
+    "professional_loan/pack-beyond-three-payments",
+    "professional_loan/pack-two-loans-taken-back",
+    "professional_loan/pack-payment-date-straddles",
+    "professional_loan/pack-notice-before-start-undetermined",
+    "professional_loan/pack-regularised-later-not-justified",
+    "professional_loan/pack-schedule-missing-not-monthly",
+    "professional_loan/pack-indemnity-clause-base-outside",
+    "professional_loan/pack-two-loans-other-regularised",
+    # review round 2: superseded accelerations, the extension note of the loan's own later notice
+    "professional_loan/pack-regularised-earlier-not-justified",
+    "professional_loan/pack-regularised-between-not-justified",
+    "professional_loan/pack-two-loans-notice-extended",
+    # review round 3: a seller's acceleration superseded (said), the same day's ours and the
+    # tape's, a later notice received the same day
+    "professional_loan/pack-regularised-tape-earlier",
+    "professional_loan/pack-regularised-same-day-tape-last",
+    "professional_loan/pack-regularised-same-day-not-justified-first",
+    "professional_loan/pack-regularised-same-day-not-justified-last",
+    "professional_loan/pack-later-notice-same-day",
+    # review round 5: another notice of the loan — running on the acceleration's date though
+    # received before its notice, complied with within its delay, or read both ways
+    "professional_loan/pack-earlier-notice-running",
+    "professional_loan/pack-other-notice-complied",
+    "professional_loan/pack-other-notice-complied-same-day",
+    "professional_loan/pack-other-notice-undetermined",
+    "professional_loan/pack-same-day-two-notices",
+    # review round 6: no instalment unpaid at a notice's receipt (its own, another's, before our
+    # start); another notice without a recorded receipt
+    "professional_loan/pack-notice-nothing-due",
+    "professional_loan/pack-other-notice-nothing-due",
+    "professional_loan/pack-notice-before-start-nothing-due",
+    "professional_loan/pack-other-notice-no-receipt",
+    "professional_loan/pack-other-notice-no-receipt-complied",
+    # review round 7: a notice without a recorded receipt sent after the acceleration; the readings
+    # finding nothing due at the receipt beside « paid » or « unpaid » (pending money before the
+    # receipt, the before-start opening read both ways, another notice's)
+    "professional_loan/pack-other-notice-no-receipt-sent-after",
+    "professional_loan/pack-pending-before-receipt-or-paid",
+    "professional_loan/pack-pending-before-receipt-or-unpaid",
+    "professional_loan/pack-pending-booked-before-receipt-valued-in-delay",
+    "professional_loan/pack-before-start-interest-either-paid",
+    "professional_loan/pack-before-start-interest-capital-paid",
+    "professional_loan/pack-before-start-interest-partly-paid",
+    "professional_loan/pack-other-notice-before-start-interest-capital-paid",
 )
 
 
@@ -138,7 +225,15 @@ def _rows() -> list[dict[str, Any]]:
     blocked = _row(
         GOLDEN / "b2b_invoice" / "example-3.d1.yaml", engine_db.Block("legal_date_missing")
     )
-    return [*rows, {**blocked, "case": "example-3.d1+legal_date_missing"}]
+    mismatch = _row(
+        GOLDEN / "professional_loan" / "pack-example-2.d1.yaml",
+        engine_db.Block("schedule_mismatch", "", "PRO-2022-7"),
+    )
+    return [
+        *rows,
+        {**blocked, "case": "example-3.d1+legal_date_missing"},
+        {**mismatch, "case": "pack-example-2.d1+schedule_mismatch"},
+    ]
 
 
 def test_the_card_fixture_is_the_summary_s_rows() -> None:
@@ -161,3 +256,77 @@ def test_the_fixture_holds_each_notice_reason_as_a_note_and_a_blocked_row() -> N
         assert rows[case]["status"] == "ok"
         assert code in {n["code"] for n in rows[case]["notes"]}
     assert rows["example-3.d1+legal_date_missing"]["status"] == "blocked"
+
+
+def _returns(function: str, path: Path) -> set[str]:
+    """The string causes a function returns (`return "x"` or `return f"x:…"`)."""
+    text = path.read_text(encoding="utf-8")
+    body = text[text.index(f"def {function}(") :]
+    body = body[: body.index("\ndef ", 1)]
+    return set(re.findall(r'return f?"([a-z_]+)', body))
+
+
+def test_every_acceleration_cause_and_reading_token_is_worded_on_the_card() -> None:
+    """M3b-3 (brief B6): `acceleration_not_justified` carries the rule's named cause and
+    `acceleration_undetermined` the tokens of what decides; each is worded in `card.ts`
+    (`accelerationCause`, `readingToken`) and listed there (ACCELERATION_CAUSES, READING_TOKENS): a
+    cause added on one side only fails."""
+    causes = _returns("acceleration_cause", SRC / "engine" / "rules.py")
+    assert causes == {
+        "no_notice",
+        "notice_not_found",
+        "notice_from_tape",
+        "other_loan",
+        "no_receipt",
+        "notice_without_delay",
+        "notice_delay_zero",
+        "delay_not_expired",
+        "later_notice",
+        "earlier_notice",  # review round 5
+    }
+    readings_src = (SRC / "engine" / "readings.py").read_text(encoding="utf-8")
+    tokens = set(re.findall(r'f?"([a-z_]+):\{', readings_src)) | set(
+        re.findall(r'detail=f?"([a-z_]+)', readings_src)
+    )
+    tokens |= set(
+        re.findall(r'detail=f?"([a-z_]+)', (SRC / "engine" / "replay.py").read_text("utf-8"))
+    )
+    assert {"several_loans_undetermined", "readings_beyond_budget"} <= tokens  # review round 1
+    assert "other_notice" in tokens  # review round 5: readings.other_notice's f-string
+    assert "other_notice_no_receipt" in tokens  # review round 6: replay `_readings`
+    assert "nothing_due" in tokens  # review round 7: readings.combine's f-string
+    tokens |= {"before_servicing_start"}  # readings.combine's f-string
+    tokens -= {"pending"}  # `pending:<id>:<date>`: a reading's own cash id, never a token
+    text = CARD.read_text(encoding="utf-8")
+
+    def listed(name: str) -> set[str]:
+        body = text[text.index(f"export const {name}") :]
+        return set(re.findall(r'"([a-z_]+)"', body[: body.index("] as const")]))
+
+    def worded(function: str) -> set[str]:
+        body = text[text.index(f"export function {function}") :]
+        body = body[: body.index("\n}\n")]
+        return set(re.findall(r'case "([a-z_]+)":', body))
+
+    assert listed("ACCELERATION_CAUSES") == causes == worded("accelerationCause")
+    assert tokens <= listed("READING_TOKENS") == worded("readingToken"), tokens - worded(
+        "readingToken"
+    )
+
+
+def test_every_note_a_golden_case_writes_is_listed_in_the_card_s_note_codes() -> None:
+    """Review round 3 (card mutant C3, a note code dropped from `NOTE_CODES`): the vitest « words
+    every note the replay writes in French » reads `card.ts`'s `NOTE_CODES`, which says it lists the
+    note codes the replay and the loader write. Every note a golden case expects (the engine writes
+    each: `golden run`, 0 diffs) and every note of the card's fixture is listed there."""
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index("export const NOTE_CODES") :]
+    listed = set(re.findall(r'"([a-z_]+)"', body[: body.index("] as const")]))
+    written: set[str] = set()
+    for path in golden.case_paths():
+        written |= {n["code"] for n in golden.read_case(path).expected.get("notes", ())}
+    written |= {n["code"] for r in _rows() for n in r["notes"]}
+    assert {"tape_acceleration_superseded", "acceleration_regularised", "below_floor"} <= written
+    assert "other_notice_regularised" in written  # review round 5
+    assert {"acceleration_nothing_due", "other_notice_nothing_due"} <= written  # review round 6
+    assert written - listed == set(), sorted(written - listed)

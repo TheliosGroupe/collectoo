@@ -1,0 +1,55 @@
+# Review round 7 (new:before-start-opening-capital-paid-read-as-nothing-due; the verifier's probe q6): MED-0
+# received 2025-08-08, before #38 fell due (2025-08-10) and before our start (2025-08-20), with 15 days (extended to
+# Monday 2025-08-25). Our opening: principal 19 560,47 (the capital remaining after #38: #38's capital paid) and contract
+# interest 71,45 unpaid; no payment. On 2deaa2c the « upper bound » took #38's capital (853,90) off the arrears at our
+# start although the opening shows it paid: 71,45 − 853,90 < 0, « nothing due » in every reading, the acceleration not
+# counted with « aucune échéance […] n'était impayée à la reprise » (19 887,72 €). The capital taken off is now at most
+# the capital unpaid in the opening (0 here): the 71,45 € is #38's interest (nothing due at the receipt unpaid at our
+# start) or an older instalment's — #37 fell due 2025-07-10 — unpaid at our start and still on the last day (unpaid).
+# The readings differ (brief B2): undetermined, `before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:
+# unpaid`. By hand at 2025-12-31: the schedule ends at the acceleration: 19 560,47 + 71,45 + #39's 68,46 = 19 700,38 €.
+# TO VALIDATE.
+schema: golden-case/1
+case: pack-before-start-interest-capital-paid
+status: TO_VALIDATE
+source: "M3b-3 review round 7 (new:before-start-opening-capital-paid-read-as-nothing-due); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+    - {item: PRO-2022-7, component: contractual_interest, date: 2025-08-20, amount: "71.45"}
+  cash: []
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-0, kind: formal_notice, date: 2025-08-08, details: {received_on: "2025-08-08", method: lrar, regularisation_days: 15}}
+    - {id: DT-0, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-0}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+  charges: []
+  lines: []
+  totals: {principal: "19560.47", interest: "139.91", indemnity: "0.00", total: "19700.38"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "before_servicing_start:2025-08-25,nothing_due:2025-08-08:2025-08-20:unpaid"}
+  notes:
+    - {code: notice_delay_extended, item: PRO-2022-7, date: 2025-08-25, detail: "2025-08-08:2025-08-23"}
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}

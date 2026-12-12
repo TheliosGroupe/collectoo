@@ -123,10 +123,15 @@ def test_every_fixture_reference_is_quoted_from_design_3_1(base: str) -> None:
 
 def test_the_fixtures_are_not_rule_packs() -> None:
     """worker/rule_packs/ holds the packs committed slice by slice (design §17): since M3b-1 the
-    b2b_invoice pack, since M3b-2 the b2c_invoice pack too, never a fixture (whose label says
-    so)."""
+    b2b_invoice pack, since M3b-2 the b2c_invoice pack, since M3b-3 the professional_loan pack
+    (r1, and r2 from its review round 1), never a fixture (whose label says so)."""
     committed = rule_packs.load_dir(rule_packs.RULE_PACKS)
-    assert [p.code for p in committed] == ["b2b_invoice.commercial_b2b", "b2c_invoice.consumer_b2c"]
+    assert [(p.code, p.revision) for p in committed] == [
+        ("b2b_invoice.commercial_b2b", 1),
+        ("b2c_invoice.consumer_b2c", 1),
+        ("professional_loan.professional_credit", 1),
+        ("professional_loan.professional_credit", 2),
+    ]
     assert all("fixture" not in p.label_fr for p in committed)
     assert {p.document_sha256 for p in committed}.isdisjoint(
         _load(VALID / path).document_sha256 for path in BASES.values()

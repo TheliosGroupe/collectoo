@@ -3,7 +3,17 @@
 import { useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { buttonClass, inlineButtonClass, inputClass } from "@/components/ui";
-import { EVENT_KINDS, type FormPack, eventDateLabel, eventEffect, eventKindLabel } from "@/lib/calc/card";
+import {
+  EVENT_KINDS,
+  type FormPack,
+  type NoticeChoice,
+  eventDateLabel,
+  eventEffect,
+  eventKindLabel,
+  isLoanPack,
+  noticeChoices,
+  noticeLabel,
+} from "@/lib/calc/card";
 import { recordAccountEvent, voidAccountEvent } from "./calc-actions";
 
 type Doc = { id: string; file_name: string };
@@ -14,6 +24,11 @@ type Doc = { id: string; file_name: string };
  * detail the engine reads (a judge's delay with a reduced rate or payments on capital first: hors calcul; an
  * acknowledgement and a court claim from the pack's prescriptions, M3b-2). Saved, the
  * form empties (resetOnSuccess and its state): a second click never records the same fact twice.
+ *
+ * On a loan pack (M3b-3, brief B7): a notice records the delay it gave the debtor (0 to 365 days, needed for a
+ * déchéance du terme); an acceleration names its « Mise en demeure préalable », required, chosen among the file's live
+ * notices recorded with their document and dated on or before the acceleration (re-filtered when the date changes), or
+ * « Aucune », which says the déchéance will not be counted.
  */
 export function FactForm({
   accountId,
@@ -22,6 +37,7 @@ export function FactForm({
   today,
   idempotencyKey,
   pack,
+  notices = [],
 }: {
   accountId: string;
   lastEventId: string | null;
@@ -29,21 +45,43 @@ export function FactForm({
   today: string;
   idempotencyKey: string;
   pack: FormPack | null;
+  notices?: NoticeChoice[];
 }) {
   const [kind, setKind] = useState("");
   const [day, setDay] = useState("");
   const [delayTo, setDelayTo] = useState("");
   const [reducedRate, setReducedRate] = useState(false);
   const [capitalFirst, setCapitalFirst] = useState(false);
-  const details =
-    kind === "judicial_delay" ? { from: day, to: delayTo, reduced_rate: reducedRate, capital_first: capitalFirst } : {};
-  const effect = kind && day ? eventEffect(kind, day, details, pack) : null;
+  const [regularisation, setRegularisation] = useState("");
+  const [notice, setNotice] = useState("");
+  const loan = isLoanPack(pack?.code);
+  const choices = noticeChoices(notices, day);
+  const details: Record<string, unknown> =
+    kind === "judicial_delay"
+      ? { from: day, to: delayTo, reduced_rate: reducedRate, capital_first: capitalFirst }
+      : kind === "formal_notice" && /^\d{1,3}$/.test(regularisation)
+        ? { regularisation_days: Number(regularisation) }
+        : kind === "acceleration" && notice && notice !== "none"
+          ? { notice_event_id: notice }
+          : {};
+  const waitsForNotice = loan && kind === "acceleration" && notice === "";
+  // the chosen notice's own checks (review round 1, UI-9): a notice without receipt or delay, or one whose delay is not
+  // over by the date, is said before saving
+  const chosen = kind === "acceleration" ? (notices.find((n) => n.id === notice) ?? null) : null;
+  const effect = kind && day && !waitsForNotice ? eventEffect(kind, day, details, pack, chosen) : null;
+  const changeDay = (value: string) => {
+    setDay(value);
+    // a notice dated after the new date is no longer a choice (B7): the select starts again from « Choisissez… »
+    if (notice && notice !== "none" && !noticeChoices(notices, value).some((n) => n.id === notice)) setNotice("");
+  };
   const clear = () => {
     setKind("");
     setDay("");
     setDelayTo("");
     setReducedRate(false);
     setCapitalFirst(false);
+    setRegularisation("");
+    setNotice("");
   };
   return (
     <ActionForm
@@ -73,7 +111,7 @@ export function FactForm({
         </label>
         <label className="flex flex-col gap-1">
           {kind ? eventDateLabel(kind) : "Date retenue"}
-          <input type="date" name="event_date" max={today} value={day} onChange={(e) => setDay(e.target.value)} required className={inputClass} />
+          <input type="date" name="event_date" max={today} value={day} onChange={(e) => changeDay(e.target.value)} required className={inputClass} />
         </label>
         {kind === "formal_notice" ? (
           <>
@@ -92,7 +130,45 @@ export function FactForm({
                 <option value="unknown">Inconnu</option>
               </select>
             </label>
+            {loan ? (
+              <label className="flex flex-col gap-1">
+                Délai de régularisation laissé (jours), nécessaire pour une déchéance du terme
+                <input
+                  type="number"
+                  name="regularisation_days"
+                  min={0}
+                  max={365}
+                  step={1}
+                  inputMode="numeric"
+                  value={regularisation}
+                  onChange={(e) => setRegularisation(e.target.value)}
+                  className={inputClass}
+                  data-testid="fact-regularisation-days"
+                />
+              </label>
+            ) : null}
           </>
+        ) : null}
+        {kind === "acceleration" && loan ? (
+          <label className="flex flex-col gap-1 sm:col-span-2">
+            Mise en demeure préalable
+            <select
+              name="notice_event_id"
+              value={notice}
+              onChange={(e) => setNotice(e.target.value)}
+              required
+              className={inputClass}
+              data-testid="fact-notice"
+            >
+              <option value="">Choisissez…</option>
+              {choices.map((n) => (
+                <option key={n.id} value={n.id}>
+                  {noticeLabel(n)}
+                </option>
+              ))}
+              <option value="none">Aucune — la déchéance ne sera pas comptée</option>
+            </select>
+          </label>
         ) : null}
         {kind === "judgment" ? (
           <>

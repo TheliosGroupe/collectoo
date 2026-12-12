@@ -866,10 +866,22 @@ def test_capitalisation_comes_a_whole_year_after_the_first_day_under_both_offset
 ) -> None:
     """C. civ. 1343-2 « … dus au moins pour une année entière … »: the late stream capitalises a
     whole year after its first day (the acceleration, plus the offset), then a whole year after
-    each capitalisation — never a day early under either offset."""
+    each capitalisation — never a day early under either offset. The opening is the schedule's
+    capital not yet due at our start plus `principal` of arrears, unpaid throughout, so the
+    acceleration counts whatever the notice's delay reads (M3b-3 review round 1: an opening below
+    the capital not yet due showed no arrears, and a delay moved over Easter to a later instalment
+    read the notice regularised — a world the property does not describe)."""
+    start = date(2023, 1, 15)
+    lines = sched.rebuild(
+        "P-1",
+        principal_minor=5_000_000,
+        rate_micro=4_200_000,
+        months=60,
+        first_due=date(2022, 7, 10),
+    )
     facts = pro(
-        start=date(2023, 1, 15),
-        principal=principal,
+        start=start,
+        principal=sched.capital_after_last_due(lines, start) + principal,
         events=loan_events(trigger - timedelta(days=18), trigger, days=8),
     )
     through = data.draw(days(trigger, date(2028, 6, 30)))

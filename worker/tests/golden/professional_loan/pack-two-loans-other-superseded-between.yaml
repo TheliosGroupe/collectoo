@@ -1,0 +1,80 @@
+# Review round 3 (new:superseded-after-another-loans-reading, the fix's own mutants): as
+# pack-two-loans-other-superseded-after, with a first acceleration of PRO-B on NB, AB1 of 2025-09-20 (NB's delay ran to
+# 2025-09-18; P1 paid #1 on 2025-09-12: regularised), before ops's AB0, now of 2025-09-25 without a notice, and AB of
+# 2025-10-25 on NB (regularised). In the file AB supersedes AB0 (dated before it): PRO-B runs on its schedule. When
+# PRO-A's AA (2025-10-20) is read, only AB1 is decided so far; AB0 is superseded all the same — by PRO-B's first
+# acceleration justified by its notice dated on or after AA's day (AB, here its last; review round 4), not its first
+# (AB1) — so the reading runs PRO-B on its schedule as the file does: P2 (2025-10-08) pays PRO-B's #2 first and PRO-A's
+# #39 but for one cent, AA counts. By hand, as
+# pack-two-loans-other-superseded: indemnity 5 % × 18 769,05 = 938,4525 → 938,45 €; late interest 18 703,59 × 7,2 % ×
+# 71 / 365 = 261,9527… → 261,95; total 20 779,45 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-two-loans-other-superseded-between
+status: TO_VALIDATE
+source: "M3b-3 review round 3 (new:superseded-after-another-loans-reading); brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-A, kind: loan_principal, issue_date: 2022-06-01}
+    - {id: PRO-B, kind: loan_principal, issue_date: 2021-01-01}
+  openings:
+    - {item: PRO-A, component: principal, date: 2025-08-20, amount: "19560.47"}
+    - {item: PRO-B, component: principal, date: 2025-08-20, amount: "1000.00"}
+  cash:
+    - {id: P1, date: 2025-09-12, amount: "105.00"}
+    - {id: P2, date: 2025-10-08, amount: "1030.34"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule:
+    - {item: PRO-A, seq: 38, due_date: 2025-08-10, capital: "853.90", interest: "71.45", crd_after: "19560.47"}
+    - {item: PRO-A, seq: 39, due_date: 2025-09-10, capital: "856.89", interest: "68.46", crd_after: "18703.58"}
+    - {item: PRO-A, seq: 40, due_date: 2025-10-10, capital: "859.89", interest: "65.46", crd_after: "17843.69"}
+    - {item: PRO-A, seq: 41, due_date: 2025-11-10, capital: "862.90", interest: "62.45", crd_after: "16980.79"}
+    - {item: PRO-A, seq: 42, due_date: 2025-12-10, capital: "865.92", interest: "59.43", crd_after: "16114.87"}
+    - {item: PRO-A, seq: 43, due_date: 2026-01-10, capital: "868.95", interest: "56.40", crd_after: "15245.92"}
+    - {item: PRO-B, seq: 1, due_date: 2025-09-05, capital: "100.00", interest: "5.00", crd_after: "900.00"}
+    - {item: PRO-B, seq: 2, due_date: 2025-10-05, capital: "100.00", interest: "5.00", crd_after: "800.00"}
+    - {item: PRO-B, seq: 3, due_date: 2025-11-05, capital: "100.00", interest: "5.00", crd_after: "700.00"}
+    - {item: PRO-B, seq: 4, due_date: 2025-12-05, capital: "100.00", interest: "5.00", crd_after: "600.00"}
+    - {item: PRO-B, seq: 5, due_date: 2026-01-05, capital: "100.00", interest: "5.00", crd_after: "500.00"}
+  events:
+    - {id: NB, kind: formal_notice, date: 2025-09-10, item: PRO-B, details: {received_on: "2025-09-10", method: lrar, regularisation_days: 8}}
+    - {id: AB1, kind: acceleration, date: 2025-09-20, item: PRO-B, details: {notice_event_id: NB}}
+    - {id: AB0, kind: acceleration, date: 2025-09-25, item: PRO-B, details: {}}
+    - {id: AB, kind: acceleration, date: 2025-10-25, item: PRO-B, details: {notice_event_id: NB}}
+    - {id: NA, kind: formal_notice, date: 2025-09-12, item: PRO-A, details: {received_on: "2025-09-12", method: lrar, regularisation_days: 32}}
+    - {id: AA, kind: acceleration, date: 2025-10-20, item: PRO-A, details: {notice_event_id: NA}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges:
+    - {item: PRO-A, component: contractual_indemnity, date: 2025-10-20, base: "18769.05", percent: "5", amount: "938.45"}
+  allocations:
+    - cash: P1
+      lines:
+        - {item: PRO-B, component: contractual_interest, amount: "5.00"}
+        - {item: PRO-B, component: principal, amount: "100.00"}
+    - cash: P2
+      lines:
+        - {item: PRO-B, component: contractual_interest, amount: "5.00"}
+        - {item: PRO-B, component: principal, amount: "100.00"}
+        - {item: PRO-A, component: contractual_interest, amount: "68.46"}
+        - {item: PRO-A, component: principal, amount: "856.88"}
+  lines:
+    - {item: PRO-A, component: late_interest, from: 2025-10-21, to: 2025-12-31, days: 71, base: "18703.59", rate: "7.2", amount: "261.95"}
+  totals: {principal: "19503.59", interest: "337.41", indemnity: "938.45", total: "20779.45"}
+  statuses: []
+  notes:
+    - {code: acceleration_regularised, item: PRO-B, date: 2025-09-18, detail: "2025-09-10"}
+    - {code: not_yet_due_capital, item: PRO-B, component: principal, date: 2025-12-31, detail: "60000"}

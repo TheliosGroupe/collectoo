@@ -104,23 +104,259 @@ def acceleration_requires(content: Mapping[str, Any]) -> Mapping[str, Any] | Non
     return None
 
 
+def _nominal_last_day(notice: Event, requires: Mapping[str, Any]) -> date | None:
+    days = notice.details.get(requires["with"])
+    receipt = received_on(notice)
+    if days is None or receipt is None:
+        return None
+    return receipt + timedelta(days=int(days))
+
+
+def _next_working_day(day: date, working_day: Callable[[date], bool] | None) -> date:
+    while working_day is not None and not working_day(day):
+        day += ONE_DAY
+    return day
+
+
+def delay_last_day(
+    notice: Event,
+    requires: Mapping[str, Any],
+    working_day: Callable[[date], bool] | None = None,
+) -> date | None:
+    """The last day of a notice's delay: its receipt plus its regularisation days (None: no receipt
+    or no delay; a notice without a recorded receipt starts no delay, brief B2), extended to the
+    next working day when it falls on a closed day of `working_day`'s calendar (review round 1,
+    LAW-4: C. proc. civ. 642 al. 2 « Le délai qui expirerait normalement un samedi, un dimanche ou
+    un jour férié ou chômé est prorogé jusqu'au premier jour ouvrable suivant. », by analogy — the
+    conservative default, OQ-109)."""
+    last = _nominal_last_day(notice, requires)
+    return None if last is None else _next_working_day(last, working_day)
+
+
+def delay_extension(
+    notice: Event,
+    requires: Mapping[str, Any],
+    working_day: Callable[[date], bool] | None,
+) -> tuple[date, date] | None:
+    """(the nominal last day, the working day it is extended to) when the delay is extended."""
+    last = _nominal_last_day(notice, requires)
+    if last is None:
+        return None
+    extended = _next_working_day(last, working_day)
+    return None if extended == last else (last, extended)
+
+
+def acceleration_cause(  # noqa: PLR0911 - one cause per condition, in the order ops read them
+    acceleration: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None = None,
+    working_day: Callable[[date], bool] | None = None,
+) -> str | None:
+    """Why the notice an acceleration rests on does not justify it (M3b-3, brief B2; plan
+    docs/design/m3b-3-plan.md §5.2), None when it does: « […] une mise en demeure restée sans
+    effet, précisant le délai dont dispose le débiteur pour y faire obstacle […] » (Cass. 1re civ.
+    3 juin 2015). The acceleration names its notice (`no_notice`), a live notice of the file
+    (`notice_not_found`: `events` are the live ones), recorded with its document
+    (`notice_from_tape`), of this loan (`other_loan`), received (`no_receipt`), with a delay
+    (`notice_without_delay`, `notice_delay_zero`), expired before the acceleration
+    (`delay_not_expired:<received>:<last day>`). Another notice of the loan with a delay that had
+    not expired on the acceleration's date defeats it (`running_notice`): received on or after the
+    notice's receipt day (`later_notice:<received>:<last day>`; review round 1, UI-4 — a cause of
+    its own, CA Angers 16 juin 2026; round 3: the same day included), or before it
+    (`earlier_notice:<received>:<last day>`; review round 5: no text read decides, the conservative
+    default, OQ-106). Each last day is extended to the next working day of `working_day`'s
+    calendar (C. proc. civ. 642 by analogy; OQ-109)."""
+    notice_id = acceleration.details.get("notice_event_id")
+    if notice_id is None:
+        return "no_notice"
+    found = [e for e in events if e.id == notice_id and e.kind == requires["notice_event"]]
+    if not found:
+        return "notice_not_found"
+    notice = found[0]
+    if notice.source == "tape":
+        return "notice_from_tape"
+    if item_id is not None and not concerns(notice, item_id):
+        return "other_loan"
+    receipt = received_on(notice)
+    if receipt is None:
+        return "no_receipt"
+    days = notice.details.get(requires["with"])
+    if days is None:
+        return "notice_without_delay"
+    if int(days) == 0:
+        return "notice_delay_zero"
+    last = delay_last_day(notice, requires, working_day)
+    assert last is not None  # noqa: S101 - a receipt and a delay
+    if last >= acceleration.date:
+        return f"delay_not_expired:{receipt.isoformat()}:{last.isoformat()}"
+    other = running_notice(acceleration, notice, events, requires, item_id, working_day)
+    if other is not None:
+        got, end = received_on(other), delay_last_day(other, requires, working_day)
+        assert got is not None and end is not None  # noqa: S101 - a receipt and a delay
+        if got < receipt:
+            return f"earlier_notice:{got.isoformat()}:{end.isoformat()}"
+        return f"later_notice:{got.isoformat()}:{end.isoformat()}"
+    return None
+
+
+def _loan_notices(
+    notice: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None,
+) -> list[Event]:
+    """The loan's live notices recorded with their document (`item_id`: of this loan or the
+    file's) other than `notice`, stating a delay — received or not."""
+    return [
+        other
+        for other in events
+        if other.kind == requires["notice_event"]
+        and other.id != notice.id
+        and other.source != "tape"
+        and (item_id is None or concerns(other, item_id))
+        and other.details.get(requires["with"]) is not None
+    ]
+
+
+def sent_on(notice: Event) -> date:
+    """The sending day of a notice whose receipt is not recorded: its legal date — the database
+    dates a notice by its receipt, else by its sending (`private.account_event_details_ok`:
+    `event_date = coalesce(received_on, sent_on)`, one of them required)."""
+    return notice.date
+
+
+def unreceived_notice(
+    notice: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None = None,
+) -> Event | None:
+    """Review round 6 (new:other-notice-without-receipt-ignored): another notice of the loan
+    (`_loan_notices`), stating a delay, whose receipt is not recorded — the first sent (then by id:
+    notices sent the same day are worded alike), None when none is. An input the file does not
+    date is read both ways (brief B2). Received, it may defeat the acceleration: sent on or before
+    its date, its delay may run on that date (`running_notice`) or end before it
+    (`expired_notices` would read it); sent after it (review round 7,
+    new:no-receipt-lead-false-for-notice-sent-after-acceleration), it was received after it at
+    the earliest — its delay never ran on that date, but it is a later notice whose delay runs
+    past it (`running_notice`'s `later_notice`, OQ-106's later-notice default). Never received,
+    it starts no delay. Whatever the acceleration's own notice gives, the readings differ, so an
+    acceleration it reads is undetermined until its receipt is recorded — no text read decides
+    whether a notice sent without a recorded receipt started a delay (Cass. 1re civ. 8 janv. 2020,
+    18-23.252, held that the court of appeal could only deduce « […] que la clause résolutoire
+    avait été régulièrement mise en oeuvre » where it had found, first, the borrower the addressee
+    of the notice sent by registered letter « […] du 9 septembre 2015, dont l'avis de réception a
+    été signé » and, then, « […] régulièrement avisé de la déchéance du terme, par lettre
+    recommandée avec demande d'avis de réception du 1er septembre 2016, qu'il s'est abstenu de
+    réclamer aux services postaux […] »: the notice received, the acceleration's notification
+    unclaimed): the conservative default (claims less), « à vérifier » (OQ-106, founder question
+    33). The notice an acceleration rests on without a recorded receipt is its own cause
+    (`no_receipt`, brief B2: it claims less there). On db8e2b7 such a notice was never read."""
+    found = [
+        (sent_on(other), other.id, other)
+        for other in _loan_notices(notice, events, requires, item_id)
+        if received_on(other) is None
+    ]
+    return min(found, key=lambda x: x[:2])[2] if found else None
+
+
+def _other_notices(
+    notice: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None,
+    working_day: Callable[[date], bool] | None,
+) -> list[tuple[date, date, date, str, Event]]:
+    """The loan's other notices stating a delay (`_loan_notices`) whose receipt is recorded:
+    (last day — extended past a closed day —, nominal last day, receipt, id, notice) each. Those
+    without a recorded receipt are `unreceived_notice`'s (review round 6)."""
+    found: list[tuple[date, date, date, str, Event]] = []
+    for other in _loan_notices(notice, events, requires, item_id):
+        got = received_on(other)
+        if got is None:
+            continue
+        end = delay_last_day(other, requires, working_day)
+        nominal = _nominal_last_day(other, requires)
+        assert end is not None and nominal is not None  # noqa: S101 - a receipt and a delay
+        found.append((end, nominal, got, other.id, other))
+    return found
+
+
+def running_notice(  # noqa: PLR0913, PLR0917 - the acceleration, its notice, the facts, the calendar
+    acceleration: Event,
+    notice: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None = None,
+    working_day: Callable[[date], bool] | None = None,
+) -> Event | None:
+    """The other notice that defeats an acceleration resting on `notice` (`acceleration_cause`'s
+    `later_notice` or `earlier_notice`), None when none does: of the loan's other notices
+    (`_other_notices`), one whose delay's last day is on or after the acceleration's date — the
+    debtor still held it then. Review round 2: the one notice the cause and its extension note
+    (`notice_delay_extended`) both read, never another loan's notice received the same day.
+
+    Received on or after `notice`'s receipt day: CA Angers 16 juin 2026 (21/01605) held a new
+    acceleration not acquired while the creditor's later notice's delay ran; review round 3: one
+    received the same day is read so too — no text read says it is not « postérieure » (the
+    conservative default, claims less: OQ-106, founder question 31). Review round 5
+    (new:other-notice-delay-default-claims-more): one received before it, its longer delay still
+    running, too — no text read decides it (the conservative default, claims less: OQ-106, founder
+    question 32); on 045af94 it was never read. Of several, the one whose delay ends last — a new
+    acceleration after the day the card names is then defeated by none — then the one needing no
+    extension (its own last day the latest: no « à vérifier » OQ-109 read for nothing), then the
+    one received last; the id only between notices alike in all three, whose words on the card are
+    the same."""
+    found = [
+        x
+        for x in _other_notices(notice, events, requires, item_id, working_day)
+        if x[0] >= acceleration.date
+    ]
+    return max(found, key=lambda x: x[:4])[4] if found else None
+
+
+def expired_notices(  # noqa: PLR0913, PLR0917 - the acceleration, its notice, the facts, the calendar
+    acceleration: Event,
+    notice: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None = None,
+    working_day: Callable[[date], bool] | None = None,
+) -> list[Event]:
+    """The other notices an acceleration resting on `notice` reads besides it (review round 5,
+    new:other-notice-delay-default-claims-more): of the loan's other notices (`_other_notices`),
+    each whose delay's last day is after `notice`'s own — the debtor still held it when that delay
+    ended — and before the acceleration's date (on or after it, it defeats the acceleration:
+    `running_notice`). The acceleration counts only when each was left without effect too; one
+    complied with makes it not counted (the loan runs on its schedule), one undetermined makes it
+    undetermined — no text read decides whether a notice complied with undoes an acceleration
+    resting on another left without effect (CA Angers 16 juin 2026, 21/01605, decides neither): the
+    conservative default (claims less), « à vérifier » (OQ-106, founder question 32). One whose
+    delay ended by `notice`'s last day is never read: the debtor held no delay past it. In the
+    order of their last days, receipts and ids."""
+    last = delay_last_day(notice, requires, working_day)
+    assert last is not None  # noqa: S101 - the caller checked the notice's receipt and delay
+    found = [
+        x
+        for x in _other_notices(notice, events, requires, item_id, working_day)
+        if last < x[0] < acceleration.date
+    ]
+    return [x[4] for x in sorted(found, key=lambda x: (x[0], x[2], x[3]))]
+
+
 def effective(
-    acceleration: Event, events: Sequence[Event], requires: Mapping[str, Any] | None
+    acceleration: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any] | None,
+    item_id: str | None = None,
+    working_day: Callable[[date], bool] | None = None,
 ) -> bool:
     if acceleration.source == "tape":
         return False
     if requires is None:
         return True
-    notice_id = acceleration.details.get("notice_event_id")
-    notices = [e for e in events if e.id == notice_id and e.kind == requires["notice_event"]]
-    if not notices or notices[0].source == "tape":
-        return False
-    notice = notices[0]
-    days = notice.details.get(requires["with"])
-    receipt = received_on(notice)
-    if days is None or receipt is None:
-        return False
-    return receipt + timedelta(days=int(days)) < acceleration.date
+    return acceleration_cause(acceleration, events, requires, item_id, working_day) is None
 
 
 def acceleration(
@@ -130,7 +366,7 @@ def acceleration(
     recorded = of_kind(events, "acceleration", item_id)
     if not recorded:
         return Blocked("not_started")
-    ok = [e for e in recorded if effective(e, events, requires)]
+    ok = [e for e in recorded if effective(e, events, requires, item_id)]
     if ok:
         return ok[0]
     if any(e.source != "tape" for e in recorded):
@@ -435,7 +671,12 @@ def input_faults(
 # -- the pack version (design §7.1) ----------------------------------------------------------------
 
 
-def select_version(
+def _covers_from(pack: Pack) -> date | None:
+    since = pack.content.get("coverage", {}).get("contract_date_from")
+    return None if since is None else _iso(since)
+
+
+def select_version(  # noqa: PLR0912 - one branch per applies_by
     packs: Sequence[Pack], facts: Facts, first: date, through: date
 ) -> Pack | Blocked:
     """The version the file is computed with. Several versions over the period with other rules
@@ -462,6 +703,10 @@ def select_version(
     chosen: list[Pack] = []
     for day in days:
         inforce = [v for v in versions if v.effective_from <= day]
+        if not inforce and by == "contract_date" and _covers_from(versions[0]) is not None:
+            # a contract before the pack's coverage: its first version says it is outside it (hors
+            # calcul `outside_coverage`, M3b-3), never « no pack »
+            inforce = versions[:1]
         if not inforce and by != "accrual_day":
             return Blocked("pack_version_missing")
         chosen.append(inforce[-1] if inforce else versions[0])

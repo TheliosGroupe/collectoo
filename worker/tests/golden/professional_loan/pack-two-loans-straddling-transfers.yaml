@@ -1,0 +1,54 @@
+# Review round 2 (the probe budget is each acceleration's): pack-two-loans-indemnity, whose two notices end on the same
+# day (2025-09-23), and three transfers of 10,00 € booked 2025-09-24 with value date 2025-09-23 — each straddles the
+# last day, so each acceleration is read 2 × 2 × 2 = 8 ways (Cass. 1re civ. 23 juin 1993; OQ-62). The 30,00 € pay
+# PRO-2022-7's #39 interest (68,46 − 30,00 = 38,46 left): in no reading is either notice's arrears paid, so both
+# accelerations count — the second one's eight readings are its own (on d060f11, « readings_beyond_budget:8 »). By
+# hand: PRO-2022-7 5 % × (19 560,47 + 38,46) = 979,9465 → 979,95 € on 2025-09-30; PRO-2023-8 5 % × (1 000,00 + 5,00 +
+# 2,50) = 50,375 → 50,38 € on 2025-10-31. TO VALIDATE.
+schema: golden-case/1
+case: pack-two-loans-straddling-transfers
+status: TO_VALIDATE
+source: "M3b-3 review round 2 (probe budget per acceleration); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+    - {id: PRO-2023-8, kind: loan_principal, issue_date: 2023-01-15}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+    - {item: PRO-2023-8, component: principal, date: 2025-08-20, amount: "1000.00"}
+  cash:
+    - {id: T1, date: 2025-09-24, value_date: 2025-09-23, amount: "10.00"}
+    - {id: T2, date: 2025-09-24, value_date: 2025-09-23, amount: "10.00"}
+    - {id: T3, date: 2025-09-24, value_date: 2025-09-23, amount: "10.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: 
+    - {item: PRO-2022-7, seq: 38, due_date: 2025-08-10, capital: "853.90", interest: "71.45", crd_after: "19560.47"}
+    - {item: PRO-2022-7, seq: 39, due_date: 2025-09-10, capital: "856.89", interest: "68.46", crd_after: "18703.58"}
+    - {item: PRO-2023-8, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: PRO-2023-8, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, item: PRO-2022-7, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-A, kind: acceleration, date: 2025-09-30, item: PRO-2022-7, details: {notice_event_id: MED-2}}
+    - {id: MED-B, kind: formal_notice, date: 2025-09-15, item: PRO-2023-8, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-B, kind: acceleration, date: 2025-10-31, item: PRO-2023-8, details: {notice_event_id: MED-B}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges:
+    - {item: PRO-2022-7, component: contractual_indemnity, date: 2025-09-30, base: "19598.93", percent: "5", amount: "979.95"}
+    - {item: PRO-2023-8, component: contractual_indemnity, date: 2025-10-31, base: "1007.50", percent: "5", amount: "50.38"}
+  statuses: []
