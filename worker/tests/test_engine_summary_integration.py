@@ -24,7 +24,8 @@ import random
 import threading
 import time
 import uuid
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -32,21 +33,25 @@ import psycopg
 import pytest
 import yaml
 from allocation_helpers import credit, evidence, ops, statement
+from debit_helpers import api, closing, import_entries, line_id, link_of, return_entry
 from engine_helpers import carried_to
 from integration_helpers import DB, as_user, one, ready_mandate, storage
 from psycopg.types.json import Jsonb
-from statement_helpers import bank_tenant
-from stats_helpers import frozen_statistics
+from statement_helpers import bank_tenant, drain, upload
+from stats_helpers import forget_statistics, frozen_statistics
 
 from collectoo_worker import engine_db, golden, rate_tables
 from collectoo_worker.engine import harness
 from collectoo_worker.engine.rates import RateBook
-from collectoo_worker.engine.replay import replay
+from collectoo_worker.engine.replay import Replay, replay
+from collectoo_worker.engine.value_dates import Earlier
 from collectoo_worker.jobs import engine as engine_job
 from collectoo_worker.ledger.db import post
 from collectoo_worker.ledger.model import Book, Component, EntryDraft, EntryType, Line
 from collectoo_worker.payments.rf import rf_make
 from collectoo_worker.runtime.queue import QueueConsumer
+from collectoo_worker.synth.camt053 import make_doc, render_camt053
+from collectoo_worker.synth.reconciliation import credit_entries
 
 pytestmark = pytest.mark.integration
 EXAMPLE_3 = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.d1.yaml"
@@ -1069,3 +1074,1246 @@ def test_facts_the_engine_refuses_block_that_file_only(monkeypatch: pytest.Monke
     assert (bad["status"], bad["total_minor"]) == ("blocked", None)
     assert bad["reasons"][0]["reason"] == "facts_refused"
     assert good["status"] == "ok" and good["total_minor"] is not None
+
+
+# -- M3b-1 follow-up (plan docs/design/m3b-1-followup-plan.md §2, §10; brief B4; founder question 25, default corrected
+# 2026-12-04; OQ-62): the loader's facts read every payment at its ledger date (the booking-date reading); with a payment
+# the value date counts earlier, `Loaded.earlier` reads it there, and the job uses that reading only if it claims no more
+# on the calculation date (review rounds 5 and 6, `value_dates.choose`) -----------------------------------------------
+
+PER_INVOICE = Path(__file__).parent / "golden" / "b2b_invoice" / "flat-indemnity-per-invoice.yaml"
+BOOKED = date(2026, 6, 15)
+VALUED = date(2026, 6, 5)
+
+
+def _valued(
+    tenant: dict[str, Any], credits: list[Any], prefix: str, day: date, value: date
+) -> dict[str, str]:
+    """A camt.053 statement of these credits booked on `day` and valued on `value` (ValDt), imported, matched and
+    allocated; payment id per line."""
+    entries = [
+        replace(e, value_date=value)
+        for e in credit_entries(credits, start=day, days=1, prefix=prefix)
+    ]
+    doc = make_doc(entries, iban=tenant["iban"], from_date=day, to_date=day, stmt_id=f"S-{prefix}")
+    store = storage()
+    target = upload(tenant, store, render_camt053(doc, "08"), name=f"{prefix}.xml")
+    drain(store)
+    with psycopg.connect(DB) as conn:
+        rows = conn.execute(
+            """select t.acct_svcr_ref, p.id::text, p.value_date from public.bank_transaction t
+               join public.payment p on p.bank_transaction_id = t.id where t.statement_id = %s""",
+            (target["statement_id"],),
+        ).fetchall()
+    assert {r[2] for r in rows} == {value}
+    return {str(r[0]): str(r[1]) for r in rows}
+
+
+def _per_invoice_file(c_valued: date | None = None) -> tuple[dict[str, Any], dict[str, Any], str]:
+    """flat-indemnity-per-invoice boarded: F-A, F-B, F-C (F-2026-201..203), the CGV « 3 fois le taux légal », a claim
+    policy from our start; P-C (300,00 €) booked on F-C's due date (valued on `c_valued` when given), P-A (1 000,00 € on
+    F-A) booked on 2026-06-15 and valued on 2026-06-05."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"M-4000-{uuid.uuid4().hex[:6]}",
+        date(2026, 4, 20),
+        [
+            ("F-2026-201", 100_000, date(2026, 4, 1), date(2026, 5, 1)),
+            ("F-2026-202", 50_000, date(2026, 4, 15), date(2026, 5, 15)),
+            ("F-2026-203", 30_000, date(2026, 5, 2), date(2026, 6, 1)),
+        ],
+    )
+    _cgv(tenant, doc, date(2026, 1, 1), "legal_rate_multiple", multiple="3")
+    _policy(tenant, mandate, doc, date(2026, 4, 20))
+    c_paid = [credit(30_000, "REGLEMENT F-2026-203", rf=f["rf"])]
+    if c_valued is None:
+        statement(tenant, storage(), c_paid, "PIC", date(2026, 6, 1))
+    else:
+        _valued(tenant, c_paid, "PIC", date(2026, 6, 1), c_valued)
+    (paid,) = _valued(
+        tenant, [credit(100_000, "REGLEMENT F-2026-201", rf=f["rf"])], "PIA", BOOKED, VALUED
+    ).values()
+    return tenant, f, paid
+
+
+def _cash(account: str, as_of: date = date(2026, 12, 31)) -> list[tuple[date, int, date | None]]:
+    """The payments of the file's earlier-date reading (its booking-date one when it has none)."""
+    loaded = _load_one(account, as_of)
+    assert loaded.blocked == () and loaded.facts is not None
+    facts = loaded.earlier or loaded.facts
+    return sorted(
+        ((c.date, c.amount_minor, c.returned_on) for c in facts.cash if c.kind == "payment"),
+        key=lambda c: (c[0], c[1], c[2] or date.max),  # a live allocation (no return) last
+    )
+
+
+def _job_replay(loaded: engine_db.Loaded, as_of: date) -> Replay:
+    """The file as engine.summary replays it (`jobs.engine._replay`): the reading used, its notes."""
+    with psycopg.connect(DB) as conn:
+        book = engine_db.book(conn)
+    return engine_job._replay(loaded, book, as_of)
+
+
+def _notes(result: Replay) -> list[tuple[str, date | None, str]]:
+    return [(n.code, n.date, n.detail) for n in result.notes if n.code.startswith("payment_")]
+
+
+def test_flat_indemnity_per_invoice_through_the_database_reads_the_payment_at_its_value_date() -> (
+    None
+):
+    _tenant, f, paid = _per_invoice_file()
+    as_of = date(2026, 7, 31)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+        booked = one(conn, "select booking_date from public.payment where id = %s", (paid,))
+    assert booked == BOOKED  # the ledger dates it at its booking date, as the facts do …
+    assert loaded.blocked == () and loaded.facts is not None and loaded.earlier is not None
+    assert {c.amount_minor: c.date for c in loaded.facts.cash}[100_000] == BOOKED
+    by_amount = {c.amount_minor: c for c in loaded.earlier.cash}
+    assert by_amount[100_000].date == VALUED  # … the earlier-date reading at the value date
+    assert by_amount[30_000].date == date(2026, 6, 1)  # valued on its booking day: unchanged
+    assert loaded.moved == (Earlier(VALUED, BOOKED, VALUED, "value"),)
+    result = _job_replay(loaded, as_of)  # it claims no more on the calculation date: used
+    text = PER_INVOICE.read_text(encoding="utf-8")
+    for ref, item in (("F-A", "F-2026-201"), ("F-B", "F-2026-202"), ("F-C", "F-2026-203")):
+        text = text.replace(f"item: {ref}", f"item: {f['items'][item]}")
+    text = text.replace("cash: P-A", f"cash: {by_amount[100_000].id}").replace(
+        "cash: P-C", f"cash: {by_amount[30_000].id}"
+    )
+    doc = yaml.safe_load(text)
+    case = harness.parse_case(doc, name="flat-indemnity-per-invoice", claim_type="b2b_invoice")
+    assert harness.compare(case, result) == []
+    assert result.totals()["total"] == 59_624
+    late = sum(ln.amount_minor for ln in result.lines if ln.item_id == f["items"]["F-2026-201"])
+    assert late == 790  # 9,99 € at the booking date (test_engine_golden)
+    # « à vérifier » on the card: the payment's two dates (the summary's notes)
+    assert _notes(result) == [("payment_value_date", VALUED, "2026-06-15:2026-06-05:value")]
+    at_booking = replay(loaded.facts, loaded.packs, book, through=as_of)
+    assert result.totals()["total"] < at_booking.totals()["total"]
+
+
+def test_the_summary_notes_a_payment_read_at_its_value_date() -> None:
+    tenant, f, _paid = _per_invoice_file()
+    assert _run(tenant) >= 1
+    notes = _summary(f["id"])["notes"]
+    assert {
+        "code": "payment_value_date",
+        "date": "2026-06-05",
+        "detail": "2026-06-15:2026-06-05:value",
+    } in notes
+
+
+def test_the_summary_notes_each_payment_read_at_its_value_date() -> None:
+    """Review round 7 (surviving mutant V15: the job passing `loaded.moved[:1]`): with P-C valued on 2026-05-29 too,
+    the loader moves both payments and the job's summary notes both, by the day counted (the figures:
+    test_engine_value_date's test_the_job_notes_every_payment_counted_at_its_value_date)."""
+    tenant, f, _paid = _per_invoice_file(c_valued=date(2026, 5, 29))
+    assert [(x.day, x.booking) for x in _load_one(f["id"], date(2026, 12, 31)).moved] == [
+        (date(2026, 5, 29), date(2026, 6, 1)),
+        (VALUED, BOOKED),
+    ]
+    assert _run(tenant) >= 1
+    notes = [(n["code"], n["date"], n["detail"]) for n in _summary(f["id"])["notes"]]
+    assert [n for n in notes if n[0].startswith("payment_")] == [
+        ("payment_value_date", "2026-05-29", "2026-06-01:2026-05-29:value"),
+        ("payment_value_date", "2026-06-05", "2026-06-15:2026-06-05:value"),
+    ]
+
+
+def test_a_desimputed_payment_allocated_again_is_read_at_its_value_date_once() -> None:
+    """« Désimputer » reverses at the allocation's own date (« never allocated »): that allocation is never moved and
+    is live for no day; the payment allocated again (at its booking date, before any return) is read from its value
+    date in the earlier-date reading, named once."""
+    tenant, f, paid = _per_invoice_file()
+    with psycopg.connect(DB) as conn:
+        entries = [
+            str(r[0])
+            for r in conn.execute(
+                "select id from public.ledger_entry where payment_id = %s and entry_type = 'allocation'",
+                (paid,),
+            ).fetchall()
+        ]
+    ops(
+        tenant,
+        "select public.reverse_allocation(%s, %s, %s, %s::uuid[], %s)",
+        str(uuid.uuid4()),
+        paid,
+        f["id"],
+        entries,
+        "mauvaise imputation",
+    )
+    ops(
+        tenant,
+        "select public.allocate_payment(%s, %s, 'allocation_reversed', null, null, %s)",
+        str(uuid.uuid4()),
+        paid,
+        "imputer de nouveau",
+    )
+    drain(storage())
+    assert [c for c in _cash(f["id"]) if c[1] == 100_000] == [
+        (VALUED, 100_000, None),
+        (BOOKED, 100_000, BOOKED),
+    ]
+    assert _load_one(f["id"], date(2026, 12, 31)).moved == (
+        Earlier(VALUED, BOOKED, VALUED, "value"),
+    )
+
+
+def _returned(
+    tenant: dict[str, Any], paid: str, back: date, amount: int, left: int = 100_000
+) -> None:
+    """The bank takes `amount` of the payment back on `back`; ops link the return (partial: left to ops; `left` what
+    the payment still had) and allocate the rest again (« Imputer »)."""
+    store = storage()
+    with psycopg.connect(DB) as conn:
+        e2e = str(one(conn, "select end_to_end_id from public.payment where id = %s", (paid,)))
+        last = str(
+            one(
+                conn,
+                """select id from public.bank_statement where bank_account_id = %s
+                   order by created_at desc limit 1""",
+                (tenant["bank"],),
+            )
+        )
+    ref = f"T{uuid.uuid4().hex[:8].upper()}"
+    import_entries(
+        tenant, store, [return_entry(amount, e2e, ref, back)], day=back, opening=closing(last)
+    )
+    line = line_id(tenant, ref)
+    api(
+        tenant,
+        "select public.link_debit(%s, %s, 'return', %s, null, %s, 'retour partiel')",
+        str(uuid.uuid4()),
+        line,
+        paid,
+        str(left),
+    )
+    api(
+        tenant,
+        "select public.allocate_payment(%s, %s, 'partial_return', null, null, 'débiteur confirme')",
+        str(uuid.uuid4()),
+        paid,
+    )
+    drain(store)
+
+
+def test_a_partial_bank_return_after_the_booking_keeps_its_date() -> None:
+    """The return reverses the allocation at its own date (2026-06-25): the engine reads the payment from its value
+    date to the return, then the rest from the return (its new allocation dated by the return, `not_before`)."""
+    tenant, f, paid = _per_invoice_file()
+    back = date(2026, 6, 25)
+    _returned(tenant, paid, back, 40_000)
+    with psycopg.connect(DB) as conn:
+        rows = conn.execute(
+            """select entry_type, effective_date, idempotency_key like 'return:%%' from public.ledger_entry
+               where payment_id = %s and entry_type in ('allocation', 'reversal') order by posted_at""",
+            (paid,),
+        ).fetchall()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("allocation", BOOKED, False),
+        ("reversal", back, True),
+        ("allocation", back, False),
+    ]
+    assert [c for c in _cash(f["id"]) if c[0] in (VALUED, back)] == [
+        (VALUED, 100_000, back),
+        (back, 60_000, None),
+    ]
+
+
+def test_a_bank_return_on_the_booking_day_keeps_the_new_allocation_at_the_booking_date() -> None:
+    """A return dated on the booking day sets no `not_before`: the rest is allocated again AT the booking date, posted
+    after the return — read at its ledger date, never at the value date (the money returned is not read twice)."""
+    tenant, f, paid = _per_invoice_file()
+    _returned(tenant, paid, BOOKED, 40_000)
+    assert [c for c in _cash(f["id"]) if c[0] in (VALUED, BOOKED)] == [
+        (VALUED, 100_000, BOOKED),
+        (BOOKED, 60_000, None),
+    ]
+
+
+def test_a_reversal_of_an_allocation_under_another_key_blocks_the_file() -> None:
+    """Only « désimputer » (`unalloc:`) and a bank return (`return:`) reverse an allocation; any other reversal is
+    not guessed: the file is blocked (`ledger_unsupported`)."""
+    _tenant, f, paid = _per_invoice_file()
+    with psycopg.connect(DB) as conn, conn.transaction():
+        entry = one(
+            conn,
+            "select id from public.ledger_entry where payment_id = %s and entry_type = 'allocation'",
+            (paid,),
+        )
+        rev = one(
+            conn,
+            "select entry_id from private.ledger_reverse(%s, %s, 'test', %s)",
+            (entry, f"manual:{uuid.uuid4()}", date(2026, 6, 20)),
+        )
+    loaded = _load_one(f["id"], date(2026, 12, 31))
+    assert engine_db.Block("ledger_unsupported", f"reversal {rev}") in loaded.blocked
+
+
+# -- review round 1 (F1): a netting the ledger applied before allocating a payment ------------------------------------
+
+NETTING = (
+    Path(__file__).parent / "golden" / "b2b_invoice" / "netting-between-value-and-booking.yaml"
+)
+NETTED = date(2026, 6, 10)
+
+
+def _netted_file(
+    netted: date = NETTED, due_b: date = date(2026, 5, 15)
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """netting-between-value-and-booking boarded: F-A, F-B (due `due_b`), the credit note AV-C (issued `netted`),
+    the CGV « 3 fois le taux légal », a claim policy from our start; AV-C applied to F-A by ops (its proposal:
+    `netted`)."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"M-4100-{uuid.uuid4().hex[:6]}",
+        date(2026, 4, 20),
+        [
+            ("F-2026-301", 100_000, date(2026, 4, 1), date(2026, 5, 1)),
+            ("F-2026-302", 50_000, date(2026, 4, 15), due_b),
+            ("AV-2026-303", -20_000, netted, None),
+        ],
+        kinds={"AV-2026-303": "credit_note"},
+    )
+    _cgv(tenant, doc, date(2026, 1, 1), "legal_rate_multiple", multiple="3")
+    _policy(tenant, mandate, doc, date(2026, 4, 20))
+    proposal = dict(ops(tenant, "select public.account_detail(%s)", f["id"])["proposal"])
+    assert proposal["netting_date"] == netted.isoformat()
+    ops(
+        tenant,
+        "select public.apply_credit_note(%s, %s, %s)",
+        str(uuid.uuid4()),
+        f["id"],
+        proposal["proposal_key"],
+    )
+    return tenant, f
+
+
+def _ledger_rows(account: str) -> list[tuple[str, date, str, int]]:
+    """(entry type, date, item ref, amount) of the file's receivable lines but the opening, in posting order."""
+    with psycopg.connect(DB) as conn:
+        return [
+            (str(r[0]), r[1], str(r[2]), int(r[3]))
+            for r in conn.execute(
+                """select e.entry_type, e.effective_date, i.ref, p.amount_minor
+                   from public.ledger_entry e join public.ledger_posting p on p.entry_id = e.id
+                   join public.ledger_account la on la.id = p.ledger_account_id and la.book = 'debtor_receivable'
+                   join public.claim_item i on i.id = la.claim_item_id
+                   where e.account_id = %s and e.entry_type <> 'adjustment' order by e.posted_at, i.ref""",
+                (account,),
+            ).fetchall()
+        ]
+
+
+def _names(f: dict[str, Any]) -> dict[str, str]:
+    return {
+        "F-A": f["items"]["F-2026-301"],
+        "F-B": f["items"]["F-2026-302"],
+        "AV-C": f["items"]["AV-2026-303"],
+    }
+
+
+def _as_golden(path: Path, f: dict[str, Any], loaded: engine_db.Loaded) -> harness.Case:
+    """The golden case `path` with the file's item and cash ids."""
+    assert loaded.facts is not None
+    ids = {c.kind: c.id for c in loaded.facts.cash}
+    text = path.read_text(encoding="utf-8")
+    for ref, item in _names(f).items():
+        text = text.replace(f"item: {ref},", f"item: {item},")
+    text = text.replace("cash: N\n", f"cash: {ids['netting']}\n").replace(
+        "cash: P\n", f"cash: {ids['payment']}\n"
+    )
+    doc = yaml.safe_load(text)
+    return harness.parse_case(doc, name=str(doc["case"]), claim_type="b2b_invoice")
+
+
+def test_a_payment_valued_before_a_netting_the_ledger_applied_first_is_read_at_its_value_date() -> (
+    None
+):
+    """P (1 300,00 €) booked 2026-06-15 and valued 2026-06-05, allocated by the ledger after AV-C was applied to F-A on
+    2026-06-10: the engine reads P on its value date and keeps AV-C's 200,00 € of F-A from 06-10 (review round 2;
+    round 1 read P on 06-10, after the netting, 92,12 €) — no item below zero, the golden case to the cent, 90,80 €
+    (93,44 € at the booking date; 93,05 € with F-A at -200,00 € before round 1)."""
+    tenant, f = _netted_file()
+    (_paid,) = _valued(
+        tenant, [credit(130_000, "REGLEMENT", rf=f["rf"])], "PNA", BOOKED, VALUED
+    ).values()
+    assert _ledger_rows(f["id"]) == [
+        ("netting", NETTED, "AV-2026-303", 20_000),
+        ("netting", NETTED, "F-2026-301", -20_000),
+        ("allocation", BOOKED, "F-2026-301", -80_000),
+        ("allocation", BOOKED, "F-2026-302", -50_000),
+    ]
+    loaded = _load_one(f["id"], date(2026, 7, 31))
+    assert loaded.blocked == () and loaded.facts is not None and loaded.earlier is not None
+    assert sorted((c.kind, c.date, c.amount_minor) for c in loaded.earlier.cash) == [
+        ("netting", NETTED, 0),
+        ("payment", VALUED, 130_000),
+    ]
+    result = _job_replay(loaded, date(2026, 7, 31))
+    assert _notes(result) == [("payment_value_date", VALUED, "2026-06-15:2026-06-05:value")]
+    assert harness.compare(_as_golden(NETTING, f, loaded), result) == []
+    assert result.totals()["total"] == 9_080
+    assert {k: v for k, v in result.balances.items() if v < 0} == {}
+    end = _job_replay(_load_one(f["id"], date(2026, 12, 31)), date(2026, 12, 31))
+    assert {k: v for k, v in end.balances.items() if v < 0} == {}
+    assert end.totals()["total"] == 9_389  # 96,64 € at the booking date
+
+
+def test_a_payment_valued_before_a_netting_dated_after_its_booking_is_read_at_its_value_date() -> (
+    None
+):
+    """Review round 2 (new:netting-bound-overrides-value-date): the credit note issued on 2026-06-20, AV-C applied to
+    F-A on its proposal's date (06-20, after P's booking) before P is imported: the ledger allocates P on 06-15 to F-A
+    800,00 € (what AV-C leaves, I6) and F-B 500,00 €. The engine reads P on its value date, noted (round 1: on its
+    booking date, no note, 93,88 € and 97,08 €), and keeps AV-C's 200,00 € of F-A from 06-20: F-A owes 200,00 € from
+    06-05 to 06-20, 20000 x 786/10000 x 15/365 = 4716/73 → 0,65 €; F-B as in netting-between-value-and-booking: 91,23 €
+    on 07-31, 94,32 € on 12-31."""
+    late = date(2026, 6, 20)
+    tenant, f = _netted_file(late)
+    _valued(tenant, [credit(130_000, "REGLEMENT", rf=f["rf"])], "PNC", BOOKED, VALUED)
+    assert _ledger_rows(f["id"]) == [
+        ("netting", late, "AV-2026-303", 20_000),
+        ("netting", late, "F-2026-301", -20_000),
+        ("allocation", BOOKED, "F-2026-301", -80_000),
+        ("allocation", BOOKED, "F-2026-302", -50_000),
+    ]
+    with psycopg.connect(DB) as conn:
+        book = engine_db.book(conn)
+    for as_of, total in ((date(2026, 7, 31), 9_123), (date(2026, 12, 31), 9_432)):
+        loaded = _load_one(f["id"], as_of)
+        assert loaded.blocked == () and loaded.earlier is not None
+        assert sorted((c.kind, c.date) for c in loaded.earlier.cash) == [
+            ("netting", late),
+            ("payment", VALUED),
+        ]
+        result = engine_job._replay(loaded, book, as_of)
+        assert _notes(result) == [("payment_value_date", VALUED, "2026-06-15:2026-06-05:value")]
+        assert {k: v for k, v in result.balances.items() if v < 0} == {}
+        assert result.totals()["total"] == total
+        (paid,) = [c for c in result.cash if c.kind == "payment"]
+        assert {(x.item_id, x.component): x.amount_minor for x in paid.lines}[
+            (f["items"]["F-2026-301"], "principal")
+        ] == 80_000
+
+
+RETURNED = (
+    Path(__file__).parent
+    / "golden"
+    / "b2b_invoice"
+    / "netting-returned-between-value-and-booking.yaml"
+)
+
+
+def test_a_netting_taken_back_before_the_booking_reads_the_file_at_its_booking_dates() -> None:
+    """Review rounds 2 and 5 (new:reversed-netting-bounds-and-reserves): AV-C applied to F-A on 2026-06-10, the netting
+    taken back on 06-12 by the service role (no product path does), then P (booked 06-15, valued 06-05) allocated by
+    ops (F-A 1 000,00 €, F-B 300,00 €). Read at its value date, P claims more from 07-24 (51,12 € on 08-31): the job
+    reads the file at its booking dates, the card says why, and the golden case
+    netting-returned-between-value-and-booking holds to the cent, 49,39 € (round 2 read P at the netting's return,
+    48,74 €)."""
+    back = date(2026, 6, 12)
+    tenant, f = _netted_file(due_b=date(2026, 9, 30))
+    with psycopg.connect(DB) as conn, conn.transaction():
+        netting = one(
+            conn,
+            "select id from public.ledger_entry where account_id = %s and entry_type = 'netting'",
+            (f["id"],),
+        )
+        conn.execute(
+            "select entry_id from private.ledger_reverse(%s, %s, 'test', %s)",
+            (netting, f"test:{uuid.uuid4()}", back),
+        )
+    (paid,) = _valued(
+        tenant, [credit(130_000, "REGLEMENT", rf=f["rf"])], "PNR", BOOKED, VALUED
+    ).values()
+    with psycopg.connect(DB) as conn:
+        status, reason = conn.execute(
+            "select status, review_reason from public.payment where id = %s", (paid,)
+        ).fetchone() or (None, None)
+    if status != "allocated":  # AV-C proposed again: ops allocate without it
+        ops(
+            tenant,
+            "select public.allocate_payment(%s, %s, %s, null, null, %s)",
+            str(uuid.uuid4()),
+            paid,
+            reason,
+            "sans l'avoir",
+        )
+        drain(storage())
+    assert [r for r in _ledger_rows(f["id"]) if r[0] == "allocation"] == [
+        ("allocation", BOOKED, "F-2026-301", -100_000),
+        ("allocation", BOOKED, "F-2026-302", -30_000),
+    ]
+    as_of = date(2026, 8, 31)
+    loaded = _load_one(f["id"], as_of)
+    assert loaded.blocked == () and loaded.facts is not None and loaded.earlier is not None
+    assert sorted((c.kind, c.date, c.returned_on) for c in loaded.facts.cash) == [
+        ("netting", NETTED, back),
+        ("payment", BOOKED, None),
+    ]
+    assert [(c.kind, c.date) for c in loaded.earlier.cash if c.kind == "payment"] == [
+        ("payment", VALUED)
+    ]
+    result = _job_replay(loaded, as_of)
+    assert _notes(result) == [("payment_booking_date", as_of, "1:5112:4939:EUR:0")]
+    assert harness.compare(_as_golden(RETURNED, f, loaded), result) == []
+    assert result.totals()["total"] == 4_939
+
+
+def test_a_forward_returned_before_the_allocation_leaves_it_at_the_value_date() -> None:
+    """Review round 2 (surviving mutant O14): only the bank return of an ALLOCATION marks the allocations made after it
+    (`private.engine_payment_dates`, `a.entry_type = 'allocation'`), whose money the engine may already have read from
+    the value date. A payment first forwarded to the client, the forward undone by a bank return keyed `return:` on the
+    booking day (as `private.debit_post_rows` undoes a forward; posted here by the service role), then assigned to the
+    file and allocated at its booking date: no allocation of it was read before, so it is read at its value date (with
+    the forward's return counted, it stayed at its booking date)."""
+    tenant = bank_tenant()
+    _mandate(tenant)
+    f = _file(
+        tenant,
+        f"M-4300-{uuid.uuid4().hex[:6]}",
+        date(2026, 4, 20),
+        [("F-2026-401", 100_000, date(2026, 4, 1), date(2026, 5, 1))],
+    )
+    (paid,) = _valued(tenant, [credit(40_000, "VIREMENT DIVERS")], "PFW", BOOKED, VALUED).values()
+    with psycopg.connect(DB) as conn, conn.transaction():
+        status, servicer = conn.execute(
+            "select status, organization_id from public.payment where id = %s", (paid,)
+        ).fetchone() or (None, None)
+        assert status == "unmatched"
+        conn.execute("select private.ledger_post_set_begin()")
+        conn.execute(
+            """insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                 client_organization_id, payment_id, source_type, source_id, reason)
+               values (1, %s, 'forward', %s, %s, %s, %s, 'payment', %s, 'Reversement sans imputation : test')""",
+            (servicer, BOOKED, f"forward:{paid}:test", tenant["client"], paid, paid),
+        )
+        conn.execute(
+            """insert into pg_temp._lps_line (entry_no, line_no, book, amount_minor, currency)
+               values (1, 1, 'unallocated_payment', 40000, 'EUR'), (1, 2, 'client_payable', -40000, 'EUR')"""
+        )
+        forward = one(conn, "select entry_id from private.ledger_post_set()")
+        conn.execute(
+            "select entry_id from private.ledger_reverse(%s, %s, %s, %s)",
+            (
+                forward,
+                f"return:{uuid.uuid4()}:{forward}",
+                "Reversement annulé : paiement retourné par la banque",
+                BOOKED,
+            ),
+        )
+    ops(
+        tenant,
+        "select public.assign_payment(%s, %s, %s, null, %s)",
+        str(uuid.uuid4()),
+        paid,
+        json.dumps([{"account_id": f["id"]}]),
+        "bon dossier",
+    )
+    drain(storage())
+    with psycopg.connect(DB) as conn:
+        rows = conn.execute(
+            """select entry_type, effective_date, idempotency_key like 'return:%%' from public.ledger_entry
+               where payment_id = %s and entry_type in ('forward', 'allocation', 'reversal') order by posted_at""",
+            (paid,),
+        ).fetchall()
+        dates = conn.execute(
+            "select first_return from private.engine_payment_dates(%s::uuid[])", ([paid],)
+        ).fetchall()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("forward", BOOKED, False),
+        ("reversal", BOOKED, True),
+        ("allocation", BOOKED, False),
+    ]
+    assert dates == [(None,)]  # a forward's return is no allocation's
+    loaded = _load_one(f["id"], date(2026, 12, 31))
+    assert loaded.blocked == () and loaded.earlier is not None
+    assert [(c.kind, c.date) for c in loaded.earlier.cash] == [("payment", VALUED)]
+    assert loaded.moved == (Earlier(VALUED, BOOKED, VALUED, "value"),)
+
+
+def test_a_payment_booked_before_a_netting_the_ledger_applied_first_leaves_it_its_lines() -> None:
+    """P booked on 2026-06-08 (no value date), imported after ops applied AV-C to F-A on 2026-06-10: the ledger's
+    allocation at 06-08 kept AV-C's 200,00 € of F-A (min over t ≥ D, I6); so does the replay, which used to pay F-A in
+    full and leave it at -200,00 €."""
+    tenant, f = _netted_file()
+    early = date(2026, 6, 8)
+    statement(tenant, storage(), [credit(130_000, "REGLEMENT", rf=f["rf"])], "PNB", early)
+    assert [r for r in _ledger_rows(f["id"]) if r[0] == "allocation"] == [
+        ("allocation", early, "F-2026-301", -80_000),
+        ("allocation", early, "F-2026-302", -50_000),
+    ]
+    loaded = _load_one(f["id"], date(2026, 12, 31))
+    assert loaded.blocked == () and loaded.facts is not None
+    assert (loaded.earlier, loaded.moved) == (None, ())
+    with psycopg.connect(DB) as conn:
+        book = engine_db.book(conn)
+    result = replay(loaded.facts, loaded.packs, book, through=date(2026, 12, 31))
+    assert {k: v for k, v in result.balances.items() if v < 0} == {}
+    (paid,) = [c for c in result.cash if c.kind == "payment"]
+    assert (
+        paid.date,
+        {(x.item_id, x.component): x.amount_minor for x in paid.lines}[
+            (f["items"]["F-2026-301"], "principal")
+        ],
+    ) == (early, 80_000)
+
+
+def test_a_second_bank_return_leaves_the_allocation_made_after_the_first_at_the_booking_date() -> (
+    None
+):
+    """Review round 1 (F2): the payment's FIRST bank return of an allocation decides. 250,00 € returned on the booking
+    day, the rest (750,00 €) allocated again at the booking date after it; 250,00 € returned again on 06-20, the rest
+    (500,00 €) allocated from that return. The second allocation, posted after the first return, is read at its
+    ledger date, never at the value date: on no day does the engine hold more of the payment than its 1 000,00 €
+    (with the last return deciding instead, 1 750,00 € from 06-05 to 06-15)."""
+    tenant, f, paid = _per_invoice_file()
+    again = date(2026, 6, 20)
+    _returned(tenant, paid, BOOKED, 25_000)
+    _returned(tenant, paid, again, 25_000, left=75_000)
+    with psycopg.connect(DB) as conn:
+        rows = conn.execute(
+            """select entry_type, effective_date, idempotency_key like 'return:%%' from public.ledger_entry
+               where payment_id = %s and entry_type in ('allocation', 'reversal') order by posted_at""",
+            (paid,),
+        ).fetchall()
+    assert [(r[0], r[1], r[2]) for r in rows] == [
+        ("allocation", BOOKED, False),
+        ("reversal", BOOKED, True),
+        ("allocation", BOOKED, False),
+        ("reversal", again, True),
+        ("allocation", again, False),
+    ]
+    cash = [c for c in _cash(f["id"]) if c[0] >= VALUED]
+    assert cash == [(VALUED, 100_000, BOOKED), (BOOKED, 75_000, again), (again, 50_000, None)]
+    for k in range(40):
+        day = VALUED + timedelta(days=k)
+        held = [a for d, a, back in cash if d <= day and (back is None or back > day)]
+        assert sum(held) <= 100_000, (day, held)
+
+
+def test_a_reversed_direct_payment_and_netting_are_returned_at_their_reversal_s_date() -> None:
+    """Review round 1 (F3): a direct payment (made to the client, on its statement) and a netting, each reversed, are
+    returned at the reversal's date — never applied for ever (the loader maps every reversal of one, whatever its
+    key)."""
+    tenant, f = _netted_file()
+    doc = evidence(tenant, f["id"])
+    api(
+        tenant,
+        "select public.record_direct_payment(%s, %s, '{}'::uuid[], '10000', '2026-07-01', %s, 'relevé client')",
+        str(uuid.uuid4()),
+        f["id"],
+        doc,
+    )
+    drain(storage())
+    with psycopg.connect(DB) as conn, conn.transaction():
+        direct = one(
+            conn,
+            "select entry_id from public.direct_payment where account_id = %s and status = 'posted'",
+            (f["id"],),
+        )
+        netting = one(
+            conn,
+            "select id from public.ledger_entry where account_id = %s and entry_type = 'netting'",
+            (f["id"],),
+        )
+        for entry, day in ((netting, date(2026, 7, 20)), (direct, date(2026, 7, 25))):
+            conn.execute(
+                "select entry_id from private.ledger_reverse(%s, %s, 'test', %s)",
+                (entry, f"test:{uuid.uuid4()}", day),
+            )
+    loaded = _load_one(f["id"], date(2026, 12, 31))
+    assert loaded.blocked == () and loaded.facts is not None
+    assert sorted((c.kind, c.date, c.returned_on) for c in loaded.facts.cash) == [
+        ("direct_payment", date(2026, 7, 1), date(2026, 7, 25)),
+        ("netting", NETTED, date(2026, 7, 20)),
+    ]
+
+
+# -- review rounds 3 and 5 (new:bank-return-of-another-payment-between-value-and-booking): other cash taken back, a
+# correction raising an item ------------------------------------------------------------------------------------------
+
+PAID_BACK = (
+    Path(__file__).parent
+    / "golden"
+    / "b2b_invoice"
+    / "payment-returned-between-value-and-booking.yaml"
+)
+Q_BACK = date(2026, 6, 10)
+RETURNED_AT_BOOKING = (
+    Path(__file__).parent / "golden" / "b2b_invoice" / "returned-payment-read-at-booking.yaml"
+)
+AHEAD_OF_RETURN = (
+    Path(__file__).parent
+    / "golden"
+    / "b2b_invoice"
+    / "payment-ahead-of-cash-returned-after-booking.yaml"
+)
+AHEAD_OF_RETURNED_BEFORE = (
+    Path(__file__).parent
+    / "golden"
+    / "b2b_invoice"
+    / "payment-ahead-of-cash-returned-before-booking.yaml"
+)
+
+
+def _risen_file(
+    more: tuple[tuple[str, int, date, date], ...] = (),
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """payment-returned-between-value-and-booking boarded: F-A (due 2026-05-01), F-B (due 09-30), the CGV « 3 fois
+    le taux légal », a claim policy from our start; with `more` invoices."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"M-4500-{uuid.uuid4().hex[:6]}",
+        date(2026, 4, 20),
+        [
+            ("F-2026-301", 100_000, date(2026, 4, 1), date(2026, 5, 1)),
+            ("F-2026-302", 50_000, date(2026, 4, 15), date(2026, 9, 30)),
+            *more,
+        ],
+    )
+    _cgv(tenant, doc, date(2026, 1, 1), "legal_rate_multiple", multiple="3")
+    _policy(tenant, mandate, doc, date(2026, 4, 20))
+    return tenant, f
+
+
+def _paid_after(tenant: dict[str, Any], f: dict[str, Any], prefix: str) -> str:
+    """P, 1 300,00 € booked 2026-06-15 and valued 06-05, allocated (by ops if the matcher asks)."""
+    (paid,) = _valued(
+        tenant, [credit(130_000, "REGLEMENT", rf=f["rf"])], prefix, BOOKED, VALUED
+    ).values()
+    with psycopg.connect(DB) as conn:
+        status, reason = conn.execute(
+            "select status, review_reason from public.payment where id = %s", (paid,)
+        ).fetchone() or (None, None)
+    if status != "allocated":
+        ops(
+            tenant,
+            "select public.allocate_payment(%s, %s, %s, null, null, %s)",
+            str(uuid.uuid4()),
+            paid,
+            reason,
+            "imputer",
+        )
+        drain(storage())
+    return paid
+
+
+def _q_taken_back(tenant: dict[str, Any], f: dict[str, Any], prefix: str) -> str:
+    """Q, 300,00 € booked and valued 2026-05-20, allocated on F-A, taken back by the bank on 06-10 (a camt return,
+    linked automatically: `return:`)."""
+    (q,) = _valued(
+        tenant,
+        [credit(30_000, "REGLEMENT", rf=f["rf"])],
+        prefix,
+        date(2026, 5, 20),
+        date(2026, 5, 20),
+    ).values()
+    with psycopg.connect(DB) as conn:
+        e2e = str(one(conn, "select end_to_end_id from public.payment where id = %s", (q,)))
+        last = str(
+            one(
+                conn,
+                """select id from public.bank_statement where bank_account_id = %s
+                   order by created_at desc limit 1""",
+                (tenant["bank"],),
+            )
+        )
+    ref = f"T{uuid.uuid4().hex[:8].upper()}"
+    import_entries(
+        tenant,
+        storage(),
+        [return_entry(30_000, e2e, ref, Q_BACK)],
+        day=Q_BACK,
+        opening=closing(last),
+    )
+    assert link_of(line_id(tenant, ref)) == ("return", q, None, "auto")
+    return q
+
+
+def _read_risen(
+    f: dict[str, Any], as_of: date, note: tuple[str, date | None, str]
+) -> tuple[engine_db.Loaded, int]:
+    """The file loaded at `as_of`: P at its booking date in the facts, at its value date in the earlier-date reading;
+    the job reads the file at its booking dates, the earlier date claiming more on `as_of` (the card's `note`); its
+    total."""
+    loaded = _load_one(f["id"], as_of)
+    assert loaded.blocked == () and loaded.facts is not None and loaded.earlier is not None
+    for facts, day in ((loaded.facts, BOOKED), (loaded.earlier, VALUED)):
+        (paid,) = [c for c in facts.cash if c.kind == "payment" and c.returned_on is None]
+        assert paid.date == day
+    result = _job_replay(loaded, as_of)
+    assert _notes(result) == [note]
+    return loaded, result.totals()["total"]
+
+
+def test_another_payment_s_bank_return_before_the_booking_reads_the_file_at_its_booking_dates() -> (
+    None
+):
+    """Review rounds 3 and 5 (new:bank-return-of-another-payment-between-value-and-booking): Q, 300,00 € booked
+    2026-05-20, allocated on F-A, taken back by the bank on 06-10 (a camt return, linked automatically: `return:`);
+    then P (booked 06-15, valued 06-05) allocated to F-A 1 000,00 € and F-B 300,00 €. Read at its value date, inside
+    Q, P claims more from 06-15 (304,69 € on 08-31): the job reads the file at its booking dates, the card says why,
+    and the golden case payment-returned-between-value-and-booking holds to the cent: 248,32 € (round 3 read P at
+    Q's return, 247,24 €)."""
+    tenant, f = _risen_file()
+    q = _q_taken_back(tenant, f, "PRQ")
+    paid = _paid_after(tenant, f, "PRP")
+    with psycopg.connect(DB) as conn:
+        rows = conn.execute(
+            """select e.payment_id::text, e.entry_type, e.effective_date, i.ref, p.amount_minor
+               from public.ledger_entry e join public.ledger_posting p on p.entry_id = e.id
+               join public.ledger_account la on la.id = p.ledger_account_id and la.book = 'debtor_receivable'
+               join public.claim_item i on i.id = la.claim_item_id
+               where e.account_id = %s and e.entry_type in ('allocation', 'reversal')
+               order by e.posted_at, i.ref""",
+            (f["id"],),
+        ).fetchall()
+    assert [tuple(r) for r in rows] == [
+        (q, "allocation", date(2026, 5, 20), "F-2026-301", -30_000),
+        (q, "reversal", Q_BACK, "F-2026-301", 30_000),
+        (paid, "allocation", BOOKED, "F-2026-301", -100_000),
+        (paid, "allocation", BOOKED, "F-2026-302", -30_000),
+    ]
+    as_of = date(2026, 8, 31)
+    loaded, total = _read_risen(f, as_of, ("payment_booking_date", as_of, "1:30469:24832:EUR:0"))
+    assert loaded.facts is not None
+    assert sorted((c.kind, c.date, c.returned_on) for c in loaded.facts.cash) == [
+        ("payment", date(2026, 5, 20), Q_BACK),
+        ("payment", BOOKED, None),
+    ]
+    ids = {c.returned_on is None: c.id for c in loaded.facts.cash}
+    text = PAID_BACK.read_text(encoding="utf-8")
+    for ref_, item in (("F-A", "F-2026-301"), ("F-B", "F-2026-302")):
+        text = text.replace(f"item: {ref_},", f"item: {f['items'][item]},")
+    text = text.replace("cash: Q\n", f"cash: {ids[False]}\n").replace(
+        "cash: P\n", f"cash: {ids[True]}\n"
+    )
+    doc = yaml.safe_load(text)
+    case = harness.parse_case(doc, name=str(doc["case"]), claim_type="b2b_invoice")
+    assert harness.compare(case, _job_replay(loaded, as_of)) == []
+    assert total == 24_832
+
+
+def test_a_direct_payment_taken_back_before_the_booking_reads_the_file_at_its_booking_dates() -> (
+    None
+):
+    """Review rounds 3 and 5: a direct payment of 300,00 € (made to the client on 2026-05-20, on its statement) taken
+    back on 06-10 by the service role (no product path does), then P (booked 06-15, valued 06-05): as with Q's bank
+    return, the file is read at its booking dates, the card says why — 248,32 € (round 3: 247,24 €)."""
+    tenant, f = _risen_file()
+    api(
+        tenant,
+        "select public.record_direct_payment(%s, %s, '{}'::uuid[], '30000', '2026-05-20', %s, 'relevé client')",
+        str(uuid.uuid4()),
+        f["id"],
+        evidence(tenant, f["id"]),
+    )
+    drain(storage())
+    with psycopg.connect(DB) as conn, conn.transaction():
+        direct = one(
+            conn,
+            "select entry_id from public.direct_payment where account_id = %s and status = 'posted'",
+            (f["id"],),
+        )
+        conn.execute(
+            "select entry_id from private.ledger_reverse(%s, %s, 'test', %s)",
+            (direct, f"test:{uuid.uuid4()}", Q_BACK),
+        )
+    _paid_after(tenant, f, "PDP")
+    loaded, total = _read_risen(
+        f, date(2026, 8, 31), ("payment_booking_date", date(2026, 8, 31), "1:30469:24832:EUR:0")
+    )
+    assert loaded.facts is not None
+    assert sorted((c.kind, c.date, c.returned_on) for c in loaded.facts.cash) == [
+        ("direct_payment", date(2026, 5, 20), Q_BACK),
+        ("payment", BOOKED, None),
+    ]
+    assert total == 24_832
+
+
+CALCULATION_DATE = (
+    Path(__file__).parent
+    / "golden"
+    / "b2b_invoice"
+    / "earlier-dates-claim-more-before-the-calculation-date.yaml"
+)
+
+
+def test_the_reading_is_chosen_on_the_calculation_date_through_the_database() -> None:
+    """Review round 6 (new:booking-fallback-claims-more-today-than-the-earlier-date): the round-3 file with F-C,
+    100,00 € due 2026-10-15 (golden earlier-dates-claim-more-before-the-calculation-date): Q taken back by its bank on
+    06-10, then P booked 06-15 and valued 06-05. Read at P's value date the file claims more from 07-14 to 09-30 and
+    less from 10-01 (F-B, paid before it falls due, owes no €40). Loaded on 08-31, the job reads it at its booking dates
+    (351,13 € against 348,32 €, the card says so); on 12-31 at P's value date, and the golden case holds to the cent:
+    398,99 € (round 5 read the booking dates there: 435,15 €)."""
+    tenant, f = _risen_file((("F-2026-303", 10_000, date(2026, 9, 15), date(2026, 10, 15)),))
+    q = _q_taken_back(tenant, f, "PCQ")
+    paid = _paid_after(tenant, f, "PCP")
+    assert [r for r in _ledger_rows(f["id"]) if r[0] == "allocation"] == [
+        ("allocation", date(2026, 5, 20), "F-2026-301", -30_000),
+        ("allocation", BOOKED, "F-2026-301", -100_000),
+        ("allocation", BOOKED, "F-2026-302", -30_000),
+    ]
+    summer = date(2026, 8, 31)
+    loaded = _load_one(f["id"], summer)
+    result = _job_replay(loaded, summer)
+    assert _notes(result) == [("payment_booking_date", summer, "1:35113:34832:EUR:0")]
+    assert result.totals()["total"] == 34_832
+    year_end = date(2026, 12, 31)
+    loaded = _load_one(f["id"], year_end)
+    assert loaded.facts is not None and loaded.earlier is not None
+    result = _job_replay(loaded, year_end)
+    assert _notes(result) == [("payment_value_date", VALUED, "2026-06-15:2026-06-05:value")]
+    assert q != paid
+    ids = {c.returned_on is None: c.id for c in loaded.earlier.cash}
+    assert sorted((c.date, c.returned_on) for c in loaded.earlier.cash) == [
+        (date(2026, 5, 20), Q_BACK),
+        (VALUED, None),
+    ]
+    text = CALCULATION_DATE.read_text(encoding="utf-8")
+    for ref, item in (("F-A", "F-2026-301"), ("F-B", "F-2026-302"), ("F-C", "F-2026-303")):
+        text = text.replace(f"item: {ref},", f"item: {f['items'][item]},")
+    text = text.replace("cash: Q\n", f"cash: {ids[False]}\n").replace(
+        "cash: P\n", f"cash: {ids[True]}\n"
+    )
+    doc = yaml.safe_load(text)
+    case = harness.parse_case(doc, name=str(doc["case"]), claim_type="b2b_invoice")
+    assert harness.compare(case, result) == []
+    assert result.totals()["total"] == 39_899
+    with psycopg.connect(DB) as conn:
+        book = engine_db.book(conn)
+    assert replay(loaded.facts, loaded.packs, book, through=year_end).totals()["total"] == 43_515
+
+
+def test_an_adjustment_raising_an_item_before_the_booking_reads_the_file_at_its_booking_dates() -> (
+    None
+):
+    """Review rounds 3 and 5: F-A raised by 300,00 € on 2026-06-10 (a correction posted by the service role), then P
+    (booked 06-15, valued 06-05): read on 06-05, P pays F-B instead of the 300,00 € F-A owes from 06-10, which then bear
+    penalties — more from 07-24 (552,82 € on 08-31) — so the file is read at its booking dates, the card says why:
+    550,66 € (round 3 read P at the raise, 549,29 €)."""
+    tenant, f = _risen_file()
+    with psycopg.connect(DB) as conn, conn.transaction():
+        post(
+            conn,
+            EntryDraft(
+                organization_id=uuid.UUID(str(tenant["servicer"])),
+                entry_type=EntryType.ADJUSTMENT,
+                effective_date=Q_BACK,
+                idempotency_key=f"raise:{f['id']}",
+                lines=(
+                    Line(
+                        Book.DEBTOR_RECEIVABLE,
+                        30_000,
+                        "EUR",
+                        uuid.UUID(f["items"]["F-2026-301"]),
+                        Component("principal"),
+                    ),
+                    Line(Book.OWNER_CLAIM, -30_000, "EUR", component=Component("principal")),
+                ),
+                account_id=uuid.UUID(f["id"]),
+                reason="correction (test)",
+            ),
+        )
+    _paid_after(tenant, f, "PAJ")
+    loaded, total = _read_risen(
+        f, date(2026, 8, 31), ("payment_booking_date", date(2026, 8, 31), "1:55282:55066:EUR:0")
+    )
+    assert loaded.facts is not None
+    assert [
+        (d.date, d.amount_minor) for d in loaded.facts.deltas if d.date > date(2026, 4, 20)
+    ] == [(Q_BACK, 30_000)]
+    assert total == 55_066
+
+
+def test_the_payment_dates_read_is_keyed_whatever_the_statistics() -> None:
+    """Review round 1 (F4; brief B5, every new read keyed): the loader's read of the payments' dates and first bank
+    return reads, even with the statistics of both tables never analysed, `payment` by its key (one live row per
+    payment) and `ledger_entry` by the payment's index (the payment's own entries) and its primary key (one entry per
+    return) — no sequential scan, no other index, no live row beyond those (before: every reversal of the database
+    read through `ledger_entry_reversal_posted_idx`, a sequential scan of `ledger_entry`). Rows, not index entries: an
+    updated payment keeps an index entry per row version until vacuumed. The whole load of a file with a returned
+    payment reads `payment` so (no other read of the loader reads it)."""
+    tenant, f, paid = _per_invoice_file()
+    _returned(tenant, paid, date(2026, 6, 25), 40_000)
+    _per_invoice_file()  # another file's entries and payments, which the read must not touch
+    with psycopg.connect(DB) as conn:
+        payments = [
+            str(r[0])
+            for r in conn.execute(
+                "select distinct payment_id from public.ledger_entry where account_id = %s and entry_type = 'allocation'",
+                (f["id"],),
+            ).fetchall()
+        ]
+        own, returns = conn.execute(
+            """select count(*), count(*) filter (where entry_type = 'reversal' and idempotency_key like 'return:%%')
+               from public.ledger_entry where payment_id = any (%s::uuid[])""",
+            (payments,),
+        ).fetchone() or (0, 0)
+    assert (len(payments), returns) == (2, 1)  # P-A (returned once) and P-C
+    keyed = {  # the only indexes a keyed read uses
+        "payment.payment_pkey",
+        "payment.payment_org_key",  # led by id
+        "ledger_entry.ledger_entry_payment_idx",  # the payments' own entries
+        "ledger_entry.ledger_entry_pkey",  # the entry each return reverses
+    }
+    fetched = {  # table -> the most live rows a keyed read fetches
+        "payment:rows": len(payments),
+        "ledger_entry:rows": int(own) + int(returns),
+    }
+
+    def reads(conn: psycopg.Connection[Any]) -> dict[str, int]:
+        rows = conn.execute(
+            """select relname || ':seq', coalesce(seq_scan, 0) from pg_stat_xact_user_tables
+               where relid in ('public.payment'::regclass, 'public.ledger_entry'::regclass)
+               union all
+               select relname || ':rows', coalesce(idx_tup_fetch, 0) from pg_stat_xact_user_tables
+               where relid in ('public.payment'::regclass, 'public.ledger_entry'::regclass)
+               union all
+               select x.indrelid::regclass::text || '.' || x.indexrelid::regclass::text,
+                      pg_stat_get_xact_numscans(x.indexrelid)  -- scans of the index in this transaction
+               from pg_index x where x.indrelid in ('public.payment'::regclass, 'public.ledger_entry'::regclass)"""
+        ).fetchall()
+        return {str(r[0]): int(r[1]) for r in rows}
+
+    def read(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
+        return {k: after[k] - before.get(k, 0) for k in after if after[k] > before.get(k, 0)}
+
+    with frozen_statistics("public.payment", "public.ledger_entry"):
+        forget_statistics("public.payment")
+        forget_statistics("public.ledger_entry")
+        with psycopg.connect(DB) as conn, conn.transaction():
+            entries = engine_db._Batch(conn, [f["id"]], date(2026, 12, 31))._entries()
+            before = reads(conn)
+            dates = engine_db._Batch(conn, [f["id"]], date(2026, 12, 31))._payments(entries)
+            after = reads(conn)
+            loaded = engine_db.load(conn, [f["id"]], as_of=date(2026, 12, 31))
+            whole = reads(conn)
+    assert dates[paid].first_return is not None  # the read found the return
+    assert sorted(dates) == sorted(payments)
+    by_read = read(before, after)
+    assert set(by_read) <= keyed | set(fetched), by_read  # no sequential scan, no other index
+    assert all(by_read.get(k, 0) <= n for k, n in fetched.items()), (by_read, fetched)
+    by_load = {
+        k: n
+        for k, n in read(after, whole).items()
+        if k.startswith("payment") and k != "payment:rows"
+    }
+    assert set(by_load) <= {"payment.payment_pkey", "payment.payment_org_key"}, by_load
+    assert loaded[f["id"]].blocked == ()
+
+
+# -- review rounds 4 and 5 (new:return-after-booking-reorders-earlier-reading): a return giving back other lines -------
+
+
+def _round_4_file(
+    items: list[tuple[str, int, date, date]],
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """A file of these invoices from our start 2026-04-20, the CGV « 3 fois le taux légal », a claim policy from our
+    start (the round-4 golden cases)."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(tenant, f"M-R4-{uuid.uuid4().hex[:6]}", date(2026, 4, 20), list(items))
+    _cgv(tenant, doc, date(2026, 1, 1), "legal_rate_multiple", multiple="3")
+    _policy(tenant, mandate, doc, date(2026, 4, 20))
+    return tenant, f
+
+
+def _credited(  # noqa: PLR0913, PLR0917 - a credit: its tenant, file, prefix, amount and dates
+    tenant: dict[str, Any], f: dict[str, Any], prefix: str, amount: int, day: date, value: date
+) -> str:
+    """A credit to the file's RF booked on `day`, valued on `value`, allocated (by ops if the matcher asks)."""
+    (paid,) = _valued(
+        tenant, [credit(amount, "REGLEMENT", rf=f["rf"])], prefix, day, value
+    ).values()
+    with psycopg.connect(DB) as conn:
+        status, reason = conn.execute(
+            "select status, review_reason from public.payment where id = %s", (paid,)
+        ).fetchone() or (None, None)
+    if status != "allocated":
+        ops(
+            tenant,
+            "select public.allocate_payment(%s, %s, %s, null, null, %s)",
+            str(uuid.uuid4()),
+            paid,
+            reason,
+            "imputer",
+        )
+        drain(storage())
+    return paid
+
+
+def _bank_takes_back(tenant: dict[str, Any], paid: str, amount: int, day: date) -> None:
+    """The bank takes the payment back on `day`: a camt return, linked automatically (`return:`)."""
+    with psycopg.connect(DB) as conn:
+        e2e = str(one(conn, "select end_to_end_id from public.payment where id = %s", (paid,)))
+        last = str(
+            one(
+                conn,
+                """select id from public.bank_statement where bank_account_id = %s
+                   order by created_at desc limit 1""",
+                (tenant["bank"],),
+            )
+        )
+    ref = f"T{uuid.uuid4().hex[:8].upper()}"
+    import_entries(
+        tenant, storage(), [return_entry(amount, e2e, ref, day)], day=day, opening=closing(last)
+    )
+    assert link_of(line_id(tenant, ref)) == ("return", paid, None, "auto")
+
+
+def _at_booking_dates(
+    f: dict[str, Any],
+    path: Path,
+    names: dict[str, str],
+    cash: dict[str, tuple[date, date | None]],
+) -> int:
+    """The file loaded at the case's as_of: its facts read every payment at its booking date (`cash`: each piece by
+    its day and the day it is taken back), the job reads the file there, the earlier date claiming more, and the card
+    says so (the case's expected note); the golden case `path` holds to the cent (its items `names`). Its total."""
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    as_of = date.fromisoformat(str(doc["as_of"]))
+    loaded = _load_one(f["id"], as_of)
+    assert loaded.blocked == () and loaded.facts is not None and loaded.earlier is not None
+    by_day = {(c.date, c.returned_on): c for c in loaded.facts.cash}
+    assert set(by_day) == set(cash.values())
+    assert len(loaded.moved) == 1
+    text = path.read_text(encoding="utf-8")
+    for ref, item in names.items():
+        text = text.replace(f"item: {ref},", f"item: {f['items'][item]},")
+    for name, day in cash.items():
+        text = text.replace(f"cash: {name}\n", f"cash: {by_day[day].id}\n")
+    case_doc = yaml.safe_load(text)
+    case = harness.parse_case(case_doc, name=str(case_doc["case"]), claim_type="b2b_invoice")
+    result = _job_replay(loaded, as_of)
+    assert _notes(result) == [
+        (str(n["code"]), n["date"], str(n["detail"])) for n in case.expected["notes"]
+    ]
+    assert harness.compare(case, result) == []
+    return result.totals()["total"]
+
+
+def test_a_payment_taken_back_with_cash_read_after_it_reads_the_file_at_its_booking_dates() -> None:
+    """Review rounds 4 to 6: Q, 1 000,00 € booked 2026-06-10, allocated on F-901; P, 1 000,00 € booked 06-15 and
+    valued 06-05, allocated on F-902, taken back by its bank on 06-20 (a camt return, linked automatically). Read on
+    06-05, P would come before Q and its return would leave F-901 owing: 1 069,23 € on 09-30 (more from 06-26). The
+    job reads the file at its booking dates, the card says why — the summary too, on its own calculation date — and
+    the golden case returned-payment-read-at-booking holds to the cent: 1 049,56 €."""
+    tenant, f = _round_4_file(
+        [
+            ("F-2026-401", 100_000, date(2026, 4, 1), date(2026, 5, 1)),
+            ("F-2026-402", 100_000, date(2026, 4, 15), date(2026, 9, 30)),
+        ]
+    )
+    q = _credited(tenant, f, "R4Q", 100_000, date(2026, 6, 10), date(2026, 6, 10))
+    paid = _credited(tenant, f, "R4P", 100_000, BOOKED, VALUED)
+    _bank_takes_back(tenant, paid, 100_000, date(2026, 6, 20))
+    assert _ledger_rows(f["id"]) == [
+        ("allocation", date(2026, 6, 10), "F-2026-401", -100_000),
+        ("allocation", BOOKED, "F-2026-402", -100_000),
+        ("reversal", date(2026, 6, 20), "F-2026-402", 100_000),
+    ]
+    assert q != paid
+    total = _at_booking_dates(
+        f,
+        RETURNED_AT_BOOKING,
+        {"F-901": "F-2026-401", "F-902": "F-2026-402"},
+        {"Q": (date(2026, 6, 10), None), "P": (BOOKED, date(2026, 6, 20))},
+    )
+    assert total == 104_956
+    assert _run(tenant) >= 1  # engine.summary: the note reaches the page
+    # review round 6: compared on the summary's own calculation date (Paris today), the note names it and both claims
+    summary = _summary(f["id"])
+    as_of = date.fromisoformat(str(summary["as_of"]))
+    loaded = _load_one(f["id"], as_of)
+    assert loaded.facts is not None and loaded.earlier is not None
+    with psycopg.connect(DB) as conn:
+        book = engine_db.book(conn)
+    booked = replay(loaded.facts, loaded.packs, book, through=as_of).totals()["total"]
+    earlier = replay(loaded.earlier, loaded.packs, book, through=as_of).totals()["total"]
+    assert earlier > booked  # 1 130,01 € against 1 111,13 € on 2026-12-31, the gap widening after
+    assert {
+        "code": "payment_booking_date",
+        "date": as_of.isoformat(),
+        "detail": f"1:{earlier}:{booked}:EUR:0",
+    } in summary["notes"]
+
+
+def test_a_payment_ahead_of_cash_taken_back_after_its_booking_reads_the_file_at_its_booking_dates() -> (
+    None
+):
+    """Review rounds 4 and 5: C, 959,51 € booked 2026-05-04, allocated on F-1 (due 06-17); P, 1 218,38 € booked 05-17
+    and valued 05-01, allocated on F-1, F-0 and F-2; then the bank takes C back on 06-10 (a camt return, linked
+    automatically). Read on 05-01, P would come before C and C's return would give back F-0 and F-2 instead of F-1:
+    1 557,03 €, more from 07-18. The job reads the file at its booking dates, the card says why, and the golden case
+    payment-ahead-of-cash-returned-after-booking holds to the cent: 1 523,43 €."""
+    tenant, f = _round_4_file(
+        [
+            ("F-2026-501", 82_274, date(2026, 4, 10), date(2026, 7, 17)),
+            ("F-2026-502", 131_575, date(2026, 4, 10), date(2026, 6, 17)),
+            ("F-2026-503", 54_089, date(2026, 4, 10), date(2026, 10, 10)),
+        ]
+    )
+    c = _credited(tenant, f, "R4C", 95_951, date(2026, 5, 4), date(2026, 5, 4))
+    _credited(tenant, f, "R4P", 121_838, date(2026, 5, 17), date(2026, 5, 1))
+    _bank_takes_back(tenant, c, 95_951, date(2026, 6, 10))
+    assert _ledger_rows(f["id"]) == [
+        ("allocation", date(2026, 5, 4), "F-2026-502", -95_951),
+        ("allocation", date(2026, 5, 17), "F-2026-501", -82_274),
+        ("allocation", date(2026, 5, 17), "F-2026-502", -35_624),
+        ("allocation", date(2026, 5, 17), "F-2026-503", -3_940),
+        ("reversal", date(2026, 6, 10), "F-2026-502", 95_951),
+    ]
+    total = _at_booking_dates(
+        f,
+        AHEAD_OF_RETURN,
+        {"F-0": "F-2026-501", "F-1": "F-2026-502", "F-2": "F-2026-503"},
+        {"C": (date(2026, 5, 4), date(2026, 6, 10)), "P": (date(2026, 5, 17), None)},
+    )
+    assert total == 152_343
+
+
+def test_a_payment_ahead_of_cash_taken_back_before_its_booking_reads_the_file_at_its_booking_dates() -> (
+    None
+):
+    """Review rounds 4 and 5: Y, 600,00 € booked 2026-06-10, and X, 300,00 € booked 06-12, allocated on F-A (due
+    05-01); the bank takes Y back on 06-15 (a camt return, linked automatically); P, 400,00 € booked 06-20 and valued
+    06-05, allocated on F-A. Read on 06-05, P would come before Y and X, and Y's return would leave F-A owing while X
+    keeps F-B: 1 362,43 €, more from 07-05. The job reads the file at its booking dates, the card says why, and the
+    golden case payment-ahead-of-cash-returned-before-booking holds to the cent: 1 357,46 €."""
+    tenant, f = _round_4_file(
+        [
+            ("F-2026-601", 100_000, date(2026, 4, 1), date(2026, 5, 1)),
+            ("F-2026-602", 100_000, date(2026, 4, 15), date(2026, 9, 30)),
+        ]
+    )
+    y = _credited(tenant, f, "R4Y", 60_000, date(2026, 6, 10), date(2026, 6, 10))
+    _credited(tenant, f, "R4X", 30_000, date(2026, 6, 12), date(2026, 6, 12))
+    _bank_takes_back(tenant, y, 60_000, date(2026, 6, 15))
+    _credited(tenant, f, "R4P", 40_000, date(2026, 6, 20), date(2026, 6, 5))
+    assert _ledger_rows(f["id"]) == [
+        ("allocation", date(2026, 6, 10), "F-2026-601", -60_000),
+        ("allocation", date(2026, 6, 12), "F-2026-601", -30_000),
+        ("reversal", date(2026, 6, 15), "F-2026-601", 60_000),
+        ("allocation", date(2026, 6, 20), "F-2026-601", -40_000),
+    ]
+    total = _at_booking_dates(
+        f,
+        AHEAD_OF_RETURNED_BEFORE,
+        {"F-A": "F-2026-601", "F-B": "F-2026-602"},
+        {
+            "Y": (date(2026, 6, 10), date(2026, 6, 15)),
+            "X": (date(2026, 6, 12), None),
+            "P": (date(2026, 6, 20), None),
+        },
+    )
+    assert total == 135_746

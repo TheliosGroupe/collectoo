@@ -17,6 +17,8 @@ export type Credit = {
   e2e?: string;
   /** M2c-6b-2c: the bank's return of one of our transfers (a return code, its RMT id as the end-to-end id). */
   returned?: boolean;
+  /** M3b-1 follow-up: the line's value date (ValDt) when the bank gives another day than its booking (the default). */
+  valueDate?: string;
 };
 
 /**
@@ -104,7 +106,7 @@ export function camt053Lines(
         : "");
     return (
       `<Ntry><Amt Ccy="EUR">${amount(c.amountMinor)}</Amt><CdtDbtInd>CRDT</CdtDbtInd><Sts><Cd>BOOK</Cd></Sts>` +
-      `<BookgDt><Dt>${day}</Dt></BookgDt><ValDt><Dt>${day}</Dt></ValDt><AcctSvcrRef>N${esc(c.ref)}</AcctSvcrRef>` +
+      `<BookgDt><Dt>${day}</Dt></BookgDt><ValDt><Dt>${c.valueDate ?? day}</Dt></ValDt><AcctSvcrRef>N${esc(c.ref)}</AcctSvcrRef>` +
       `<BkTxCd><Domn><Cd>PMNT</Cd><Fmly><Cd>${c.returned ? "ICDT" : "RCDT"}</Cd><SubFmlyCd>${c.returned ? "RRTN" : "ESCT"}</SubFmlyCd></Fmly></Domn></BkTxCd>` +
       `<NtryDtls><TxDtls><Refs><AcctSvcrRef>${esc(c.ref)}</AcctSvcrRef><EndToEndId>${esc(c.e2e ?? "NOTPROVIDED")}</EndToEndId></Refs>` +
       `<Amt Ccy="EUR">${amount(c.amountMinor)}</Amt><CdtDbtInd>CRDT</CdtDbtInd>` +
