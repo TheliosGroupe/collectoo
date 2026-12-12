@@ -40,14 +40,18 @@ def _pack() -> packs.Pack:
     return rule_packs.load_file(PACK)
 
 
-def test_the_pack_loads_and_is_the_only_claim_type_pack() -> None:
+def test_the_pack_loads_beside_the_b2c_pack() -> None:
     pack = _pack()
     assert (pack.code, pack.effective_from.isoformat(), pack.revision) == (
         "b2b_invoice.commercial_b2b",
         "2019-04-26",
         1,
     )
-    assert [p.code for p in rule_packs.load_dir(rule_packs.RULE_PACKS)] == [pack.code]
+    # M3b-2: the B2C pack is committed beside it
+    assert [p.code for p in rule_packs.load_dir(rule_packs.RULE_PACKS)] == [
+        pack.code,
+        "b2c_invoice.consumer_b2c",
+    ]
     assert pack.indices == ("ecb_mro", "legal_rate_consumer_creditor", "legal_rate_other")
     assert pack.components == ("b2b_flat_indemnity", "late_penalty")
 
@@ -259,6 +263,27 @@ _GENERAL_BASIS = "basis: [l110_4, c_civ_2224]"
             f"{_GENERAL_BASIS}\n    scope_fr: du droit de celui contre lequel il prescrivait",
             ["limitation_scope"],
         ),
+        # M3b-2 review round 1 (ENG-4): L34-2's year counts a court claim only (Cass. 2e civ. 14
+        # mai 2009 « […] cette énumération est limitative […] »; OQ-105's conservative default)
+        (
+            "    interrupted_by: [court_claim_filed]\n",
+            "    interrupted_by: [acknowledgement, court_claim_filed]\n",
+            ["statutory_constant"],
+        ),
+        (
+            "    interrupted_by: [court_claim_filed]\n",
+            "    interrupted_by: [court_claim_filed]\n    restart_after: [acknowledgement]\n",
+            ["statutory_constant"],
+        ),
+        # M3b-2 review round 1 (LAW-6): L110-4 I « […] se prescrivent par cinq ans […] » states a
+        # prescription; declared a forclusion, the line would escape its period and anchors
+        (
+            "  - kind: prescription\n    period: P5Y\n    from: item.due_date\n"
+            "    interrupted_by: [acknowledgement, court_claim_filed]\n",
+            "  - kind: forclusion\n    period: P5Y\n    from: item.due_date\n"
+            "    interrupted_by: [court_claim_filed]\n",
+            ["statutory_constant"],
+        ),
     ],
     ids=[
         "l34-2-without-its-text",
@@ -275,6 +300,9 @@ _GENERAL_BASIS = "basis: [l110_4, c_civ_2224]"
         "l34-2-scope-capitalised",
         "l34-2-scope-a-prefix-of-its-text-s",
         "five-years-scope-from-a-text-outside-its-basis",
+        "one-year-interrupted-by-an-acknowledgement",
+        "one-year-restarted-after-an-acknowledgement",
+        "five-years-declared-a-forclusion",
     ],
 )
 def test_each_prescription_broken_on_the_real_pack_is_refused(

@@ -1,0 +1,151 @@
+/**
+ * M3b-2 review round 9: the client's « Accessoires réclamés » rendered (renderToStaticMarkup), so what the page lists is
+ * tested on the page itself, not only in accessories.ts: every version that will be in force, each on its own « À partir
+ * du » block in the order they take over (new:client-accessories-upcoming-list-untested, mutant MW1: the blocks cut to
+ * the first), never a version cancelled by one recorded from its day (new:scheduled-version-cancelled-same-day-still-listed),
+ * and each removal a waiver from origin made with its own clauses (new:waiver-clause-refs-mix-components-and-days-before-start).
+ */
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { describe, expect, it, vi } from "vitest";
+import type { ClaimPolicy } from "@/lib/calc/accessories";
+
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ refresh: () => undefined, push: () => undefined, replace: () => undefined }),
+  usePathname: () => "/",
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock("../../actions", () => ({ setClaimPolicy: vi.fn(), recordCreditorTerms: vi.fn() }));
+
+const { MandateAccessories } = await import("./accessories-section");
+
+const labels = new Map([
+  ["legal_interest", "Intérêts au taux légal"],
+  ["late_penalty", "Pénalités de retard"],
+]);
+
+const row = (version: number, effective_from: string, claimed: string[], clause: string, over: Partial<ClaimPolicy> = {}): ClaimPolicy => ({
+  id: `p${version}`,
+  mandate_id: "m1",
+  portfolio_id: null,
+  account_id: null,
+  claim_item_id: null,
+  version,
+  effective_from,
+  claimed_components: claimed,
+  pre_cutoff: "from_servicing_start",
+  waiver_scope: null,
+  mandate_clause_ref: clause,
+  recorded_at: "2026-12-01T10:00:00Z",
+  ...over,
+});
+
+const render = (policies: ClaimPolicy[], today: string) =>
+  renderToStaticMarkup(
+    createElement(MandateAccessories, {
+      mandateId: "m1",
+      clientId: "c1",
+      policies,
+      labels,
+      mandateDocs: [],
+      isAdmin: false,
+      today,
+      firstStart: "2026-12-21",
+    }),
+  );
+
+const decode = (html: string) =>
+  html
+    .replace(/<[^>]+>/g, "")
+    .replace(/&#x27;/g, "'")
+    .replace(/&quot;/g, '"')
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+
+/** Each « À partir du » block: its heading and its lines. */
+function nextBlocks(html: string): string[][] {
+  return [...html.matchAll(/<div data-testid="accessories-next"[^>]*>(.*?)<\/div>/g)].map((m) => [
+    decode(/<p[^>]*>(.*?)<\/p>/.exec(m[1])?.[1] ?? ""),
+    ...[...m[1].matchAll(/<li[^>]*>(.*?)<\/li>/g)].map((x) => decode(x[1])),
+  ]);
+}
+
+/** The lines of the version in force. */
+function current(html: string): string[] {
+  const m = /<ul[^>]*data-testid="accessories-current"[^>]*>(.*?)<\/ul>/.exec(html);
+  return m ? [...m[1].matchAll(/<li[^>]*>(.*?)<\/li>/g)].map((x) => decode(x[1])) : [];
+}
+
+const NOT = "Non réclamés : contractual_interest, late_interest";
+const BEFORE = "Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : seuls les montants déclarés par le cédant.";
+
+describe("« Accessoires réclamés » rendered (review round 9)", () => {
+  it("lists every version scheduled after today, each in its own block, in the order they take over (mutant MW1)", () => {
+    const html = render(
+      [row(3, "2027-06-01", ["legal_interest"], "art. 4.4"), row(2, "2027-03-01", [], "art. 4.3"), row(1, "2026-01-01", ["late_penalty"], "art. 4.2")],
+      "2026-12-20",
+    );
+    expect(current(html)[0]).toBe("Accessoires réclamés selon le mandat, art. 4.2 : Pénalités de retard.");
+    const blocks = nextBlocks(html);
+    expect(blocks.map((b) => b.slice(0, 2))).toEqual([
+      ["À partir du 01/03/2027 :", "Aucun accessoire réclamé selon le mandat, art. 4.3 : principal et montants déclarés par le cédant seulement."],
+      ["À partir du 01/06/2027 :", "Accessoires réclamés selon le mandat, art. 4.4 : Intérêts au taux légal."],
+    ]);
+  });
+
+  it("never lists a scheduled version cancelled by one recorded from its day", () => {
+    const html = render(
+      [row(3, "2027-03-01", [], "art. 4.4"), row(2, "2027-03-01", ["legal_interest"], "art. 4.3"), row(1, "2026-01-01", ["late_penalty"], "art. 4.2")],
+      "2026-12-20",
+    );
+    expect(nextBlocks(html)).toEqual([
+      [
+        "À partir du 01/03/2027 :",
+        "Aucun accessoire réclamé selon le mandat, art. 4.4 : principal et montants déclarés par le cédant seulement.",
+        BEFORE,
+      ],
+    ]);
+  });
+
+  it("names for each removal only the waivers from origin that made it", () => {
+    const both = ["legal_interest", "late_penalty"];
+    const html = render(
+      [
+        row(3, "2026-01-01", ["legal_interest"], "art. 9", { waiver_scope: "from_origin", pre_cutoff: "from_legal_start" }),
+        row(2, "2026-01-01", both, "art. 8", { waiver_scope: "from_origin" }),
+        row(1, "2026-01-01", both, "art. 4.2", { pre_cutoff: "from_legal_start" }),
+      ],
+      "2026-06-01",
+    );
+    const lines = current(html);
+    expect(lines[1].startsWith(NOT)).toBe(true);
+    expect([lines[0], ...lines.slice(2)]).toEqual([
+      "Accessoires réclamés selon le mandat, art. 4.2 : Intérêts au taux légal.",
+      "Non réclamés depuis l'origine (renonciation, art. 9) : Pénalités de retard.",
+      "Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : seuls les montants déclarés par le cédant (renonciation depuis l'origine, art. 8).",
+    ]);
+    expect(nextBlocks(html)).toEqual([]);
+  });
+
+  // review round 10 (new:conditions-pre-start-words-not-from-the-version-at-start): the engine reads a file's days before
+  // its servicing start from the version in force AT that start, so a version's « avant la date de reprise » choice
+  // concerns the files taken over while it is in force, on the page's lines (BEFORE above) and in the form
+  it("says the choice before the cut-off concerns the files taken over while it is in force (review round 10)", () => {
+    const html = renderToStaticMarkup(
+      createElement(MandateAccessories, {
+        mandateId: "m1",
+        clientId: "c1",
+        policies: [row(1, "2026-01-01", ["late_penalty"], "art. 4.2", { pre_cutoff: "from_legal_start" })],
+        labels,
+        mandateDocs: [{ id: "d1", file_name: "Mandat.pdf" }],
+        isAdmin: true,
+        today: "2026-12-20",
+        firstStart: "2026-12-21",
+      }),
+    );
+    expect(current(html).at(-1)).toMatch(/^Avant la date de reprise \(dossiers repris pendant que ce choix est en vigueur\) : factures professionnelles/);
+    const label = /<label[^>]*>([^<]*)<select name="pre_cutoff"/.exec(html)?.[1];
+    expect(decode(label ?? "")).toBe("Calcul avant la date de reprise des dossiers repris pendant que ce choix est en vigueur");
+  });
+});

@@ -58,7 +58,7 @@ test("an admin chooses the accessories a mandate claims and records the client's
   await expect(next).toContainText(
     "Accessoires réclamés selon le mandat, art. 4.2 — Accessoires : Pénalités de retard, Indemnité forfaitaire pour frais de recouvrement.",
   );
-  await expect(next).toContainText("Avant la date de reprise : seuls les montants déclarés par le cédant.");
+  await expect(next).toContainText("Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : seuls les montants déclarés par le cédant.");
 
   // the client's CGV: a rate as written, for the invoices issued from a date, with the CGV
   const cgv = page.getByTestId("creditor-terms");

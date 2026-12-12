@@ -1,0 +1,44 @@
+# M3b-2 review round 10 (new:prestart-version-at-start-not-pinned-mutant-survives, mutant E-g), on the COMMITTED pack
+# (TO VALIDATE): the notice, recorded with its document, was received on 2026-01-20, before our servicing start
+# (2026-03-01). Version 1, from 2026-01-01 and in force at our start, claims late-payment penalties from their legal
+# start (`pre_cutoff: from_legal_start`), not legal interest; version 2, from 2026-06-01 (prospective: recorded after
+# the file was boarded), claims legal interest from our start only. Before our start the engine reads the version in
+# force AT it, its components as well as its `pre_cutoff` (rules.claims), never a later version's: legal interest is
+# counted from version 2's first day only (the pack computes no late-payment penalty):
+#   2026-06-01 → 2026-07-01, 30 days: 48000 × 262/10000 × 30/365 = 377 280/3 650 = 103,36… → 1,03;
+#   2026-07-01 → 2026-09-30, 91 days: 48000 × 275/10000 × 91/365 = 24 024/73 = 329,09… → 3,29.
+#   Total 480,00 + 1,03 + 3,29 = 484,32 €. The latest version's components before our start (E-g) add 2026-01-21 →
+#   2026-03-01, 39 days: 48000 × 262/10000 × 39/365 = 490 464/3 650 = 134,37… → 1,34 (485,66 €). The fact form says «
+#   non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; non
+#   réclamés selon le mandat du 01/03/2026 au 31/05/2026 ; comptés à partir du 01/06/2026 » (card.ts claimRuns), and the
+#   card's « Conditions » « Avant la date de reprise (01/03/2026) : pénalités de retard, depuis leur point de départ
+#   légal » (version 1's).
+schema: golden-case/1
+case: pack-claim-policy-at-start-other-components
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; M3b-2 review round 10 (new:prestart-version-at-start-not-pinned-mutant-survives); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480AA, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-AA, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-10}
+  openings:
+    - {item: FAC-AA, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-AA, kind: formal_notice, date: 2026-01-20, details: {sent_on: "2026-01-17", received_on: "2026-01-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [late_penalty], pre_cutoff: from_legal_start}
+    - {from: 2026-06-01, claimed: [legal_interest, late_penalty], version: 2}
+expected:
+  lines:
+    - {item: FAC-AA, component: legal_interest, from: 2026-06-01, to: 2026-07-01, days: 30, base: "480.00", rate: "2.62", amount: "1.03"}
+    - {item: FAC-AA, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "4.32", indemnity: "0.00", total: "484.32"}
+  statuses: []
+  limitation:
+    - {item: FAC-AA, kind: prescription, ref: l218_2, from: 2026-01-05, date: 2028-01-05, uninterrupted: 2028-01-05}
+    - {item: FAC-AA, kind: prescription, ref: cpce_l34_2, from: 2026-01-10, date: 2027-01-10, uninterrupted: 2027-01-10}

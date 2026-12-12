@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { ActionForm } from "@/components/action-form";
 import { buttonClass, inlineButtonClass, inputClass } from "@/components/ui";
-import { EVENT_KINDS, eventDateLabel, eventEffect, eventKindLabel } from "@/lib/calc/card";
+import { EVENT_KINDS, type FormPack, eventDateLabel, eventEffect, eventKindLabel } from "@/lib/calc/card";
 import { recordAccountEvent, voidAccountEvent } from "./calc-actions";
 
 type Doc = { id: string; file_name: string };
@@ -11,7 +11,8 @@ type Doc = { id: string; file_name: string };
 /**
  * « Ajouter un fait » (M3b-1, design §13): the kind, its legal date (named for the kind), the details the kind needs and a
  * document of the file; the effect on the calculation of the file's pack is said before sending (eventEffect), from every
- * detail the engine reads (a judge's delay with a reduced rate or payments on capital first: hors calcul). Saved, the
+ * detail the engine reads (a judge's delay with a reduced rate or payments on capital first: hors calcul; an
+ * acknowledgement and a court claim from the pack's prescriptions, M3b-2). Saved, the
  * form empties (resetOnSuccess and its state): a second click never records the same fact twice.
  */
 export function FactForm({
@@ -20,14 +21,14 @@ export function FactForm({
   documents,
   today,
   idempotencyKey,
-  packCode,
+  pack,
 }: {
   accountId: string;
   lastEventId: string | null;
   documents: Doc[];
   today: string;
   idempotencyKey: string;
-  packCode: string | null;
+  pack: FormPack | null;
 }) {
   const [kind, setKind] = useState("");
   const [day, setDay] = useState("");
@@ -36,7 +37,7 @@ export function FactForm({
   const [capitalFirst, setCapitalFirst] = useState(false);
   const details =
     kind === "judicial_delay" ? { from: day, to: delayTo, reduced_rate: reducedRate, capital_first: capitalFirst } : {};
-  const effect = kind && day ? eventEffect(kind, day, details, packCode) : null;
+  const effect = kind && day ? eventEffect(kind, day, details, pack) : null;
   const clear = () => {
     setKind("");
     setDay("");

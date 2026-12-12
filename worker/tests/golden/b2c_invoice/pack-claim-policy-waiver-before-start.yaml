@@ -1,0 +1,35 @@
+# M3b-2 review round 3 (new:claim-runs-mutants-survive, mutant M14), on the COMMITTED pack (TO VALIDATE): the notice,
+# recorded with its document, was received on 2026-02-20, before our servicing start (2026-03-01). The claim policy at
+# our start (version 1, from 2026-03-01) claims legal interest from its legal start (`pre_cutoff: from_legal_start`);
+# version 2, from 2026-06-01, claims nothing with a waiver from origin (design §5.2), which removes it from version 1 too
+# (rules.claims), the days before our start included: no day is claimed, so no line; the replay notes `not_claimed`.
+# Total 480,00 €. The fact form says « non réclamés selon le mandat […] rien n'est calculé » (card.ts claimRuns).
+schema: golden-case/1
+case: pack-claim-policy-waiver-before-start
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; M3b-2 review round 3 (new:claim-runs-mutants-survive); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480W, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-W, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-W, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-W, kind: formal_notice, date: 2026-02-20, details: {sent_on: "2026-02-17", received_on: "2026-02-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest], pre_cutoff: from_legal_start}
+    - {from: 2026-06-01, claimed: [], waiver: from_origin, version: 2}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "480.00", interest: "0.00", indemnity: "0.00", total: "480.00"}
+  statuses: []
+  notes:
+    - {code: not_claimed, item: FAC-W, component: legal_interest}
+  limitation:
+    - {item: FAC-W, kind: prescription, ref: l218_2, from: 2026-01-10, date: 2028-01-10, uninterrupted: 2028-01-10}
+    - {item: FAC-W, kind: prescription, ref: cpce_l34_2, from: 2026-02-10, date: 2027-02-10, uninterrupted: 2027-02-10}

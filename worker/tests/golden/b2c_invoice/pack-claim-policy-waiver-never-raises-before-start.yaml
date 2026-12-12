@@ -1,0 +1,42 @@
+# M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start), on the COMMITTED pack (TO
+# VALIDATE): a waiver from origin only lowers (design §5.2), its `pre_cutoff` too. Version 1 (from 2026-01-01) claims
+# legal interest from our start only (`from_servicing_start`); version 2, a waiver from origin dated 2026-01-01 as
+# public.set_claim_policy dates it, still claims legal interest and says `from_legal_start`. A waiver is no version of
+# its own: it lowers the versions it reaches (rules.claims), never raises them, so version 1, in force at our start
+# (2026-03-01), still claims nothing before it. Counted from our start, not from the day after the receipt
+# (2026-01-20):
+#   2026-03-01 → 2026-07-01, 122 days: 48000 × 262/10000 × 122/365 = 767 136/1 825 = 420,34… → 4,20;
+#   2026-07-01 → 2026-09-30, 91 days: 48000 × 275/10000 × 91/365 = 24 024/73 = 329,09… → 3,29.
+#   Total 480,00 + 4,20 + 3,29 = 487,49 €, as without the waiver. 4e8e780 read the waiver's own `from_legal_start` at
+#   our start and counted from 2026-01-21: 48000 × 262/10000 × 161/365 = 1 012 368/1 825 = 554,72… → 5,55, so
+#   488,84 €. The fact form says « non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les
+#   réclame pas avant elle) ; comptés à partir du 01/03/2026 » (card.ts claimRuns, vitest against this case).
+schema: golden-case/1
+case: pack-claim-policy-waiver-never-raises-before-start
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; public.set_claim_policy; M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480R, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-R, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-10}
+  openings:
+    - {item: FAC-R, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-R, kind: formal_notice, date: 2026-01-20, details: {sent_on: "2026-01-17", received_on: "2026-01-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [legal_interest], pre_cutoff: from_servicing_start}
+    - {from: 2026-01-01, claimed: [legal_interest], waiver: from_origin, pre_cutoff: from_legal_start, version: 2}
+expected:
+  lines:
+    - {item: FAC-R, component: legal_interest, from: 2026-03-01, to: 2026-07-01, days: 122, base: "480.00", rate: "2.62", amount: "4.20"}
+    - {item: FAC-R, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "7.49", indemnity: "0.00", total: "487.49"}
+  statuses: []
+  limitation:
+    - {item: FAC-R, kind: prescription, ref: l218_2, from: 2026-01-05, date: 2028-01-05, uninterrupted: 2028-01-05}
+    - {item: FAC-R, kind: prescription, ref: cpce_l34_2, from: 2026-01-10, date: 2027-01-10, uninterrupted: 2027-01-10}

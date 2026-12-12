@@ -1,0 +1,37 @@
+# M3b-2 review round 1 (ENG-1), on the COMMITTED pack (worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml,
+# TO VALIDATE): two notices recorded with their documents for the same invoice. MED-A was received on 2026-01-20,
+# before the invoice's due date (2026-02-10): it puts nothing on notice (C. civ. 1231-6 « […] à compter de la mise en
+# demeure. » for a « retard dans le paiement »; default, OQ-102). MED-B, sent on 2026-03-17, has no receipt date yet:
+# once recorded, its receipt (after the due date) starts the legal interest. So the reason is the missing receipt
+# (`notice_without_receipt`), never « reçue avant l'échéance » (`notice_before_due_date`), which tells the user that
+# every recorded notice came too early and that only a new one can start the interest.
+# By hand: no interest line; total 480,00 €. Prescriptions as pack-notice-without-receipt (no notice interrupts them):
+# C. conso L218-2's two years from the issue date 2026-01-10 (the earlier of the issue and due dates; OQ-104) →
+# 2028-01-10; C. postes et comm. électr. L34-2 al. 2's year from the due date 2026-02-10 → 2027-02-10 (OQ-105).
+schema: golden-case/1
+case: pack-notice-without-receipt-beside-an-early-one
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §14.1; COMPLIANCE OQ-102; M3b-2 review round 1 (ENG-1); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480R, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-R, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-R, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-A, kind: formal_notice, date: 2026-01-20, details: {sent_on: "2026-01-18", received_on: "2026-01-20", method: lrar}}
+    - {id: MED-B, kind: formal_notice, date: 2026-03-17, details: {sent_on: "2026-03-17", method: letter}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+expected:
+  lines: []
+  totals: {principal: "480.00", interest: "0.00", total: "480.00"}
+  statuses:
+    - {state: blocked, reason: notice_without_receipt, item: FAC-R, component: legal_interest}
+  limitation:
+    - {item: FAC-R, kind: prescription, ref: l218_2, from: 2026-01-10, date: 2028-01-10, uninterrupted: 2028-01-10}
+    - {item: FAC-R, kind: prescription, ref: cpce_l34_2, from: 2026-02-10, date: 2027-02-10, uninterrupted: 2027-02-10}
