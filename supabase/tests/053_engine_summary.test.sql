@@ -134,9 +134,9 @@ select is((select count(*)::int from pg_trigger t join pg_class c on c.oid = t.t
            where t.tgname like '%engine_summary_dirty' and t.tgenabled = 'A'
              and c.relname in ('account_event', 'contract_terms', 'account_hold', 'ledger_entry', 'creditor_terms',
                                'claim_policy', 'party', 'billing_identity', 'claim_ownership_period', 'rate_value',
-                               'rule_pack_version', 'rule_pack_validation', 'rule_pack_activation')), 16,
+                               'rule_pack_version', 'rule_pack_validation', 'rule_pack_activation')), 17,
   'thirteen tables mark their files dirty, ALWAYS (a hold, a billing identity and an ownership period on insert and '
-  'on update)');
+  'on update; the ledger twice: the entry''s file, and the files of a payment money leaves, M3b-3 review round 12)');
 select is((select count(*)::int from pg_constraint where conrelid = 'public.account_engine_summary'::regclass
            and contype = 'f'), 0, 'the summary has no foreign key: its first write locks no file row (DBC-4)');
 select is((select array_agg(r order by r) from unnest(array['anon', 'authenticated', 'service_role']) r

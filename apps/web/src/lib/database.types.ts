@@ -1745,6 +1745,32 @@ isOneToOne: false
       referencedColumns: ["id"]
     }
                   ]
+                },"direct_payment_settlement": {
+                  Row: {
+                    "account_id": string,"client_organization_id": string,"direct_payment_id": string,"organization_id": string,"portfolio_id": string,"reason": string,"recorded_at": string,"recorded_by": string | null
+                  }
+                  ComputedFields: never
+                  Insert: {
+                    "account_id": string,"client_organization_id": string,"direct_payment_id": string,"organization_id": string,"portfolio_id": string,"reason": string,"recorded_at"?: string,"recorded_by"?: string | null
+                  }
+                  Update: {
+                    "account_id"?: string,"client_organization_id"?: string,"direct_payment_id"?: string,"organization_id"?: string,"portfolio_id"?: string,"reason"?: string,"recorded_at"?: string,"recorded_by"?: string | null
+                  }
+                  Relationships: [
+                    {
+      foreignKeyName: "direct_payment_settlement_account_id_fkey"
+      columns: ["account_id"]
+isOneToOne: false
+      referencedRelation: "account"
+      referencedColumns: ["id"]
+    },{
+      foreignKeyName: "direct_payment_settlement_direct_payment_id_fkey"
+      columns: ["direct_payment_id"]
+isOneToOne: true
+      referencedRelation: "direct_payment"
+      referencedColumns: ["id"]
+    }
+                  ]
                 },"document": {
                   Row: {
                     "account_id": string | null,"boarding_batch_id": string | null,"client_organization_id": string,"created_at": string,"file_name": string | null,"id": string,"kind": string,"mime_type": string,"organization_id": string,"party_id": string | null,"sha256": string,"storage_bucket": string,"storage_path": string
@@ -3588,6 +3614,9 @@ isOneToOne: false
 "generate_transfer_file":
 { Args: { "p_bank_account_id": string,"p_idempotency_key": string,"p_late_reason"?: string }; Returns: Json
                            },
+"import_schedule":
+{ Args: { "p_account_id": string,"p_claim_item_id": string,"p_evidence_document_id": string,"p_expected_version": number,"p_idempotency_key": string,"p_lines": Json,"p_principal_minor": number }; Returns: number
+                           },
 "issue_credit_note":
 { Args: { "p_account_id"?: string,"p_amount_ht_text": string,"p_expected_remaining_text": string,"p_idempotency_key": string,"p_invoice_id": string,"p_reason": string,"p_reason_code": string }; Returns: Json
                            },
@@ -3780,6 +3809,9 @@ isOneToOne: false
                            },
 "set_servicer_billing_settings":
 { Args: { "p_expected_version": number,"p_idempotency_key": string,"p_organization_id": string,"p_settings": Json }; Returns: Json
+                           },
+"settle_refused_direct_payment":
+{ Args: { "p_direct_payment_id": string,"p_idempotency_key": string,"p_reason": string }; Returns: string
                            },
 "statement_match_counts":
 { Args: { "p_statement_ids": (string)[] }; Returns: {

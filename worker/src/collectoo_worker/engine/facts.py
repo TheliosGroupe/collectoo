@@ -37,6 +37,11 @@ OWNER_CATEGORIES = frozenset({"consumer_creditor", "other"})
 Day = date  # the type, where a field is named `date`
 
 
+def _days(booking: date, value: date | None) -> tuple[date, ...]:
+    """A bank movement's distinct dates, the earlier first."""
+    return (booking,) if value is None else tuple(sorted({booking, value}))
+
+
 @dataclass(frozen=True, slots=True)
 class Item:
     """A claim item (invoice, instalment, loan principal …)."""
@@ -77,6 +82,36 @@ class CashEvent:
     lines: tuple[tuple[str, str, int], ...] = ()
     policy: Mapping[str, Any] | None = None  # the policy stored with a restated allocation
     allocated_minor: int | None = None
+    # M3b-3 (brief B2): the bank payment an allocation comes from (its moves between loans), its two
+    # dates (an acceleration's delay reads both: Cass. 1re civ. 23 juin 1993; OQ-62), and the Paris
+    # day it was taken back (« désimputer »: the allocation is then live no day, `returned_on` its
+    # own date)
+    payment_id: str | None = None
+    booking: Day | None = None
+    value: Day | None = None
+    undone_on: Day | None = None
+    # once taken back or returned, the posting order (as `order`) of the entry that did it: it tells
+    # an allocation made beside this one from the same money allocated again (`readings.spells`)
+    ended: str = ""
+    # what the bank had left of the whole payment: all of it from the day it was made, less from
+    # each day the bank took money of it back or a refund of it was paid, in their order; given for
+    # a payment that has one, that was taken back from the file or waits (none: nothing left it, or
+    # a case written by hand that shows it)
+    left: tuple[tuple[Day, int], ...] = ()
+
+    def days(self) -> tuple[Day, ...]:
+        """Its own distinct dates, the earlier first: a bank payment's booking and value dates,
+        whatever day the ledger dates its allocation on (`date`: our servicing start for one booked
+        before it, a bank return's day for one allocated again after it); any other's its date. The
+        card names it by the first, as it names money pending."""
+        return (self.date,) if self.booking is None else _days(self.booking, self.value)
+
+    def made_on(self, start: Day) -> Day:
+        """The day a notice's delay reads it at (brief B2: a payment before our servicing start
+        `start` is « read at its own date, never as paid on our start »): `date`, but the earlier of
+        its own dates when that is our start, where the ledger dates the allocation of a payment
+        booked before it."""
+        return self.days()[0] if self.date == start else self.date
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +183,49 @@ class ScheduleLine:
     insurance_minor: int = 0
 
 
+#: Money linked to the file but not yet allocated (M3b-3, brief B3; plan docs/design/m3b-3-plan.md
+#: §5.3), by state: a payment matched or partially allocated on the file (not for an overpayment's
+#: review), unmatched with the file among its candidates, the unallocated rest of a payment held on
+#: another file of the same debtor; a direct payment requested, or refused at booking and not
+#: settled since. Refunds pending, refunded or returned money is rejected, never pending.
+PENDING_STATES = frozenset(
+    {
+        "matched",
+        "partially_allocated",
+        "unmatched_candidate",
+        "held_other_file",
+        "direct_requested",
+        "direct_refused",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PendingMoney:
+    """Money pending on the file (`PENDING_STATES`): what may still pay it, read by the packs whose
+    acceleration reads a notice — at both its dates (a direct payment's one date: the day the
+    client's statement gives), and as rejected. It is in no figure.
+
+    `not_before`: the last bank return of one of the payment's allocations, whatever the file it was
+    on, as the ledger dates it (`post_allocations`' own; None: none after its allocation's day). The
+    ledger would date a new allocation on it: the delay reads that day too. `left`: what the bank
+    had left of the whole payment (`CashEvent.left`)."""
+
+    id: str
+    state: str
+    amount_minor: int
+    booking: date
+    value: Day | None = None
+    not_before: Day | None = None
+    left: tuple[tuple[Day, int], ...] = ()
+
+    def days(self) -> tuple[date, ...]:
+        """Its distinct dates, the earlier first."""
+        if self.value is None or self.value == self.booking:
+            return (self.booking,)
+        return tuple(sorted((self.booking, self.value)))
+
+
 @dataclass(frozen=True, slots=True)
 class Facts:
     account_id: str
@@ -169,6 +247,10 @@ class Facts:
     servicing_end: date | None = None
     party_public_body: bool | None = None
     allocation_policy: Mapping[str, Any] | None = None
+    pending: tuple[PendingMoney, ...] = ()
+    #: (loan item, why) for a loan the loader found no schedule for (`schedule.MISSING_WHY`; review
+    #: round 1, UI-6): the card says what to do
+    schedule_missing: tuple[tuple[str, str], ...] = ()
 
 
 #: Events about the debtor, not about one claim: an opening judgment stops the interest « de toutes
@@ -200,6 +282,9 @@ def check(facts: Facts) -> None:
     starts = [o.start for o in facts.owners]
     if len(set(starts)) != len(starts):
         raise ValueError("two owner periods from the same day")
+    for p in facts.pending:
+        if p.state not in PENDING_STATES or p.amount_minor <= 0:
+            raise ValueError(f"money pending {p.id}: a state of PENDING_STATES and an amount > 0")
 
 
 def live_events(events: Iterable[Event]) -> list[Event]:

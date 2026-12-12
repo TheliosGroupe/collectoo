@@ -1,0 +1,46 @@
+# Review round 1 (ENG-3): the mandate claims no contract interest; the notice received 2025-09-15 gives 30 days (last
+# day 2025-10-15) and claims #39's capital, 856,89 €; the debtor pays 800,00 € on 2025-10-12. #40 falls due inside the
+# delay (2025-10-10): its capital, 859,89 €, is not the notice's, and its interest is in no figure (not claimed), so it
+# is not taken off the arrears either. 56,89 € of #39 stay unpaid at the delay's end: the partial payment does not
+# regularise (founder question 7, OQ-108), the 2025-10-20 acceleration counts. By hand: principal 19 560,47 − 800,00 =
+# 18 760,47; indemnity 5 % × 18 760,47 = 938,0235 → 938,02; late 2025-10-21 → 2025-12-31, 71 days at 7,20 %:
+# 18 760,47 × 7,2 % × 71 / 365 = 262,7492… → 262,75. Total 19 961,24 €. TO VALIDATE.
+schema: golden-case/1
+status: TO_VALIDATE
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+case: pack-partial-payment-interest-not-claimed
+source: "M3b-3 review round 1, ENG-3; docs/design/m3b-3-plan.md §5.2 2"
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: VIR-P, date: 2025-10-12, amount: "800.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 30}}
+    - {id: DT-2, kind: acceleration, date: 2025-10-20, details: {notice_event_id: MED-2}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges:
+    - {item: PRO-2022-7, component: contractual_indemnity, date: 2025-10-20, base: "18760.47", percent: "5", amount: "938.02"}
+  lines:
+    - {item: PRO-2022-7, component: late_interest, from: 2025-10-21, to: 2025-12-31, days: 71, base: "18760.47", rate: "7.2", amount: "262.75"}
+  totals: {principal: "18760.47", interest: "262.75", indemnity: "938.02", total: "19961.24"}
+  statuses: []

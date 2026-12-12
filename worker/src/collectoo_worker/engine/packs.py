@@ -280,6 +280,25 @@ B2B_FLOOR_RATE: dict[str, str] = {
 }
 #: The allocation keys a pack may set (design §8.6; payments.allocation.Policy): none can order
 #: principal before interest (C. civ. 1343-1, LG006).
+#: The loan regimes (M3b-3): an acceleration reads its notice; the capital not yet due is held.
+LOAN_REGIMES = frozenset({"professional_credit"}) | CONSUMER_CREDIT
+#: Cass. 1re civ. 3 juin 2015: a notice that states the delay, expired before the acceleration.
+ACCELERATION_REQUIRES: Mapping[str, str] = {
+    "notice_event": "formal_notice",
+    "with": "regularisation_days",
+    "expired_before": "acceleration",
+}
+#: C. com. L622-28's loan exception as the pack builds it: a year or more, the contract rate on the
+#: capital, in sauvegarde and redressement — liquidation hors calcul and the late margin not
+#: computed are the conservative defaults (OQ-58; review round 1, LAW-1, LAW-2), never the text's
+#: rule.
+OPENING_KEEP_KINDS = frozenset({"sauvegarde", "redressement"})
+OPENING_KEEP_TERM = "P1Y"
+OPENING_KEEP_RATE: Mapping[str, str] = {"term": "contract_terms.contract_rate_percent"}
+#: C. com. L110-4 I's five years for a professional loan (M3b-3), from the earlier of the first
+#: unpaid instalment and the acceleration (OQ-107; review round 1, VAL-1).
+PROFESSIONAL_PRESCRIPTION = "P5Y"
+PROFESSIONAL_PRESCRIPTION_FROM = ("first_unregularised_incident_computed", "acceleration")
 ALLOCATION_KEYS = frozenset({"accessory_rank", "unclassified", "not_yet_due_capital", "ref"})
 #: Keys that would state a version's validation, which only public.rule_pack_validation does (design
 #: §7.6 rule 15).
@@ -376,11 +395,39 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         " its text), the no-clause rate (ECB + 10), the floor (three times legal), the unknown"
         " clause (the lower of both), the €40 bearing no penalty; a B2C prescription other than"
         " its text's (two years, C. conso L218-2, from the item's issue or due date; one year"
-        " from the due date, C. postes et comm. électr. L34-2 — each citing its text)",
+        " from the due date, C. postes et comm. électr. L34-2 — each citing its text); a"
+        " professional loan's prescription other than five years citing C. com. L110-4 (M3b-3)",
+    ),
+    "opening_keep_scope": (
+        6,
+        "L622-28's loan exception other than the pack's: a loan of a year or more, the contract"
+        " rate on the capital; sauvegarde or redressement only and the late margin not computed —"
+        " both conservative defaults (OQ-58; Cass. com. 9 sept. 2026, Cass. com. 16 juin 2021)",
+    ),
+    "liquidation_hors_calcul": (
+        6,
+        "a professional loan's pack without liquidation hors calcul, the conservative default"
+        " (C. com. L641-3; Cass. com. 9 sept. 2026; OQ-58)",
+    ),
+    "late_fallback_condition": (
+        6,
+        "a loan pack's fallback for a contract without a late clause (C. civ. 1231-6) that is not"
+        " `enabled_if_absent` exactly the late stream's `requires_one_of`: it would run beside"
+        " the contract's late interest (review round 1, VAL-1)",
     ),
     "allocation_order": (8, "an allocation key that could order principal before interest"),
+    "not_yet_due_capital": (
+        8,
+        "a loan pack that does not hold the capital not yet due until the acceleration (design"
+        " §2.2 #17)",
+    ),
     "l313_3_scope": (9, "an L313-3 step on a stream whose rate is not the legal rate"),
     "indemnity_without_notice": (10, "an indemnity without a notice event (C. civ. 1231-5 al. 5)"),
+    "acceleration_notice_required": (
+        10,
+        "a loan pack's acceleration that does not read a notice with its delay, expired before it"
+        " (Cass. 1re civ. 3 juin 2015; OQ-101; M3b-3)",
+    ),
     "consumer_notice_start": (
         10,
         "a consumer's interest stream starting elsewhere than at a notice's receipt recorded with"
@@ -814,6 +861,7 @@ class _Checker:
         self.open_questions_()
         self.components()
         self.streams()
+        self._late_fallback()
         self.charges()
         self.capitalisation()
         self.allocation()
@@ -1052,6 +1100,8 @@ class _Checker:
             self._opening_stop(s, path)
             self._admissibility_stop(s, path)
             self._consumer_notice_start(s, path)
+            self._acceleration_notice(s, path)
+            self._opening_keep(s, path)
             self._b2b_rates(s, path)
             self._component_ref(s.get("component"), (*path, "component"))
             self._posted(s.get("component"), (*path, "component"), "stream")
@@ -1160,10 +1210,122 @@ class _Checker:
                 " `requires_evidence: true`",
             )
 
+    def _acceleration_notice(self, s: dict[str, Any], path: Path_) -> None:
+        """A loan pack's acceleration counts only after a notice that states the debtor's delay,
+        expired before it (M3b-3, brief B2): « […] sans la délivrance d'une mise en demeure restée
+        sans effet, précisant le délai dont dispose le débiteur pour y faire obstacle […] » (Cass.
+        1re civ. 3 juin 2015, 14-15.655), required of every professional loan too (OQ-101,
+        conservative)."""
+        start = _dict(s.get("start"))
+        if self.regime not in LOAN_REGIMES or start.get("event") != "acceleration":
+            return
+        if _dict(start.get("requires")) != ACCELERATION_REQUIRES:
+            self.add(
+                "acceleration_notice_required",
+                (*path, "start"),
+                "an acceleration counts only after « […] une mise en demeure restée sans effet,"
+                " précisant le délai dont dispose le débiteur pour y faire obstacle […] » (Cass."
+                f" 1re civ. 3 juin 2015; OQ-101): `requires: {ACCELERATION_REQUIRES}`",
+            )
+
+    def _opening_keep(self, s: dict[str, Any], path: Path_) -> None:
+        """L622-28's loan exception as the pack builds it (M3b-3): « […] à moins qu'il ne s'agisse
+        des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un
+        an ou de contrats assortis d'un paiement différé d'un an ou plus. » (C. com. L622-28 al. 1)
+        — a loan of a year or more, the contract's rate on the capital. Two conservative defaults,
+        never the text's rule (review round 1, LAW-1, LAW-2; OQ-58): sauvegarde and redressement
+        only, a liquidation being hors calcul (L641-3 applies the first sentence to it, its loan
+        exception included: Cass. com. 9 sept. 2026, 25-16.955), and the late margin not computed
+        (the exception covers the contract's late interest too: Cass. com. 16 juin 2021,
+        20-13.989)."""
+        for j, stop in enumerate(_list(s.get("stop"))):
+            st = _dict(stop)
+            if "keep_if" not in st:
+                continue
+            where: Path_ = (*path, "stop", j)
+            keep = _dict(st.get("keep_if"))
+            kinds = _list(keep.get("kinds"))
+            if not kinds or not set(kinds) <= OPENING_KEEP_KINDS:
+                self.add(
+                    "opening_keep_scope",
+                    (*where, "keep_if", "kinds"),
+                    "the contract rate is kept in sauvegarde and redressement only, a liquidation"
+                    " being hors calcul: the conservative default (OQ-58), not the text's rule —"
+                    " L641-3 applies « […] la première phrase de l'article L. 622-28 […] » to a"
+                    " liquidation, its loan exception included (Cass. com. 9 sept. 2026,"
+                    " 25-16.955 ¶5: « Seuls les intérêts résultant d'un contrat de prêt conclu"
+                    " pour une durée égale ou supérieure à un an […] échappent à la règle de"
+                    " l'arrêt du cours des intérêts […] rendue applicable au redressement et à la"
+                    f" liquidation judiciaires […] »); not {kinds!r}",
+                )
+            if keep.get("loan_term_ge") != OPENING_KEEP_TERM:
+                self.add(
+                    "opening_keep_scope",
+                    (*where, "keep_if", "loan_term_ge"),
+                    "« […] contrats de prêt conclus pour une durée égale ou supérieure à un an"
+                    f" […] » (C. com. L622-28): `loan_term_ge: {OPENING_KEEP_TERM}`, not"
+                    f" {keep.get('loan_term_ge')!r}",
+                )
+            if _dict(st.get("keep_rate")) != OPENING_KEEP_RATE:
+                self.add(
+                    "opening_keep_scope",
+                    (*where, "keep_rate"),
+                    "the late margin is not computed after an opening: the conservative default"
+                    " (OQ-58), not the text's rule — « […] l'exception à la règle de l'arrêt du"
+                    " cours des intérêts […] vise, aux termes même de ce texte, tous intérêts,"
+                    " sans en exclure les intérêts de retard prévus par ces conventions. » (Cass."
+                    f" com. 16 juin 2021, 20-13.989 ¶5): `keep_rate: {OPENING_KEEP_RATE}`",
+                )
+
+    def _late_fallback(self) -> None:
+        """A loan pack's fallback for a contract without a late clause — legal interest from the
+        notice, « Les dommages et intérêts dus à raison du retard dans le paiement d'une obligation
+        de somme d'argent consistent dans l'intérêt au taux légal, à compter de la mise en demeure.
+        » (C. civ. 1231-6) — runs only without that clause: `enabled_if_absent` exactly the late
+        stream's `requires_one_of`, never beside the contract's late interest (review round 1,
+        VAL-1)."""
+        if self.regime not in LOAN_REGIMES:
+            return
+        streams = [_dict(x) for x in _list(self.doc.get("streams"))]
+        late = [sorted(map(str, _list(s.get("requires_one_of")))) for s in streams]
+        needed = next((x for x in late if x), None)
+        if needed is None:
+            return
+        for i, s in enumerate(streams):
+            start = _dict(s.get("start"))
+            if s.get("requires_one_of") or "source" in s or start.get("event") == "acceleration":
+                continue
+            if sorted(map(str, _list(s.get("enabled_if_absent")))) != needed:
+                self.add(
+                    "late_fallback_condition",
+                    ("streams", i),
+                    "« Les dommages et intérêts dus à raison du retard dans le paiement d'une"
+                    " obligation de somme d'argent consistent dans l'intérêt au taux légal, à"
+                    " compter de la mise en demeure. » (C. civ. 1231-6): the fallback for a"
+                    " contract without a late clause, never beside its late interest —"
+                    f" `enabled_if_absent: {needed}`",
+                )
+
     # rule 3 (hors calcul): each cause cites its text (M3b-1, LR-6)
     def hors_calcul(self) -> None:
-        for i, cause in enumerate(_list(self.doc.get("hors_calcul_if"))):
+        causes = _list(self.doc.get("hors_calcul_if"))
+        for i, cause in enumerate(causes):
             self._require_ref(cause, ("hors_calcul_if", i))
+        if self.regime == "professional_credit" and not any(
+            _dict(c).get("event") == "collective_proceeding_opened"
+            and _dict(c).get("kind") == "liquidation"
+            for c in causes
+        ):
+            self.add(
+                "liquidation_hors_calcul",
+                ("hors_calcul_if",),
+                "a liquidation is hors calcul from its date: the conservative default (OQ-58:"
+                " L643-1 makes the claims due; whether the contract's interest keeps running is for"
+                " counsel), not the text's rule — L641-3 applies « […] la première phrase de"
+                " l'article L. 622-28 […] » to it, its loan exception included (Cass. com. 9 sept."
+                " 2026, 25-16.955): `{event: collective_proceeding_opened, kind: liquidation, ref:"
+                " <its text>}`",
+            )
 
     # rule 10, rule 7, rule 3 (charges)
     def charges(self) -> None:
@@ -1559,6 +1721,16 @@ class _Checker:
                     " interest is paid first"
                     " and nothing can order principal before it (C. civ. 1343-1; Policy.from_json)",
                 )
+        if self.regime in LOAN_REGIMES and alloc.get("not_yet_due_capital") != (
+            "held_until_acceleration"
+        ):
+            self.add(
+                "not_yet_due_capital",
+                ("allocation",),
+                "a loan's capital not yet due is held until an effective acceleration: « before"
+                " acceleration, capital not yet due is not passed to the waterfall (held for ops) »"
+                " (design §2.2 #17): `not_yet_due_capital: held_until_acceleration`",
+            )
         rank = _dict(alloc.get("accessory_rank")).get("default", "before_principal")
         unclassified = alloc.get("unclassified", "last")
         with contextlib.suppress(
@@ -1601,10 +1773,11 @@ class _Checker:
                             f" court claim ({_C_CIV_2241})",
                         )
             elif r.get("kind") == "prescription":
-                if self.regime == "commercial_b2b":
-                    self._b2b_prescription(i, r)
-                elif self.regime == "consumer_b2c":
-                    self._b2c_prescription(i, r)
+                {
+                    "commercial_b2b": self._b2b_prescription,
+                    "consumer_b2c": self._b2c_prescription,
+                    "professional_credit": self._professional_prescription,
+                }.get(self.regime or "", lambda _i, _r: None)(i, r)
                 for j, what in enumerate(_list(r.get("restart_after"))):
                     if isinstance(what, str) and what not in PRESCRIPTION_RESTARTS:
                         self.add(
@@ -1758,6 +1931,43 @@ class _Checker:
                 "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
                 " (C. postes et comm. électr. L34-2 al. 2):"
                 f" `from: {list(anchors)}`, not {r.get('from')!r}",
+            )
+
+    def _professional_prescription(self, i: int, r: dict[str, Any]) -> None:
+        """A professional loan's prescription is L110-4's (M3b-3): « I.-Les obligations nées à
+        l'occasion de leur commerce entre commerçants ou entre commerçants et non-commerçants se
+        prescrivent par cinq ans si elles ne sont pas soumises à des prescriptions spéciales plus
+        courtes. » (C. com. L110-4 I), citing it, from the earlier of the first unpaid instalment
+        the replay finds and the acceleration (OQ-107's conservative default; review round 1,
+        VAL-1: a later start would claim more)."""
+        if r.get("period") != PROFESSIONAL_PRESCRIPTION:
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "period"),
+                "« […] se prescrivent par cinq ans si elles ne sont pas soumises à des"
+                " prescriptions spéciales plus courtes. » (C. com. L110-4 I): `period:"
+                f" {PROFESSIONAL_PRESCRIPTION}`, not {r.get('period')!r}",
+            )
+            return
+        urls = [
+            str(_dict(self.references.get(key)).get("url", "")).rstrip("/")
+            for _, key in _refs(r.get("ref"))
+            if isinstance(key, str)
+        ]
+        if not any(u.endswith("/code-de-commerce/l110-4") for u in urls):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "ref"),
+                "a professional loan's five years are C. com. L110-4 I's: cite it",
+            )
+        anchors = _list(r.get("from"))
+        if sorted(map(str, anchors)) != sorted(PROFESSIONAL_PRESCRIPTION_FROM):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "from"),
+                "a professional loan's five years run from the earlier of the first unpaid"
+                " instalment the replay finds and the acceleration, the conservative default"
+                f" (OQ-107): `from: {list(PROFESSIONAL_PRESCRIPTION_FROM)}`, not {anchors!r}",
             )
 
     def _b2c_prescription(self, i: int, r: dict[str, Any]) -> None:

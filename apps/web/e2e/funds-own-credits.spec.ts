@@ -117,8 +117,12 @@ test("our own transfers offer no payment links; a debtor's payment relayed by th
   }
   // M2c-6b-1: our RMT debit is booked from the statement, never « explained » away (not_explainable); it waits for
   // ops as a P0 review (an RMT id no transfer of ours carries); our credit can still be explained
+  // (the worker marks it once the statement is imported, and the page never reloads itself)
+  await expect(async () => {
+    await page.reload();
+    await expect(transfer.getByTestId("debit-review-p0")).toHaveCount(1, { timeout: 2_000 });
+  }).toPass({ timeout: 60_000 });
   await expect(transfer.getByTestId("explain")).toHaveCount(0);
-  await expect(transfer.getByTestId("debit-review-p0")).toHaveCount(1);
   await expect(own.getByTestId("explain")).toHaveCount(1);
   await expect(own.getByTestId("book-top-up")).toHaveCount(1);
 

@@ -148,6 +148,8 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
 
   // Diallo: the overpayment is refunded to the payer's IBAN; nothing is booked until the bank's debit
   const diallo = await paymentOf("DB-1");
+  // the payment's page reloads itself only once the payment is matched: opened before, it would stay « Sans dossier »
+  await expect.poll(() => statusOf(diallo), { timeout: 60_000 }).toBe("partially_allocated");
   await page.goto(`/backoffice/encaissements/paiements/${diallo}`);
   await expect(page.getByTestId("payment-status")).toHaveText("Imputé en partie", { timeout: 60_000 });
   await page.getByTestId("request-refund").getByRole("button", { name: "Rembourser" }).click();

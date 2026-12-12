@@ -1,0 +1,62 @@
+# Review round 4 (new:same-day-decision-order-by-id): pack-pending-matched (PAY-1, 925,35 € matched on 2025-09-20, not
+# yet allocated) with two notices and two accelerations recorded on 2025-09-30: DT-B on MED-1, received 2025-09-11 with
+# 8 days (last day 2025-09-19), and DT-A on MED-2, received 2025-09-15 with 8 days (last day 2025-09-23). A loan's
+# accelerations of one day are decided together, whatever their ids: on 7f61f42 the first final one by (date, id)
+# stopped the others, so DT-A, whose id sorts first, left the loan undetermined while with the ids swapped it counted.
+# Review round 5 (new:other-notice-delay-default-claims-more) — deliberately changed: MED-2's delay ran past MED-1's and
+# ended before the acceleration, so DT-B counts only when MED-2 too was left without effect (OQ-106's conservative
+# default, founder question 32). MED-1's delay ended before PAY-1's date (#39 unpaid on its last day in every reading),
+# but MED-2's holds PAY-1: rejected, MED-2 was left without effect; allocated, it was complied with. DT-B is undetermined
+# by MED-2's delay (`…,other_notice:2025-09-15:2025-09-23`), DT-A by its own: the loan is undetermined, each said (round
+# 4 counted it: 20 961,50 €, PAY-1 able to have paid #39 inside MED-2's delay). The harness compares one status per
+# (state, reason, item, component), the last listed: test_engine_readings reads both. PAY-1 may change them: its note
+# names the loan. By hand at 2025-12-31: the schedule ends at the undetermined acceleration (claims less): #39 68,46 €;
+# principal 19 560,47 (16 114,87 not yet due). Total 19 628,93 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-same-day-two-notices
+status: TO_VALIDATE
+source: "M3b-3 review round 4 (new:same-day-decision-order-by-id), round 5 (new:other-notice-delay-default-claims-more); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: MED-1, kind: formal_notice, date: 2025-09-11, details: {received_on: "2025-09-11", method: lrar, regularisation_days: 8}}
+    - {id: DT-B, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-1}}
+    - {id: DT-A, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+  pending:
+    - {id: PAY-1, state: matched, amount: "925.35", date: 2025-09-20}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+  charges: []
+  lines: []
+  totals: {principal: "19560.47", interest: "68.46", indemnity: "0.00", total: "19628.93"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_pending:2025-09-20:matched"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_pending:2025-09-20:matched,other_notice:2025-09-15:2025-09-23"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_pending:2025-09-20:matched"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_pending:2025-09-20:matched,other_notice:2025-09-15:2025-09-23"}
+  notes:
+    - {code: payment_pending, item: PRO-2022-7, date: 2025-09-20, detail: "matched:PAY-1"}
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}

@@ -1,0 +1,80 @@
+# Review round 4 (new:superseded-in-reading-past-a-final-one, same-day form): pack-two-loans-before-start-other-final
+# with the loans' roles swapped and both accelerations on 2025-09-05 — PRO-B (opening 20 414,37 €) on NA, PRO-A (opening
+# 800,00 €) on NB (ABF) and again on 2025-11-05 (ABJ); NA and NB received 2025-08-12 with 8 days (last day 2025-08-20);
+# P0 (955,00 € dated 2025-08-15) allocated at our start (2025-10-10). PRO-A's ABF is decided first (its loan's id sorts
+# first): final (undetermined, `before_servicing_start`), so ABJ is never read and PRO-A's schedule ends at ABF in the
+# file. PRO-B's AA is read next, the same day: PRO-A's ABF is not one its reading counts (another loan's is read only
+# when dated before the one being decided), but it ends PRO-A's schedule there as in the file — PRO-A's accelerations
+# dated before its first justified one dated on or after AA's day (ABF) are superseded, none — so PRO-A's #3 interest
+# (5,00 €, due on our start) falls due in neither. P0 pays PRO-A 100,00 and PRO-B 855,00 ≥ #38's 853,90: AA is
+# undetermined (`before_servicing_start:2025-08-20`). On 7f61f42 ABF was superseded in AA's reading (by ABJ, PRO-A's
+# last justified one), P0 was read as paying PRO-A 105,00 and PRO-B 850,00 and AA counted: 316,38 € of late interest,
+# 20 575,75 €. By hand: principal 20 414,37 − 855,00 + 800,00 − 100,00 = 20 259,37; nothing counted. Total
+# 20 259,37 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-two-loans-same-day-before-start-payment
+status: TO_VALIDATE
+source: "M3b-3 review round 4 (new:superseded-in-reading-past-a-final-one); brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-10-10, contract_date: 2021-01-01}
+  owners: [{from: 2025-10-10, category: other}]
+  items:
+    - {id: PRO-B, kind: loan_principal, issue_date: 2022-06-01}
+    - {id: PRO-A, kind: loan_principal, issue_date: 2021-01-01}
+  openings:
+    - {item: PRO-B, component: principal, date: 2025-10-10, amount: "20414.37"}
+    - {item: PRO-A, component: principal, date: 2025-10-10, amount: "800.00"}
+  cash:
+    - {id: P0, date: 2025-08-15, amount: "955.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule:
+    - {item: PRO-B, seq: 37, due_date: 2025-07-10, capital: "850.92", interest: "74.43", crd_after: "20414.37"}
+    - {item: PRO-B, seq: 38, due_date: 2025-08-10, capital: "853.90", interest: "71.45", crd_after: "19560.47"}
+    - {item: PRO-B, seq: 39, due_date: 2025-09-10, capital: "856.89", interest: "68.46", crd_after: "18703.58"}
+    - {item: PRO-B, seq: 40, due_date: 2025-10-10, capital: "859.89", interest: "65.46", crd_after: "17843.69"}
+    - {item: PRO-B, seq: 41, due_date: 2025-11-10, capital: "862.90", interest: "62.45", crd_after: "16980.79"}
+    - {item: PRO-B, seq: 42, due_date: 2025-12-10, capital: "865.92", interest: "59.43", crd_after: "16114.87"}
+    - {item: PRO-B, seq: 43, due_date: 2026-01-10, capital: "868.95", interest: "56.40", crd_after: "15245.92"}
+    - {item: PRO-A, seq: 1, due_date: 2025-08-10, capital: "100.00", interest: "5.00", crd_after: "900.00"}
+    - {item: PRO-A, seq: 2, due_date: 2025-09-10, capital: "100.00", interest: "5.00", crd_after: "800.00"}
+    - {item: PRO-A, seq: 3, due_date: 2025-10-10, capital: "100.00", interest: "5.00", crd_after: "700.00"}
+    - {item: PRO-A, seq: 4, due_date: 2025-11-10, capital: "100.00", interest: "5.00", crd_after: "600.00"}
+    - {item: PRO-A, seq: 5, due_date: 2025-12-10, capital: "100.00", interest: "5.00", crd_after: "500.00"}
+    - {item: PRO-A, seq: 6, due_date: 2026-01-10, capital: "100.00", interest: "5.00", crd_after: "400.00"}
+  events:
+    - {id: NA, kind: formal_notice, date: 2025-08-12, item: PRO-B, details: {received_on: "2025-08-12", method: lrar, regularisation_days: 8}}
+    - {id: AA, kind: acceleration, date: 2025-09-05, item: PRO-B, details: {notice_event_id: NA}}
+    - {id: NB, kind: formal_notice, date: 2025-08-12, item: PRO-A, details: {received_on: "2025-08-12", method: lrar, regularisation_days: 8}}
+    - {id: ABF, kind: acceleration, date: 2025-09-05, item: PRO-A, details: {notice_event_id: NB}}
+    - {id: ABJ, kind: acceleration, date: 2025-11-05, item: PRO-A, details: {notice_event_id: NB}}
+  claim_policy:
+    - {from: 2025-10-10, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges: []
+  lines: []
+  schedule_interest: []
+  allocations:
+    - cash: P0
+      lines:
+        - {item: PRO-A, component: principal, amount: "100.00"}
+        - {item: PRO-B, component: principal, amount: "855.00"}
+  totals: {principal: "20259.37", interest: "0.00", indemnity: "0.00", total: "20259.37"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-A, component: late_interest, since: 2025-09-05, detail: "before_servicing_start:2025-08-20,nothing_due:2025-08-12:2025-08-12:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-A, component: contractual_indemnity, since: 2025-09-05, detail: "before_servicing_start:2025-08-20,nothing_due:2025-08-12:2025-08-12:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-B, component: late_interest, since: 2025-09-05, detail: "before_servicing_start:2025-08-20,nothing_due:2025-08-12:2025-08-12:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-B, component: contractual_indemnity, since: 2025-09-05, detail: "before_servicing_start:2025-08-20,nothing_due:2025-08-12:2025-08-12:paid_or_unpaid"}
+  notes:
+    - {code: not_yet_due_capital, item: PRO-A, component: principal, date: 2025-12-31, detail: "50000"}
+    - {code: not_yet_due_capital, item: PRO-B, component: principal, date: 2025-12-31, detail: "1611487"}

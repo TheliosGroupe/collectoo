@@ -4,12 +4,13 @@ new case needs no code."""
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
 import yaml
 
-from collectoo_worker import golden
+from collectoo_worker import engine_db, golden
 from collectoo_worker.engine import harness
 from collectoo_worker.engine.replay import Replay, replay
 
@@ -359,3 +360,38 @@ def test_a_value_date_only_on_a_bank_payment(kind: str, value: str, message: str
         row["lines"] = [{"item": "F-A", "component": "principal", "amount": "1000.00"}]
     with pytest.raises(harness.CaseInvalid, match=message):
         harness.parse_case(doc, name="flat-indemnity-per-invoice", claim_type="b2b_invoice")
+
+
+@pytest.mark.parametrize(
+    ("booking", "value", "returned", "day"),
+    [
+        # our servicing start is 2025-08-20 (M3b-3 review round 11, survivors O21 and O22)
+        ("2025-08-19", None, "2025-08-19", "2025-08-20"),
+        ("2025-08-12", "2025-08-22", "2025-08-14", "2025-08-20"),
+        ("2025-08-12", "2025-08-10", "2025-08-25", "2025-08-20"),
+        ("2025-08-20", "2025-08-18", "2025-08-21", "2025-08-18"),
+        ("2025-08-22", "2025-08-19", "2025-08-22", "2025-08-19"),
+        ("2025-08-22", "2025-08-24", "2025-08-26", "2025-08-22"),
+    ],
+)
+def test_a_case_dates_a_payment_around_our_start_as_the_loader_does(
+    booking: str, value: str | None, returned: str, day: str
+) -> None:
+    """A payment booked before our servicing start is dated on it, one booked since at the earlier
+    of its two dates, be it before; its bank return on its allocation's day at the earliest."""
+    (path,) = [p for p in CASES if p.stem == "pack-payment-dates-around-due-date"]
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    row = {"id": "P", "date": booking, "amount": "925.35", "returned_on": returned}
+    doc["inputs"]["cash"] = [row if value is None else {**row, "value_date": value}]
+    case = harness.parse_case(doc, name=path.stem, claim_type="professional_loan")
+    (paid,) = case.facts.cash
+    assert paid.date.isoformat() == day
+    ledger = max(date.fromisoformat(booking), case.facts.servicing_start)
+    entry = engine_db.LedgerEntry(
+        "A", "payment", ledger, datetime(2025, 9, 1, tzinfo=UTC), None, None
+    )
+    dates = engine_db.PaymentDates(
+        date.fromisoformat(booking), None if value is None else date.fromisoformat(value)
+    )
+    assert engine_db.allocation_day(entry, dates) == paid.date
+    assert paid.returned_on == max(date.fromisoformat(returned), ledger)
