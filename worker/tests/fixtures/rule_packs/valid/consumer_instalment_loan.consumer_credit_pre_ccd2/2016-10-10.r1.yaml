@@ -12,6 +12,7 @@ effective_from: 2016-10-10
 revision: 1
 applies_by: contract_date
 transitional_ref: ord_2025_880_art_99
+coverage: {contract_date_from: 2016-10-10, contract_date_before: 2026-11-20}   # M3b-4: the regime's cut (ord. 2025-880 art. 99)
 legal_references:
   ord_2025_880_art_99:
     title: "Ord. n° 2025-880 du 3 septembre 2025, art. 99"

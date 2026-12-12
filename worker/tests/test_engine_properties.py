@@ -27,7 +27,7 @@ from engine_helpers import (
     with_,
 )
 from engine_strategies import days
-from hypothesis import HealthCheck, assume, find, given, settings
+from hypothesis import HealthCheck, assume, example, find, given, settings
 from hypothesis import strategies as st
 
 from collectoo_worker.engine import facts as f
@@ -736,19 +736,38 @@ def test_before_an_acceleration_no_payment_prepays_capital_not_yet_due(
 ) -> None:
     """Design §8.6 step 1, §2.2 #17, for every loan: before an effective acceleration a payment
     never takes principal beyond the capital already due (the schedule's capital after the last
-    due instalment is held)."""
+    due instalment is held). Review round 6 (new:payment-after-replacement-imputes-capital-not-yet-
+    due): from a recorded rescheduling or measures replacing the table (dated after its first due
+    date, `_window`), whose own table is not recorded, the table is read on its eve only — the
+    capital not yet due then stays held — and an acceleration on or after it is never judged, so
+    it releases nothing (`_decide`)."""
     code = CONSUMER if facts.legal_regime == "consumer_credit_pre_ccd2" else PRO
     through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
     r = _run(code, facts, through)
     events = f.live_events(facts.events)
     acc = rules.acceleration(events, rules.acceleration_requires(fixture_pack(code).content))
     lines = [x for x in facts.schedule if x.item_id == facts.items[0].id]
+    replaced = min(
+        (
+            e.date
+            for e in events
+            if e.kind in ("rescheduling", "surendettement_measures")
+            and e.source != "tape"
+            and e.date > lines[0].due_date
+            and e.date <= through
+        ),
+        default=None,
+    )
     principal = facts.deltas[0].amount_minor
     for c in r.cash:
-        if isinstance(acc, f.Event) and acc.date <= c.date:
+        released = isinstance(acc, f.Event) and (
+            replaced is None or max(acc.date, facts.servicing_start) < replaced
+        )
+        if released and isinstance(acc, f.Event) and acc.date <= c.date:
             break
+        read = c.date if replaced is None or c.date < replaced else replaced - ONE
         paid = sum(x.amount_minor for x in c.lines if x.component == "principal")
-        assert paid <= max(principal - sched.capital_after_last_due(lines, c.date), 0)
+        assert paid <= max(principal - sched.capital_after_last_due(lines, read), 0)
         principal -= paid
 
 
@@ -856,23 +875,29 @@ def _whole_years(first: date, through: date) -> list[date]:
 
 @PROPS
 @given(
-    st.one_of(st.sampled_from(LEAP_EDGES), days(date(2023, 2, 1), date(2027, 3, 31))),
-    st.sampled_from([0, 1]),
-    st.integers(10_000, 3_000_000),
-    st.data(),
+    trigger=st.one_of(st.sampled_from(LEAP_EDGES), days(date(2023, 2, 1), date(2027, 3, 31))),
+    offset=st.sampled_from([0, 1]),
+    above=st.integers(1, 3_000_000),
+    span=st.integers(0, 2_100),
 )
+@example(trigger=date(2023, 2, 1), offset=0, above=1, span=365)
 def test_capitalisation_comes_a_whole_year_after_the_first_day_under_both_offsets(
-    trigger: date, offset: int, principal: int, data: st.DataObject
+    trigger: date, offset: int, above: int, span: int
 ) -> None:
-    """C. civ. 1343-2 « … dus au moins pour une année entière … »: the late stream capitalises a
-    whole year after its first day (the acceleration, plus the offset), then a whole year after
-    each capitalisation — never a day early under either offset."""
+    """C. civ. 1343-2 « […] dus au moins pour une année entière […] »: the late stream capitalises
+    a whole year after its first day (the acceleration, plus the offset), then a whole year after
+    each capitalisation — never a day early under either offset. The acceleration counts: the
+    principal is above the schedule's capital after the last instalment due at the notice's receipt
+    (M3b-4 review round 1, UI-10: drawn below it, the arrears were nil, the acceleration
+    regularised and nothing capitalised, e.g. a trigger of 2023-02-01 and 100,00 €)."""
+    received = trigger - timedelta(days=18)
+    floor = sched.capital_after_last_due(pro().schedule, received)
     facts = pro(
         start=date(2023, 1, 15),
-        principal=principal,
-        events=loan_events(trigger - timedelta(days=18), trigger, days=8),
+        principal=floor + above,
+        events=loan_events(received, trigger, days=8),
     )
-    through = data.draw(days(trigger, date(2028, 6, 30)))
+    through = min(trigger + timedelta(days=span), date(2028, 6, 30))
     r = _run(PRO, facts, through, conventions=Conventions(first_day_offset=offset))
     first = trigger + timedelta(days=offset)
     assert [c.date for c in r.capitalisations] == _whole_years(first, through)

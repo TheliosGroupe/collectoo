@@ -185,9 +185,21 @@ def _status(r: _Reader, value: Any, rates_overridden: bool) -> tuple[str, str | 
     )
 
 
-def _schedule(r: _Reader, value: Any) -> tuple[f.ScheduleLine, ...]:
+def _schedule(r: _Reader, value: Any, terms: Mapping[str, Any]) -> tuple[f.ScheduleLine, ...]:
+    """A loan's table: its lines, or `rebuild` (the French rebuild of a principal, a rate, a term
+    and a first due date: a table recorded with those lines, as `public.import_schedule` records
+    one), or `from_terms: <item>` (M3b-4 review round 8: the table the loader rebuilds from the
+    case's contract terms when none is imported, `engine.schedule.from_terms`, each line marked
+    `rebuilt` — the contract's own table)."""
     if value is None:
         return ()
+    if isinstance(value, Mapping) and "from_terms" in value:
+        r.keys(value, "inputs.schedule", {"from_terms"}, ["from_terms"])
+        rebuilt = sched.from_terms(str(value["from_terms"]), terms)
+        if isinstance(rebuilt, str):
+            r.fail("inputs.schedule.from_terms", f"the contract terms give no table ({rebuilt})")
+            return ()
+        return tuple(rebuilt)
     if isinstance(value, Mapping):
         s = r.keys(value, "inputs.schedule", {"rebuild"}, ["rebuild"])
         b = r.keys(
@@ -349,7 +361,7 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         claim_policies=r.many(
             inp.get("claim_policy"), "inputs.claim_policy", lambda x, w: _policy(r, x, w)
         ),
-        schedule=_schedule(r, inp.get("schedule")),
+        schedule=_schedule(r, inp.get("schedule"), terms),
         close_dates=tuple(r.day(d, "inputs.close_dates") for d in inp.get("close_dates") or ()),
         allocation_policy=inp.get("allocation_policy"),
         pending=r.many(inp.get("pending"), "inputs.pending", lambda x, w: _pending(r, x, w)),

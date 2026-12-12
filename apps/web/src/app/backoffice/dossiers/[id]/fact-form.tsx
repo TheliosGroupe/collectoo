@@ -10,6 +10,7 @@ import {
   eventDateLabel,
   eventEffect,
   eventKindLabel,
+  evidenceLabel,
   isLoanPack,
   noticeChoices,
   noticeLabel,
@@ -29,6 +30,11 @@ type Doc = { id: string; file_name: string };
  * déchéance du terme); an acceleration names its « Mise en demeure préalable », required, chosen among the file's live
  * notices recorded with their document and dated on or before the acceleration (re-filtered when the date changes), or
  * « Aucune », which says the déchéance will not be counted.
+ *
+ * M3b-4 (OQ-113, OQ-115): on a consumer instalment loan a rescheduling is the one « conclu entre les intéressés », its
+ * date the agreement's and its pièce the signed agreement (evidenceLabel); measures' date is the day they bind, never
+ * the commission's recommendation (eventDateLabel, eventEffect) — the pack's words, never another pack's (review
+ * round 1, UI-9).
  */
 export function FactForm({
   accountId,
@@ -107,7 +113,7 @@ export function FactForm({
           </select>
         </label>
         <label className="flex flex-col gap-1">
-          {kind ? eventDateLabel(kind) : "Date retenue"}
+          {kind ? eventDateLabel(kind, pack) : "Date retenue"}
           <input type="date" name="event_date" max={today} value={day} onChange={(e) => changeDay(e.target.value)} required className={inputClass} />
         </label>
         {kind === "formal_notice" ? (
@@ -214,7 +220,7 @@ export function FactForm({
           </label>
         ) : null}
         <label className="flex flex-col gap-1">
-          Pièce du dossier
+          {evidenceLabel(kind, pack)}
           <select name="evidence_document_id" defaultValue="" required className={inputClass}>
             <option value="">Choisir une pièce</option>
             {documents.map((d) => (

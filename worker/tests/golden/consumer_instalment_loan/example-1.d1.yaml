@@ -32,6 +32,7 @@ inputs:
   openings:
     - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
   contract_terms:
+    principal_minor: 1000000
     contract_rate_percent: "6"
     rate_type: fixed
     term_months: 48
@@ -39,7 +40,7 @@ inputs:
     instalment_minor: 23485
     payment_frequency: monthly
     statutory_indemnity_clause: true
-  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  schedule: {from_terms: L-2023-001}
   events:
     - {id: MED-1, kind: formal_notice, date: 2025-11-20, details: {sent_on: "2025-11-17", received_on: "2025-11-20", method: lrar, regularisation_days: 15}}
     - {id: DT-1, kind: acceleration, date: 2025-12-10, details: {notice_event_id: MED-1}}

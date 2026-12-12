@@ -45,6 +45,8 @@ def test_the_pack_loads_beside_the_invoice_packs() -> None:
     assert [p.code for p in rule_packs.load_dir(rule_packs.RULE_PACKS)] == [
         "b2b_invoice.commercial_b2b",
         "b2c_invoice.consumer_b2c",
+        "consumer_instalment_loan.consumer_credit_ccd2",  # M3b-4
+        "consumer_instalment_loan.consumer_credit_pre_ccd2",
         CODE,
     ]
     assert pack.components == (

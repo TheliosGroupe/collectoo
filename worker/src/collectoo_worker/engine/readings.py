@@ -55,6 +55,8 @@ class Outcome:
     date: Day | None = None
     detail: str = ""
     notes: tuple[tuple[str, Day | None, str], ...] = ()  # (code, date, detail) of the loan
+    #: the acceleration read (M3b-4 review round 1, UI-1): the one counted, never another of its day
+    event_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)

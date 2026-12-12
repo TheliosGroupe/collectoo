@@ -1,0 +1,55 @@
+# A rescheduling the seller's tape alone reports before the imported table's first due date (review round 8,
+# new:first-instalment-bound-trusts-a-table-after-a-tape-rescheduling): pack-example-1.d1 (example 1's lines imported,
+# their first instalment on 2023-04-05) with a contract of 2021-01-01 and a rescheduling the tape reports on 2023-03-20.
+# The tape proves nothing (brief B8) and restarts nothing (OQ-120), so the forclusion would run from the first incident
+# since the contract — but the table recorded may be the one that rescheduling put in place, the table in force before
+# it not recorded: that incident, and whether the forclusion ran out, are not read. Round 7 read the table as the
+# contract's: #30 (2025-09-05), 2027-09-05, possibly later than R312-35's. No forclusion date (forclusion_start_unread
+# tape, « à vérifier »; the tape's fact noted). The figures read the table as recorded, as pack-example-1.d1 (by hand
+# there): 4 658,15 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-tape-before-table
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5.1, §11 (review round 8)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2021-01-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2021-01-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: RES-T, kind: rescheduling, date: 2023-03-20, source: tape, details: {}}
+    - {id: MED-1, kind: formal_notice, date: 2025-11-20, details: {sent_on: "2025-11-17", received_on: "2025-11-20", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-12-10, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  schedule_interest:
+    - {item: L-2023-001, seq: 30, date: 2025-09-05, amount: "21.23"}
+    - {item: L-2023-001, seq: 31, date: 2025-10-05, amount: "20.17"}
+    - {item: L-2023-001, seq: 32, date: 2025-11-05, amount: "19.09"}
+    - {item: L-2023-001, seq: 33, date: 2025-12-05, amount: "18.01"}
+  lines:
+    - {item: L-2023-001, component: late_interest, from: 2025-12-11, to: 2026-03-10, days: 89, base: "4246.66", rate: "6", amount: "62.13"}
+  charges:
+    - {item: L-2023-001, component: statutory_indemnity, date: 2025-12-10, base: "3385.76", percent: "8", amount: "270.86"}
+  totals: {principal: "4246.66", interest: "140.63", indemnity: "270.86", total: "4658.15"}
+  statuses: []
+  notes:
+    - {code: notice_delay_not_assessed, item: L-2023-001, date: 2025-12-10, detail: "15"}
+    - {code: forclusion_tape_fact, item: L-2023-001, date: 2023-03-20, detail: rescheduling}
+    - {code: forclusion_start_unread, item: L-2023-001, date: 2023-03-20, detail: "rescheduling:tape:2023-03-20:rescheduling"}
+  limitation: []

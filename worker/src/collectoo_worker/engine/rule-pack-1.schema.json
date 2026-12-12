@@ -34,7 +34,11 @@
       "minProperties": 1,
       "properties": {
         "first_late_day_from": {"$ref": "#/$defs/date"},
-        "contract_date_from": {"$ref": "#/$defs/date"}
+        "contract_date_from": {"$ref": "#/$defs/date"},
+        "contract_date_before": {
+          "description": "M3b-4: contracts concluded before this day only (exclusive): the pre-CCD2 consumer pack stops on 2026-11-20 (ord. 2025-880 art. 99); a contract on or after it is outside coverage (hors calcul).",
+          "$ref": "#/$defs/date"
+        }
       }
     },
     "legal_references": {
@@ -525,6 +529,7 @@
         },
         "restart_after": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/$defs/eventKind"}},
         "ref": {"$ref": "#/$defs/refSpec"},
+        "open_questions": {"$ref": "#/$defs/openQuestions"},
         "basis": {
           "description": "The texts that state the line's period, alternatives in order (the line is named « … (A ou B) »), led by its first reference, each cited by `ref` and each stating the period in its quote (limitation_basis, limitation_basis_period). Without it, the first reference alone. A name, never computed from (not in compute_sha256).",
           "type": "array",

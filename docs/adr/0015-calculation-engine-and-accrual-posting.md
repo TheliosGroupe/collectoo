@@ -1193,7 +1193,609 @@ est postérieure à la déchéance ; une mise en demeure postérieure ne la just
 - « Conditions »: each loan's schedule (source, version, next instalments) and « Importer le tableau d'amortissement »;
   the refused direct payments to « Classer ».
 
+## Decision — Consumer instalment loan (M3b-4)
+
+Plan `docs/design/m3b-4-plan.md` (its §1 the reading table, every text and decision read on LibreJustice on
+2026-12-12; its §10 the founder questions 1–12 with their defaults, each built). Two generated migrations
+(`make rule-packs`): `20261213090000_rule_pack_consumer_instalment_loan_consumer_credit_ccd2_20261120_r1.sql` and
+`20261213090100_rule_pack_consumer_instalment_loan_consumer_credit_pre_ccd2_20161001_r1.sql`; no hand-written migration
+(M3b-3's `private.pack_reads_pending`, the loader's schedules and money pending, and M3a-3's whitelist and
+capitalisation guard already name both consumer regimes). The M3b-3 readings of an acceleration's notice (brief B2),
+money pending (B3), the card (B6) and the loan fact form (B7) apply unchanged.
+
+### The committed packs — TO VALIDATE
+
+`consumer_instalment_loan.consumer_credit_pre_ccd2` 2016-10-01 r1 and `consumer_instalment_loan.consumer_credit_ccd2`
+2026-11-20 r1. No `rule_pack_validation` row, `SIGNOFF.yaml` unsigned: every figure is « Calcul indicatif — barème à
+valider ».
+
+- **The regime by contract date** (ord. 2025-880 art. 99, read 2026-12-12: « I. - La présente ordonnance entre en
+  vigueur le 20 novembre 2026. » · « Les contrats de crédit en cours au 20 novembre 2026 restent régis par les
+  dispositions […] dans leur rédaction antérieure […] »): the pre-CCD2 pack covers contracts from 2016-10-01 (ord.
+  2016-131 art. 9) **before** 2026-11-20 — the schema's new `coverage.contract_date_before`, read by
+  `rules.hors_calcul` —, the CCD2 pack those from 2026-11-20; outside, hors calcul `outside_coverage` from our start.
+  Boarding already assigns the regime by the same day (`ccd2_from`, `>=`): a contract of 20 November 2026 is CCD2,
+  whether it was « en cours » that day being for counsel (OQ-10 updated; the packs compute alike, so nothing turns on
+  it).
+- **The CCD2 pack is a copy** (OQ-10's default): L312-38, L312-39, L312-40, D312-16 and R312-35 have no CCD2 version on
+  LibreJustice; its interest forfeiture cites L341-4 (from 2026-11-20), L341-8 being the overdraft's from that day.
+  `test_consumer_pack` checks the two packs' `compute_view` equal but for their coverage.
+- **What it computes** (design §7.5): the schedule's interest until a counted acceleration or an admissibility; late
+  interest at the loan's rate on the capital only from the day after a counted acceleration (L312-39; OQ-4, OQ-62);
+  D312-16, 8 % of the capital remaining due after the last instalment due at the acceleration, once, after a notice, by
+  the contract's clause, never for an acceleration before our servicing start, never twice; nothing else (L312-38); no
+  capitalisation (Cass. 1re civ. 9 févr. 2012); hors calcul: measures (L733-1), an interest forfeiture, a judgment, a
+  judge's reduced rate or capital first, a variable rate (`rate_type` required, `allowed: [fixed]`).
+
+### Validators (each with its named error and a failing fixture)
+
+| Rule | Error | Fixtures |
+|---|---|---|
+| R312-35's two restarts exactly; a court claim interrupts a forclusion (C. civ. 2241), never restarts it — `FORCLUSION_RESTARTS` loses `court_claim_filed` for every pack | `forclusion_restart` | `r11_consumer_forclusion_court_claim_restart`, `r11_consumer_forclusion_one_restart` |
+| R312-35's two anchors exactly (the first unregularised incident, the non-payment after termination) | `forclusion_anchors` (new) | `r11_consumer_forclusion_one_anchor`, `r11_consumer_forclusion_three_anchors` |
+| two years citing R312-35 | `statutory_constant` | `r07_consumer_forclusion_five_years`, `r07_consumer_forclusion_without_r312_35` |
+| the contract-date cut of ord. 2025-880 art. 99 | `ccd2_cut_off` (new) | `r14_consumer_pre_without_cut`, `r14_consumer_ccd2_before_cut` |
+| a charge's seller skip names its own indemnity; D312-16 has one | `seller_skip` (new) | `r06_consumer_d312_16_skip_names_another`, `r06_consumer_d312_16_without_its_skip` |
+| (review round 1) exactly one R312-35 forclusion | `forclusion_required` (new) | `r11_consumer_forclusion_missing` |
+| (review round 1) D312-16 by the contract's clause; never for an acceleration before our start (D8) | `statutory_indemnity_amount`, `indemnity_frequency` | `r06_consumer_d312_16_without_its_clause`, `r06_consumer_d312_16_before_our_start` |
+| (review round 1) measures and a variable rate hors calcul; `rate_type` never allows `variable` | `consumer_hors_calcul` (new) | `r03_consumer_measures_computed`, `r03_consumer_variable_rate_computed`, `r03_consumer_variable_rate_allowed` |
+| (review round 1) the pre-CCD2 pack from 2016-10-01 (ord. 2016-131 art. 9) | `ccd2_cut_off` | `r14_consumer_pre_from_2015`, `r14_consumer_pre_without_its_start` |
+
+The M3a-2 consumer fixture gains the cut (`coverage`); `test_rule_pack_format`'s case that loaded a forclusion
+restarted by a court claim now expects it refused (the deliberate change).
+
+### The forclusion (C. conso R312-35; `limitation.dates` takes the replay's `forclusion` start)
+
+- **The first unregularised incident** (`replay._walk`): a schedule due date, never a cash date; the arrears at the
+  end of the day read (the capital due by the schedule, the schedule's interest échu and the seller's declared
+  interest, unpaid) imputed on the oldest instalments (CA Paris 26 oct. 2023; CA Paris 1er déc. 2022 counting whole
+  instalments): the oldest instalment they still cover, walking back from the last due — before our start too (the
+  opening estimate), never before the restart or replacement that put the table in place. A payment pays its instalment
+  from its own date — a bank payment's booking date, the credit on our account (Cass. 1re civ. 23 juin 1993), whatever
+  earlier value date the figures read (B4); a payment before our start from its own date, never our start (B2) — and a
+  payment later returned never did (OQ-118, the card says so: `forclusion_returned_payment`); an instalment due on the
+  day read counts. Hypothesis properties check the walk-back against brute-force oldest-first imputations, with both
+  bank dates and on a day before our start. The anchor is the same for the professional loan's prescription (OQ-107):
+  the M3b-3 golden cases are unchanged.
+- **The schedule's window**: the latest version, read only after the replacement (a recorded rescheduling, plan or
+  measures) dated before its first due date and before the first dated on or after it — a replaced schedule is never
+  read past its replacement; the base incident is read the day before the loan's first acceleration, the schedule's
+  replacement, hors calcul or the servicing end. The figures too (review round 5, `replay._replaced`): from a
+  replacement whose own table is not recorded, nothing more of the loan is computed — its schedule's interest, late
+  interest, charges, capitalisation, its accelerations (not judged: their readings would read the replaced table's
+  arrears), the capital not yet due (none held: every payment imputes, claims less) — and the file is provisional
+  (`schedule_replaced`, since the replacement, its kind in the detail), on every loan pack; nothing is said where the
+  file is hors calcul or our servicing ended by then (measures always make it hors calcul). A replacement dated on the
+  recorded table's first due date may have put it in place or replaced it on its first day (review round 7, founder
+  question 19; round 6 read it as put in place): both readings are made, the figures read it as replaced
+  (`schedule_same_day_replacement`), the forclusion gives a date only when both readings give it (none as they stand:
+  `forclusion_start_unread` `<kind>:same_day`), the professional prescription the earliest incident either dates when
+  no reading is cut before an earlier one could fall (review round 8). A table rebuilt from the contract's own terms
+  (`ScheduleLine.rebuilt`, the loader's rebuild when none is imported) is the contract's: every recorded replacement
+  replaces it, whatever its day, never read both ways (review round 8). A reading cut before through without an
+  incident — the table replaced, the file hors calcul, our servicing ended — is no « none »: unread from the earliest day
+  its incident could fall on, unless the acceleration comes first (review round 8: `forclusion_incident_unread` for the
+  base reading, `limitation.Unknown` for the prescription, OQ-121). A replacement the tape alone reports after the
+  window's floor and on or before the recorded table's first due date leaves the forclusion's start before it unread
+  (review round 8, `_tape_floor`, OQ-120).
+- **Restarts**, in date order: the first recorded rescheduling (a second, or one after a rescheduling known from the
+  tape: note `forclusion_second_rescheduling`) and each plan or measures decision, dated before the loan's first
+  acceleration of any source (Cass. 1re civ. 1er oct. 2014; on its very day or after one the run does not count, the
+  default « à vérifier », OQ-112; note `forclusion_restart_after_acceleration` with the acceleration's date and state);
+  none once the forclusion is acquired (OQ-112; CA Rennes 26 janv. 2024, CA Lyon 26 juin 2025; note
+  `forclusion_restart_after_acquired`, stopping the later ones) — acquired once the incident still runs at the end of
+  the forclusion's uninterrupted last day, and never before two years from the contract's date (no instalment falls
+  due before it); when a recorded court claim interrupted it (C. civ. 2241) before its uninterrupted last day and the
+  restart comes after that day, its acquisition depends on the instance's end and outcome (2242, 2243), which no event
+  records: never called acquired, the earlier start kept (note `forclusion_restart_during_instance`, founder question
+  17; review round 2, LAW-2) — on the table in force before the restart only: on any other, no date whatever the claim
+  (review round 3). « Tout délai expire le dernier jour à vingt-quatre heures. »
+  (CPC [642](https://librejustice.fr/norm/fr/code-de-procedure-civile/642) al. 1, version of 1976-01-01, read
+  2026-12-13): a restart on that day still counts, one the next day does not, on a Sunday as on a weekday — CPC 642 al. 2 (« Le
+  délai qui expirerait normalement un samedi, un dimanche ou un jour férié ou chômé est prorogé jusqu'au premier jour
+  ouvrable suivant. ») is not applied to the forclusion (claims less; TJ Poitiers 13 janv. 2026 by analogy with Cass. 2e
+  civ. 7 avril 2016, 15-12.960, read 2026-12-13; OQ-119, « à vérifier »), as L313-3's step applies it (§ « Rates »)
+  but no prescription or forclusion does. Whether it was acquired is read on the table in force before the restart; when
+  the table recorded is not that one (or was replaced, or the file was hors calcul by then), no forclusion date is
+  given (note `forclusion_start_unread`, founder question 13), never « no incident » nor the acceleration in its place.
+  A restart whose own table is not the one recorded (or after which the file is hors calcul, as measures make it, or
+  whose table was replaced before an incident is read) keeps the earlier start only when it is an incident read before
+  the restart (the first incident after it is later: claims less), else gives none — never the acceleration after the
+  restart, which may come later than that incident (review round 4) — (note `forclusion_restart_unread` with its cause
+  and `kept`/`none`, « à vérifier »); a restart before our start is read on
+  the table it put in place, from it, only when the contract is at most two years old at it (note
+  `forclusion_restart_before_start` with the contract's date); otherwise the days before it, on the contract's table,
+  cannot be read and no date is given (`forclusion_start_unread`, founder question 13; review round 2). A restart on or
+  before our start whose own table is not read gives no date either unless the contract is at most two years old at it
+  (review round 5) or the first instalment of the contract's own table, rebuilt from its terms, is at most two years
+  before it (review round 7: the walk dates no incident before it; review round 8: an imported table names no
+  agreement, the two years from the contract's date, `contract_before_start`): no day of ours precedes it, and the opening, after it, read on the
+  table before it is no reading of those days — the opening estimate is used only when no restart precedes our start
+  (note `forclusion_start_unread` `<kind>:before_start:<that first due date>`; after a first restart read on its own
+  table, the two years run from the first instalment of the table it put in place, `<kind>:<cause>:<that first due
+  date>:<its date>:<its kind>`, review rounds 6 and 7). A line that is not a loan (a judgment head, an instalment line without a
+  table of its own) gets no date, its note saying so (`forclusion_start_unread` `not_a_loan`; review round 5). A loan without
+  any schedule (none imported, none the terms rebuild) gives no date either, whatever its restarts (note
+  `forclusion_start_unread` with `schedule_missing`, never the acceleration's date nor a restart's table said read;
+  review round 3; the restarts' notes that read no table — the tape's, a second rescheduling, one after the
+  acceleration — are still written: review round 4). Tape events never restart (brief B8; note `forclusion_tape_fact`). Prescriptions
+  keep the latest restart.
+- **Interruption**: a recorded court claim only (C. civ. 2241; the end a lower bound while the instance lasts, 2242);
+  an acknowledgement never (2220).
+
+### `notice_delay_not_assessed`, D312-16's base
+
+- For the consumer regimes (`packs.DELAY_NOT_ASSESSED_REGIMES`: Cass. 1re civ. 29 mai 2024 applies the unfair-terms rule
+  of consumer contracts) each acceleration **the run counts** carries its notice's delay, never judged (OQ-61); never
+  hors calcul, after the servicing end, outside coverage, in a probe. The card hides it when the same summary no longer
+  counts that acceleration (an `acceleration_*` reason for the loan), the file is hors calcul, or the note is after
+  `as_of` (`cardLines`).
+- D312-16 bears on the lower of the schedule's capital after the last due instalment and the loan's principal then (a
+  prepayment lowers it); a base of 0 gives no line (note `indemnity_base_nil`), nor does a percentage that rounds to
+  0,00 € (note `indemnity_rounds_to_nil`, every pack; the posting plan never writes an entry without lines).
+
+### The card and the fact form
+
+- New notes worded (`card.ts`, `test_card_wiring`): the delay, the D312-16 base and rounding, the forclusion notes
+  (each with what the facts are: the acceleration's date and state, the cause and whether a date is kept, the tape, a
+  returned payment); the seller skip, the L722-14 bar and a clause « non » / not recorded worded for the D312-16
+  indemnity, never the €40's; a missing contract rate or rate type worded as what to record; a contract outside a
+  pack's span with its date.
+- Fact form (OQ-113, OQ-115; review round 1, UI-9): « Rééchelonnement », shown whole in the select (fact rows too: the tape's are
+  never « conclu entre les intéressés »); on a consumer loan only, dated « Date de conclusion de l'avenant entre les
+  intéressés », its pièce « Avenant signé entre les intéressés (pièce du dossier) » (required, as every fact's), and
+  measures dated « Date à laquelle les mesures s'imposent (adoption du plan, mesures imposées ou décision du juge leur
+  conférant force exécutoire) »; the effects say only the first rescheduling, before any acceleration, moves the
+  forclusion, read on the table it puts in place (« importez ce tableau »), and never the commission's recommendation
+  (Cass. 2e civ. 8 juin 2023).
+
+### M3b-4 « consumer instalment loan » review round 1 (2026-12-13)
+
+Thirty findings (13 medium, 17 low), each fixed tests first (each new test red on `469bfd4`, green after), each fix's mutant
+re-planted and killed (`test_engine_forclusion`, the golden cases, `test_rule_pack_format`, `card.test.ts`):
+
+- **LAW-1** (medium): the packs' notes and PROGRESS described three texts falsely; Cass. 1re civ. 29 mai 2024 now gives
+  the notice of 30 March 2018 and the acceleration of 5 June 2018; ord. 2016-131 art. 9's note names old art. 1152 (the
+  penalty clause) and 1154 (capitalisation); PROGRESS says what Cass. 2e civ. 8 juin 2023 holds. r1 fixed in place
+  (unmerged), migrations regenerated; `test_the_packs_notes_describe_each_decision_as_it_holds`.
+- **LAW-2** (medium): whether the forclusion was acquired before a restart now counts the recorded court claims (C. civ.
+  2241, `limitation.interrupted_end`, shared with the lines); the note's date is the interrupted end, as the line's.
+- **LAW-3** (medium): a day the recorded table cannot say before a restart, or a base start it cannot read, gives no
+  forclusion date (`forclusion_start_unread`, founder question 13), never « no incident » nor the acceleration; a
+  restart within two years of the contract's date needs no reading (no instalment precedes the contract).
+- **LAW-4** (medium): a restart on the acceleration's own day is never called « postérieur » (« du même jour », « à
+  vérifier »).
+- **LAW-5** (low): CA Rennes 26 janv. 2024 and CA Lyon 26 juin 2025 cited on OQ-112 (plan §1, COMPLIANCE, the packs'
+  forclusion).
+- **LAW-6** (low): CPC 642 al. 2 set aside for the forclusion, with its reason (OQ-119; the card names it when the last
+  day is a Saturday or a Sunday); a weekday boundary test.
+- **LAW-7** (low): validators `forclusion_required`, `consumer_hors_calcul`; `statutory_indemnity_amount` (the clause),
+  `indemnity_frequency` (before our start) and `ccd2_cut_off` (from 2016-10-01) extended; nine failing fixtures.
+- **LAW-8** (low): L733-1 read in its 2016-07-01 → 2017-12-31 version too (pre-CCD2 pack, plan §1).
+- **LAW-9** (low): every « … » cut in the engine's sources is « […] »; guard `test_quote_cuts.py` (red on 469bfd4).
+- **ENG-1** (medium): the opening estimate always applies, bounded by the restart: a restart before our start no
+  longer moves the start later (golden `pack-forclusion-restart-before-start`: 2025-07-20).
+- **ENG-2** (medium): a bank payment pays its instalment, for the forclusion, from its booking date (golden
+  `pack-forclusion-booked-after-acceleration`, a property with both dates).
+- **ENG-3** (medium): a day before our start reads the payments made by then only (goldens
+  `pack-forclusion-start-day-payment`, `pack-forclusion-pre-start-payment`, a property); payments before our start
+  are allocated on it in the order of their own dates.
+- **ENG-4** (low): a rescheduling known from the tape makes a later recorded one the second (no restart, note; OQ-120).
+- **ENG-5** (low): a reading after a restart that ends before it is unread, never « no incident ».
+- **ENG-6** (low): never a charge line of 0,00 (`indemnity_rounds_to_nil`), never a posting entry without lines.
+- **UI-1** (medium): the delay note reads the counted acceleration's own notice (`Outcome.event_id`; golden
+  `pack-notice-two-accelerations-same-day`).
+- **UI-2** (medium): `forclusion_restart_after_acceleration` carries the acceleration's date and state; after one the
+  run does not count, or the tape's, « tenu sans effet par défaut, à vérifier ».
+- **UI-3** (medium): the rescheduling's effect says the table must be imported, and what happens until then and after.
+- **UI-4** (medium): `forclusion_restart_unread` names its cause and whether a date is kept; no « n'en tient pas
+  compte » of a date that does not exist (DB test with two imported versions).
+- **UI-5** (medium): measures (hors calcul from their day) read as unread (goldens `pack-forclusion-measures`,
+  `pack-forclusion-measures-table`).
+- **UI-6** (medium): a returned payment and a tape rescheduling or measures are said on the card (OQ-118, OQ-113).
+- **UI-7** (low): a missing contract rate or rate type is worded as what to record (golden `pack-rate-missing`).
+- **UI-8** (low): `outside_coverage` names the contract's date and the pack's span.
+- **UI-9** (low): R312-35's words on consumer packs only, never on a fact row; the kind label « Rééchelonnement »,
+  shown whole in the select on a phone and a desktop (« Réaménagement ou rééchelonnement » was still cut there).
+- **UI-10** (low): the capitalisation property draws a principal above the capital not yet due (an `@example` of the
+  falsifying case); its 1343-2 quote cut « […] ».
+- **UI-11** (low): the card's 1343-2 quote cut « […] »; a vitest guard on the card's strings.
+- **UI-12** (low): vitest cases kill the card mutants C2, C4, C5, C6, C11.
+- **UI-13** (low): tests kill the engine mutants E6, E11, E15, E16 (and E3, E4 through UI-1, UI-2).
+- **UI-14** (low): an anchor listed twice is refused by the schema and `forclusion_anchors` (a test pins both).
+- **UI-15** (low): the summary's reasons order pinned by a pure test (S3); `engine_db.pending_reading` compared with
+  `private.pack_reads_pending` for every committed pack (L1).
+
+### M3b-4 « consumer instalment loan » review round 2 (2026-12-13)
+
+Eight findings (4 medium, 4 low) on `0055568`, each fixed tests first (each fix's new test red on `0055568`, green
+after; the tests written only to kill a mutant — the reviewer's survivors, the imputation order of returned payments —
+green on both, red on their mutant), each fix's mutant re-planted and killed (`test_engine_forclusion`, the golden
+cases, `test_rule_pack_format`, `card.test.ts`):
+
+- **LAW-2** (medium, not fixed in round 1): C. civ. 2242 and 2243 read (version from 2008-06-19): whether the
+  forclusion was acquired before a restart is decided on its uninterrupted last day, and when a recorded court claim
+  interrupted it, never « acquired » (the instance's end and outcome not recorded): the earlier start kept, note
+  `forclusion_restart_during_instance` with the claim and that day (founder question 17 a; golden
+  `pack-forclusion-claim-then-rescheduling`, `pack-forclusion-court-claim` changed; `limitation.interruptions`).
+- **Returned-payment note misattributed** (medium): each payment returned after the reading day is noted on the
+  instalment it was imputed on (oldest first, the payments in the order of the days they paid), the last one in the
+  detail when it reached several (golden `pack-forclusion-two-returned-payments`; the card « sur laquelle
+  s'imputait »).
+- **Pre-start restart acquisition** (medium): a restart before our start whose own table is the one recorded gives no
+  date (founder question 13 a), unless the contract is at most two years old at it (`_acquired` reads the window before
+  the « nothing to read » shortcut); golden `pack-forclusion-restart-before-start` changed,
+  `pack-forclusion-restart-before-start-recent` new; the note carries the contract's date.
+- **OQ-115's default stale** (medium): COMPLIANCE OQ-115 states both outcomes (the earlier start kept on the contract's
+  table, no date on the measures' own); plan §1 and §5.1 marked superseded by §11.
+- **Validator gaps** (low): `consumer_hors_calcul` refuses a measures cause with a `kind` or `any`
+  (`r03_consumer_measures_only_with_a_flag`); new `forclusion_interruption` (`r11_consumer_forclusion_not_interrupted`,
+  `r11_consumer_forclusion_interruption_missing`).
+- **OQ-119 and holidays** (low): the card names OQ-119 for a last day on a Saturday, a Sunday or a holiday (C. trav.
+  L3133-1, and L3134-13's Good Friday and 26 December, read 2026-12-13; Easter by the Gregorian computus).
+- **Card mutant survivors** (low): vitest cases kill CM1 (a Saturday), CM10 (a missing rate type as a reason), CM11
+  (measures after an acquired forclusion).
+- **Engine mutant survivors** (low): tests kill V2, V4, V5, V6, V7, V8, V9, V10, V12, V13, V15, V20, V25, V26 (one
+  test each in `test_engine_forclusion`, « review round 2 »).
+- Found while fixing (low): eleven golden cases cited the plan's « §12 », which does not exist: now « §11 ».
+
+### M3b-4 « consumer instalment loan » review round 3 (2026-12-13)
+
+Three findings (2 medium, 1 low) on `a51729d`, each fixed tests first (the engine finding's new tests red on `a51729d`,
+green after; the docs finding's test pins what the corrected sentence states, green on both; the tests written only to
+kill a mutant green on both, red on their mutant), each fix's mutant re-planted and killed (`test_engine_forclusion`,
+the golden cases, `test_rule_pack_format`, `card.test.ts`):
+
+- **A table said read without a schedule** (medium, new:before-start-note-without-schedule): a loan with no schedule
+  (none imported, none rebuilt) gave the forclusion from the acceleration and, after a rescheduling before our start,
+  the note « antérieur à la reprise et au plus deux ans après le contrat […] lu sur le tableau d'amortissement qu'il met
+  en place » for a contract more than two years old and no table. `_incident` now reads nothing without a schedule
+  (`schedule_missing`), and `_forclusion_start` gives no date and one start note, `forclusion_start_unread`
+  `schedule_missing` (« le tableau d'amortissement du prêt manque […] ; aucune date de forclusion indicative n'est
+  calculée »; founder question 13 a; the restarts' notes that read no table still written before it: review round 4); `forclusion_restart_before_start` is written only once the restart's own table was read. Golden
+  `pack-forclusion-schedule-missing` (in the card's fixture), `test_without_a_schedule_no_forclusion_date_and_no_table_said_read`,
+  a vitest.
+- **OQ-115's court-claim sentence** (medium, new:oq115-court-claim-sentence): COMPLIANCE OQ-115 said a court claim
+  before the measures keeps the earlier start; it does only when the table recorded is the one in force before them and
+  the measures come after the forclusion's uninterrupted last day. On the measures' own table no date is given whatever
+  the claim. OQ-115, INT-14, CALCULATION_RULES, this ADR's restart bullet and plan §5.1's superseded note now say so;
+  `test_measures_on_their_own_table_give_no_date_whatever_the_claim` pins both outcomes.
+- **Mutant survivors** (low, new:verifier-mutant-survivors): one test each kills E2 (the instance note names the first
+  claim), E4 (same-day payments in the figures' order), E5 (a return after `through` not noted), E6 (a payment booked
+  after the reading day not noted), E8 (the last instalment read with the payment counted), E17 (a partial payment of
+  its first instalment named alone), and the fixture `r03_consumer_measures_only_of_a_kind` kills E14 (a measures cause
+  with a `kind`). C6 is equivalent (`NOTE_CODES` is read by tests only): not a bug.
+
+### M3b-4 « consumer instalment loan » review round 4 (2026-12-14)
+
+Five findings (1 medium, 4 low) on `e47df9f`, each fixed tests first (the medium's new tests red on `e47df9f`, pushed
+red as `b8b8bc8`, green after; the tests pinning a corrected sentence or written only to kill a mutant green on both,
+red on their mutant), each fix's mutant re-planted and killed (`test_engine_forclusion`, the golden cases,
+`card.test.ts`: K1-K4 of the fix, C1-C3 of the card, the reviewer's O1 and O15):
+
+- **A later acceleration kept as the start** (medium, new:kept-start-is-a-later-acceleration): with no incident read
+  before a restart whose table is not recorded (#30 paid on its day, a rescheduling of 2025-09-20, the acceleration of
+  2025-12-10), the « earlier start » kept was the acceleration, dated after the restart: 2025-12-10 → 2027-12-10 and
+  « garde le point de départ précédent ». R312-35 al. 2 (read 2026-12-14, version from 2020-01-01) starts it at « le
+  premier incident non régularisé intervenu après le premier aménagement ou rééchelonnement […] », unread: the start,
+  the earlier of that incident and the acceleration, is never later than the acceleration, so the acceleration's date
+  claims more unless they coincide. `_forclusion_start` keeps the start only when it is an incident read before the restart, else
+  no date (`forclusion_restart_unread` `<kind>:<cause>:none`), measures too. Golden
+  `pack-forclusion-restart-unread-no-incident` (in the card's fixture), `test_an_unread_restart_keeps_only_an_incident_read_before_it`,
+  a vitest; the rescheduling's effect on the fact form now says the date keeps only an incident before it (« s'il en
+  est un, sinon aucune n'est calculée »); plan §5.1 and founder question 12's premise, COMPLIANCE OQ-115 and INT-14,
+  CALCULATION_RULES corrected.
+- **OQ-115's « matters in the first outcome only »** (low, new:oq115-claim-matters-only): a recorded court claim
+  matters only in the first outcome, after the forclusion's uninterrupted last day — there it changes whether the
+  forclusion is called acquired (the note), never the start (review round 5) —; whenever a date is given it interrupts
+  it (C. civ. 2241, read 2026-12-14: « La demande en justice, même en référé, interrompt le délai de
+  prescription ainsi que le délai de forclusion. »): measures of 2026-06-01, a claim of 2026-01-15, 2028-01-15 instead
+  of 2027-09-05. OQ-115 reworded; `test_a_court_claim_interrupts_the_start_kept_before_unread_measures`.
+- **The schedule-missing note's remedy** (low, new:schedule-missing-note-remedy): « importez celui du contrat ou
+  enregistrez le capital emprunté » named neither the table in force nor what the rebuild needs (`schedule.from_terms`:
+  the capital lent, the rate, the term and the first due date, monthly, no deferral; `engine_db._schedules`: a file's
+  only loan). The note now says « importez le tableau en vigueur ; à défaut, celui du contrat n'est reconstitué de ses
+  conditions que pour un prêt seul au dossier, à échéances mensuelles sans différé, avec le capital emprunté, le taux du
+  contrat, la durée et la première échéance »; a vitest. The M3b-3 reason `schedule_missing` on this branch's base
+  carries the same words; M3b-3's branch words it by cause since (its `SCHEDULE_MISSING`), taken at this branch's rebase.
+- **Mutant survivors O1 and O15** (low, new:r3-mutant-survivors): O1 — the code is kept (without a schedule the
+  restarts' notes that read no table, `forclusion_tape_fact`, `forclusion_second_rescheduling`,
+  `forclusion_restart_after_acceleration`, are true and still written); the docs that said « one note » (plan §11, this
+  ADR's round-3 line, `docs/benchmarks/engine.md`) corrected; `test_without_a_schedule_the_restarts_notes_that_read_no_table_are_written`.
+  O15 — a restart on our start's day is not « antérieur à la reprise »: `test_a_restart_on_our_start_s_day_is_not_before_it`
+  (the day before is). O6 equivalent, as the reviewer showed.
+- **PROGRESS's note count** (low, new:progress-forclusion-note-count): « Eight forclusion notes » now « Nine »
+  (`grep -o '_note("forclusion_[a-z_]*"' worker/src/collectoo_worker/engine/replay.py | sort -u` lists nine).
+
+### M3b-4 « consumer instalment loan » review round 5 (2026-12-14)
+
+Seven findings (2 medium, 5 low) on `98086d1`, each fixed tests first (the new tests red on `98086d1`, pushed red as
+`1d6c03c`, green after; the tests written only to kill a mutant green on both, red on their mutant), each fix's mutant
+re-planted and killed (`test_engine_forclusion`, `test_engine_schedule_replaced`, the golden cases, `card.test.ts`: M1-M16
+of the engine fixes, C1-C7 of the card, the reviewer's V2, V3, V9 and V11):
+
+- **A restart before our start kept the opening estimate** (medium, new:pre-start-restart-keeps-opening-estimate): the
+  contract's table recorded, a rescheduling of 2025-06-20 before our start (2025-08-20) whose table is not recorded, an
+  opening of 4 700,00 € after it: the base reading took the opening on the contract's table (4 700,00 − 4 670,71 =
+  29,29 €: #27, 2025-06-05 → 2027-06-05) and `_acquired` read no day (« both before our start (kept: unread) »),
+  whereas, nothing paid from 2023, the forclusion ran from 2023-04-05 and was acquired on 2025-04-05 (claims more).
+  `_acquired` now says it cannot read a restart on or before our start (`before_start`) once the contract is more than
+  two years old at it: no date, note `forclusion_start_unread` `<kind>:before_start:<the contract's date>`; at most two
+  years old, the incident read before it is kept (claims less). A restart on our start's day too (the reviewer's V7
+  case: 2023-12-05 → 2025-12-05 from a 9 000,00 € opening, now no date; the day after, our start read and the date
+  kept). Golden `pack-forclusion-restart-before-start-unread` (in the card's fixture),
+  `test_a_restart_before_our_start_on_the_contract_s_table_gives_no_date`,
+  `test_a_restart_on_our_start_s_day_on_the_contract_s_table_gives_no_date`, a vitest; the card's and the fact form's
+  words (« Quand nos données ne permettent pas d'écarter une forclusion acquise avant le réaménagement (antérieur à la
+  reprise, […]) »); plan §5.1 step 1 and founder questions 12 and 13 corrected; COMPLIANCE OQ-112 and INT-14,
+  CALCULATION_RULES.
+- **The figures read a replaced table** (medium, new:figures-read-a-replaced-table): a recorded rescheduling whose
+  table is not imported left the schedule's interest reading the replaced table, unflagged (the reviewer's case: #31-#33's
+  20,17 + 19,09 + 18,01 = 57,27 € after the rescheduling of 2025-09-20; the table in force, imported, 20,17 + 19,37 =
+  39,54 €). `replay._replaced`: from the replacement's day nothing more of the loan is computed (its schedule's
+  interest, late interest, charges, capitalisation; its accelerations not judged; no capital not yet due held, every
+  payment imputing), the file provisional, reason `schedule_replaced` (since the replacement, its kind), worded « […]
+  le tableau d'amortissement qu'il met en place n'est pas importé ; rien n'est plus calculé du prêt à partir de cette
+  date : importez ce tableau […] ». Every loan pack (a rescheduling is a generic fact kind: the professional loan's
+  figures stop too); measures make the file hors calcul anyway (no status). Golden `pack-schedule-replaced` (4 288,06 €
+  where the replaced table read through 2026-03-10 gives example 1's 4 658,15 €), `test_engine_schedule_replaced`
+  (nine tests), the card's fixture; six forclusion cases follow (no capital not yet due noted after the replacement;
+  on `pack-forclusion-same-day-rescheduling` the acceleration of the replacement's day is no longer counted, so its
+  note reads `not_counted` and no delay note), their statuses now stated; the fact form's rescheduling effect says so on
+  both loan packs; the E2E's chip.
+- **OQ-115's « changes the start »** (low, new:oq115-claim-never-changes-the-start): a recorded court claim never
+  changes the start — it changes only whether the forclusion is called acquired before the restart (the note:
+  `forclusion_restart_during_instance` instead of `forclusion_restart_after_acquired`), and interrupts any date given
+  (the reviewer's eight runs all start on 2025-09-05; 2027-09-05 becomes 2028-01-15). COMPLIANCE OQ-115, the round-4
+  line below, PROGRESS and `test_a_court_claim_interrupts_the_start_kept_before_unread_measures`'s docstring reworded.
+- **A forclusion note on a line that is not a loan** (low, new:forclusion-note-on-non-loan-items): a judgment head or an
+  instalment line without a table of its own got `schedule_missing` (« importez le tableau en vigueur […] »), a remedy
+  `import_schedule` (loan principals only) cannot take. R312-35's first incident is read on a loan's table: such a line
+  gets no date and its own note, `forclusion_start_unread` `not_a_loan` (« cette ligne n'est pas un prêt, et seul le
+  tableau d'amortissement d'un prêt le date »); a line with a table of its own is read as a loan, as `_loans` reads it.
+  `test_no_forclusion_is_read_on_a_line_that_is_not_a_loan`, `test_a_line_with_a_table_of_its_own_is_read_as_a_loan`,
+  a vitest.
+- **The rescheduling's effect** (low, new:rescheduling-effect-incident-unread): « la date indicative part du premier
+  incident non régularisé avant lui s'il en est un » now « […] que nos données datent avant lui […] » (no schedule, a
+  reading cut by hors calcul, the servicing end or a replacement, or a restart before our start date none); the vitest
+  and the E2E.
+- **PROGRESS's golden counts** (low, new:progress-golden-counts-stale): « 23 golden `pack-*` cases (105 in all) » were
+  the build's, now marked so; this round's are given with their commands.
+- **Mutant survivors** (low, new:r4-mutant-survivors): V2 (`test_an_unread_restart_after_a_read_one_keeps_the_start_read_after_it`),
+  V3 (the recent contract in the pre-start test above), V9
+  (`test_a_returned_payment_is_noted_on_a_forclusion_acquired_before_a_restart`) and V11
+  (`test_a_payment_returned_on_the_through_day_never_paid`) each killed by its new test. V7's line (`first >= before`)
+  now holds only consecutive restarts, `before <= self.start` returning first: the forclusion cannot run out between
+  them, so `>` is equivalent there; the case it hid is killed as M1 (`before < self.start`). V4 and W1 equivalent, as
+  the reviewer showed.
+- **Resumed after the pause** (2026-12-20, on `ded8b37`): every new test re-run red on `98086d1` (20 worker tests: ten
+  engine tests, eight golden cases, the runner's count and the card's fixture; three vitests) and green on `ded8b37`;
+  M1-M16, V2, V3, V9, V11 and C1-C7 re-planted and killed again, and twelve more planted: M17-M22 (`before_start`'s
+  detail for every cause, its contract's date dropped, the hors-calcul bound strict, an acceleration on the
+  replacement's day judged, the replacement's day not recorded, `_replaced`'s status written in a probe replay too) and
+  C8-C11 (the reason's date, the two contract wordings swapped, the professional loan's effect date, the plural), all
+  killed but M21 — a probe replay's statuses are never read (`_probe` reads its arrears and payments only):
+  equivalent. The plan's round-4 « As built » line on OQ-115 still said the claim « changes the start »: corrected as
+  the others. Red only because of the day: `test_the_regime_by_contract_date_through_the_database` fixed the CCD2
+  file's first due date at 2026-12-20, which fell due on the final runs' day (36,00 € of interest: 6 036,00 € against
+  6 000,00 €); its first due date is now the 20th of the month after today on the business calendar
+  (`private.paris_today()`), so the instalment is never due on the day it runs.
+
+### M3b-4 « consumer instalment loan » review round 6 (2026-12-20)
+
+Four findings (2 medium, 2 low) on `baa03b2`, each fixed tests first (the new tests red on `baa03b2`'s engine and card,
+green after; the tests written only to kill a mutant green on both, red on their mutant), each fix's mutant re-planted
+and killed (`test_engine_schedule_replaced`, `test_engine_forclusion`, the prepayment property, the golden cases,
+`test_card_wiring`, `card.test.ts`):
+
+- **A payment after a replacement took capital not yet due** (medium, new:payment-after-replacement-imputes-capital-not-
+  yet-due): review round 5 held no capital from a replacement whose own table is not imported (« none held: every
+  payment imputes »), against the packs' `not_yet_due_capital: held_until_acceleration`, design §8.6 step 1 and the
+  property `test_before_an_acceleration_no_payment_prepays_capital_not_yet_due` (red on some draws: the reviewer's
+  shrunk case, 0,01 € on principal against a bound of 0). The reviewer's file: 6 000,00 € opened on 2024-03-01, a
+  rescheduling of 2024-06-20 not imported, 500,00 € paid on 2024-07-10: 152,43 € of interest and 347,57 € on principal
+  (5 652,43 €). `replay._not_yet_due` now reads the replaced table on the replacement's eve only — the capital not yet
+  due then stays held, no payment imputes it while the table in force is not imported (an acceleration on or after
+  the replacement is never judged, so nothing releases it): 152,43 € of interest, 347,57 € held, 6 000,00 €. The note
+  `not_yet_due_capital` is dated on the replacement, `<amount>:<kind>` (« dont capital non échu la veille du
+  réaménagement ou rééchelonnement du […] : retenu, aucun paiement ne l'impute tant que le tableau d'amortissement qu'il
+  met en place n'est pas importé »); the reason `schedule_replaced` and the fact form's rescheduling effect say « rien
+  n'est plus calculé du prêt à partir de cette date, sinon l'imputation des paiements sur ce qui était échu la veille ».
+  The property's oracle bounds a payment after a replacement by the capital due on its eve and keeps checking past an
+  acceleration that comes after it; `test_an_instalment_due_on_the_replacement_s_day_is_not_read` now asserts the hold
+  (the two tests no longer contradict). Golden `pack-schedule-replaced-payment` (1 000,00 € on 2025-10-10 after the
+  rescheduling of 2025-09-20: 21,23 € of interest, 213,62 € of capital, 765,15 € held, 4 033,04 €); seven cases'
+  notes follow (the capital after the eve's last instalment, each checked by hand: 2 948,83, 3 818,36, 3 167,84,
+  4 670,71, 4 033,04, 3 385,76, 3 743,22 €); `test_engine_schedule_replaced` (five new or changed tests, the
+  professional loan's included).
+- **A table imported on its rescheduling's day read as replaced** (medium, new:same-day-imported-table-read-as-
+  replaced): `_window` read a replacement dated on the table's first due date as replacing it (review round 1, UI-13's
+  E11 reading), which round 5 made drive the figures: the table the rescheduling of 2025-10-20 put in place, its first
+  instalment on 2025-10-20, gave no interest, « provisoire » and « n'est pas importé ». A table replaced on its own
+  first day was never in force: such a replacement now put the table in place (`lo` on or before the first due date,
+  `hi` after it); the forclusion reads every instalment of it, its first too (`_walk`, `_last_reached`: on or after
+  the restart) — that instalment, unpaid, is the first incident after the agreement (the earlier start, claims less;
+  OQ-113 « à vérifier » on the rescheduling's effect, founder question 18). Golden `pack-forclusion-same-day-table`
+  (97,78 € of interest; 2025-10-20 → 2027-10-20, where #2 would give 2027-11-20);
+  `test_a_replacement_on_a_table_s_first_due_date_put_it_in_place` (formerly `test_a_replacement_on_a_table_s_first_due_date_replaces_it`),
+  `test_the_instalment_due_on_the_restart_s_day_is_an_incident_after_it`,
+  `test_a_returned_payment_on_a_table_put_in_place_on_its_first_due_date_is_noted`,
+  `test_a_table_whose_first_due_date_is_the_replacement_s_day_is_the_one_it_put_in_place` (92,86 € and 75,89 €).
+- **A second restart before our start said the contract's age** (low, new:second-pre-start-restart-reason-wrong): the
+  contract of 2023-03-01, a rescheduling of 2024-06-01 read on its own table, measures of 2025-06-01, both before our
+  start: no date (right), but « le contrat du 01/03/2023 avait alors plus de deux ans : nos données ne disent pas si la
+  forclusion était acquise avant eux », false — the rescheduling restarted the period less than two years before the
+  measures. `_acquired` now counts the two years from the previous restart read on its own table:
+  `incident_before_start` at most two years after it (« la forclusion ne pouvait être acquise avant eux, mais nos
+  données ne lisent aucun jour avant la reprise »), `before_start` beyond, the detail carrying that restart's date and
+  kind (`<kind>:<cause>:<its date>:<its kind>`), the card wording both from it. The reviewer's O4 (`before_start` for
+  the first restart only: 2025-01-01 → 2027-01-01, the opening read across the measures) killed by
+  `test_measures_within_two_years_of_a_read_rescheduling_before_our_start_say_why`; the two-year bound by
+  `test_measures_more_than_two_years_after_a_read_rescheduling_before_our_start_say_why`; a guard that every
+  `_Unread` cause is worded on the card (`test_every_unread_start_cause_is_worded_on_the_card`).
+- **Mutant survivors** (low, new:r5-own-mutant-survivors): O4 above; K1 (the plural with a contract date, « ils
+  précèdent la reprise et le contrat du […] ») killed by a vitest; O9 (`_replaced` iterating every item, not the
+  loans) equivalent on reachable data — it differs only for an item frozen by coverage that has a table of its own,
+  and `import_schedule` takes loan principals only.
+
+### M3b-4 « consumer instalment loan » review round 7 (2026-12-20)
+
+Three findings (1 medium, 2 low) on `172122f`, each fixed tests first (the new tests red on `172122f`'s engine and card:
+thirteen engine tests, three golden cases with the runner's count, the card's fixture and five vitests; the tests written
+only to kill a mutant green on both, red on their mutant), each fix's mutant re-planted and killed
+(`test_engine_forclusion`, `test_engine_schedule_replaced`, the golden cases, `test_card_wiring`, `card.test.ts`: M2-M9,
+M11-M16 of the engine, K1-K9 of the card; M1 and M10 equivalent, below):
+
+- **A replacement on the recorded table's first due date read as put in place** (medium, new:contract-table-replaced-on-
+  its-first-due-date-read-as-put-in-place): round 6's premise, « a table replaced on its own first day was never in
+  force », is false for a contract's table, in force from the contract's date (the reviewer's file: the contract's table
+  recorded, its first instalment 2023-04-05, a rescheduling of 2023-04-05 whose table is not imported — « Calcul à
+  jour », 126,01 € of interest, 4 372,67 €, a forclusion 2025-09-05 → 2027-09-05 « lu sur le tableau d'amortissement
+  qu'il met en place »), and nothing recorded tells the two readings apart (`import_schedule` names no agreement).
+  `replay._windows` gives both (replaced on its first day; put in place by it), `_same_day` names the replacement,
+  `_reading` makes the second: the figures read the first (claims less: nothing more of the loan computed from that day
+  but the imputation of payments on what was due the day before, the capital not yet due on its eve held, note
+  `<amount>:<kind>:same_day`), provisional `schedule_same_day_replacement` (« […] nos données ne disent pas si ce
+  tableau est celui qu'il met en place ou celui qu'il remplace […] », never « n'est pas importé »); the forclusion gives
+  a date only when both readings give it — none as they stand: read as replaced, no instalment of the table precedes
+  its replacement; read as put in place, the days before it are on a table not recorded — note
+  `forclusion_start_unread` `<kind>:same_day`; the professional prescription takes the earliest incident either reading
+  dates (its table's first instalment counted, as before). Founder question 19 (b: let ops say which agreement a table
+  belongs to) supersedes 18; COMPLIANCE OQ-113 and INT-14, CALCULATION_RULES, DOMAIN, plan §5.1 and question 18, the
+  `_windows` and `_walk` docstrings corrected; the rescheduling's effect on both loan packs says such a table keeps the
+  calculation provisional (the consumer facts screenshots follow). Goldens `pack-forclusion-same-day-table` (changed:
+  4 246,66 €, no interest, no date) and `pack-schedule-same-day-contract-table` (new, in the card's fixture); round 6's
+  tests renamed to what they now assert (`test_a_table_due_first_on_its_rescheduling_s_day_gives_no_forclusion_date`,
+  `test_a_returned_payment_on_a_table_due_first_on_its_rescheduling_s_day_is_not_noted`,
+  `test_a_table_whose_first_due_date_is_the_replacement_s_day_is_read_both_ways`; `test_the_instalment_due_on_the_
+  restart_s_day_is_an_incident_after_it` folded into the professional prescription's test), new
+  `test_a_rescheduling_on_the_contract_table_s_first_due_date_gives_no_forclusion_date`,
+  `test_a_rescheduling_on_the_contract_table_s_first_due_date_stops_the_figures`,
+  `test_a_date_only_one_reading_gives_is_never_given` (an acceleration before the replacement: the replaced reading
+  alone would give its date), `test_a_professional_loan_s_table_due_first_on_its_rescheduling_s_day`.
+- **The pre-start bound counted from the restart, not from its table's first instalment** (low, new:pre-start-bound-
+  counts-from-the-restart-not-its-first-instalment): `_walk` dates an incident only on a due date of the table in force,
+  so before our start the two years run from that table's first instalment: `_acquired` reads `lines[0].due_date` (`lo
+  == after`), `incident_before_start` for measures from 2025-06-02 to 2025-07-01 after a rescheduling of 2023-06-01 whose
+  table starts on 2023-07-01, `before_start` from 2025-07-02; round 5's contract branch alike (a rescheduling from
+  2025-03-02 to 2025-04-05 on a contract of 2023-03-01 whose table starts on 2023-04-05 is read as one of a contract at
+  most two years old: the start read before it kept, `not_recorded:kept` or `:none`). The note's detail names that first
+  due date (`<kind>:<cause>:<first due date>[:<restart>:<kind>]`), the card words it (« la première échéance du tableau
+  d'amortissement […], le […], les précède de plus de deux ans »). Round 6's test docstring (« A day later it may have
+  been ») corrected; `test_measures_more_than_two_years_after_a_read_table_s_first_instalment_say_why` (2025-06-01,
+  2025-06-02, 2025-07-01, 2025-07-02), `test_a_pre_start_restart_within_two_years_of_the_contract_table_s_first_instalment`
+  (2025-03-02, 2025-04-05, 2025-04-06), `test_a_pre_start_restart_within_two_years_of_the_first_instalment_keeps_the_start`
+  (an opening of 9 000,00 €: #9, 2023-12-05 → 2025-12-05, by hand); golden `pack-forclusion-restart-before-start-unread`
+  and two round-5 tests' details follow.
+- **Round 6's own mutant survivors** (low, new:r6-own-mutant-survivors): V4 killed by
+  `test_the_capital_held_on_the_replacement_s_own_day_is_dated_on_it` (through on 2025-10-20: `381836:rescheduling`),
+  V22 by `test_an_instalment_due_on_the_replacement_s_eve_is_due_for_a_later_payment` (a rescheduling of 2025-10-06, 1
+  000,00 € paid on 2025-10-10: 41,40 € of interest, 428,30 € of capital, 530,30 € held, 3 818,36 €, by hand), V26 (now a
+  same-day test widened to the next day) by `test_a_rescheduling_on_the_contract_table_s_first_due_date_stops_the_figures`
+  and `test_a_rescheduling_the_day_before_or_after_the_first_due_date_is_read_one_way`. The reviewer's V3, V5 and V29
+  stay equivalent. This round's M1 (the replaced reading's lower bound on the replacement) and M10 (`_last_reached`'s
+  floor strict) are equivalent: read as replaced on its first day, the table dates no incident whatever its lower bound,
+  and the put-in-place reading's notes are written only when both readings give the same date, which they never do as
+  they stand.
+
+### M3b-4 « consumer instalment loan » review round 8 (2026-12-21)
+
+Four findings (3 medium, 1 low) on `ca3c3e8`, each fixed at the root tests first (the new tests red on `ca3c3e8`'s
+engine and card: fourteen engine tests, a harness test, two wiring guards, four golden cases changed or new and the
+card's fixture, a DB-path test; the tests written only to kill a mutant green on both, red on their mutant), each fix's
+mutant re-planted and killed (M1-M28 of the engine, K1-K10 of the card; the round-7 reviewer's W2, W10 and W14):
+
+- **A table rebuilt from the contract's terms was read both ways** (medium, new:rebuilt-contract-table-read-both-ways-
+  card-says-data-cannot-tell): round 7 read any replacement dated on the table's first due date both ways, since
+  `ScheduleLine` carried no source — a table the loader rebuilt from the contract's own terms (`engine_db._schedules` →
+  `schedule.from_terms`) included, which can only be the contract's (the reviewer's DB probe: no `schedule_line` row, a
+  rescheduling recorded on 2023-04-05, the summary's `schedule_same_day_replacement` and the card's « nos données ne
+  disent pas si ce tableau est celui qu'il met en place ou celui qu'il remplace », while the page's Conditions say «
+  reconstitué à partir des conditions du contrat »). `ScheduleLine.rebuilt` (set by `from_terms` alone; `facts.check`
+  refuses a table partly rebuilt) and `replay._windows`: a rebuilt table is the contract's, every recorded replacement
+  replaces it whatever its day — on its first due date, before it (a rescheduling of 2023-03-20 read it as put in place
+  too) or after —, never one that put it in place: `schedule_replaced` (« le tableau d'amortissement qu'il met en place
+  n'est pas importé »), the forclusion `not_recorded:none`. The harness gains `schedule: {from_terms: <item>}` (the
+  loader's rebuild from the case's terms); `rebuild` stays a table recorded with those lines, as an import records one
+  (an imported table names no agreement: still read both ways, founder question 19). Golden
+  `pack-schedule-same-day-contract-table` (« rebuilt from the contract » in its own words) now rebuilt from its terms
+  and read as replaced; `pack-forclusion-restart-before-start-unread` and four other cases whose comments said so made
+  `from_terms` (their results unchanged); `test_a_rescheduling_on_the_rebuilt_contract_table_s_first_due_date_replaces_it`
+  (DB path, the reviewer's file, and the same lines imported read both ways); the card's fixture and vitests; the
+  rescheduling's effect on the fact form, both loan packs, says « Un tableau importé dont la première échéance tombe le
+  jour même […] » (never « enregistré »: the consumer facts screenshots follow); COMPLIANCE
+  OQ-113 and INT-14, CALCULATION_RULES §3.5 and §3.6, the plan's §5.1 and question 19 corrected (« no record names the
+  agreement a table belongs to » is false for a rebuilt table).
+- **The pre-start bound trusted a table a tape rescheduling may have put in place** (medium, new:first-instalment-
+  bound-trusts-a-table-after-a-tape-rescheduling): round 7's `_acquired` counted the two years before our start from
+  the recorded table's first instalment whenever no recorded replacement preceded it, but a rescheduling the tape alone
+  reports (never read, brief B8) may have put that table in place, the contract's own table before it not recorded —
+  under OQ-120's default (the tape restarts nothing) an incident there may have made the forclusion acquired long before
+  (the reviewer's probe: a 2020 contract, a tape rescheduling of 2023-06-01, a table from 2023-07-05, measures before our
+  start on 2025-05-01 or 2025-07-05: 2025-01-05 → 2027-01-05 « garde le point de départ précédent », where round 6 gave
+  none). Now from that first instalment only when the table is known to be the one in force from the restart before
+  (`after`): a restart's own table read on it, or, before any restart, the contract's own, rebuilt from its terms; an
+  imported table names no agreement, so the two years run from the contract's date (`contract_before_start`, the
+  contract's date in the detail). And a replacement the tape alone reports after the window's floor and on or before the
+  recorded table's first due date (`replay._tape_floor`) leaves the forclusion's start unread — the base reading, a
+  restart's own reading (`forclusion_restart_unread` `<kind>:tape:<kept|none>:<its date>:<its kind>`) and `_acquired`
+  (`forclusion_start_unread` `<kind>:tape:<its date>:<its kind>`): no date, never the recorded table read as the
+  contract's (the reviewer's file without the measures gave 2025-01-05 → 2027-01-05 too); a tape fact on the recorded
+  replacement's own day is that agreement, one after the table's first due date is not read (brief B8). The tape fact's
+  note no longer says « sans effet sur la forclusion indicative » but « il ne reporte pas le point de départ ». Goldens
+  `pack-forclusion-restart-before-start-imported`, `pack-forclusion-tape-before-table` (new, in the card's fixture);
+  round 5's and round 7's pre-start tests split between the contract's own table and an imported one; founder question
+  21, COMPLIANCE OQ-120.
+- **A reading cut before it read an incident was read as « none »** (medium, new:professional-prescription-start-from-
+  a-cut-reading): the reading of the first unregularised incident ends before through at a replacement whose table is
+  not imported, the file hors calcul or our servicing end (`_reading_ends`); without an incident by then, the
+  professional loan's prescription (OQ-107: the earlier of the first unpaid instalment and the acceleration) took the
+  acceleration, a later start (pro() and a rescheduling on 2025-09-01, 09-09 or 09-10: 2025-09-30 → 2030-09-30, where
+  M3b-3's base gave 2025-09-10 → 2030-09-10), and round 7's same-day reading took the put-in-place reading's incident
+  alone. The forclusion's base reading had the same gap (round 4 covered only a restart's): #30 paid, the reading cut on
+  2025-09-20 by our servicing end, an interest forfeiture or a second rescheduling (made so by a tape one), 2025-12-10 →
+  2027-12-10 from the acceleration. `replay._incident` now says a cut reading is unread in every reading, with the
+  earliest day its incident can fall on (`since`: the cut's day for a table replaced, else the next due date of the table
+  still in force, never past its replacement), and none when no instalment falls due after the cut or the acceleration
+  comes first (it then starts the period whatever follows); `limitation.Unknown`: an anchor not read gives no date
+  unless another dates the start on or before that day (the same-day file with nothing paid: the table's first
+  instalment, 2022-07-10, on the cut's day — 2022-07-10 → 2027-07-10 kept). The forclusion's base reading notes
+  `forclusion_incident_unread` (`replaced:<kind>`, `hors_calcul`, `servicing_end`, dated on the cut), worded on the card;
+  golden `pack-forclusion-incident-unread`; COMPLIANCE OQ-121 (new), INT-14 (both), founder question 20.
+- **Round 7's own mutant survivors** (low, new:r7-own-mutant-survivors): W2 (`first in days and before is None`) and
+  W10 (`_same_day` returning the first replacement) killed by `test_a_replacement_before_the_first_due_date_and_one_on_it`
+  (a first rescheduling before the recorded table's first due date, a second on it: read both ways, 4 246,66 €, no
+  interest, no date, the conflict named on the second's day), W14 (`before = min(...)`) by
+  `test_of_two_replacements_before_the_first_due_date_the_later_put_the_table_in_place` (no date, `not_recorded:none` on
+  the first).
+
 ## Left open
+- M3b-4 (OQ-112, OQ-113, OQ-115, OQ-118, OQ-119, OQ-120): a restart after the forclusion is acquired, on or after an
+  acceleration (its very day, or one the run does not count), what makes a rescheduling « conclu entre les intéressés »
+  (and one known from the tape only; whether an instalment due on the agreement's very day is an incident after it,
+  review round 6 — no date turns on it while no record says a table is the agreement's, review round 7), which surendettement decision moves the start, an instalment paid by a payment
+  later returned, CPC 642 al. 2 — each the conservative default, « à vérifier » on the card, for counsel. A restart
+  after the forclusion's uninterrupted last day while a recorded court claim's instance may run (its end and outcome
+  not recorded, C. civ. 2242, 2243): the earlier start kept when the table recorded is the one in force before the
+  restart (on any other, no date whatever the claim: review round 3), « à vérifier » (founder question 17, on OQ-112).
+- M3b-4: the replay reads a loan's latest schedule (M3b-3); before a rescheduling during our servicing, the replaced
+  table's instalments are not read (their interest, the capital not yet due); after a recorded replacement whose own
+  table is not recorded, nothing more of the loan is computed but the imputation of payments on what was due the day
+  before, the capital not yet due then held, the file provisional (review rounds 5 and 6, `schedule_replaced`); an
+  imported table whose first instalment falls on a replacement's day is read both ways — an import names no agreement
+  (a table rebuilt from the contract's terms is the contract's: review round 8) —, the figures as replaced on its first
+  day (provisional, `schedule_same_day_replacement`) and a forclusion date only when both readings give it, none as they
+  stand (review round 7, founder question 19, superseding 18: b, a way for ops to say which agreement an imported table
+  belongs to, is a later slice). A reading of the first unregularised incident cut before it reads one (a table
+  replaced by one not imported, the file hors calcul, our servicing ended) gives no forclusion or professional
+  prescription date (review round 8, founder question 20, OQ-121), and a replacement the tape alone reports before the
+  recorded table's first due date no forclusion date (founder question 21, OQ-120): each the conservative default, « à
+  vérifier ». The forclusion
+  reads each schedule only in its window and says when it cannot (`forclusion_restart_unread`, `forclusion_start_unread`:
+  no date, founder question 13); reading every imported version and the table the terms rebuild waits for the replay's
+  figures to follow each version (a later slice).
+- M3b-4: the forclusion dates are computed for the golden cases and the replay; nothing displays them yet (the M3-06
+  alerts will, design §17).
 - M3b-2: L218-2's start is the performance of the services; the file holds no performance date, the pack starts the
   two years at the invoice's issue date when earlier than its due date (OQ-104, « à vérifier » in the reference's note).
   A performance date on the tape or the item would move it; none is mapped.

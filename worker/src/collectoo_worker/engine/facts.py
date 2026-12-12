@@ -147,6 +147,12 @@ class OwnerPeriod:
 
 @dataclass(frozen=True, slots=True)
 class ScheduleLine:
+    """A loan's instalment. `rebuilt` (M3b-4 review round 8,
+    new:rebuilt-contract-table-read-both-ways-card-says-data-cannot-tell): the line was rebuilt
+    from the contract's own terms (`schedule.from_terms`: the loader's rebuild when no table is
+    imported), so its table is the contract's — never one a rescheduling or measures put in place;
+    an imported table (`public.import_schedule`) names no agreement (founder question 19)."""
+
     item_id: str
     seq: int
     due_date: date
@@ -154,6 +160,7 @@ class ScheduleLine:
     interest_minor: int
     crd_after_minor: int
     insurance_minor: int = 0
+    rebuilt: bool = False
 
 
 #: Money linked to the file but not yet allocated (M3b-3, brief B3; plan docs/design/m3b-3-plan.md
@@ -235,7 +242,8 @@ def payment_day(booking: date, value: date | None) -> date:
 def check(facts: Facts) -> None:
     """Refuse inputs whose order would decide the result (design §8.1: « their order never
     matters »): two claim-policy versions of one day and number, two owner periods from one day.
-    Refuse a debtor's event tagged to one claim (`DEBTOR_EVENTS`): it would stop that claim only."""
+    Refuse a debtor's event tagged to one claim (`DEBTOR_EVENTS`): it would stop that claim only.
+    Refuse a loan's table partly rebuilt from the contract's terms (review round 8)."""
     tagged = sorted(e.id for e in facts.events if e.kind in DEBTOR_EVENTS and e.item_id is not None)
     if tagged:
         raise ValueError(f"a debtor's event tagged to one claim: {', '.join(tagged)}")
@@ -248,6 +256,13 @@ def check(facts: Facts) -> None:
     for p in facts.pending:
         if p.state not in PENDING_STATES or p.amount_minor <= 0:
             raise ValueError(f"money pending {p.id}: a state of PENDING_STATES and an amount > 0")
+    origins: dict[str, set[bool]] = {}
+    for x in facts.schedule:
+        origins.setdefault(x.item_id, set()).add(x.rebuilt)
+    mixed = sorted(i for i, o in origins.items() if len(o) > 1)
+    if mixed:
+        # a table is rebuilt from the contract's terms or imported, whole (review round 8)
+        raise ValueError(f"a schedule both rebuilt and imported: {', '.join(mixed)}")
 
 
 def live_events(events: Iterable[Event]) -> list[Event]:

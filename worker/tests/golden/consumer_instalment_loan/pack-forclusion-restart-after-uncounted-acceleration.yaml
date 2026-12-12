@@ -1,0 +1,45 @@
+# A rescheduling after an acceleration the run does not count (no notice attached) restarts nothing by default (claims
+# less): no text read decides it (OQ-112), so the note carries the acceleration's date and that it is not counted, and
+# the card says « à vérifier », never that the lender relied on it (review round 1, UI-2): example 1, DT-1 recorded
+# without its notice, a rescheduling on 2026-01-15. The forclusion: the earlier of #30 (2025-09-05) and the acceleration:
+# 2027-09-05. The rescheduling's table is not recorded: the loan's figures stop at it (provisional, schedule_replaced;
+# review round 5); the capital not yet due on its eve, the capital after #34 (2026-01-05), 3 167,84 €, stays held — the
+# acceleration, not counted, made none of it due (review round 6). TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-restart-after-uncounted-acceleration
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §8, §11 (review round 1)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: DT-1, kind: acceleration, date: 2025-12-10, details: {}}
+    - {id: RES-1, kind: rescheduling, date: 2026-01-15, details: {}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  statuses:
+    - {state: blocked, reason: acceleration_not_justified, item: L-2023-001, component: late_interest, detail: no_notice}
+    - {state: blocked, reason: acceleration_not_justified, item: L-2023-001, component: statutory_indemnity, detail: no_notice}
+    - {state: provisional, reason: schedule_replaced, item: L-2023-001, since: 2026-01-15, detail: rescheduling}
+  notes:
+    - {code: not_yet_due_capital, item: L-2023-001, component: principal, date: 2026-01-15, detail: "316784:rescheduling"}
+    - {code: forclusion_restart_after_acceleration, item: L-2023-001, date: 2026-01-15, detail: "rescheduling:2025-12-10:not_counted"}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-09-05, date: 2027-09-05, uninterrupted: 2027-09-05}
