@@ -935,3 +935,134 @@ cases:
     replace: [["  not_yet_due_capital: held_until_acceleration\n", ""]]
     expect: {code: not_yet_due_capital, path: "allocation", reason: "§2.2 #17"}
 
+  # -- M3b-4 (plan docs/design/m3b-4-plan.md §3): the consumer instalment loan ------------------------------------------
+  # C. conso R312-35 al. 2: the start moves only « […] après le premier aménagement ou rééchelonnement conclu entre les
+  # intéressés ou après adoption du plan conventionnel de redressement […] ou après décision de la commission imposant les
+  # mesures […] ou la décision du juge de l'exécution homologuant les mesures […] »; a court claim interrupts it (C. civ.
+  # 2241), it never restarts it
+  - id: r11_consumer_forclusion_court_claim_restart
+    rule: 11
+    base: consumer
+    replace: [["restart_after: [rescheduling, surendettement_measures]", "restart_after: [rescheduling, surendettement_measures, court_claim_filed]"]]
+    expect: {code: forclusion_restart, path: "limitation[0].restart_after[2]", reason: "2241"}
+  # review round 2 (the reviewer's validator gaps): « La demande en justice, même en référé, interrompt le délai de
+  # prescription ainsi que le délai de forclusion. » (C. civ. 2241): the consumer forclusion is interrupted by a court
+  # claim, and only by it (an acknowledgement never: 2220, `forclusion_acknowledgement`)
+  - id: r11_consumer_forclusion_not_interrupted
+    rule: 11
+    base: consumer
+    replace: [["interrupted_by: [court_claim_filed]", "interrupted_by: []"]]
+    expect: {code: forclusion_interruption, path: "limitation[0].interrupted_by", reason: "2241"}
+  - id: r11_consumer_forclusion_interruption_missing
+    rule: 11
+    base: consumer
+    replace: [["    interrupted_by: [court_claim_filed]              # acknowledgement refused (2220)\n", ""]]
+    expect: {code: forclusion_interruption, path: "limitation[0].interrupted_by", reason: "2241"}
+  - id: r11_consumer_forclusion_one_restart
+    rule: 11
+    base: consumer
+    replace: [["restart_after: [rescheduling, surendettement_measures]", "restart_after: [rescheduling]"]]
+    expect: {code: forclusion_restart, path: "limitation[0].restart_after", reason: "R312-35"}
+  # R312-35 al. 1: for an instalment loan, « le non-paiement des sommes dues à la suite de la résiliation du contrat ou de
+  # son terme » or « le premier incident de paiement non régularisé »: exactly these two anchors, the earlier
+  - id: r11_consumer_forclusion_one_anchor
+    rule: 11
+    base: consumer
+    replace: [["from: [first_unregularised_incident_computed, non_payment_after_termination]", "from: [first_unregularised_incident_computed]"]]
+    expect: {code: forclusion_anchors, path: "limitation[0].from", reason: "non_payment_after_termination"}
+  - id: r11_consumer_forclusion_three_anchors
+    rule: 11
+    base: consumer
+    replace: [["from: [first_unregularised_incident_computed, non_payment_after_termination]", "from: [first_unregularised_incident_computed, non_payment_after_termination, item.due_date]"]]
+    expect: {code: forclusion_anchors, path: "limitation[0].from", reason: "premier incident de paiement non régularisé"}
+  # « […] doivent être formées dans les deux ans de l'événement qui leur a donné naissance à peine de forclusion. »
+  # (C. conso R312-35), citing it
+  - id: r07_consumer_forclusion_five_years
+    rule: 7
+    base: consumer
+    replace: [["    period: P2Y\n", "    period: P5Y\n"]]
+    expect: {code: statutory_constant, path: "limitation[0].period", reason: "dans les deux ans"}
+  - id: r07_consumer_forclusion_without_r312_35
+    rule: 7
+    base: consumer
+    replace: [["ref: [r312_35, c_civ_2220, c_civ_2241]", "ref: [c_civ_2220, c_civ_2241]"]]
+    expect: {code: statutory_constant, path: "limitation[0].ref", reason: "R312-35"}
+  # Ord. 2025-880 art. 99: « I. - La présente ordonnance entre en vigueur le 20 novembre 2026. » · « Les contrats de crédit
+  # en cours au 20 novembre 2026 restent régis par les dispositions […] dans leur rédaction antérieure […] »
+  - id: r14_consumer_pre_without_cut
+    rule: 14
+    base: consumer
+    replace: [["coverage: {contract_date_from: 2016-10-10, contract_date_before: 2026-11-20}", "coverage: {contract_date_from: 2016-10-10}"]]
+    expect: {code: ccd2_cut_off, path: "coverage.contract_date_before", reason: "20 novembre 2026"}
+  - id: r14_consumer_ccd2_before_cut
+    rule: 14
+    base: consumer
+    file: consumer_instalment_loan.consumer_credit_ccd2/2016-10-10.r1.yaml
+    replace: [["pack: consumer_instalment_loan.consumer_credit_pre_ccd2", "pack: consumer_instalment_loan.consumer_credit_ccd2"], ["coverage: {contract_date_from: 2016-10-10, contract_date_before: 2026-11-20}", "coverage: {contract_date_from: 2016-10-10}"]]
+    expect: {code: ccd2_cut_off, path: "coverage.contract_date_from", reason: "entre en vigueur le 20 novembre 2026"}
+  # the seller's skip of an indemnity names that indemnity (the €40's, D312-16's): never another one, never absent from
+  # D312-16 (one indemnity per default, never charged twice)
+  - id: r06_consumer_d312_16_skip_names_another
+    rule: 6
+    base: consumer
+    replace: [["{seller_included: statutory_indemnity}", "{seller_included: contractual_indemnity}"]]
+    expect: {code: seller_skip, path: "charges[0].unless[1].seller_included", reason: "statutory_indemnity"}
+  - id: r06_consumer_d312_16_without_its_skip
+    rule: 6
+    base: consumer
+    replace: [["      - {seller_included: statutory_indemnity}\n", ""]]
+    expect: {code: seller_skip, path: "charges[0].unless", reason: "seller_included: statutory_indemnity"}
+  # -- M3b-4 review round 1 (LAW-7, UI-14): what COMPLIANCE CCD-01 and INT-05 say the validators enforce ------------------
+  - id: r11_consumer_forclusion_missing
+    rule: 11
+    base: consumer
+    replace: [["limitation:\n  - kind: forclusion\n", "limitation:\n  - kind: prescription\n"], ["    period: P2Y\n    from: [first_unregularised_incident_computed, non_payment_after_termination]\n    restart_after: [rescheduling, surendettement_measures]\n    interrupted_by: [court_claim_filed]              # acknowledgement refused (2220)\n", "    period: P2Y\n    from: [first_unregularised_incident_computed, non_payment_after_termination]\n    interrupted_by: [court_claim_filed]\n"]]
+    expect: {code: forclusion_required, path: "limitation", reason: "exactly one forclusion, not 0"}
+  - id: r06_consumer_d312_16_without_its_clause
+    rule: 6
+    base: consumer
+    replace: [["    requires_term: contract_terms.statutory_indemnity_clause\n", ""]]
+    expect: {code: statutory_indemnity_amount, path: "charges[0].requires_term", reason: "contract_terms.statutory_indemnity_clause"}
+  - id: r06_consumer_d312_16_before_our_start
+    rule: 6
+    base: consumer
+    replace: [["      - acceleration_before_servicing_start\n", ""]]
+    expect: {code: indemnity_frequency, path: "charges[0].unless", reason: "acceleration_before_servicing_start"}
+  - id: r03_consumer_measures_computed
+    rule: 3
+    base: consumer
+    replace: [["  - {event: surendettement_measures, ref: l733_1}\n", "  - {event: interest_forfeiture, ref: l733_1}\n"]]
+    expect: {code: consumer_hors_calcul, path: "hors_calcul_if", reason: "d'abord sur le capital"}
+  # review round 2 (the reviewer's validator gaps): measures hors calcul whatever their kind or flags — a conditional cause
+  # would compute the others (« Imputer les paiements, d'abord sur le capital ; », C. conso L733-1 2°)
+  - id: r03_consumer_measures_only_with_a_flag
+    rule: 3
+    base: consumer
+    replace: [["  - {event: surendettement_measures, ref: l733_1}\n", "  - {event: surendettement_measures, any: [reduced_rate], ref: l733_1}\n"]]
+    expect: {code: consumer_hors_calcul, path: "hors_calcul_if", reason: "whatever"}
+  # review round 3 (survivor E14): a cause read only for one kind (a schema-valid `kind`) computes the measures of any other
+  - id: r03_consumer_measures_only_of_a_kind
+    rule: 3
+    base: consumer
+    replace: [["  - {event: surendettement_measures, ref: l733_1}\n", "  - {event: surendettement_measures, kind: redressement, ref: l733_1}\n"]]
+    expect: {code: consumer_hors_calcul, path: "hors_calcul_if", reason: "whatever"}
+  - id: r03_consumer_variable_rate_computed
+    rule: 3
+    base: consumer
+    replace: [["  - {terms: {rate_type: variable}, ref: c_civ_1343_1_rate}", "  - {event: judgment, ref: c_civ_1343_1_rate}"]]
+    expect: {code: consumer_hors_calcul, path: "hors_calcul_if", reason: "variable rate"}
+  - id: r03_consumer_variable_rate_allowed
+    rule: 3
+    base: consumer
+    replace: [["  contract_terms.statutory_indemnity_clause: {type: boolean, required: false}\n", "  contract_terms.statutory_indemnity_clause: {type: boolean, required: false}\n  contract_terms.rate_type: {type: enum, required: true, allowed: [fixed, variable]}\n"]]
+    expect: {code: consumer_hors_calcul, path: "inputs.contract_terms.rate_type.allowed", reason: "never an allowed"}
+  - id: r14_consumer_pre_from_2015
+    rule: 14
+    base: consumer
+    replace: [["coverage: {contract_date_from: 2016-10-10, contract_date_before: 2026-11-20}", "coverage: {contract_date_from: 2015-01-01, contract_date_before: 2026-11-20}"]]
+    expect: {code: ccd2_cut_off, path: "coverage.contract_date_from", reason: "ord. 2016-131 art. 9"}
+  - id: r14_consumer_pre_without_its_start
+    rule: 14
+    base: consumer
+    replace: [["coverage: {contract_date_from: 2016-10-10, contract_date_before: 2026-11-20}", "coverage: {contract_date_before: 2026-11-20}"]]
+    expect: {code: ccd2_cut_off, path: "coverage.contract_date_from", reason: "2016-10-01"}

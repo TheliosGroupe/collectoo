@@ -13,8 +13,8 @@
   interest too, unless the pack's opening stop keeps a long loan's contract rate (§3.3 #6 « except
   the loan contract-rate exception ») —, and a judge's delay suspends every stream but legal
   interest at the base rate (OQ-59 default) and drops every charge;
-* starts from a notice — only for a sum due before the notice was received (C. civ. 1231-6 « …
-  retard dans le paiement … »; default, OQ-102): an invoice due on or after the receipt is not put
+* starts from a notice — only for a sum due before the notice was received (C. civ. 1231-6 « […]
+  retard dans le paiement […] »; default, OQ-102): an invoice due on or after the receipt is not put
   on notice by it, and a loan's capital is covered as far as it was due then (§2.2 #17);
 * hors calcul — the pack's `hors_calcul_if` and its coverage (design §1, §7.2, §7.4), and what
   design §1 and D11 put out of M3 for every pack (`UNIVERSAL_HORS_CALCUL`);
@@ -237,7 +237,7 @@ def first_day(  # noqa: PLR0911 - one outcome per start form
 def notice_receipts(events: Sequence[Event], item: Item) -> list[date]:
     """The receipt dates of the notices that put `item` on notice, in order: recorded (not only on
     the tape), received, and — for an item with a due date — received after it (C. civ. 1231-6 «
-    … retard dans le paiement … »: a sum not yet late cannot be; default, OQ-102)."""
+    […] retard dans le paiement […] »: a sum not yet late cannot be; default, OQ-102)."""
     out = []
     for e in of_kind(events, "formal_notice", item.id):
         day = received_on(e)
@@ -342,12 +342,12 @@ def schedule_stops(
     terms: Mapping[str, Any],
 ) -> Stops:
     """The stops of a schedule stream: its own, then the universal ones (an admissibility, an
-    opening; L722-14 « … ne peuvent produire d'intérêts … à compter de la date de recevabilité … »;
-    L622-28 « … arrête le cours des intérêts légaux et conventionnels … »). Schedule interest is
-    the contract's: where the pack's opening stop keeps a long loan's contract rate (« … à moins
-    qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou
-    supérieure à un an … », design §3.3 #6, OQ-58), it keeps falling due. A judge's delay never
-    suspends it: it is no « majoration » nor « pénalité » (C. civ. 1343-5 al. 4)."""
+    opening; L722-14 « […] ne peuvent produire d'intérêts […] à compter de la date de recevabilité
+    […] »; L622-28 « […] arrête le cours des intérêts légaux et conventionnels […] »). Schedule
+    interest is the contract's: where the pack's opening stop keeps a long loan's contract rate («
+    […] à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée
+    égale ou supérieure à un an […] », design §3.3 #6, OQ-58), it keeps falling due. A judge's delay
+    never suspends it: it is no « majoration » nor « pénalité » (C. civ. 1343-5 al. 4)."""
     own = list(rule.get("stop", ()))
     keep = opening_keep(content)
     if keep is not None and not any(s["event"] == keep["event"] for s in own):
@@ -357,8 +357,8 @@ def schedule_stops(
 
 def charge_stopped(day: date, item_id: str, events: Sequence[Event]) -> bool:
     """Design §3.3 #6 and M3a-3's guards: no charge on or after an admissibility or an opening, nor
-    inside a judge's delay (C. civ. 1343-5 al. 4 « … ne sont pas encourues pendant le délai fixé par
-    le juge »)."""
+    inside a judge's delay (C. civ. 1343-5 al. 4 « […] ne sont pas encourues pendant le délai fixé
+    par le juge »)."""
     if any(e.date <= day for kind in UNIVERSAL_STOPS for e in of_kind(events, kind, item_id)):
         return True
     return any(
@@ -371,29 +371,39 @@ def charge_stopped(day: date, item_id: str, events: Sequence[Event]) -> bool:
 
 def hors_calcul(
     content: Mapping[str, Any], facts: Facts, events: Sequence[Event]
-) -> tuple[date, str] | None:
-    """The earliest hors-calcul date and its reason (the pack's `hors_calcul_if`, the universal
-    causes and the pack's coverage)."""
-    found: list[tuple[date, str]] = []
+) -> tuple[date, str, str] | None:
+    """The earliest hors-calcul date, its reason and detail (the pack's `hors_calcul_if`, the
+    universal causes and the pack's coverage: `contract_date_from:<limit>:<the contract's date>` or
+    `contract_date_before:…`, so the card names the contract's date, M3b-4 review round 1,
+    UI-8)."""
+    found: list[tuple[date, str, str]] = []
     start = facts.servicing_start
     for rule in (*content.get("hors_calcul_if", ()), *UNIVERSAL_HORS_CALCUL):
         if rule.get("party") == "public_body" and facts.party_public_body:
-            found.append((start, "public_body"))
+            found.append((start, "public_body", ""))
         elif (
             "terms" in rule
             and term(facts.contract_terms, "contract_terms.rate_type") == rule["terms"]["rate_type"]
         ):
-            found.append((start, "rate_type"))
+            found.append((start, "rate_type", ""))
         elif "event" in rule:
             for e in of_kind(events, rule["event"]):
                 if "kind" in rule and e.details.get("kind") != rule["kind"]:
                     continue
                 if "any" in rule and not any(e.details.get(flag) for flag in rule["any"]):
                     continue
-                found.append((e.date, e.kind))
+                found.append((e.date, e.kind, ""))
     since = content.get("coverage", {}).get("contract_date_from")
     if since is not None and facts.contract_date is not None and facts.contract_date < _iso(since):  # type: ignore[operator]
-        found.append((start, "outside_coverage"))
+        detail = f"contract_date_from:{since}:{facts.contract_date.isoformat()}"
+        found.append((start, "outside_coverage", detail))
+    # M3b-4: a pack for contracts concluded before a day (the pre-CCD2 consumer pack, ord. 2025-880
+    # art. 99): a contract from that day is outside it, never computed with the earlier texts
+    before = content.get("coverage", {}).get("contract_date_before")
+    cut = _iso(before)
+    if cut is not None and facts.contract_date is not None and facts.contract_date >= cut:
+        detail = f"contract_date_before:{cut.isoformat()}:{facts.contract_date.isoformat()}"
+        found.append((start, "outside_coverage", detail))
     return min(found, default=None)
 
 

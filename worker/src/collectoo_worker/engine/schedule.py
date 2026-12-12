@@ -9,6 +9,7 @@ the principal (property 19). A rate of zero gives P / n. Exact rationals through
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import date
 from fractions import Fraction
 from typing import Any
@@ -79,7 +80,9 @@ def from_terms(item_id: str, terms: Mapping[str, Any]) -> list[ScheduleLine] | s
     """A loan's schedule rebuilt from its contract terms (M3b-3, plan docs/design/m3b-3-plan.md §4;
     ROADMAP M3-07), or why it cannot be: the terms must give the capital lent (`principal_minor`),
     the rate, the term and the first due date, monthly, without a deferral (`schedule_missing`); a
-    recorded instalment the rebuild does not give blocks it (`schedule_mismatch`): never a guess."""
+    recorded instalment the rebuild does not give blocks it (`schedule_mismatch`): never a guess.
+    Each line is marked `rebuilt` (M3b-4 review round 8): a table rebuilt from the contract's own
+    terms is the contract's, never one a rescheduling or measures put in place."""
     principal = terms.get("principal_minor")
     rate = terms.get("contract_rate_percent")
     months = terms.get("term_months")
@@ -101,4 +104,4 @@ def from_terms(item_id: str, terms: Mapping[str, Any]) -> list[ScheduleLine] | s
     recorded = terms.get("instalment_minor")
     if recorded is not None and recorded != instalment(principal, rate_micro, months):
         return "schedule_mismatch"
-    return lines
+    return [replace(x, rebuilt=True) for x in lines]

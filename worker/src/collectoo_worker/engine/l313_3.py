@@ -1,13 +1,13 @@
 """The L313-3 primitive (design §3.1, §8.5; unit-tested only: no M3 pack uses it, a judgment makes a
 file hors calcul, D11; OQ-60).
 
-CMF L313-3 (quoted in design §3.1): « … le taux de l'intérêt légal est majoré de cinq points à
+CMF L313-3 (quoted in design §3.1): « […] le taux de l'intérêt légal est majoré de cinq points à
 l'expiration d'un délai de deux mois à compter du jour où la décision de justice est devenue
-exécutoire, fût-ce par provision. » · « … le juge de l'exécution peut … exonérer celui-ci de cette
-majoration ou en réduire le montant. »
+exécutoire, fût-ce par provision. » · « […] le juge de l'exécution peut […] exonérer celui-ci de
+cette majoration ou en réduire le montant. »
 
 * The expiry is computed by analogy with CPC 641 al. 2 (the same quantième two months later, or the
-  last day of the month) and extended to the next working day per CPC 642 al. 2 (« … prorogé
+  last day of the month) and extended to the next working day per CPC 642 al. 2 (« […] prorogé
   jusqu'au premier jour ouvrable suivant. »); the step starts the day after the expiry. The
   enforceable date is an input (`judgment_enforceable`, entered by ops with its basis), never
   inferred; the working-day calendar is the caller's.

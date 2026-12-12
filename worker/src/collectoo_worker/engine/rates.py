@@ -5,8 +5,9 @@ first day of the day's semester —
 * for a legal rate (CMF L313-2: « calculé semestriellement »), the semester's row: the arrêté's
   value for the semester containing the day;
 * for the ECB main refinancing operations rate, the observation of 1 January (H1) or 1 July (H2):
-  « le taux applicable pendant le premier semestre … est le taux en vigueur au 1er janvier … second
-  semestre … au 1er juillet » (C. com. L441-10 II). The other months' observations are never read.
+  « le taux applicable pendant le premier semestre […] est le taux en vigueur au 1er janvier […]
+  second semestre […] au 1er juillet » (C. com. L441-10 II). The other months' observations are
+  never read.
 
 Otherwise `Missing(index, semester)`: the engine never guesses, derives nor carries a rate over.
 

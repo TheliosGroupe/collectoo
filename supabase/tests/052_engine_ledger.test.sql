@@ -28,12 +28,14 @@ insert into public.bank_account (id, organization_id, iban, currency, label, fee
   ('52800000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000052aa', 'FR3430001007940000000001001', 'EUR',
    'Fonds de tiers', 'camt053', '2026-01-01');
 
--- M3b-2, M3b-3: the committed B2C and professional-loan packs (migrations 20261209090100, 20261211090100) set aside
--- in this rolled-back transaction: these tests' versions of them have their dates and revisions (the table owner may
--- switch the append-only triggers off; they are switched back on, ALWAYS, before any test)
+-- M3b-2, M3b-3, M3b-4: the committed B2C, professional-loan and pre-CCD2 consumer packs (migrations 20261209090100,
+-- 20261211090100, 20261213090100) set aside in this rolled-back transaction: these tests' versions of them have their
+-- dates and revisions (the table owner may switch the append-only triggers off; they are switched back on, ALWAYS,
+-- before any test)
 alter table private.rule_pack_version disable trigger rule_pack_version_append_only;
 delete from private.rule_pack_version
-where pack_code in ('b2c_invoice.consumer_b2c', 'professional_loan.professional_credit');
+where pack_code in ('b2c_invoice.consumer_b2c', 'professional_loan.professional_credit',
+                    'consumer_instalment_loan.consumer_credit_pre_ccd2');
 alter table private.rule_pack_version enable always trigger rule_pack_version_append_only;
 
 -- The packs of the four regimes, as a generated migration writes them (the table owner)

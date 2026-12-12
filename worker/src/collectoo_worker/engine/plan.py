@@ -105,15 +105,9 @@ def target_entries(r: Replay) -> tuple[Entry, ...]:
             out.append(Entry("accrual", p, "accrual", lines))
         previous = cum
     for c in r.charges:
-        if not c.held:
-            out.append(
-                Entry(
-                    "charge",
-                    c.date,
-                    f"charge:{c.rule_id}:{c.item_id}",
-                    _lines([(c.item_id, c.component, c.amount_minor)]),
-                )
-            )
+        charged = _lines([(c.item_id, c.component, c.amount_minor)])
+        if not c.held and charged:  # never an entry without lines (M3b-4 review round 1, ENG-6)
+            out.append(Entry("charge", c.date, f"charge:{c.rule_id}:{c.item_id}", charged))
     for k in r.capitalisations:
         moves = [(k.item_id, comp, -amount) for comp, amount in k.moves]
         lines = _lines([*moves, (k.item_id, "capitalised_interest", k.amount_minor)])

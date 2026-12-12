@@ -359,3 +359,27 @@ def test_a_value_date_only_on_a_bank_payment(kind: str, value: str, message: str
         row["lines"] = [{"item": "F-A", "component": "principal", "amount": "1000.00"}]
     with pytest.raises(harness.CaseInvalid, match=message):
         harness.parse_case(doc, name="flat-indemnity-per-invoice", claim_type="b2b_invoice")
+
+
+def test_a_table_rebuilt_from_the_case_s_contract_terms_is_the_contract_s() -> None:
+    """M3b-4 review round 8 (new:rebuilt-contract-table-read-both-ways-card-says-data-cannot-tell):
+    `schedule: {from_terms: <item>}` rebuilds the case's table from its contract terms as the
+    loader does when no table is imported (`engine.schedule.from_terms`: each line `rebuilt`, the
+    contract's own); `rebuild` records a table with the French rebuild's lines, as an import
+    records one (none `rebuilt`); contract terms that give no table are refused."""
+    (src,) = [p for p in CASES if p.stem == "pack-forclusion-restart-before-start-unread"]
+    doc = yaml.safe_load(src.read_text(encoding="utf-8"))
+    assert doc["inputs"]["schedule"] == {"from_terms": "L-2023-001"}
+    rebuilt = harness.parse_case(doc, name=src.stem, claim_type="consumer_instalment_loan")
+    assert {x.rebuilt for x in rebuilt.facts.schedule} == {True}
+    (other,) = [p for p in CASES if p.stem == "pack-forclusion-restart-before-start-imported"]
+    imported = golden.read_case(other).facts.schedule
+    assert {x.rebuilt for x in imported} == {False}
+    assert [(x.due_date, x.capital_minor, x.interest_minor) for x in imported] == [
+        (x.due_date, x.capital_minor, x.interest_minor) for x in rebuilt.facts.schedule
+    ]
+    del doc["inputs"]["contract_terms"]["principal_minor"]
+    with pytest.raises(
+        harness.CaseInvalid, match=r"the contract terms give no table \(schedule_missing\)"
+    ):
+        harness.parse_case(doc, name=src.stem, claim_type="consumer_instalment_loan")

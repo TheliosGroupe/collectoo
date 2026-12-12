@@ -124,11 +124,13 @@ def test_every_fixture_reference_is_quoted_from_design_3_1(base: str) -> None:
 def test_the_fixtures_are_not_rule_packs() -> None:
     """worker/rule_packs/ holds the packs committed slice by slice (design §17): since M3b-1 the
     b2b_invoice pack, since M3b-2 the b2c_invoice pack, since M3b-3 the professional_loan pack,
-    never a fixture (whose label says so)."""
+    since M3b-4 the two consumer_instalment_loan packs, never a fixture (whose label says so)."""
     committed = rule_packs.load_dir(rule_packs.RULE_PACKS)
     assert [p.code for p in committed] == [
         "b2b_invoice.commercial_b2b",
         "b2c_invoice.consumer_b2c",
+        "consumer_instalment_loan.consumer_credit_ccd2",
+        "consumer_instalment_loan.consumer_credit_pre_ccd2",
         "professional_loan.professional_credit",
     ]
     assert all("fixture" not in p.label_fr for p in committed)
@@ -406,7 +408,8 @@ _D312_16_BIS = (
     '  - {id: d312_16_bis, component: statutory_indemnity, percent_of: {percent: "8", base:'
     " capital_after_last_due_instalment, at_date: acceleration}, at: {event: acceleration},"
     " requires_term: contract_terms.statutory_indemnity_clause, requires_claim_policy: true,"
-    " requires_event: [formal_notice], bears_interest: false, ref: d312_16}\n"
+    " requires_event: [formal_notice], unless: [acceleration_before_servicing_start],"
+    " bears_interest: false, ref: d312_16}\n"
 )
 _PENALTIES_BIS = (
     "  - {id: penalties_bis, component: late_penalty, items: [invoice], base: [principal], start:"
@@ -635,15 +638,20 @@ def test_a_limitation_runs_anew_only_after_its_quoted_causes(tmp_path: Path) -> 
         "acknowledgement",
         "court_claim_filed",
     ]
-    consumer = {
+    # M3b-4 (plan docs/design/m3b-4-plan.md §3): a court claim interrupts a forclusion (C. civ.
+    # 2241, `interrupted_by`), it never restarts one: R312-35's two restarts only (fixture
+    # r11_consumer_forclusion_court_claim_restart); the consumer line as committed loads
+    consumer = _load(VALID / BASES["consumer"])
+    assert consumer.content["limitation"][0]["restart_after"] == [
+        "rescheduling",
+        "surendettement_measures",
+    ]
+    refused = {
         "base": "consumer",
         "replace": [[_FORCLUSION, _FORCLUSION.replace("]", ", court_claim_filed]")]],
     }
-    pack = _load(_materialise(consumer, tmp_path / "consumer"))
-    assert pack.content["limitation"][0]["restart_after"] == [
-        "rescheduling",
-        "surendettement_measures",
-        "court_claim_filed",
+    assert [e.code for e in _errors(_materialise(refused, tmp_path / "consumer"))] == [
+        "forclusion_restart"
     ]
 
 
@@ -1127,3 +1135,24 @@ def test_the_code_des_postes_is_never_abbreviated_cpce() -> None:
         for m in _POSTES_AS_CPCE.finditer(p.read_text(encoding="utf-8"))
     ]
     assert found == []
+
+
+def test_a_consumer_forclusion_anchor_listed_twice_is_refused_by_both_rules(tmp_path: Path) -> None:
+    """M3b-4 review round 1 (UI-14): an anchor listed twice is refused by the schema (`uniqueItems`)
+    and by the forclusion's own rule (R312-35's two anchors, exactly two): the rule's count is no
+    dead code a mutant could drop unseen."""
+    case = {
+        "base": "consumer",
+        "replace": [
+            [
+                "from: [first_unregularised_incident_computed, non_payment_after_termination]",
+                "from: [first_unregularised_incident_computed,"
+                " first_unregularised_incident_computed, non_payment_after_termination]",
+            ]
+        ],
+    }
+    errors = _errors(_materialise(case, tmp_path))
+    assert sorted((e.code, e.path) for e in errors) == [
+        ("forclusion_anchors", "limitation[0].from"),
+        ("schema", "limitation[0].from"),
+    ], [str(e) for e in errors]

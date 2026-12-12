@@ -1,0 +1,41 @@
+# Example 1's file without any schedule: none imported, and the contract terms do not rebuild one (no first due date),
+# so the contractual interest is blocked « tableau d'amortissement manquant » and the acceleration cannot be read
+# (review round 3, new:before-start-note-without-schedule). A rescheduling recorded on 2025-06-20, before our start
+# (2025-08-20), the contract of 2023-03-01 more than two years old then; an acceleration on 2025-12-10 (undetermined:
+# no table to read the notice's arrears on).
+# Without a schedule the first unregularised incident cannot be read, before or after the rescheduling: no forclusion
+# date (founder question 13 a), never the acceleration's 2027-12-10, and no note saying the rescheduling's table was read
+# (none is recorded); the note says why (« à vérifier »). TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-schedule-missing
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §11 (review round 3)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    statutory_indemnity_clause: true
+  events:
+    - {id: RES-1, kind: rescheduling, date: 2025-06-20, details: {}}
+    - {id: MED-1, kind: formal_notice, date: 2025-11-20, details: {sent_on: "2025-11-17", received_on: "2025-11-20", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-12-10, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: L-2023-001, component: late_interest, detail: schedule_missing}
+    - {state: blocked, reason: acceleration_undetermined, item: L-2023-001, component: statutory_indemnity, detail: schedule_missing}
+    - {state: blocked, reason: schedule_missing, item: L-2023-001, component: contractual_interest}
+  notes:
+    - {code: forclusion_start_unread, item: L-2023-001, detail: schedule_missing}
+  limitation: []

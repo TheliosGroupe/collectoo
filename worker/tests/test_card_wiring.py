@@ -154,6 +154,62 @@ CASES = (
     "professional_loan/pack-capitalisation-clause-false",
     "professional_loan/pack-capitalisation-clause-absent",
     "professional_loan/pack-l622-28-short-loan",
+    # M3b-4: the consumer instalment loan's reasons and notes
+    "consumer_instalment_loan/pack-example-1.d1",
+    "consumer_instalment_loan/pack-no-acceleration-notice",
+    "consumer_instalment_loan/pack-before-cutoff",
+    "consumer_instalment_loan/pack-seller-included",
+    "consumer_instalment_loan/pack-clause-false",
+    "consumer_instalment_loan/pack-clause-absent",
+    "consumer_instalment_loan/pack-d312-16-base-nil",
+    "consumer_instalment_loan/pack-forclusion-second-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-plan-after-acceleration",
+    "consumer_instalment_loan/pack-forclusion-acquired",
+    "consumer_instalment_loan/pack-forclusion-replaced-schedule",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start",
+    # M3b-4 review round 1: what each forclusion note and the consumer's chips say (LAW-3, LAW-4,
+    # UI-2, UI-4 to UI-8)
+    "consumer_instalment_loan/pack-forclusion-same-day-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-restart-after-uncounted-acceleration",
+    "consumer_instalment_loan/pack-forclusion-start-unread",
+    "consumer_instalment_loan/pack-forclusion-measures",
+    "consumer_instalment_loan/pack-forclusion-returned-payment",
+    "consumer_instalment_loan/pack-rate-missing",
+    "consumer_instalment_loan/pack-cutoff-ccd2-before",
+    "consumer_instalment_loan/pack-cutoff-pre-on-ccd2-date",
+    # M3b-4 review round 2: a restart while a court claim's instance may run (LAW-2), each returned
+    # payment on the instalment it paid, a restart before our start with a recent contract
+    "consumer_instalment_loan/pack-forclusion-claim-then-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-two-returned-payments",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-recent",
+    # M3b-4 review round 3: no schedule, no forclusion date (new:before-start-note-without-schedule)
+    "consumer_instalment_loan/pack-forclusion-schedule-missing",
+    # M3b-4 review round 4: an unread restart with no incident read before it gives no date
+    # (new:kept-start-is-a-later-acceleration)
+    "consumer_instalment_loan/pack-forclusion-restart-unread-no-incident",
+    # M3b-4 review round 5: the figures stop at a replacement whose table is not recorded
+    # (new:figures-read-a-replaced-table), a restart before our start on the contract's table
+    # (new:pre-start-restart-keeps-opening-estimate)
+    "consumer_instalment_loan/pack-schedule-replaced",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-unread",
+    # M3b-4 review round 6: the capital held after a replacement, said since when
+    # (new:payment-after-replacement-imputes-capital-not-yet-due); a table whose first due date is
+    # its rescheduling's day, read as the one it put in place (new:same-day-imported-table-read-as-
+    # replaced)
+    "consumer_instalment_loan/pack-schedule-replaced-payment",
+    "consumer_instalment_loan/pack-forclusion-same-day-table",
+    # M3b-4 review round 7: the contract's table replaced on its first due date, read both ways
+    # (new:contract-table-replaced-on-its-first-due-date-read-as-put-in-place); review round 8: the
+    # table rebuilt from the contract's terms, read as replaced only
+    # (new:rebuilt-contract-table-read-both-ways-card-says-data-cannot-tell)
+    "consumer_instalment_loan/pack-schedule-same-day-contract-table",
+    # M3b-4 review round 8: an imported table's pre-start bound is the contract's date
+    # (new:first-instalment-bound-trusts-a-table-after-a-tape-rescheduling), a reading cut before
+    # it reads an incident (new:professional-prescription-start-from-a-cut-reading), a table after a
+    # replacement the tape alone reports
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-imported",
+    "consumer_instalment_loan/pack-forclusion-incident-unread",
+    "consumer_instalment_loan/pack-forclusion-tape-before-table",
 )
 
 
@@ -235,3 +291,61 @@ def test_every_acceleration_cause_and_reading_token_is_worded_on_the_card() -> N
     assert tokens <= listed("READING_TOKENS") == worded("readingToken"), tokens - worded(
         "readingToken"
     )
+
+
+def test_every_unread_start_cause_is_worded_on_the_card() -> None:
+    """M3b-4 review round 6: `forclusion_start_unread`'s detail carries the replay's `_Unread`
+    cause (`_acquired`, `_incident`, the stop causes) and `card.ts` words each in its `why` map
+    (`schedule_missing` and `not_a_loan` have sentences of their own): a cause added to the replay
+    without its words (e.g. `incident_before_start`) fails."""
+    replay_src = (SRC / "engine" / "replay.py").read_text(encoding="utf-8")
+    causes = set(re.findall(r'_Unread\(\s*"([a-z_]+)"', replay_src))
+    causes |= {"hors_calcul", "servicing_end", "replaced"}  # `_stop_cause()`, `binding[0]`
+    assert {"before_start", "incident_before_start", "not_recorded"} <= causes
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index('case "forclusion_start_unread": {') :]
+    body = body[: body.index('case "forclusion_restart_before_start":')]
+    worded = set(re.findall(r"^\s*([a-z_]+): `", body, re.MULTILINE))
+    worded |= set(re.findall(r'detail === "([a-z_]+)"', body))
+    missing = sorted(causes - worded)
+    assert missing == [], f"no French words in card.ts's forclusion_start_unread for {missing}"
+
+
+def test_every_unread_restart_cause_is_worded_on_the_card() -> None:
+    """M3b-4 review round 8: `forclusion_restart_unread`'s detail carries the cause `_incident`
+    returns for a restart's own reading (`tape` added: a replacement the tape alone reports before
+    the recorded table's first due date) and `card.ts` words each in its `why` map; and
+    `forclusion_incident_unread` (a base reading cut before an incident) words each cut
+    (`replaced`, `hors_calcul`, `servicing_end`): a cause added to the replay without its words
+    fails."""
+    replay_src = (SRC / "engine" / "replay.py").read_text(encoding="utf-8")
+    body = replay_src[replay_src.index("    def _incident(") :]
+    body = body[: body.index("\n    def ", 10)]
+    causes = set(re.findall(r'_Unread\(\s*"([a-z_]+)"', body)) - {"schedule_missing"}
+    causes |= {"hors_calcul", "servicing_end", "replaced"}  # `_stop_cause()`, `binding[0]`
+    assert {"not_recorded", "tape"} <= causes
+    text = CARD.read_text(encoding="utf-8")
+    card = text[text.index('case "forclusion_restart_unread": {') :]
+    card = card[: card.index('case "forclusion_start_unread":')]
+    worded = set(re.findall(r"^\s*([a-z_]+): [`\"]", card, re.MULTILINE))
+    assert sorted(causes - worded) == [], "no French words in forclusion_restart_unread"
+    cuts = set(re.findall(r'"([a-z_]+)"', replay_src[replay_src.index("CUTS = (") :].split(")")[0]))
+    assert cuts == {"replaced", "hors_calcul", "servicing_end"}
+    note = text[text.index('case "forclusion_incident_unread": {') :]
+    note = note[: note.index('case "forclusion_tape_fact":')]
+    assert all(f'"{c}"' in note for c in cuts - {"hors_calcul"}), "a cut not worded"
+
+
+def test_every_note_the_engine_writes_is_in_the_card_s_note_list() -> None:
+    """M3b-4 review round 8 (mutant K9): `card.ts`'s NOTE_CODES, which the vitest « words every note
+    the replay writes in French, never its code » walks, lists every note code the replay, the
+    readings and the loader write: a code left out would escape that check."""
+    notes = {"stopped", "payment_moved"}  # born from a variable (`_BY_HAND`)
+    for path in [*(SRC / "engine").glob("*.py"), SRC / "engine_db.py", SRC / "jobs" / "engine.py"]:
+        notes |= {m["d"] for m in _BORN.finditer(path.read_text(encoding="utf-8")) if m["d"]}
+    assert {"forclusion_incident_unread", "forclusion_start_unread", "payment_value_date"} <= notes
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index("export const NOTE_CODES") :]
+    body = body[: body.index("] as const")]
+    listed = set(re.findall(r'"([a-z_]+)"', body))
+    assert sorted(notes - listed) == [], "a note the engine writes is missing from NOTE_CODES"

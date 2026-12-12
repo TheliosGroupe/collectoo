@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import random
 import uuid
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -287,7 +288,9 @@ def test_an_imported_schedule_wins_and_gives_the_same_figures() -> None:
     )
     assert version == 1
     loaded = _load(f["id"])
-    assert loaded.facts is not None and list(loaded.facts.schedule) == lines
+    # the same lines, imported: never marked rebuilt from the contract's terms (M3b-4 review round 8)
+    assert loaded.facts is not None
+    assert list(loaded.facts.schedule) == [replace(x, rebuilt=False) for x in lines]
     _compare(f, notice, acc, loaded)
     # an extract (the last line leaves capital) is refused, never completed by a guess
     with pytest.raises(psycopg.errors.CheckViolation, match="never an extract"):
