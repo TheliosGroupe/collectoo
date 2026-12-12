@@ -94,9 +94,10 @@ type Removed = { waived?: string[]; waiver_clause_refs?: string[]; waived_before
 /** What the engine counts before a file's servicing start of the components claimed there from their legal start (design
  * §8.5, D6), by kind of invoice: the claimed ones among those its pack computes (`components`, the committed packs':
  * accessories.test.ts holds the words to pack-components.fixture.json and to the dossier's card), nothing for any other
- * claim (loans: from our start only, review round 1, LAW-7). null when no pack computes any of them (M3b-2 review round
- * 13, new:client-page-before-start-says-computed-where-the-pack-computes-none-of-the-claimed: both kinds were said
- * whatever was claimed). */
+ * claim (loans: from our start only, review round 1, LAW-7; test_card_wiring holds it to the packs, only the invoices'
+ * declaring a `pre_cutoff`, and to the engine on a professional loan: M3b-3). null when no pack computes any of them
+ * (M3b-2 review round 13, new:client-page-before-start-says-computed-where-the-pack-computes-none-of-the-claimed: both
+ * kinds were said whatever was claimed). */
 const INVOICE_KINDS = [
   { name: "les factures professionnelles", components: ["late_penalty", "b2b_flat_indemnity"], from: "depuis leur point de départ légal" },
   { name: "les factures de particuliers", components: ["legal_interest"], from: "seulement depuis une mise en demeure prouvée" },

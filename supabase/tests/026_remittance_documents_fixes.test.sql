@@ -10,6 +10,17 @@
 --   * perf#0 (K1), perf#1, figures#7 — the accountant's export by keyed pages, sources by key, settled as of the end;
 --   * legal#0 — the 40 € flat indemnity frozen as applying to a professional buyer, a proceeding kept beside it.
 -- Design docs/design/m2c-remittances.md §9.6, §10, §14, §15; ADR-0014 M2c-5 (review fixes).
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(45);
 

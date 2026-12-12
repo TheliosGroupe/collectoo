@@ -4310,3 +4310,34 @@ out (`-k "not row_8" --durations=0`), under the disk watchdog: **8 passed, 1 des
 approval 4.92 s** (bound 8.90 s; 1.04 ×); 1,773 reversed files, 499,490 earlier charges (`commission_invoice_charge`
 499,490 rows in 2,045 scans), 57,844 entry references (`ledger_entry` 58,858 scans in the approval). The other rows
 within their bounds (row 6 median 46 ms; row 7 2.66 s; V3 1.89 s).
+
+### M3b-3: a batch line's bookings numbered from one read (2026-12-29, same VM, the main stack after `supabase db reset`, another agent's stack beside it)
+
+`private.bank_booking_post_rows` read the line's last booking number (`max(seq)`) once per row it wrote, through the rows
+the command had just written: 12.5 million visits for a batch line of 5,000 members. Once now (migration
+`20261211090500`; `test_debit_bookings_batch_rules_integration.py` bounds the pages read of `bank_line_booking`, 20 a line,
+red before). The `scale-payouts` job's command (`test_debit_bookings_scale_integration.py` alone), load 4.4 before, 3.6 at
+the end: **5 passed** in 798 s.
+
+| Step | Size | Before | Now |
+|---|---|---|---|
+| (b) the file's PmtInf as one batch line, one funds pass | 5,000 members | 15.1 s and 22.4 s (measured the same night by the defect's finder) | **11.9 s** (12.4 s under auto_explain); `bank_line_booking` 15,000 rows, no table of transfers read by a sequential scan, temporary files 0 bytes |
+| (P1) a batch line, the funds pass | 200 members | 0.46 s (2026-11-12) | 0.42 s |
+| (a) 5,000 RMT lines, the debit job | 5,000 | 22.0 s (2026-11-12) | 10.2 s, chunks 4.3, 4.1 and 1.8 s |
+| Nightly checks with 5,000 booked payouts and 50 cancelled transfers | 5,050 transfers | 1.31 s (2026-11-12) | 1.00 s |
+
+(a) books one line a transfer, so the fix does not change it: the faster figure is the machine's, or what changed since.
+
+`test_remittance_scale_integration.py` (50,000 lines; the guard of a remittance key's state and the closing check of a
+credit note changed by the same migration), load 1.6 before: **1 passed** in 252 s: reserved in 0.90 s, prepared in 5.4 s,
+the approval job and its documents 12.1 s, the nightly checks 3.3 s, the cancellation (a credit note of 50,000 allocations)
+2.76 s, the items re-run, prepared and approved 19.9 s.
+
+`scale-closeout`'s file (`test_close_out_scale_integration.py`), full size. First run, 07:47–08:30 UTC, load 2.5: 8 passed,
+row 5 failed, its times within their bounds: the approval read 11,480 rows of `commission_credit_alloc` for 2,296
+allocations (bound 8,100), the closing check of the credit note reading all its allocations again for each of the three
+invoices it corrects. That read depends on the index the planner takes; the runs before had taken the other. The check
+reads each allocation three times now, whatever the planner takes (same migration, `issue_commission_documents`; ADR-0015).
+Row 8, the 5,000-member batch line's funds pass, 13.4 s in that run (bound 26.4 s). Second run, on the final migration, row 8's
+fixture left out (`-k "not row_8"`): **8 passed** in 1,456 s; row 5: 53,748 items, prepare 7.54 s, approval 5.14 s (plain
+runs 6.89 and 4.62 s), `commission_credit_alloc` 6,780 rows for 2,260 allocations.

@@ -23,7 +23,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN, explained, statement, temp_blocks, work
+from explain_helpers import ADMIN, explained, scans_of, statement, temp_blocks, work
 
 from collectoo_worker.synth.ids import iban_fr
 
@@ -255,6 +255,8 @@ def test_the_re_check_reads_by_key_whatever_the_statistics() -> None:
 
 
 _GUARD_TEXT = "select min(n.bank_transaction_id::text || ':' || n.seq) from new_rows n"
+_INSERT_TEXT = "insert into public.bank_line_booking ("
+PAGES_PER_LINE = 20  # the index's pages down to the line's last booking, once
 # The tables the guard reads per new row: their statistics forgotten inside the test's transaction
 # (rolled back with it), as a fresh stack leaves them before autovacuum's first analyse
 _GUARD_TABLES = (
@@ -390,6 +392,12 @@ def test_the_booking_guard_reads_by_key_whatever_the_statistics() -> None:
     assert per_row == [], per_row
     whole = _whole_index_reads_per_row(guard[0]["Plan"], n)
     assert whole == [], whole
+    # M3b-3, stacked (migration 20261211090500): the line's last booking number is read once, before
+    # its rows are written. Read again for each, it walked through the index entries of those the
+    # statement had just inserted: no row in a plan, but their pages (n²/2 visits, 2 million here)
+    [insert] = [p for p in plans if _INSERT_TEXT in " ".join(str(p["Query Text"]).split())]
+    pages = sum(s.pages for s in scans_of(insert) if s.table == "bank_line_booking")
+    assert pages <= PAGES_PER_LINE, pages
     # every statement of the call (the re-check, the posting, the guard and the ledger's
     # triggers) within the per-statement bound, none spilled to disk
     spilled = [(statement(p), temp_blocks(p["Plan"])) for p in plans if temp_blocks(p["Plan"])]

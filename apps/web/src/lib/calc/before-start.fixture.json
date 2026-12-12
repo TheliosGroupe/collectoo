@@ -182,5 +182,20 @@
   {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
   {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest", "late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-professional-loan-claimed-from-its-legal-start", "pack": "professional_loan.professional_credit", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "legal_interest", "capitalised_interest", "contractual_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-professional-loan-two-waivers-remove-its-late-interest", "pack": "professional_loan.professional_credit", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "contractual_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "contractual_indemnity", "capitalised_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "legal_interest", "capitalised_interest", "contractual_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-professional-loan-the-portfolios-waiver-after-the-files-version", "pack": "professional_loan.professional_credit", "seller_included": [], "counted": [], "rows": [
+  {"scope": "portfolio", "version": 2, "effective_from": "2026-07-01", "claimed_components": ["contractual_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "portfolio", "version": 1, "effective_from": "2026-07-01", "claimed_components": ["contractual_interest", "late_interest", "legal_interest", "capitalised_interest", "contractual_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 6"},
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 7"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "legal_interest", "capitalised_interest", "contractual_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
  ]}
 ]

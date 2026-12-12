@@ -1,0 +1,87 @@
+# Review round 11 (new:pro-rata-order-between-the-ends-said-paid): the notice on PRO-2022-7 is received 2025-09-15 with 8
+# days (last day 2025-09-23) for #39 (925,35 €); PRO-2023-8 and PRO-2024-9, issued the same day, owe their #1 (505,00 €
+# each, due 2025-09-05). VIR-1 (505,00 €) names no loan, VIR-2 names PRO-2022-7 and PRO-2023-8, VIR-3 PRO-2022-7 and
+# PRO-2024-9 (252,50 € each), VIR-4 PRO-2022-7 (672,85 €). As the pack books it, « toutes choses égales, elle se fait
+# proportionnellement » (C. civ. 1342-10): VIR-1 leaves 252,50 € on each of the two others, that VIR-2 and VIR-3 may pay:
+# 925,35 − 672,85 = 252,50 € of #39 unpaid. VIR-1 on one debt, whichever, then on the next: 252,50 € more reach
+# PRO-2022-7, #39 is paid. The debtor did not say (OQ-21, founder question 36): undetermined. On a7d9588 the
+# acceleration was said « réglé », the orders of the debts alone being read. By hand at 2025-12-31: 19 560,47 + 2 ×
+# 1 000,00 + 68,46 + 2 × (5,00 + 2,50) − 505,00 − 2 × 252,50 − 672,85 = 19 961,08 €, of which 5,00 € of interest (the
+# two #2). TO VALIDATE.
+schema: golden-case/1
+case: pack-three-loans-unnamed-payment-shared
+status: TO_VALIDATE
+source: "M3b-3 review round 11 (new:pro-rata-order-between-the-ends-said-paid); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+    - {id: PRO-2023-8, kind: loan_principal, issue_date: 2022-03-01}
+    - {id: PRO-2024-9, kind: loan_principal, issue_date: 2022-03-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+    - {item: PRO-2023-8, component: principal, date: 2025-08-20, amount: "1000.00"}
+    - {item: PRO-2024-9, component: principal, date: 2025-08-20, amount: "1000.00"}
+  cash:
+    - {id: VIR-1, date: 2025-09-16, amount: "505.00"}
+    - {id: VIR-2, date: 2025-09-17, amount: "252.50", designation: [PRO-2022-7, PRO-2023-8]}
+    - {id: VIR-3, date: 2025-09-18, amount: "252.50", designation: [PRO-2022-7, PRO-2024-9]}
+    - {id: VIR-4, date: 2025-09-19, amount: "672.85", designation: [PRO-2022-7]}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule:
+    - {item: PRO-2022-7, seq: 38, due_date: 2025-08-10, capital: "853.90", interest: "71.45", crd_after: "19560.47"}
+    - {item: PRO-2022-7, seq: 39, due_date: 2025-09-10, capital: "856.89", interest: "68.46", crd_after: "18703.58"}
+    - {item: PRO-2023-8, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: PRO-2023-8, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+    - {item: PRO-2024-9, seq: 1, due_date: 2025-09-05, capital: "500.00", interest: "5.00", crd_after: "500.00"}
+    - {item: PRO-2024-9, seq: 2, due_date: 2025-10-05, capital: "500.00", interest: "2.50", crd_after: "0.00"}
+  events:
+    - {id: MED-3, kind: formal_notice, date: 2025-09-15, item: PRO-2022-7, details: {received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-3, kind: acceleration, date: 2025-09-30, item: PRO-2022-7, details: {notice_event_id: MED-3}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+    - {item: PRO-2023-8, seq: 1, date: 2025-09-05, amount: "5.00"}
+    - {item: PRO-2023-8, seq: 2, date: 2025-10-05, amount: "2.50"}
+    - {item: PRO-2024-9, seq: 1, date: 2025-09-05, amount: "5.00"}
+    - {item: PRO-2024-9, seq: 2, date: 2025-10-05, amount: "2.50"}
+  charges: []
+  lines: []
+  allocations:
+    - cash: VIR-1
+      lines:
+        - {item: PRO-2023-8, component: contractual_interest, amount: "5.00"}
+        - {item: PRO-2023-8, component: principal, amount: "247.50"}
+        - {item: PRO-2024-9, component: contractual_interest, amount: "5.00"}
+        - {item: PRO-2024-9, component: principal, amount: "247.50"}
+    - cash: VIR-2
+      lines:
+        - {item: PRO-2023-8, component: principal, amount: "252.50"}
+    - cash: VIR-3
+      lines:
+        - {item: PRO-2024-9, component: principal, amount: "252.50"}
+    - cash: VIR-4
+      lines:
+        - {item: PRO-2022-7, component: contractual_interest, amount: "68.46"}
+        - {item: PRO-2022-7, component: principal, amount: "604.39"}
+  totals: {principal: "19956.08", interest: "5.00", indemnity: "0.00", total: "19961.08"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23"}
+  notes:
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1870358"}

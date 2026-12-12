@@ -60,7 +60,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one, storage
 from remittance_helpers import (
     approve,
@@ -132,10 +132,10 @@ def _nightly_before_7d3(
                 "insert into public.payment_check_run (organization_id) values (%s) returning id",
                 (org,),
             )
-            b0 = _rows(conn)
-            conn.execute(sql, (check, org, day))
-            b1 = _rows(conn)
-            before[name] = {k: b1[k] - b0[k] for k in b1 if b1[k] - b0[k]}
+            with counted(conn, WATCHED) as before[name]:
+                _as_worker(conn)  # (no time limit: `_as` left the API's)
+                conn.execute(sql, (check, org, day))
+                conn.execute("reset role")
     return before
 
 
@@ -228,18 +228,6 @@ def _plant(conn: psycopg.Connection[Any], org: str) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 def _calls(conn: psycopg.Connection[Any], name: str) -> int:
     """The calls of private.<name> in this transaction (track_functions 'all')."""
     row = conn.execute(
@@ -288,15 +276,13 @@ def test_the_declaration_and_liquidation_reads_stay_keyed_whatever_the_statistic
         conn.execute("set local track_functions = 'all'")
 
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            if user is None:
-                _as_worker(conn)
-            else:
-                _as(conn, user)
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                if user is None:
+                    _as_worker(conn)
+                else:
+                    _as(conn, user)
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             return value
 
         today = paris_today()
@@ -575,15 +561,13 @@ def test_the_withheld_set_off_s_reads_stay_keyed_through_a_returned_payout(
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            if user is None:
-                _as_worker(conn)
-            else:
-                _as(conn, user)
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                if user is None:
+                    _as_worker(conn)
+                else:
+                    _as(conn, user)
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             return value
 
         shown = call(
@@ -669,12 +653,10 @@ def test_a_withheld_own_invoice_s_reads_stay_keyed_whatever_the_statistics(
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            conn.execute("set role postgres")
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                conn.execute("set role postgres")
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             return value
 
         today = paris_today()
@@ -801,12 +783,10 @@ def test_a_barred_own_invoice_s_reads_stay_keyed_whatever_the_statistics(
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            conn.execute("set role postgres")
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                conn.execute("set role postgres")
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             return value
 
         today = paris_today()

@@ -41,6 +41,17 @@
 -- top_up_order_failed for a servicer with no active dedicated account (stale-alert-no-dedicated-account).
 -- Each scenario runs in its own rolled-back subtransaction; the ones that touch a downloaded file run with the switch off
 -- and on (pg_temp.iso(…, true)), and a guard at the end checks it is off. 033 is unchanged.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(33);
 

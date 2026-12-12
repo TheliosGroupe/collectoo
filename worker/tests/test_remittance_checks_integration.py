@@ -13,14 +13,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
 from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
 from allocation_helpers import File, Item, create_file, credit, statement
 from debit_helpers import checks
+from explain_helpers import ADMIN
 from integration_helpers import DB, one, storage
+from reads_helpers import table_reads
 from remittance_helpers import (
     add_client,
     approve,
@@ -39,20 +40,6 @@ from collectoo_worker.jobs.remittances import load_facts, record_dead_job, run_s
 
 pytestmark = pytest.mark.integration
 PARIS = ZoneInfo("Europe/Paris")
-
-
-def _reads(conn: psycopg.Connection[Any], *tables: str) -> dict[str, tuple[int, int]]:
-    """(seq scans, index-fetched rows) this transaction made of each table so far."""
-    rows = conn.execute(
-        """select x.relid::regclass::text, x.seq_scan, coalesce(x.idx_tup_fetch, 0)
-           from pg_stat_xact_user_tables x where x.relid = any(%s::regclass[])""",
-        (list(tables),),
-    ).fetchall()
-    return {r[0]: (int(r[1]), int(r[2])) for r in rows}
-
-
-def _since(before: dict[str, tuple[int, int]], after: dict[str, tuple[int, int]]) -> dict[str, Any]:
-    return {k: (after[k][0] - before[k][0], after[k][1] - before[k][1]) for k in after}
 
 
 def test_one_failing_client_never_stops_the_schedule() -> None:
@@ -161,16 +148,14 @@ def test_the_prepare_reads_one_history_state_per_key() -> None:
     result = staff(tenant, sql, str(uuid.uuid4()), tenant["client"])
     run = str(result["run_id"])
     token = str(run_row(run)["job_token"])
-    with psycopg.connect(DB) as conn, conn.transaction():
-        before = _reads(conn, "public.remittance_key_state")
+    with psycopg.connect(ADMIN) as conn, table_reads(conn, role="postgres") as reads:
         facts = load_facts(conn, run, token)
-        after = _reads(conn, "public.remittance_key_state")
     assert facts is not None
     assert set(facts.history) == {(f.id, "tout")}
     assert facts.history[(f.id, "tout")].commission_minor == 30_000
-    seq_scans, fetched = _since(before, after)["remittance_key_state"]
+    states = reads["public.remittance_key_state"]
     # the key's latest state, and the client's last history number (not the 21 states)
-    assert seq_scans == 0 and fetched <= 2, (seq_scans, fetched)
+    assert states.seq_scans == 0 and states.rows <= 2, states
     drain()
     assert run_row(run)["prepared_at"] is not None, run_row(run)["last_failure"]
 
@@ -190,22 +175,15 @@ def test_unallocated_money_is_read_by_key_without_statistics() -> None:
     )
     with frozen_statistics("public.ledger_entry"):
         forget_statistics("public.ledger_entry")
-        with psycopg.connect(DB) as conn, conn.transaction():
-            tables = (
-                "public.ledger_account",
-                "public.ledger_posting",
-                "public.ledger_entry",
-                "public.payment",
-            )
-            before = _reads(conn, *tables)
+        with psycopg.connect(ADMIN) as conn, table_reads(conn, role="postgres") as reads:
             rows = conn.execute(
                 """select payment_id::text, unallocated_minor
                    from private.unallocated_payment_deadlines(%s)""",
                 (tenant["servicer"],),
             ).fetchall()
-            after = _reads(conn, *tables)
     assert sorted(rows) == sorted((p, 5_000) for p in ids.values())
-    reads = _since(before, after)
-    assert all(seq == 0 for seq, _ in reads.values()), reads
+    tables = ("ledger_account", "ledger_posting", "ledger_entry", "payment")
+    seq = {t: reads[f"public.{t}"].seq_scans for t in tables if f"public.{t}" in reads}
+    assert not any(seq.values()), reads
     # each payment's postings by its entries: a few per payment, never the 4710 pool
-    assert reads["ledger_posting"][1] <= 10 * len(ids), reads
+    assert 0 < reads["public.ledger_posting"].rows <= 10 * len(ids), reads

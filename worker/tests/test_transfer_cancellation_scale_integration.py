@@ -34,6 +34,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 import pytest
+from explain_helpers import counted
 from integration_helpers import DB, as_user, one, storage
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
@@ -208,12 +209,6 @@ def _timed(conn: psycopg.Connection[Any], sql: str, *params: Any) -> tuple[Any, 
     started = time.monotonic()
     row = conn.execute(sql, params).fetchone()
     return (row[0] if row else None), time.monotonic() - started
-
-
-_TRANSFER_READS = (
-    "select coalesce(sum(idx_tup_fetch + seq_tup_read), 0) from pg_stat_xact_user_tables"
-    " where relid = 'public.bank_transfer'::regclass"
-)
 
 
 def test_transfers_cancelled_out_of_a_downloaded_file_and_reissued_beside_a_large_file() -> None:  # noqa: PLR0915 - one scenario
@@ -400,9 +395,13 @@ def test_transfers_cancelled_out_of_a_downloaded_file_and_reissued_beside_a_larg
             (tenant["bank"], xp[1]),
         )
 
-        before = one(conn, _TRANSFER_READS)
-        run, nightly_s = _timed(conn, "select private.run_payment_checks(%s)", tenant["servicer"])
-        nightly_reads = int(one(conn, _TRANSFER_READS)) - int(before)
+        # timed first, undone, then the same again with the rows its plans read counted
+        checks_sql = "select private.run_payment_checks(%s)"
+        with conn.transaction(force_rollback=True):
+            _run, nightly_s = _timed(conn, checks_sql, tenant["servicer"])
+        with counted(conn, ("public.bank_transfer",)) as reads:
+            run = one(conn, checks_sql, (tenant["servicer"],))
+        nightly_reads = reads["bank_transfer"]
         breaches: dict[str, int] = dict(
             conn.execute(
                 """select code, count(*) from public.payment_check_result

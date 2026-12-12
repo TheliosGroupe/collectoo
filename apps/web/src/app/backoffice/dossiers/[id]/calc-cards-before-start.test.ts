@@ -2,7 +2,7 @@
  * M3b-1 follow-up (found in M3b-2's review rounds 10 and 11): « Conditions » of a file says once, from the claim-policy
  * version in force at our servicing start, what is counted before it — the components the file's pack computes, as the
  * engine claims them (before-start.fixture.json, held to the loader and rules.claims by worker/tests/test_card_wiring.py; the
- * B2B pack, or the case's own: M3b-2's consumers' invoices).
+ * B2B pack, or the case's own: M3b-2's consumers' invoices, M3b-3's professional loan).
  * Each version's line said « ; avant la reprise, depuis leur point de départ légal » whenever that version claimed from
  * the legal start: a version from after our start, components no pack computes, or a file with no pack.
  */
@@ -21,8 +21,10 @@ type CalcCard = import("./calc-cards").CalcCard;
 
 const B2B = "b2b_invoice.commercial_b2b";
 const COMPONENTS: Record<string, string[]> = packComponents;
-/** the committed packs' (both rule_packs/ files), as public.account_calc_card gives it */
+/** the invoice packs' (both rule_packs/ files), as public.account_calc_card gives it; a loan's pack declares none (held by
+ * worker/tests/test_card_wiring.py) */
 const PRE_CUTOFF: PreCutoff = { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true };
+const preCutoff = (code: string): PreCutoff | null => (code.includes("_invoice.") ? PRE_CUTOFF : null);
 const START = "2026-05-04";
 const HEAD = "Avant la date de reprise (04/05/2026) : ";
 const BOTH = "pénalités de retard, indemnité forfaitaire pour frais de recouvrement";
@@ -85,6 +87,10 @@ const WORDS: Record<string, string> = {
   "a-consumers-invoice-two-waivers-remove-legal-interest": `${ONLY} (ce barème ne calcule aucun des accessoires restant réclamés avant elle : mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 8, art. 9) : intérêts au taux légal.`,
   "a-consumers-invoice-the-portfolios-waiver-after-the-files-version": `${ONLY} (ce barème ne calcule aucun des accessoires restant réclamés avant elle : mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 9) : intérêts au taux légal.`,
   "a-consumers-invoice-two-waivers-remove-all": `${ONLY} (aucun accessoire réclamé à cette date : renonciation depuis l'origine, mandat, art. 8, art. 9).`,
+  // M3b-3: a loan's pack counts nothing before our start, whatever the mandate claims or a waiver removed: no clause cited
+  "a-professional-loan-claimed-from-its-legal-start": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
+  "a-professional-loan-two-waivers-remove-its-late-interest": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
+  "a-professional-loan-the-portfolios-waiver-after-the-files-version": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
 };
 const LABEL: Record<string, string> = {
   legal_interest: "intérêts au taux légal",
@@ -102,7 +108,7 @@ function conditions(o: { claim_policy: ClaimPolicyVersion[]; pack?: string | nul
     pack:
       code === null
         ? null
-        : { code, effective_from: "2019-04-26", revision: 1, state: "to_validate", limitation: [], pre_cutoff: PRE_CUTOFF, components: COMPONENTS[code] },
+        : { code, effective_from: "2019-04-26", revision: 1, state: "to_validate", limitation: [], pre_cutoff: preCutoff(code), components: COMPONENTS[code] },
     summary: null,
     items: [],
     events: [],
@@ -112,6 +118,8 @@ function conditions(o: { claim_policy: ClaimPolicyVersion[]; pack?: string | nul
     creditor_terms: [],
     floor_micro: null,
     claim_policy: o.claim_policy,
+    schedule: [],
+    refused_direct_payments: [],
   } as unknown as CalcCard;
   const html = renderToStaticMarkup(createElement(CalcCards, { card }));
   return html
@@ -132,7 +140,7 @@ describe("« Conditions »: the days before our start, said once", () => {
       limitation: [],
       servicing_start: START,
       claim_policy: c.rows,
-      pre_cutoff: PRE_CUTOFF,
+      pre_cutoff: preCutoff(pack),
       seller_included: c.seller_included,
       components: COMPONENTS[pack],
     });

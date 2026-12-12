@@ -1,15 +1,17 @@
-"""Rows read per table in the current transaction, as the reads tests and the volume rows bound
-them (M2c-7f-2, CI rounds 3 and 4 of PR #53; ADR-0014 « M2c-7f-2 — CI round 3 (PR #53) », « CI
-round 4 »). Counters of the transaction's own scans, not times: the same whatever the cache or
-the runner — of this backend's scans only: a parallel worker's reads are not in them, so a job
-whose reads are bounded runs with parallel query off (row 5: SERIAL).
+"""Rows read per table by the plans that ran, as the reads tests and the volume rows bound them
+(M2c-7f-2, CI rounds 3 and 4 of PR #53; ADR-0014 « M2c-7f-2 — CI round 3 (PR #53) », « CI round
+4 »). Counts, not times: the same whatever the cache or the runner. The rows and entries are read
+from the executed plans (explain_helpers.explained), not from pg_stat_xact_*: those counters also
+hold what planning reads, through the rows rolled-back tests left (M3b-1 follow-up;
+explain_helpers.rows_read).
 
-Per table: the rows its heap gave (sequential reads + index fetches, pg_stat_xact_user_tables),
-the entries its indexes returned (PostgreSQL 17 has no per-index view of a transaction's
-counters: each index's pg_stat_get_xact_tuples_returned, the view's idx_tup_read, summed), its
-scans (sequential + index) and its heap pages; apart, its sequential scans and their rows, and
-each index's own scans, entries and fetches (pg_stat_get_xact_numscans and the two others, by
-the index: what pg_stat_xact_user_tables sums).
+Per table: the rows its heap gave (sequential reads + index fetches), the entries its indexes
+returned (index-only and bitmap scans included), its scans (sequential + index) and its heap
+pages; apart, its sequential scans and their rows, and each index's own scans, entries and heap
+rows. An index's scans are the fewer of two counts, each at least the probes made: its nodes'
+loops, which also hold the loops whose key is null (the index is not read: 53,748 of row 5's
+prepare), and pg_stat_get_xact_numscans, which also holds planning's (one or two per plan, whatever
+the rows left).
 
 - Its `work`, what a bound holds: its rows; or, for a table of at most TINY_PAGES heap pages, its
   scans. A foreign-key check (PostgreSQL's own query, by the referenced key) probes such a table's
@@ -18,11 +20,9 @@ the index: what pg_stat_xact_user_tables sums).
   11-row commission_invoice read 99,896 times, 1,098,892 rows, at no cost in time).
 - Its `entries`, held at ENTRY_VERSIONS times the same bound: an index-only scan returns entries
   and fetches no row (round 2's verifier's mutant read 2,049,934 entries of one index, unseen by
-  the rows); but an entry also leads to a version of its row no vacuum has reclaimed yet (an
-  update that is not HOT adds an entry to every index), so the entries of the rows a job reads
-  depend on when autovacuum last ran: up to one or two versions more per row (measured: 2.07 x
-  the rows, a payment matched then allocated; 2 x, a run or a pending line updated in the same
-  transaction). Not held for a tiny table (its scans are).
+  the rows); the factor was set on pg_stat_xact's counts, where an entry also led to each version
+  of its row no vacuum had reclaimed yet (measured: 2.07 x the rows, a payment matched then
+  allocated; a plan shows none of these versions). Not held for a tiny table (its scans are).
 - (CI round 4) `whole`: a bound may let a table be read whole by at most that many sequential
   scans — the planner's choice when the job wants most of the table (row 5's prepare: every
   account of the servicer, the only servicer of the world) — their rows then counted apart: they
@@ -39,46 +39,27 @@ the index: what pg_stat_xact_user_tables sums).
   50,000 probes within their per-item bounds) is a regression. Not read whole (the planner
   probing the keys instead), the table's per-item bounds hold as before."""
 
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 import psycopg
+from explain_helpers import Folded, Scan, as_role, explained
 
 # a table of at most this many heap pages: a scan reads it whole for about what an index probe
 # costs (random_page_cost 4: an index page and a heap page, about 8 sequential pages)
 TINY_PAGES = 8
-# the index entries a row read may bring: its own and two earlier versions not yet vacuumed
+# the index entries a row read may bring (index-only reads, bitmaps rechecked)
 ENTRY_VERSIONS = 3
-
-_COUNTERS = """
-select t.schemaname || '.' || t.relname,
-       coalesce(t.seq_tup_read, 0) + coalesce(t.idx_tup_fetch, 0),
-       coalesce(t.seq_tup_read, 0)
-       + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid)) from pg_index i
-                   where i.indrelid = t.relid), 0),
-       coalesce(t.seq_scan, 0) + coalesce(t.idx_scan, 0),
-       (pg_relation_size(t.relid) / 8192)::bigint,
-       coalesce(t.seq_scan, 0),
-       coalesce(t.seq_tup_read, 0)
-from pg_stat_xact_user_tables t
-where coalesce(t.seq_scan, 0) + coalesce(t.idx_scan, 0) > 0
-"""
-_INDEX_COUNTERS = """
-select t.schemaname || '.' || t.relname, c.relname, pg_stat_get_xact_numscans(i.indexrelid),
-       pg_stat_get_xact_tuples_returned(i.indexrelid), pg_stat_get_xact_tuples_fetched(i.indexrelid)
-from pg_stat_xact_user_tables t
-join pg_index i on i.indrelid = t.relid
-join pg_class c on c.oid = i.indexrelid
-where coalesce(t.idx_scan, 0) > 0 and pg_stat_get_xact_numscans(i.indexrelid) > 0
-"""
 
 
 @dataclass(frozen=True)
 class IndexReads:
     scans: int  # its scans
     entries: int  # the entries it returned
-    fetched: int  # the heap rows fetched through it (simple index scans)
+    fetched: int  # the heap rows fetched through it (a bitmap's are its heap scan's)
 
 
 @dataclass(frozen=True)
@@ -145,44 +126,100 @@ class TableReads:
         return [c for c in checks if c[1] > c[2]]
 
 
-def table_reads(conn: psycopg.Connection[Any]) -> dict[str, TableReads]:
-    """This transaction's reads so far, per table it scanned (its pages now)."""
-    indexes: dict[str, dict[str, IndexReads]] = {}
-    for r in conn.execute(_INDEX_COUNTERS).fetchall():
-        indexes.setdefault(str(r[0]), {})[str(r[1])] = IndexReads(int(r[2]), int(r[3]), int(r[4]))
+class _Table:
+    """One table's scans, added up."""
+
+    def __init__(self) -> None:
+        self.rows = self.entries = self.seq_scans = self.seq_rows = 0
+        self.indexes: dict[str, IndexReads] = {}
+
+    def add(self, scan: Scan) -> None:
+        self.rows += scan.rows
+        self.entries += scan.entries
+        if scan.index is not None:
+            was = self.indexes.get(scan.index, IndexReads(0, 0, 0))
+            self.indexes[scan.index] = IndexReads(
+                was.scans + scan.loops, was.entries + scan.entries, was.fetched + scan.rows
+            )
+        elif scan.kind == "Seq Scan":
+            self.seq_scans += scan.loops
+            self.seq_rows += scan.rows
+
+
+class Tally:
+    """The scans of executed plans, added up per table."""
+
+    def __init__(self) -> None:
+        self.tables: dict[str, _Table] = {}
+
+    def add(self, scan: Scan) -> None:
+        if scan.loops:
+            self.tables.setdefault(scan.table, _Table()).add(scan)
+
+    def per_table(
+        self, conn: psycopg.Connection[Any], probes: Mapping[str, int] | None = None
+    ) -> dict[str, TableReads]:
+        """Per user table (« schema.table »: a plan gives no schema), its pages now; `probes`: the
+        scans of the stored tables' indexes by the other count (_index_scans), the fewer kept."""
+        for t in self.tables.values():
+            for name in t.indexes.keys() & (probes or {}).keys():
+                ix = t.indexes[name]
+                t.indexes[name] = replace(ix, scans=min(ix.scans, (probes or {})[name]))
+        return {
+            f"{schema}.{table}": TableReads(
+                (t := self.tables[str(table)]).rows, t.entries,
+                t.seq_scans + sum(ix.scans for ix in t.indexes.values()), int(pages),
+                t.seq_scans, t.seq_rows, t.indexes,
+            )
+            for schema, table, pages in conn.execute(
+                """select n.nspname, c.relname, pg_relation_size(c.oid) / 8192
+                   from pg_class c join pg_namespace n on n.oid = c.relnamespace
+                   where c.relname = any(%s) and c.relkind in ('r', 'p', 'm')
+                     and n.nspname not in ('pg_catalog', 'information_schema', 'pg_toast')
+                     and (n.nspname !~ '^pg_temp_' or n.oid = pg_my_temp_schema())""",
+                (list(self.tables),),
+            ).fetchall()
+        }  # fmt: skip
+
+
+def _index_scans(conn: psycopg.Connection[Any]) -> dict[str, int]:
+    """This transaction's scans so far of each index of a stored table (not a temporary one's)."""
     return {
-        str(r[0]): TableReads(
-            int(r[1]), int(r[2]), int(r[3]), int(r[4]), int(r[5]), int(r[6]),
-            indexes.get(str(r[0]), {}),
-        )
-        for r in conn.execute(_COUNTERS).fetchall()
-    }  # fmt: skip
+        str(name): int(scans)
+        for name, scans in conn.execute(
+            """select c.relname, pg_stat_get_xact_numscans(i.indexrelid)
+               from pg_index i join pg_class c on c.oid = i.indexrelid
+               where c.relpersistence = 'p'"""
+        ).fetchall()
+    }
 
 
-def reads_since(
-    conn: psycopg.Connection[Any], before: dict[str, TableReads]
-) -> dict[str, TableReads]:
-    """This transaction's reads since `before` (table_reads earlier in it), per table it scanned
-    since; its pages now."""
-    out = {}
-    for table, now in table_reads(conn).items():
-        was = before.get(table, TableReads(0, 0, 0, now.pages))
-        idx = {}
-        for name, ix in now.indexes.items():
-            w = was.index(name)
-            if ix.scans - w.scans:
-                idx[name] = IndexReads(
-                    ix.scans - w.scans, ix.entries - w.entries, ix.fetched - w.fetched
-                )
-        delta = TableReads(
-            now.rows - was.rows,
-            now.entries - was.entries,
-            now.scans - was.scans,
-            now.pages,
-            now.seq_scans - was.seq_scans,
-            now.seq_rows - was.seq_rows,
-            idx,
-        )
-        if delta.scans:
-            out[table] = delta
-    return out
+@contextmanager
+def table_reads(
+    conn: psycopg.Connection[Any], role: str | None = None
+) -> Iterator[dict[str, TableReads]]:
+    """What the plans executed meanwhile read, per user table they scanned (« schema.table », its
+    pages at the end); filled at the end. `conn` and `role` as in explain_helpers.counted. Fails if
+    no plan was logged: every bound would hold."""
+    tally, reads = Tally(), dict[str, TableReads]()
+    plans, before = Folded(tally.add), _index_scans(conn)
+    with explained(conn, into=plans), as_role(conn, role):
+        yield reads
+    assert plans.logged, "auto_explain logged nothing"
+    probes = {name: n - before.get(name, 0) for name, n in _index_scans(conn).items()}
+    reads.update(tally.per_table(conn, probes))
+
+
+def timed_then_read[T](
+    conn: psycopg.Connection[Any], run: Callable[[], T], role: str | None = None
+) -> tuple[T, float, dict[str, TableReads]]:
+    """`run` timed (seconds) and undone, then run again, its plans' reads counted (table_reads):
+    counting slows a job, so its time is the first run's; both start from the same rows. What the
+    second returned is kept, and what it wrote."""
+    with conn.transaction(force_rollback=True), as_role(conn, role):
+        started = time.monotonic()
+        run()
+        elapsed = time.monotonic() - started
+    with table_reads(conn, role) as reads:
+        value = run()
+    return value, elapsed, reads

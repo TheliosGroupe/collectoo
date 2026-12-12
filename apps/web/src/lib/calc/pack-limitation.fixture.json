@@ -34,5 +34,15 @@
    "period": "P1Y",
    "scope_fr": "des prestations de communications électroniques d'un opérateur"
   }
+ ],
+ "professional_loan.professional_credit": [
+  {
+   "basis": ["C. com. art. L110-4 I"],
+   "interrupted_by": ["acknowledgement", "court_claim_filed"],
+   "kind": "prescription",
+   "open_questions": ["OQ-107"],
+   "period": "P5Y",
+   "scope_fr": null
+  }
  ]
 }

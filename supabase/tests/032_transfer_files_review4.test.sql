@@ -13,6 +13,17 @@
 --   * G4 a downloaded file holding a transfer that left the account already (a predecessor's debit) is not served again
 --     (`holds_debited_transfer`).
 -- No ledger entry is posted by any of it.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(25);
 -- Review round 5 (fail-closed; ADR-0014 « M2c-6a review fixes », round 5): cancellation after download is off until

@@ -26,6 +26,17 @@
 --   * the new helpers are internal; public.cancellation_after_download answers the flag to a servicer's members only.
 -- E–J of the plan (the late predecessor booked as its run's payout, its readers and return, the release's defence, the
 -- R124-6 rows of a re-issue, P across transfers) are 6b-3a-2's (ADR-0014 « M2c-6b-3a », deviations).
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(68);
 

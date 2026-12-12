@@ -5,6 +5,17 @@
 -- off the pending VAT first, never crediting more than the invoice charged; the settlement sub-ledger (I18) and its
 -- check; the read policies (clients A/B, a restricted viewer, a collector, another servicer). Design
 -- docs/design/m2c-remittances.md §8.4, §14, §15, §18 M2-15; ADR-0014 M2c-4.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(32);
 

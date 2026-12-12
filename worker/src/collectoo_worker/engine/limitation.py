@@ -59,9 +59,20 @@ def _concerns(event: Event, item: Item) -> bool:
     return event.item_id is None or event.item_id == item.id
 
 
+@dataclass(frozen=True, slots=True)
+class Unknown:
+    """An anchor our records cannot date, but not before `since` (the first unpaid instalment of a
+    file whose reading was cut before it reads one: hors calcul, our servicing ended): it falls on
+    or after the cut; on any day (`date.min`) when nothing says from when. The rule gets a date only
+    when another anchor dates its start on or before `since` (the earliest is then known); else none
+    — never a later anchor in its place (it would claim more; OQ-121)."""
+
+    since: date
+
+
 #: Resolves an anchor of the vocabulary for an item, counting only what happened after `after` (a
-#: restart), or None when the date is unknown.
-Anchor = Callable[[str, Item, date | None], date | None]
+#: restart): its date, `Unknown` when our records cannot date it, or None when there is none.
+Anchor = Callable[[str, Item, date | None], date | Unknown | None]
 
 
 def dates(
@@ -82,10 +93,14 @@ def dates(
             if item.kind in NOT_CLAIMS:
                 continue
             after = max((e.date for e in restarts if _concerns(e, item)), default=None)
-            starts = [d for d in (anchor(a, item, after) for a in froms) if d is not None]
+            got = [anchor(a, item, after) for a in froms]
+            starts = [d for d in got if isinstance(d, date)]
+            unknown = [d.since for d in got if isinstance(d, Unknown)]
             if not starts:
                 continue
             start = min(starts)
+            if unknown and start > min(unknown):
+                continue  # an anchor not read may come earlier
             uninterrupted = add_period(start, rule["period"])
             end = uninterrupted
             for e in sorted(recorded, key=lambda e: (e.date, e.id)):

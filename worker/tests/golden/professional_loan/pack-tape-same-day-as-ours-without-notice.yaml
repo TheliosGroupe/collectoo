@@ -1,0 +1,50 @@
+# Review round 4 (surviving mutant Y07): pack-regularised (DT-2 of 2025-09-30 on MED-2, received 2025-09-15 with 8
+# days, regularised: #39 paid on 2025-09-20 within the delay ending 2025-09-23) and, on 2025-09-19, ops's DT-1 resting
+# on no notice and a seller's DT-0 from the tape. A tape acceleration dated the day of one of ours is that one,
+# recorded with its document as the card asks — whether ours names a notice or not: DT-0 adds nothing and nothing is
+# said of it (no `tape_acceleration_superseded`). DT-2, decided on its notice, supersedes DT-1 (dated before it): the
+# loan runs on its schedule and nothing is said of DT-1. By hand at 2025-12-31, as pack-regularised: #40 65,46 + #41
+# 62,45 + #42 59,43 = 187,34; principal 19 560,47 − 856,89 = 18 703,58. Total 18 890,92 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-tape-same-day-as-ours-without-notice
+status: TO_VALIDATE
+source: "M3b-3 review round 4 (surviving mutant Y07); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: VIR-R, date: 2025-09-20, amount: "925.35"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+    - {id: DT-1, kind: acceleration, date: 2025-09-19, details: {}}
+    - {id: DT-0, kind: acceleration, date: 2025-09-19, source: tape, details: {}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges: []
+  lines: []
+  totals: {principal: "18703.58", interest: "187.34", indemnity: "0.00", total: "18890.92"}
+  statuses: []
+  notes:
+    - {code: acceleration_regularised, item: PRO-2022-7, date: 2025-09-23, detail: "2025-09-15"}
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}
+    - {code: tape_event_ignored, item: PRO-2022-7, component: late_interest}

@@ -1,0 +1,59 @@
+# Review round 6 (new:other-notice-without-receipt-ignored; the verifier's probe p1): DT-1 of 2025-09-30 rests on MED-1,
+# received 2025-09-11 with 8 days (last day 2025-09-19), left without effect: VIR-R (925,35 €, #39 in full) came on
+# 2025-09-20. MED-2 was sent on 2025-09-12 with 8 days, its receipt not recorded: received by 2025-09-20, its delay
+# ended before DT-1 and VIR-R paid the arrears it claimed (pack-other-notice-complied: not counted, OQ-106); received on
+# 2025-09-21, after VIR-R, no instalment was unpaid at its receipt (not counted); received from 2025-09-22, its delay
+# ran on DT-1's date (not justified); never received, it is no notice (counted). The readings differ: undetermined,
+# `other_notice_no_receipt:2025-09-12`, « à vérifier » (OQ-106, founder question 33). On db8e2b7 DT-1 counted: 19 974,50
+# € (indemnity 5 % × 18 703,58 = 935,179 → 935,18 €; late interest 18 703,58 × 7,2 % × 91 / 365 = 335,7386… → 335,74 €).
+# By hand at 2025-12-31: VIR-R pays #39 (68,46 + 856,89); the schedule ends at the acceleration not counted (claims
+# less): principal 19 560,47 − 856,89 = 18 703,58, no interest left. Total 18 703,58 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-other-notice-no-receipt-complied
+status: TO_VALIDATE
+source: "M3b-3 review round 6 (new:other-notice-without-receipt-ignored); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: VIR-R, date: 2025-09-20, amount: "925.35"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-09-11, details: {received_on: "2025-09-11", method: lrar, regularisation_days: 8}}
+    - {id: MED-2, kind: formal_notice, date: 2025-09-12, details: {sent_on: "2025-09-12", method: lrar, regularisation_days: 8}}
+    - {id: DT-1, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+  charges: []
+  lines: []
+  allocations:
+    - cash: VIR-R
+      lines:
+        - {item: PRO-2022-7, component: contractual_interest, amount: "68.46"}
+        - {item: PRO-2022-7, component: principal, amount: "856.89"}
+  totals: {principal: "18703.58", interest: "0.00", indemnity: "0.00", total: "18703.58"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "other_notice_no_receipt:2025-09-12"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "other_notice_no_receipt:2025-09-12"}
+  notes:
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}

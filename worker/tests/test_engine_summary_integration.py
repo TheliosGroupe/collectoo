@@ -35,8 +35,10 @@ import yaml
 from allocation_helpers import credit, evidence, ops, statement
 from debit_helpers import api, closing, import_entries, line_id, link_of, return_entry
 from engine_helpers import carried_to
+from explain_helpers import ADMIN
 from integration_helpers import DB, as_user, one, ready_mandate, storage
 from psycopg.types.json import Jsonb
+from reads_helpers import TableReads, table_reads
 from statement_helpers import bank_tenant, drain, upload
 from stats_helpers import forget_statistics, frozen_statistics
 
@@ -735,15 +737,6 @@ def test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty(emptied: str) -
     20261209090200)."""
     big, small, gone = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 
-    def reads(conn: psycopg.Connection[Any]) -> tuple[int, int, int]:
-        row = conn.execute(
-            """select coalesce(seq_tup_read, 0), coalesce(idx_tup_fetch, 0),
-                      (select coalesce(sum(pg_stat_get_xact_tuples_returned(i.indexrelid)), 0) from pg_index i
-                       where i.indrelid = 'private.engine_summary_dirty'::regclass)
-               from pg_stat_xact_user_tables where relid = 'private.engine_summary_dirty'::regclass"""
-        ).fetchone()
-        return (int(row[0]), int(row[1]), int(row[2])) if row else (0, 0, 0)
-
     with frozen_statistics("private.engine_summary_dirty") as admin:
         _purge()
         if emptied == "pages_left":
@@ -775,17 +768,14 @@ def test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty(emptied: str) -
         )
         try:
             for org, chunk, files in ((small, 2000, 4), (big, 2000, 2000)):
-                with psycopg.connect(DB) as conn, conn.transaction():
+                with psycopg.connect(ADMIN) as conn, table_reads(conn, role="postgres") as reads:
                     conn.execute("set local statement_timeout = '10s'")
-                    before = reads(conn)
                     got = engine_job.dirty_chunk(conn, org, chunk)
-                    after = reads(conn)
                 assert len(got) == files
-                seq, fetched, entries = (a - b for a, b in zip(after, before, strict=True))
-                assert seq == 0, (org, seq)
-                # a mark per file (the planner may read a few index ends itself): never the other servicer's
-                assert fetched <= files + 50, (org, fetched)
-                assert entries <= files + 50, (org, entries)
+                log = reads["private.engine_summary_dirty"]
+                assert log.seq_scans == 0, (org, log)
+                # a mark per file: never the other servicer's
+                assert 0 < log.read <= files + 50, (org, log)
         finally:
             _purge()
 
@@ -2855,42 +2845,30 @@ def test_the_payment_dates_read_is_keyed_whatever_the_statistics() -> None:
         "ledger_entry:rows": int(own) + int(returns),
     }
 
-    def reads(conn: psycopg.Connection[Any]) -> dict[str, int]:
-        rows = conn.execute(
-            """select relname || ':seq', coalesce(seq_scan, 0) from pg_stat_xact_user_tables
-               where relid in ('public.payment'::regclass, 'public.ledger_entry'::regclass)
-               union all
-               select relname || ':rows', coalesce(idx_tup_fetch, 0) from pg_stat_xact_user_tables
-               where relid in ('public.payment'::regclass, 'public.ledger_entry'::regclass)
-               union all
-               select x.indrelid::regclass::text || '.' || x.indexrelid::regclass::text,
-                      pg_stat_get_xact_numscans(x.indexrelid)  -- scans of the index in this transaction
-               from pg_index x where x.indrelid in ('public.payment'::regclass, 'public.ledger_entry'::regclass)"""
-        ).fetchall()
-        return {str(r[0]): int(r[1]) for r in rows}
-
-    def read(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
-        return {k: after[k] - before.get(k, 0) for k in after if after[k] > before.get(k, 0)}
+    def read(reads: dict[str, TableReads]) -> dict[str, int]:
+        out: dict[str, int] = {}
+        for table in ("payment", "ledger_entry"):
+            t = reads.get(f"public.{table}", TableReads(0, 0, 0, 0))
+            out |= {f"{table}:seq": t.seq_scans, f"{table}:rows": t.rows}
+            out |= {f"{table}.{index}": i.scans for index, i in t.indexes.items()}
+        return {k: n for k, n in out.items() if n}
 
     with frozen_statistics("public.payment", "public.ledger_entry"):
         forget_statistics("public.payment")
         forget_statistics("public.ledger_entry")
-        with psycopg.connect(DB) as conn, conn.transaction():
+        with psycopg.connect(ADMIN) as conn:
             entries = engine_db._Batch(conn, [f["id"]], date(2026, 12, 31))._entries()
-            before = reads(conn)
-            dates = engine_db._Batch(conn, [f["id"]], date(2026, 12, 31))._payments(entries)
-            after = reads(conn)
-            loaded = engine_db.load(conn, [f["id"]], as_of=date(2026, 12, 31))
-            whole = reads(conn)
+            with table_reads(conn, role="postgres") as of_read:
+                dates = engine_db._Batch(conn, [f["id"]], date(2026, 12, 31))._payments(entries)
+            with table_reads(conn, role="postgres") as of_load:
+                loaded = engine_db.load(conn, [f["id"]], as_of=date(2026, 12, 31))
     assert dates[paid].first_return is not None  # the read found the return
     assert sorted(dates) == sorted(payments)
-    by_read = read(before, after)
+    by_read = read(of_read)
     assert set(by_read) <= keyed | set(fetched), by_read  # no sequential scan, no other index
     assert all(by_read.get(k, 0) <= n for k, n in fetched.items()), (by_read, fetched)
     by_load = {
-        k: n
-        for k, n in read(after, whole).items()
-        if k.startswith("payment") and k != "payment:rows"
+        k: n for k, n in read(of_load).items() if k.startswith("payment") and k != "payment:rows"
     }
     assert set(by_load) <= {"payment.payment_pkey", "payment.payment_org_key"}, by_load
     assert loaded[f["id"]].blocked == ()

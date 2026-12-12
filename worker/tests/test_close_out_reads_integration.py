@@ -5,8 +5,7 @@ after 7a and again in PR #50's CI round (a per-row read by a parameter key whose
 index's predicate; a function without enable_seqscan off; a multi-column partial index losing to a
 single-column index under a correlated organization_id). Each test plants stale statistics in its own
 rolled-back transaction (the `*_reads_integration.py` files' plants: `_plant`, `_servicer_unseen`) and bounds
-the rows read (pg_stat_xact_*: sequential reads and the index entries returned; H3 to H6 by the plans that ran,
-explain_helpers.rows_read). Each fails on the bodies 7f-1 replaces (their latest definitions, read from the
+the rows the executed plans read (explain_helpers: sequential reads and the index entries returned). Each fails on the bodies 7f-1 replaces (their latest definitions, read from the
 migration files where a test runs them side by side).
 
 - H3, H4, H5, H6 (`test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation`): PR #50's plant
@@ -46,7 +45,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN, explained, rows_read
+from explain_helpers import ADMIN, counted, explained, rows_read
 from integration_helpers import one, storage
 from reconciliation_helpers import pay
 from remittance_helpers import (
@@ -77,7 +76,6 @@ from test_label_reference_reads_integration import (
     _servicer_unseen,
     held,  # noqa: F401 - the module's fixture, shared
 )
-from test_remitted_cover_reads_integration import _lines_read
 from test_remitted_cover_reads_integration import _plant as _plant_lines
 from test_top_up_reads_integration import LISTED
 from test_top_up_reads_integration import owing as topped  # noqa: F401 - 7e-1's fixture, shared
@@ -159,10 +157,6 @@ def _own_kinds(
     for t in always:
         conn.execute(f"alter table public.bank_transaction enable always trigger {t}")
     conn.execute("set local session_replication_role = origin")
-
-
-def _delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
-    return {k: after[k] - before[k] for k in after if after[k] - before[k]}
 
 
 def _kinds(conn: psycopg.Connection[Any], org: str) -> dict[str, int]:
@@ -315,21 +309,20 @@ def test_an_in_flight_runs_overdue_lines_are_read_by_the_runs_key(
         ).fetchone() or (0, 0)
         assert runs >= 1, runs
         conn.execute("set local plan_cache_mode = force_generic_plan")
-        conn.execute("set role postgres")  # the nightly job's role
-        before = _lines_read(conn)
-        late = one(
-            conn,
-            "select count(*) from private.inflight_overdue_lines(%s, %s)",
-            (org, paris_today() + timedelta(days=60)),
-        )
-        read = _lines_read(conn) - before
-        conn.execute("reset role")
+        # the nightly job's role
+        with counted(conn, ("public.remittance_line",), "postgres") as reads:
+            late = one(
+                conn,
+                "select count(*) from private.inflight_overdue_lines(%s, %s)",
+                (org, paris_today() + timedelta(days=60)),
+            )
+        read = reads.get("remittance_line", 0)
     print(
         f"\n{runs} runs in flight ({own} lines), every planted line live in two runs: {read} remittance_line"
         f" rows read, {late} lines overdue"
     )
     assert late > 0, late  # the runs' lines read, and overdue that far on
-    assert read <= own + PER_CALL, (read, own, runs)
+    assert 0 < read <= own + PER_CALL, (read, own, runs)
 
 
 # H1 (PR #40's statistics) ----------------------------------------------------------------------------------------------
@@ -430,21 +423,8 @@ def test_the_nightly_reads_refunds_and_transfers_by_key_under_forgotten_statisti
             )
         conn.execute(f"set local random_page_cost = {PROBE_PAGES}")
 
-        def reads() -> dict[str, int]:
-            return {
-                str(r[0]): int(r[1])
-                for r in conn.execute(
-                    """select relname, coalesce(idx_tup_fetch, 0) + seq_tup_read from pg_stat_xact_user_tables
-                       where relid in ('public.refund_request'::regclass, 'public.bank_transfer'::regclass)"""
-                ).fetchall()
-            }
-
-        conn.execute("set role postgres")
-        before = reads()
-        run = one(conn, "select private.run_payment_checks(%s)", (org,))
-        after = reads()
-        conn.execute("reset role")
-    work = {k: after[k] - before.get(k, 0) for k in after}
+        with counted(conn, ("public.refund_request", "public.bank_transfer"), "postgres") as work:
+            run = one(conn, "select private.run_payment_checks(%s)", (org,))
     print(
         f"\n{payments} payments, {REFUNDS} refunds in a downloaded file, {OTHERS} other servicers' requests;"
         f" the servicer's {owned} transfers of {stored}: the night read {work} ({run['by_code']})"
@@ -480,15 +460,15 @@ def test_the_prepare_and_the_approval_read_every_table_by_key_whatever_the_stati
                     (str(uuid.uuid4()), a0["client"]))["run_id"]  # fmt: skip
         conn.execute("reset role")
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        _as_worker(conn)  # the worker's role
-        reads.start()
-        facts = load_facts(conn, str(draft), str(token))
-        reads.stop("load_facts", 1)
+        with reads.of("load_facts", 1):
+            _as_worker(conn)  # the worker's role
+            facts = load_facts(conn, str(draft), str(token))
+            conn.execute("reset role")
         assert facts is not None and [a.id for a in facts.open_advances] == [a0["advance"]]
-        reads.start()
-        assert write_draft(conn, str(draft), str(token), prepare_run(facts))
-        reads.stop("write_draft", 1)
-        conn.execute("reset role")
+        with reads.of("write_draft", 1):
+            _as_worker(conn)
+            assert write_draft(conn, str(draft), str(token), prepare_run(facts))
+            conn.execute("reset role")
         head = conn.execute(
             "select inputs_hash, net_minor from public.remittance_run where id = %s", (draft,)
         ).fetchone()
@@ -500,13 +480,12 @@ def test_the_prepare_and_the_approval_read_every_table_by_key_whatever_the_stati
         conn.execute("reset role")
         assert [r["status"] for r in approved["results"]] == ["queued"], approved
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        _as_worker(conn)
-        reads.start()
-        one(conn, "select private.approve_remittance_run(%s, %s)", (str(draft), str(token)))
-        conn.execute("set constraints all immediate")
-        conn.execute("set constraints all deferred")
-        reads.stop("approve_remittance_run (the job)", 1)
-        conn.execute("reset role")
+        with reads.of("approve_remittance_run (the job)", 1):
+            _as_worker(conn)
+            one(conn, "select private.approve_remittance_run(%s, %s)", (str(draft), str(token)))
+            conn.execute("set constraints all immediate")
+            conn.execute("set constraints all deferred")
+            conn.execute("reset role")
         status = one(conn, "select status from public.remittance_run where id = %s", (draft,))
         assert status == "approved", status
     reads.check()
@@ -549,24 +528,11 @@ def test_the_proofs_the_totals_and_the_match_reads_are_keyed_whatever_the_statis
         conn.execute("analyze public.document")
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
-        def rows() -> dict[str, int]:
-            got = conn.execute(
-                """select t.relid::regclass::text,
-                          coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                          + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                                      from pg_index i where i.indrelid = t.relid), 0)
-                   from (select unnest(%s::regclass[]) relid) t""",
-                (list(watched),),
-            ).fetchall()
-            return {str(r[0]).replace("public.", ""): int(r[1]) for r in got}
-
         def call(name: str, user: str, sql: str, *params: Any) -> Any:
-            before = rows()
-            with conn.transaction():
+            with counted(conn, watched) as measured[name], conn.transaction():
                 _as(conn, user)
                 value = one(conn, sql, params)
                 conn.execute("reset role")
-            measured[name] = _delta(before, rows())
             return value
 
         paid = call(
@@ -915,6 +881,9 @@ def test_the_funds_pass_books_runs_by_key_beside_every_servicers_current_runs(
     (private.bank_booking_post_rows: its remittance_run update beside the key array). The runs are read by key: a few
     rows per run booked, never every servicer's current runs."""
     org = str(lot["org"])
+    # (the lot's runs without the versions their making left: a bitmap scan of their key counts each)
+    with psycopg.connect(ADMIN, autocommit=True) as conn:
+        conn.execute("vacuum public.remittance_run")
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         _runs_analysed(conn)
         _raw(
@@ -952,42 +921,29 @@ def test_the_funds_pass_books_runs_by_key_beside_every_servicers_current_runs(
                 (org, lot["tenant"]["bank"], st, n, f"t:h8-{st}-{n}", amount, e2e),
             )
 
-        def runs_read() -> int:
-            return int(
-                one(
-                    conn,
-                    """select coalesce(pg_stat_get_xact_tuples_returned('public.remittance_run'::regclass), 0)
-                              + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid)) from pg_index i
-                                          where i.indrelid = 'public.remittance_run'::regclass), 0)""",
-                )
-            )
-
         # (M2c-7f-3 review round 1) the table and the pending runs' index priced as a vacuum left them before these runs
         # arrived (nearly empty; no run in flight: reltuples 1 and 0) — the state in which the update of the runs booked, its status filter implying that
         # index's predicate, read it whole beside the key array (a BitmapAnd: 10,050 and 10,070 rows in this round's
-        # runs of the db job); then the body before the review's fix first, in a savepoint (it must read it so: the
-        # state planted on every run), then the shipped body
+        # runs of the db job); then the shipped body, then the body before the review's fix (it must read it so: the
+        # state planted on every run), each in a savepoint
         conn.execute(
             """update pg_class set reltuples = case relname when 'remittance_run' then 1 else 0 end
                where oid in ('public.remittance_run'::regclass, 'public.remittance_run_pending_uq'::regclass)"""
         )
         with conn.transaction(force_rollback=True):
+            # (the worker's role: its temporary tables)
+            with counted(conn, RUNS_WATCHED, "postgres") as reads:
+                summary = _process_funds_lines(conn, org, None)
+            booked = one(
+                conn,
+                "select count(*) from public.remittance_run where id = any(%s::uuid[]) and status = 'booked'",
+                (lot["paid"],),
+            )
+        with conn.transaction(force_rollback=True):
             conn.execute(_body_before("private.bank_booking_post_rows"))
-            old_before = runs_read()
-            conn.execute("set role postgres")
-            _process_funds_lines(conn, org, None)
-            conn.execute("reset role")
-            old_read = runs_read() - old_before
-        before = runs_read()
-        conn.execute("set role postgres")  # the worker's role (its temporary tables)
-        summary = _process_funds_lines(conn, org, None)
-        conn.execute("reset role")
-        read = runs_read() - before
-        booked = one(
-            conn,
-            "select count(*) from public.remittance_run where id = any(%s::uuid[]) and status = 'booked'",
-            (lot["paid"],),
-        )
+            with counted(conn, RUNS_WATCHED, "postgres") as old_reads:
+                _process_funds_lines(conn, org, None)
+        old_read, read = old_reads.get("remittance_run", 0), reads.get("remittance_run", 0)
     print(
         f"\n{CURRENT_RUNS} other runs in flight unseen by the analyse; {len(payouts)} payouts debited: {booked} runs"
         f" booked, remittance_run rows read {read} ({summary}); the body before the review's fix {old_read}"
@@ -1120,18 +1076,6 @@ def _file_plant(conn: psycopg.Connection[Any], file_id: str) -> None:
     )
 
 
-def _file_rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(FILE_WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 def test_a_files_transfers_are_read_through_its_items_whatever_the_statistics() -> None:  # noqa: PLR0915
     """H7 (ADR-0014 « M2c-7e-1 review fixes », round 2, Left open: « 7f's hardening measures them and moves them to
     the items »; D12): under 7e-1 round 2's plant (_file_plant) the payout files' commands and helpers that read a
@@ -1186,10 +1130,11 @@ def test_a_files_transfers_are_read_through_its_items_whatever_the_statistics() 
         )
 
         def call(name: str, step: Any, keep: bool = False) -> Any:
-            before = _file_rows(conn)
-            with conn.transaction(force_rollback=not keep):
+            with (
+                counted(conn, FILE_WATCHED) as measured[name],
+                conn.transaction(force_rollback=not keep),
+            ):
                 value = step()
-            measured[name] = _delta(before, _file_rows(conn))
             return value
 
         def switch_on() -> None:
@@ -1497,11 +1442,12 @@ def test_the_servicers_flight_is_read_by_its_key_without_statistics(history: int
         ).fetchone() or (0, 0)
 
         def call(name: str, sql: str, *params: Any) -> Any:
-            before = _file_rows(conn)
-            with conn.transaction(force_rollback=True):
+            with (
+                counted(conn, FILE_WATCHED) as measured[name],
+                conn.transaction(force_rollback=True),
+            ):
                 conn.execute("set local role postgres")  # the nightly's and the hourly job's role
                 value = one(conn, sql, params)
-            measured[name] = _delta(before, _file_rows(conn))
             return value
 
         needed = call("top_up_needed", "select private.top_up_needed(%s, 'EUR')", org)
@@ -1701,14 +1647,15 @@ def test_the_servicers_top_up_reads_are_keyed_per_call_without_statistics(  # no
         )
 
         def call(name: str, who: str | None, sql: str, *params: Any) -> Any:
-            before = _file_rows(conn)
-            with conn.transaction(force_rollback=True):
+            with (
+                counted(conn, FILE_WATCHED) as measured[name],
+                conn.transaction(force_rollback=True),
+            ):
                 if who is None:
                     _as_worker(conn)  # the jobs' role
                 else:
                     _as(conn, who)
                 value = one(conn, sql, params)
-            measured[name] = _delta(before, _file_rows(conn))
             return value
 
         needed = call("top_up_needed", None, "select private.top_up_needed(%s, 'EUR')", org)
@@ -1768,12 +1715,14 @@ def test_the_servicers_top_up_reads_are_keyed_per_call_without_statistics(  # no
                 conn.execute(
                     "set local enable_seqscan = off"
                 )  # as public.transfer_line_preview runs it
-                before = _file_rows(conn)
-                supersedes[amount] = (
-                    one(conn, "select private.transfer_line_supersedes(%s)", (topped["line3"],)),
-                    {"file_id": file_id, "number": number} if amount > threshold else None,
-                )
-                measured[f"transfer_line_supersedes ({amount})"] = _delta(before, _file_rows(conn))
+                name = f"transfer_line_supersedes ({amount})"
+                with counted(conn, FILE_WATCHED) as measured[name]:
+                    supersedes[amount] = (
+                        one(
+                            conn, "select private.transfer_line_supersedes(%s)", (topped["line3"],)
+                        ),
+                        {"file_id": file_id, "number": number} if amount > threshold else None,
+                    )
     print(
         f"\n7e-1's top-up servicer under round 1's plant{' with its booked past and payouts in flight' if big else ''}"
         f" ({own_top_ups} top-ups of its own account, {in_file} in a file) — rows read: "
@@ -2097,25 +2046,19 @@ def test_the_sweep_and_top_up_reads_7f3_keys_are_bounded_per_call(  # noqa: PLR0
         )
 
         def call(name: str, function: str, sql: str, *params: Any, setup: Any = None) -> Any:
-            """The call with the new body, untimed (its plans made, the dead index entries it meets marked: a first
-            reader of the plant reads them, a later one does not), then measured, then with the old body (measured,
-            its result compared)."""
+            """The call with the new body, measured, then with the old body (measured, its result compared)."""
             values = []
-            for arm in ("warm", "new", "old"):
+            for arm in ("new", "old"):
                 with conn.transaction(force_rollback=True):
                     if arm == "old":
                         conn.execute(_body_before(function))
                     if setup is not None:
                         setup()
-                    before = _file_rows(conn)
-                    _as(conn, user)
-                    value = _outcome(conn, sql, params)
-                    conn.execute("reset role")
-                    if arm != "warm":
-                        (before_7f3 if arm == "old" else measured)[name] = _delta(
-                            before, _file_rows(conn)
-                        )
-                        values.append(value)
+                    into = before_7f3 if arm == "old" else measured
+                    with counted(conn, FILE_WATCHED) as into[name]:
+                        _as(conn, user)
+                        values.append(_outcome(conn, sql, params))
+                        conn.execute("reset role")
             if _filed(values[0]) != _filed(values[1]):
                 differ[name] = values
             return values[0]
@@ -2283,18 +2226,17 @@ def test_the_keyed_lookups_hold_with_the_transfers_priced_nearly_empty(
             ),
         )
         for name, function, sql, params, _bound in calls:
-            for arm in ("warm", "7f-3", "before 7f-3"):
+            for arm in ("7f-3", "before 7f-3"):
                 with conn.transaction(force_rollback=True):
                     if arm == "before 7f-3":
                         conn.execute(_body_before(function))
-                    before = _file_rows(conn)
-                    _as(conn, user)
-                    values[f"{name}, {arm}"] = _outcome(conn, sql, params)
-                    conn.execute("reset role")
-                    measured[f"{name}, {arm}"] = _delta(before, _file_rows(conn))
+                    with counted(conn, FILE_WATCHED) as measured[f"{name}, {arm}"]:
+                        _as(conn, user)
+                        values[f"{name}, {arm}"] = _outcome(conn, sql, params)
+                        conn.execute("reset role")
     print(
         f"\nunder round 1's plant{' (big)' if big else ''}, bank_transfer priced nearly empty — rows read:\n  "
-        + "\n  ".join(f"{n}: {r}" for n, r in measured.items() if not n.endswith("warm"))
+        + "\n  ".join(f"{n}: {r}" for n, r in measured.items())
     )
     for name, _function, _sql, _params, bound in calls:
         assert values[f"{name}, 7f-3"] == values[f"{name}, before 7f-3"], (name, values)
@@ -2399,30 +2341,25 @@ def test_the_nightly_reads_only_the_transfers_it_checks_without_statistics(
         )
 
         def night(name: str, old: bool = False) -> list[tuple[Any, ...]]:
-            """The nightly and the transfer checks alone, each warmed first (untimed), then measured; with `old`, the
-            bodies before 7f-3. The nightly's results."""
-            results: list[tuple[Any, ...]] = []
+            """The nightly and the transfer checks alone, each measured; with `old`, the bodies before 7f-3. The
+            nightly's results."""
             with conn.transaction(force_rollback=True):
                 if old:
                     for function in ("private.run_payment_checks", "private.run_transfer_checks"):
                         conn.execute(_body_before(function))
-                conn.execute("set local role postgres")  # the nightly job's role
-                for arm in ("warm", "measured"):
-                    with conn.transaction(force_rollback=True):
-                        before = _file_rows(conn)
+                # the nightly job's role
+                with conn.transaction(force_rollback=True):
+                    with counted(conn, FILE_WATCHED, "postgres") as measured[f"{name} nightly"]:
                         run = one(conn, "select private.run_payment_checks(%s)", (org,))["run_id"]
-                        if arm == "measured":
-                            measured[f"{name} nightly"] = _delta(before, _file_rows(conn))
-                            results = _night_results(conn, run)
-                    with conn.transaction(force_rollback=True):
-                        before = _file_rows(conn)
-                        conn.execute(
-                            "select private.run_transfer_checks(%s, %s, %s)",
-                            (check, org, paris_today()),
-                        )
-                        if arm == "measured":
-                            measured[f"{name} transfer checks"] = _delta(before, _file_rows(conn))
-                conn.execute("reset role")
+                    results = _night_results(conn, run)
+                with (
+                    conn.transaction(force_rollback=True),
+                    counted(conn, FILE_WATCHED, "postgres") as measured[f"{name} transfer checks"],
+                ):
+                    conn.execute(
+                        "select private.run_transfer_checks(%s, %s, %s)",
+                        (check, org, paris_today()),
+                    )
             return results
 
         base = night("base")
@@ -2473,17 +2410,6 @@ def test_the_nightly_reads_only_the_transfers_it_checks_without_statistics(
 RUNS_WATCHED = ("public.remittance_run",)
 
 
-def _runs_rows(conn: psycopg.Connection[Any]) -> int:
-    return int(
-        one(
-            conn,
-            """select coalesce(pg_stat_get_xact_tuples_returned('public.remittance_run'::regclass), 0)
-                      + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid)) from pg_index i
-                                  where i.indrelid = 'public.remittance_run'::regclass), 0)""",
-        )
-    )
-
-
 def test_the_nightly_reads_the_servicers_runs_in_flight_by_its_key_beside_every_servicers(
     lot: dict[str, Any],  # noqa: F811 - the shared fixture
 ) -> None:
@@ -2514,14 +2440,12 @@ def test_the_nightly_reads_the_servicers_runs_in_flight_by_its_key_beside_every_
             (org,),
         ).fetchone() or (0, 0)
         conn.execute("set local plan_cache_mode = force_generic_plan")
-        conn.execute("set role postgres")  # the nightly job's role
-        with conn.transaction(force_rollback=True):  # untimed: the plans made
+        with (
+            conn.transaction(force_rollback=True),
+            counted(conn, RUNS_WATCHED, "postgres") as reads,  # the nightly job's role
+        ):
             conn.execute("select private.run_payment_checks(%s)", (org,))
-        with conn.transaction(force_rollback=True):
-            before = _runs_rows(conn)
-            conn.execute("select private.run_payment_checks(%s)", (org,))
-            read = _runs_rows(conn) - before
-        conn.execute("reset role")
+        read = reads.get("remittance_run", 0)
         with conn.transaction(force_rollback=True):
             conn.execute("set local role postgres")
             plans = _plans(conn, "select private.run_payment_checks(%s)", org)
@@ -2534,12 +2458,10 @@ def test_the_nightly_reads_the_servicers_runs_in_flight_by_its_key_beside_every_
             body = " ".join(plan.split("Query Text:", 1)[-1].split())[:110]
             statements.append((rows, bool(anded), body))
     statements.sort(reverse=True)
-    # (review round 1, TD-5) `read` counts what pg_stat_xact returns for the table and its indexes (an index entry and
-    # its row each count); the plans' figure is the rows out of the scan nodes
     print(
         f"\n{CURRENT_RUNS} other servicers' runs in flight unseen by the analyse; the servicer's {runs} runs"
-        f" ({in_flight} in flight); generic plans: the nightly read {read} remittance_run index entries and rows"
-        f" (pg_stat_xact), {sum(r for r, _a, _b in statements)} rows out of the plans' scans. Its statements reading"
+        f" ({in_flight} in flight); generic plans: the nightly read {read} remittance_run index entries and rows,"
+        f" {sum(r for r, _a, _b in statements)} rows out of the plans' scans. Its statements reading"
         f" them (rows from the plans, BitmapAnd with remittance_run_pending_uq):\n  "
         + "\n  ".join(f"{r} {'AND ' if a else ''}{b}" for r, a, b in statements[:25])
     )

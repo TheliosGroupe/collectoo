@@ -18,6 +18,12 @@ charge and invoice by their primary keys, the key's and the invoice's credited s
   statistics planted (analysed while empty, forgotten, or the house plant: analysed with their keys' n_distinct
   pinned at 2), custom and generic plans: the command reads at most PER_ALLOCATION rows per allocation of each
   table plus SLACK. On the earlier body, under « analysed while empty »: every planted charge.
+  (M3b-3, stacked) Beside NOTES credit notes of other servicers too: the key state's guard
+  (private.remittance_key_state_insert_guard) read every servicer's under « analysed while empty », by the partial
+  index of the credit notes that its read by `kind` too allowed (seen on a database several runs had used).
+- `test_a_credit_note_over_several_invoices_reads_each_of_its_allocations_three_times` (M3b-3, stacked): a note over
+  the house plant's six invoices, the same statistics and plans; the check read all its allocations again for each
+  invoice (found by the volume file's row 5, whose bound only some of the planner's choices kept).
 
 The approval's set-off check. private.plan_sets_off_barred (the approval's re-check, private.run_set_off_changed)
 asked private.document_nettable for each settle: per document, the client's bar (private.client_set_off_barred) and,
@@ -61,7 +67,7 @@ import pytest
 from allocation_helpers import File, Item, create_file, credit, statement
 from explain_helpers import ADMIN
 from integration_helpers import DB, one, storage
-from reads_helpers import TableReads, reads_since, table_reads
+from reads_helpers import TableReads, table_reads
 from remittance_helpers import (
     add_admin,
     approve,
@@ -79,11 +85,13 @@ pytestmark = pytest.mark.integration
 
 MIGRATIONS = Path(__file__).resolve().parents[2] / "supabase" / "migrations"
 THIS = "20261203090000_close_out_fixes.sql"
+STACKED = "20261211090500_clock_day_and_keyed_reads.sql"  # (M3b-3) the check's last form
 FILES = 40  # the invoice's files: one charge each, one allocation each in the credit note
 PER_ALLOCATION = (
     6  # rows read per allocation from each commission table (its row, its charge, the key's sums)
 )
 SLACK = 60
+NOTES = 2_000  # other servicers' credit notes (M3b-3, stacked: migration 20261211090500)
 COMMISSION = (
     "public.commission_invoice_charge",
     "public.commission_credit_alloc",
@@ -104,14 +112,11 @@ SET_OFF_READS: dict[str, tuple[float, float]] = {
 BORN = date(2026, 6, 1)  # the first planted advance's birth (its entry's effective date)
 
 
-def _rows(
-    conn: psycopg.Connection[Any], before: dict[str, TableReads], tables: tuple[str, ...]
-) -> dict[str, int]:
-    """This transaction's reads of each table since `before` (reads_helpers.table_reads earlier in it): its heap rows
-    or its indexes' entries, the larger (CI round 3 of PR #53: its sequential reads and its indexes' entries until
-    then, at most as many)."""
-    reads = reads_since(conn, before)
-    return {t: reads[t].read if t in reads else 0 for t in tables}
+def _rows(reads: dict[str, TableReads], tables: tuple[str, ...]) -> dict[str, int]:
+    """The reads of each table (reads_helpers.table_reads): its heap rows or its indexes' entries, the larger (CI
+    round 3 of PR #53: its sequential reads and its indexes' entries until then, at most as many); a tiny table's
+    scans (TableReads.tiny: read whole for the few rows earlier files left in it)."""
+    return {t: (r.scans if r.tiny else r.read) if (r := reads.get(t)) else 0 for t in tables}
 
 
 def _as(conn: psycopg.Connection[Any], user: str) -> None:
@@ -173,6 +178,27 @@ def invoiced() -> dict[str, Any]:
     return {"tenant": tenant, "invoice": invoice, "ht": int(ht)}
 
 
+def _plant_credit_notes(conn: psycopg.Connection[Any]) -> None:
+    """(planted as _plant_charges, before it) NOTES credit notes of other servicers."""
+    conn.execute("set local session_replication_role = replica")
+    guards = ("commission_invoice_guard", "commission_invoice_append_only")
+    for trig in guards:
+        conn.execute(f"alter table public.commission_invoice disable trigger {trig}")
+    conn.execute(
+        """insert into public.commission_invoice (id, organization_id, client_organization_id, mandate_id, kind, series,
+             year, seq, number, issue_date, currency, ht_minor, vat_minor, ttc_minor, settlement, due_date, reason,
+             payload, payload_sha256, ledger_entry_id)
+           select gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), 'credit_note', 'ZX', 2026, g,
+                  'ZX-2026-' || lpad(g::text, 6, '0'), date '2026-01-01', 'EUR', -100, -20, -120, 'due', date '2026-02-01',
+                  'manual', '{}', repeat('0', 64), gen_random_uuid()
+           from generate_series(1, %s) g""",
+        (NOTES,),
+    )
+    for trig in guards:
+        conn.execute(f"alter table public.commission_invoice enable always trigger {trig}")
+    conn.execute("set local session_replication_role = origin")
+
+
 @pytest.mark.parametrize("plans", ["custom", "generic"])
 @pytest.mark.parametrize("statistics", ["analysed while empty", "forgotten", "the house plant"])
 def test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_statistics(
@@ -184,28 +210,29 @@ def test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_stat
     tenant = invoiced["tenant"]
     half = invoiced["ht"] // 2
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        _plant_credit_notes(conn)
         _plant_charges(conn, "forgotten" if statistics == "forgotten" else "planted")
         if statistics == "analysed while empty":
             _analysed_while_empty(conn, COMMISSION)
         if plans == "generic":
             conn.execute("set local plan_cache_mode = force_generic_plan")
-        before = table_reads(conn)
-        _as(conn, tenant["admin"])
-        out = one(
-            conn,
-            "select public.issue_credit_note(%s, %s, %s, %s, %s, %s, %s)",
-            (
-                str(uuid.uuid4()),
-                invoiced["invoice"],
-                f"{half // 100},{half % 100:02d}",
-                "terms_error",
-                "taux négocié non saisi (test de lecture)",
-                str(invoiced["ht"]),
-                None,
-            ),
-        )
-        conn.execute("reset role")
-        reads = _rows(conn, before, COMMISSION)
+        with table_reads(conn) as every:
+            _as(conn, tenant["admin"])
+            out = one(
+                conn,
+                "select public.issue_credit_note(%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()),
+                    invoiced["invoice"],
+                    f"{half // 100},{half % 100:02d}",
+                    "terms_error",
+                    "taux négocié non saisi (test de lecture)",
+                    str(invoiced["ht"]),
+                    None,
+                ),
+            )
+            conn.execute("reset role")
+        reads = _rows(every, COMMISSION)
         allocations = int(
             one(
                 conn,
@@ -302,24 +329,19 @@ def test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances(
             conn.execute("set local plan_cache_mode = force_generic_plan")
         conn.execute("set local track_functions = 'all'")
         before_calls = _calls(conn)
-        before = table_reads(conn)
-        conn.execute("set role postgres")  # the approval's job: the worker's role
-        changed = one(
-            conn,
-            "select private.run_set_off_changed(%s, %s, %s::jsonb, %s)",
-            (str(uuid.uuid4()), client, json.dumps(settles), paris_today()),
-        )
-        conn.execute("reset role")
-        calls = {f: n - before_calls.get(f, 0) for f, n in _calls(conn).items()}
-        every = reads_since(conn, before)
-        reads = {
-            t: every[t].read if t in every else 0
-            for t in (
-                "public.client_advance",
-                "public.commission_invoice",
-                "public.client_status_event",
+        with table_reads(conn) as every:
+            conn.execute("set role postgres")  # the approval's job: the worker's role
+            changed = one(
+                conn,
+                "select private.run_set_off_changed(%s, %s, %s::jsonb, %s)",
+                (str(uuid.uuid4()), client, json.dumps(settles), paris_today()),
             )
-        }
+            conn.execute("reset role")
+        calls = {f: n - before_calls.get(f, 0) for f, n in _calls(conn).items()}
+        reads = _rows(
+            every,
+            ("public.client_advance", "public.commission_invoice", "public.client_status_event"),
+        )
     client_calls = sum(calls.get(f, 0) for f in CLIENT_HELPERS)
     over = _set_off_over(every)
     print(
@@ -536,12 +558,75 @@ def _credit_check(migration: str, before: bool) -> str:
     return body[begin:end]
 
 
-def test_the_credit_check_is_the_same_as_before() -> None:
+def _deployed_credit_check(conn: psycopg.Connection[Any]) -> str:
+    """The same condition, of the function the database runs."""
+    body = str(
+        one(
+            conn,
+            "select prosrc from pg_proc where oid = 'private.issue_commission_documents'::regproc",
+        )
+    )
+    end = body.index(
+        " then\n    raise exception 'commission credit note: more credited than the invoice charged'"
+    )
+    return body[body.rindex("\n  if exists", 0, end) + len("\n  if ") : end]
+
+
+@pytest.mark.parametrize("plans", ["custom", "generic"])
+@pytest.mark.parametrize("statistics", ["analysed while empty", "forgotten", "the house plant"])
+def test_a_credit_note_over_several_invoices_reads_each_of_its_allocations_three_times(
+    statistics: str, plans: str
+) -> None:
+    """(M3b-3, stacked; migration 20261211090500) A credit note over the six invoices of the house plant's client, an
+    allocation per file on each: the closing check reads each allocation three times — the note's, its key's credited
+    sum, its invoice's —, whatever the number of invoices. It read all the note's allocations again for each of them
+    when the planner took them by the note's key (11,480 rows for 2,296 allocations over three invoices, the claw-back
+    run's own at volume: test_close_out_scale_integration's row 5)."""
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        _client, files, invoices = _plant_charges(
+            conn, "forgotten" if statistics == "forgotten" else "planted"
+        )
+        note, n = str(uuid.uuid4()), len(files) * len(invoices)
+        conn.execute("set local session_replication_role = replica")
+        guard = "trigger commission_credit_alloc_insert_guard"
+        conn.execute(f"alter table public.commission_credit_alloc disable {guard}")
+        conn.execute(
+            """insert into public.commission_credit_alloc (credit_note_id, line_no, original_invoice_id, account_id,
+                 tier_key, ht_minor)
+               select %s, row_number() over (), i, f, 'tout', -1 from unnest(%s::uuid[]) i, unnest(%s::uuid[]) f""",
+            (note, invoices, files),
+        )
+        conn.execute(
+            """insert into public.commission_credit_correction (credit_note_id, original_invoice_id, vat_rate, ht_minor,
+                 vat_minor, vat_pending_minor, vat_collected_minor, applied_minor, excess_minor)
+               select %s, i, 0.2, -%s, 0, 0, 0, %s, 0 from unnest(%s::uuid[]) i""",
+            (note, len(files), len(files), invoices),
+        )
+        conn.execute(f"alter table public.commission_credit_alloc enable always {guard}")
+        conn.execute("set local session_replication_role = origin")
+        if statistics == "analysed while empty":
+            _analysed_while_empty(conn, COMMISSION)
+        if plans == "generic":
+            conn.execute("set local plan_cache_mode = force_generic_plan")
+        conn.execute("create temp table _docs (id uuid) on commit drop")
+        conn.execute("insert into pg_temp._docs (id) values (%s)", (note,))
+        check = _deployed_credit_check(conn)
+        with table_reads(conn) as every:
+            refused = one(conn, f"select {check}", ())
+        reads = _rows(every, COMMISSION)
+    print(f"\n{n} allocations over {len(invoices)} invoices ({statistics}, {plans}): {reads}")
+    assert refused is False
+    assert reads["public.commission_credit_alloc"] <= 3 * n + SLACK, reads
+
+
+@pytest.mark.parametrize("migration", [THIS, STACKED])
+def test_the_credit_check_is_the_same_as_before(migration: str) -> None:
     """The earlier closing credit check and this one give the same answer over the house plant's client (FILES files x
     INVOICES invoices, allocations on half the files, beside PLANTED rows of two other clients), for credit notes
     whose allocations and corrections credit within, at, or beyond what each invoice charged each key and its HT."""
-    old, new = _credit_check(THIS, True), _credit_check(THIS, False)
-    assert "offset 0) a" in new and "offset 0) a" not in old
+    old, new = _credit_check(migration, True), _credit_check(migration, False)
+    marker = "offset 0) a" if migration == THIS else "y.allocated"
+    assert marker in new and marker not in old
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         _client, files, invoices = _plant_charges(conn, "forgotten")
         conn.execute("set local session_replication_role = replica")

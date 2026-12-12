@@ -18,7 +18,9 @@ from typing import Any
 
 import psycopg
 import pytest
+from explain_helpers import ADMIN
 from integration_helpers import DB, one
+from reads_helpers import table_reads
 
 from collectoo_worker import rate_tables
 from collectoo_worker.engine.rates import RateBook, missing_semesters
@@ -112,7 +114,7 @@ def _pairs(seed: int) -> list[tuple[date, int]]:
 def test_deadline_parity_on_10k_dates() -> None:
     pairs = _pairs(20261111)
     assert len(pairs) == N
-    with psycopg.connect(DB) as conn, conn.transaction():
+    with psycopg.connect(ADMIN) as conn, table_reads(conn, role="postgres") as reads:
         rows = conn.execute(
             """select t.n, d.encaissement_date, d.deadline, d.last_business_day,
                       d.latest_execution_date, d.alert_soon_date, d.alert_critical_date,
@@ -122,12 +124,9 @@ def test_deadline_parity_on_10k_dates() -> None:
                order by t.n""",
             ([p[0] for p in pairs], [p[1] for p in pairs]),
         ).fetchall()
-        # by key only, whatever the statistics: no sequential scan of the calendar
-        scans = conn.execute(
-            """select seq_scan, idx_scan from pg_stat_xact_user_tables
-               where schemaname = 'public' and relname = 'business_calendar'"""
-        ).fetchone()
-    assert scans is not None and scans[0] == 0 and scans[1] > 0, scans
+    # by key only, whatever the statistics: no sequential scan of the calendar
+    calendar = reads["public.business_calendar"]
+    assert calendar.seq_scans == 0 and calendar.scans > 0, calendar
     differ = []
     for (e, days), row in zip(pairs, rows, strict=True):
         d = remittance_deadline(e, days)

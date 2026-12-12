@@ -9,6 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { ClaimPolicyVersion } from "@/lib/calc/card";
+import packComponents from "@/lib/calc/pack-components.fixture.json";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 vi.mock("./calc-actions", () => ({ recordAccountEvent: vi.fn(), voidAccountEvent: vi.fn() }));
@@ -31,15 +32,15 @@ function version(v: number, from: string, claimed: string[], clause: string, wai
   };
 }
 
-/** The texts of the elements of one data-testid. */
-function lines(claim_policy: ClaimPolicyVersion[], testId: string, today = "2026-11-30"): string[] {
+/** The texts of the elements of one data-testid, on a file of the B2B pack unless named. */
+function lines(claim_policy: ClaimPolicyVersion[], testId: string, today = "2026-11-30", code = B2B, components = BOTH): string[] {
   const card = {
-    account: { id: "a", currency: "EUR", rule_pack_code: B2B, servicing_start: "2026-05-04" },
+    account: { id: "a", currency: "EUR", rule_pack_code: code, servicing_start: "2026-05-04" },
     today,
     can_act: false,
     dirty: false,
     // limitation, pre_cutoff and components: M3b-2's, as public.account_calc_card gives them
-    pack: { code: B2B, effective_from: "2019-04-26", revision: 1, state: "to_validate", limitation: [], pre_cutoff: null, components: BOTH },
+    pack: { code, effective_from: "2019-04-26", revision: 1, state: "to_validate", limitation: [], pre_cutoff: null, components },
     summary: null,
     items: [],
     events: [],
@@ -49,6 +50,8 @@ function lines(claim_policy: ClaimPolicyVersion[], testId: string, today = "2026
     creditor_terms: [],
     floor_micro: null,
     claim_policy,
+    schedule: [],
+    refused_direct_payments: [],
   } as unknown as CalcCard;
   const html = renderToStaticMarkup(createElement(CalcCards, { card }));
   return [...html.matchAll(new RegExp(`<li data-testid="${testId}">(.*?)</li>`, "g"))].map((m) =>
@@ -107,6 +110,25 @@ describe("« Conditions »: the claim policy as it applies", () => {
       `Accessoires réclamés depuis le 01/01/2026 : pénalités de retard (mandat, art. 4.2) ; ${removed("art. 7, art. 8, art. 9")}`,
     ]);
     expect(lines(rows, "calc-policy-next")).toEqual([`À partir du 15/01/2027 : pénalités de retard (mandat, art. 5) ; ${removed("art. 8, art. 9")}`]);
+  });
+
+  // M3b-3: the same on a professional loan's own components, on its file's page: two waivers on the version in force, the
+  // later one alone on the version to come, recorded after the first
+  it("cites every waiver from origin that removed a component of a professional loan", () => {
+    const code = "professional_loan.professional_credit";
+    const loan = (packComponents as Record<string, string[]>)[code];
+    const rows = [
+      version(4, "2026-01-01", ["contractual_interest"], "art. 9", "from_origin"),
+      version(3, "2027-01-15", ["contractual_interest", "contractual_indemnity", "late_interest"], "art. 5"),
+      version(2, "2026-01-01", ["contractual_interest", "contractual_indemnity"], "art. 8", "from_origin"),
+      version(1, "2026-01-01", ["contractual_interest", "late_interest", "capitalised_interest", "contractual_indemnity"], "art. 4.2"),
+    ];
+    expect(lines(rows, "calc-policy", "2026-11-30", code, loan)).toEqual([
+      "Accessoires réclamés depuis le 01/01/2026 : intérêts conventionnels échus (mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 8, art. 9) : intérêts de retard, intérêts capitalisés, indemnité contractuelle (clause pénale).",
+    ]);
+    expect(lines(rows, "calc-policy-next", "2026-11-30", code, loan)).toEqual([
+      "À partir du 15/01/2027 : intérêts conventionnels échus (mandat, art. 5) ; non réclamés depuis l'origine (renonciation, mandat, art. 9) : indemnité contractuelle (clause pénale), intérêts de retard.",
+    ]);
   });
 
   it("says of each version to come what it says of it once in force, never what the waivers did to another one", () => {

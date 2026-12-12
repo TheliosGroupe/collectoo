@@ -38,7 +38,7 @@ from typing import Any
 import psycopg
 import pytest
 from allocation_helpers import state
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one
 from remittance_helpers import (
     add_admin,
@@ -175,18 +175,6 @@ def _plant(conn: psycopg.Connection[Any], org: str) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 @pytest.fixture(scope="module")
 def estate() -> dict[str, Any]:
     """A client whose death is recorded with its notary; the notary's account confirmed by a second
@@ -245,15 +233,13 @@ def test_the_client_event_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            if user is None:
-                _as_worker(conn)
-            else:
-                _as(conn, user)
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                if user is None:
+                    _as_worker(conn)
+                else:
+                    _as(conn, user)
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             return value
 
         blockers = call(
@@ -311,14 +297,10 @@ def test_the_client_event_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR
              estate["account"])  # fmt: skip
         assert state_in(conn, estate["held"]) == "client_mandate_ended"
         # the allocation job's own gate: the file's facts with its client's mandate end
-        before = _rows(conn)
-        _as_worker(conn)
-        files = load_files(conn, org, [estate["account"]])
-        conn.execute("reset role")
-        after = _rows(conn)
-        measured["load_files (the allocation job's gate)"] = {
-            k: after[k] - before[k] for k in after if after[k] - before[k]
-        }
+        with counted(conn, WATCHED) as measured["load_files (the allocation job's gate)"]:
+            _as_worker(conn)
+            files = load_files(conn, org, [estate["account"]])
+            conn.execute("reset role")
         assert files[estate["account"]].ended_on is not None
         left = one(
             conn,

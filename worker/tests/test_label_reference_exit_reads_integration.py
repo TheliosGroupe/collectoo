@@ -29,7 +29,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one, storage
 from psycopg.types.json import Jsonb
 from remittance_helpers import paris_today
@@ -93,18 +93,6 @@ def _plant_payout_accounts(conn: psycopg.Connection[Any], org: str) -> None:
             f"alter table public.client_payout_account alter column {key} set (n_distinct = 2)"
         )
     conn.execute("analyze public.client_payout_account")
-
-
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(EXIT_WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
 
 
 def _body(file: str, marker: str) -> str:
@@ -220,16 +208,13 @@ def _exits(held: dict[str, Any], *, planted: bool) -> tuple[Reads, Reads]:
             conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, who: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            with conn.transaction():
+            with counted(conn, EXIT_WATCHED) as measured[name], conn.transaction():
                 if who is None:
                     _as_worker(conn)
                 else:
                     _as(conn, who)
                 value = one(conn, sql, params)
                 conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
             return value
 
         # exit (a): the options (class L, the payout's return), then the booking
@@ -270,12 +255,12 @@ def _exits(held: dict[str, Any], *, planted: bool) -> tuple[Reads, Reads]:
                     conn.execute(setup)
                 check = one(conn, "insert into public.payment_check_run (organization_id) values (%s) "
                                   "returning id", (org,))  # fmt: skip
-                b0 = _rows(conn)
-                conn.execute(
-                    "select private.run_remittance_runs_checks(%s, %s, %s)", (check, org, later)
-                )
-                b1 = _rows(conn)
-                nightly[label] = {k: b1[k] - b0[k] for k in b1 if b1[k] - b0[k]}
+                with counted(conn, EXIT_WATCHED) as nightly[label]:
+                    _as_worker(conn)  # (no time limit: `_as` left the API's)
+                    conn.execute(
+                        "select private.run_remittance_runs_checks(%s, %s, %s)", (check, org, later)
+                    )
+                    conn.execute("reset role")
     return measured, nightly
 
 

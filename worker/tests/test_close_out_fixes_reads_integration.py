@@ -84,9 +84,9 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one, storage
-from reads_helpers import ENTRY_VERSIONS, reads_since, table_reads
+from reads_helpers import ENTRY_VERSIONS, table_reads
 from reconciliation_helpers import pay
 from remittance_helpers import (
     add_client,
@@ -97,7 +97,7 @@ from remittance_helpers import (
 )
 from statement_helpers import bank_tenant
 from test_allocation_scale_integration import _files
-from test_client_payment_reads_integration import WATCHED, _as, _plant, _rows
+from test_client_payment_reads_integration import WATCHED, _as, _plant
 from test_client_payments_integration import NO_NETTING, REASON, _evidence, _invoice_due
 from test_matching_scale_integration import _board
 
@@ -196,28 +196,28 @@ def test_a_client_payment_reads_the_clients_opening_once_whatever_the_statistics
         conn.execute("set local plan_cache_mode = force_generic_plan")
         proof = _evidence(tenant, "client_payment_evidence")
         conn.execute("set local track_functions = 'all'")
-        before, calls_before = _rows(conn), _calls(conn)
-        _as(conn, ops)
-        paid = one(
-            conn,
-            """select public.record_client_payment(%s, %s, 'EUR', %s, private.paris_today(), %s, %s::uuid[], %s, null,
-                                                   %s, %s)""",
-            (
-                str(uuid.uuid4()),
-                client,
-                f"{(10_000 + OPEN - 1) // 100},{(10_000 + OPEN - 1) % 100:02d}",
-                proof,
-                [advance],
-                many["designation"],
-                str(10_000 + OPEN - 1),
-                REASON,
-            ),
-        )
-        conn.execute("reset role")
-        after, calls_after = _rows(conn), _calls(conn)
+        calls_before = _calls(conn)
+        with counted(conn, WATCHED) as read:
+            _as(conn, ops)
+            paid = one(
+                conn,
+                """select public.record_client_payment(%s, %s, 'EUR', %s, private.paris_today(), %s, %s::uuid[], %s,
+                                                       null, %s, %s)""",
+                (
+                    str(uuid.uuid4()),
+                    client,
+                    f"{(10_000 + OPEN - 1) // 100},{(10_000 + OPEN - 1) % 100:02d}",
+                    proof,
+                    [advance],
+                    many["designation"],
+                    str(10_000 + OPEN - 1),
+                    REASON,
+                ),
+            )
+            conn.execute("reset role")
+        calls_after = _calls(conn)
     assert [x["document_id"] for x in paid["settled"]] == [advance], paid
     calls = {f: calls_after.get(f, 0) - calls_before.get(f, 0) for f in calls_after}
-    read = {t: after[t] - before[t] for t in after if after[t] - before[t]}
     print(
         f"\nrecord_client_payment, {OPEN} open advances: calls {sorted(calls.items())}, rows read {read}"
     )
@@ -325,16 +325,6 @@ def _post_advances(conn: psycopg.Connection[Any], org: str, clients: list[str]) 
     return conn.execute("select * from private.ledger_post_set()").fetchall()
 
 
-def _ledger_account_rows(conn: psycopg.Connection[Any]) -> int:
-    return int(
-        one(
-            conn,
-            """select coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) from pg_stat_xact_user_tables
-               where relid = 'public.ledger_account'::regclass""",
-        )
-    )
-
-
 def _background(conn: psycopg.Connection[Any], n: int) -> None:
     """(planted, in the test's transaction) `n` other clients of another servicer, each with its 4670 and its 4112
     (pooled accounts outside any portfolio, no claim item) and an owner's-claim account (in a portfolio, a component:
@@ -413,9 +403,9 @@ def test_a_lot_finds_each_clients_pooled_accounts_by_its_key_whatever_the_statis
         some = clients[:: CLIENTS // LOT][:LOT]
         for trigger in STATEMENT_CHECKS:
             conn.execute(f"alter table public.ledger_posting disable trigger {trigger}")
-        before = _ledger_account_rows(conn)
-        posted = _post_advances(conn, str(org), some)
-        read = _ledger_account_rows(conn) - before
+        with counted(conn, ("public.ledger_account",)) as reads:
+            posted = _post_advances(conn, str(org), some)
+        read = reads["ledger_account"]
         for trigger in STATEMENT_CHECKS:
             conn.execute(f"alter table public.ledger_posting enable always trigger {trigger}")
         wrong = one(
@@ -558,19 +548,6 @@ def _plant_charges(conn: psycopg.Connection[Any], state: str) -> tuple[str, list
     return client, files, invoices
 
 
-def _charge_rows(conn: psycopg.Connection[Any]) -> int:
-    return int(
-        one(
-            conn,
-            """select sum(coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                          + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                                      from pg_index i where i.indrelid = t.relid), 0))
-               from (select unnest(%s::regclass[]) relid) t""",
-            (list(CHARGE_TABLES),),
-        )
-    )
-
-
 @pytest.mark.parametrize("statistics", ["planted", "forgotten"])
 def test_the_prepares_earlier_charges_are_read_by_the_clients_keys_whatever_the_statistics(
     statistics: str,
@@ -583,18 +560,19 @@ def test_the_prepares_earlier_charges_are_read_by_the_clients_keys_whatever_the_
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         client, files, invoices = _plant_charges(conn, statistics)
         conn.execute("set local plan_cache_mode = force_generic_plan")
-        conn.execute("set role postgres")  # the worker's role
-        before = _charge_rows(conn)
-        whole = conn.execute(
-            "select * from private.remittance_earlier_charges(%s::uuid[])", (files,)
-        ).fetchall()
-        whole_read = _charge_rows(conn) - before
-        before = _charge_rows(conn)
-        totals = conn.execute(
-            "select * from private.remittance_charge_totals(%s, %s::uuid[])", (client, files)
-        ).fetchall()
-        totals_read = _charge_rows(conn) - before
-        conn.execute("reset role")
+        with counted(conn, CHARGE_TABLES) as whole_reads:
+            conn.execute("set role postgres")  # the worker's role
+            whole = conn.execute(
+                "select * from private.remittance_earlier_charges(%s::uuid[])", (files,)
+            ).fetchall()
+            conn.execute("reset role")
+        with counted(conn, CHARGE_TABLES) as totals_reads:
+            conn.execute("set role postgres")
+            totals = conn.execute(
+                "select * from private.remittance_charge_totals(%s, %s::uuid[])", (client, files)
+            ).fetchall()
+            conn.execute("reset role")
+        whole_read, totals_read = sum(whole_reads.values()), sum(totals_reads.values())
         rates: dict[str, Any] = dict(conn.execute("select id::text, vat_rate from public.commission_invoice where id = any(%s::uuid[])",
                                   (invoices,)).fetchall())  # fmt: skip
     charges = FILES * INVOICES
@@ -830,13 +808,14 @@ def test_the_first_run_reads_each_pending_line_by_its_keys_whatever_the_statisti
         _plant_service_statistics(conn, statistics)
         if plan == "generic":
             conn.execute("set local plan_cache_mode = force_generic_plan")
-        before = table_reads(conn)
-        _as(conn, str(tenant["staff"]))
-        out = one(
-            conn, "select public.request_remittance_run(%s, %s, 'EUR')", (str(uuid.uuid4()), client)
-        )
-        conn.execute("reset role")
-        reads = reads_since(conn, before)
+        with table_reads(conn) as reads:
+            _as(conn, str(tenant["staff"]))
+            out = one(
+                conn,
+                "select public.request_remittance_run(%s, %s, 'EUR')",
+                (str(uuid.uuid4()), client),
+            )
+            conn.execute("reset role")
         run = conn.execute(
             "select service_from, item_count from public.remittance_run where id = %s",
             (out["run_id"],),

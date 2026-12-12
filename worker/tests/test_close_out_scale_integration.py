@@ -68,10 +68,10 @@ it.
   `ledger_post_set`'s own time in row 8.
 
 Function times come from `pg_stat_xact_user_functions` (track_functions, the superuser's session
-running the job as the worker's role); rows read from `pg_stat_xact_user_tables` (index fetches +
-sequential reads; row 5's by reads_helpers, which adds the indexes' entries and the scans):
-deterministic, whatever the cache. CLOSEOUT_* change the sizes (for a quick local run; the
-bounds are the plan's at full size)."""
+running the job as the worker's role); rows read from the executed plans (reads_helpers; row 5's
+with the indexes' entries and the scans): deterministic, whatever the cache. A job both timed and
+counted is timed first, undone, then run again under auto_explain. CLOSEOUT_* change the sizes (for
+a quick local run; the bounds are the plan's at full size)."""
 
 from __future__ import annotations
 
@@ -93,10 +93,10 @@ from typing import Any
 import psycopg
 import pytest
 from debit_helpers import return_entry
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, as_role, explained, scans_of
 from integration_helpers import DB, as_user, one, storage
 from psycopg.types.json import Jsonb
-from reads_helpers import TableReads, reads_since, table_reads
+from reads_helpers import TableReads, Tally, timed_then_read
 from reconciliation_helpers import pay
 from remittance_helpers import (
     add_admin,
@@ -526,26 +526,29 @@ def _drain_remittances(
 ) -> None:
     """The remittances queue drained (one consumer: one client's run at a time); the documents
     jobs taken off unrun (they render PDFs and touch no booking, as the scale-payouts fixture).
-    `times`: (message type, seconds) of each message handled; `reads`: (message type, its
-    transaction's reads per table: reads_helpers), read outside the timed part — the jobs then
-    run with parallel query off (SERIAL: their reads bounded, row 5)."""
+    `times`: (message type, seconds) of each message handled; `reads`: (message type, what its
+    plans read per table), the job run again to count them (reads_helpers.timed_then_read) — both
+    with parallel query off (SERIAL: their reads bounded, row 5)."""
     handle = remittances_handler(storage())
 
     def handler(payload: dict[str, Any], conn: psycopg.Connection[Any]) -> None:
         kind = str(payload.get("type"))
         if kind == "documents":
             return
-        if reads is not None:
+        if reads is None:
+            started = time.monotonic()
+            handle(payload, conn)
+            elapsed = time.monotonic() - started
+        else:
             conn.execute(SERIAL)
-        before = table_reads(conn) if reads is not None else {}
-        started = time.monotonic()
-        handle(payload, conn)
+            _, elapsed, counts = timed_then_read(conn, lambda: handle(payload, conn), "postgres")
+            reads.append((kind, counts))
         if times is not None:
-            times.append((kind, time.monotonic() - started))
-        if reads is not None:
-            reads.append((kind, reads_since(conn, before)))
+            times.append((kind, elapsed))
 
-    consumer = QueueConsumer(DB, "remittances", handler, on_dead=remittances_dead)
+    # (auto_explain, to count the reads, is the superuser's)
+    session = DB if reads is None else ADMIN
+    consumer = QueueConsumer(session, "remittances", handler, on_dead=remittances_dead)
     while consumer.poll_once():
         pass
 
@@ -571,15 +574,9 @@ def _functions(conn: psycopg.Connection[Any]) -> dict[str, tuple[int, float]]:
     return {str(r[0]): (int(r[1]), float(r[2])) for r in rows}
 
 
-def _reads(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    """This transaction's rows read so far, per table (index fetches + sequential reads)."""
-    rows = conn.execute(
-        """select schemaname || '.' || relname,
-                  coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0)
-           from pg_stat_xact_user_tables
-           where coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) > 0"""
-    ).fetchall()
-    return {str(r[0]): int(r[1]) for r in rows}
+def _rows(reads: dict[str, TableReads]) -> dict[str, int]:
+    """The rows read per table (index fetches + sequential reads), temporary tables apart."""
+    return {t: r.rows for t, r in reads.items() if r.rows and not t.startswith("pg_temp")}
 
 
 def _delta(after: dict[str, int], before: dict[str, int]) -> dict[str, int]:
@@ -612,7 +609,6 @@ def _drain_payments_measured(found: list[dict[str, Any]]) -> None:
                 "funds": "funds_after" in payload,
                 "s": time.monotonic() - started,
                 "functions": _functions(conn),
-                "reads": _reads(conn),
             }
         )
 
@@ -786,10 +782,11 @@ def _import_for_real(w: World, data: bytes, name: str) -> str:
 # ---------------------------------------------------------------------------------------------
 
 # the cover statement's probe: cover_remitted_reversals renamed and wrapped, in the measuring
-# transaction only (rolled back with it) — the time and this transaction's rows read per table
-# around the one call the debit chunk makes
-_PROBE = """
-create temp table _cover_probe (fn text, at text, ts timestamptz, rel text, n bigint);
+# transaction only (rolled back with it) — the time around the one call the debit chunk makes, and,
+# its plans logged, the statements between the two marks (_CoverReads)
+_MARK = "insert into pg_temp._cover_probe values ('{fn}', '{at}', clock_timestamp())"
+_PROBE = f"""
+create temp table _cover_probe (fn text, at text, ts timestamptz);
 alter function private.cover_remitted_reversals(uuid[], uuid[]) rename to
   cover_remitted_reversals_probed;
 create function private.cover_remitted_reversals(p_reversal_ids uuid[], p_line_ids uuid[] default
@@ -801,15 +798,9 @@ begin
   -- the cover's own posting (ledger_post_set forces every pending one immediate as it ends)
   set constraints public.ledger_entry_balanced immediate;
   set constraints public.ledger_entry_balanced deferred;
-  insert into pg_temp._cover_probe
-  select 'cover', 'before', clock_timestamp(), schemaname || '.' || relname,
-         coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) from
-           pg_catalog.pg_stat_xact_user_tables;
+  {_MARK.format(fn="cover", at="before")};
   v := private.cover_remitted_reversals_probed(p_reversal_ids, p_line_ids);
-  insert into pg_temp._cover_probe
-  select 'cover', 'after', clock_timestamp(), schemaname || '.' || relname,
-         coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) from
-           pg_catalog.pg_stat_xact_user_tables;
+  {_MARK.format(fn="cover", at="after")};
   return v;
 end $f$;
 alter function private.remitted_cover_post() rename to remitted_cover_post_probed;
@@ -817,18 +808,33 @@ create function private.remitted_cover_post()
 returns integer language plpgsql security definer set search_path = '' as $f$
 declare v integer;
 begin
-  insert into pg_temp._cover_probe
-  select 'post', 'before', clock_timestamp(), schemaname || '.' || relname,
-         coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) from
-           pg_catalog.pg_stat_xact_user_tables;
+  {_MARK.format(fn="post", at="before")};
   v := private.remitted_cover_post_probed();
-  insert into pg_temp._cover_probe
-  select 'post', 'after', clock_timestamp(), schemaname || '.' || relname,
-         coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) from
-           pg_catalog.pg_stat_xact_user_tables;
+  {_MARK.format(fn="post", at="after")};
   return v;
 end $f$;
 """
+
+
+class _CoverReads(list[dict[str, Any]]):
+    """A list for explain_helpers.explained: what the plans logged between the probe's marks read,
+    per function marked (a plan is logged as its statement ends: the marks' own among them)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.tallies = {"cover": Tally(), "post": Tally()}
+        self.on: set[str] = set()
+
+    def append(self, plan: dict[str, Any]) -> None:
+        for fn in self.tallies:
+            if plan["Query Text"] == _MARK.format(fn=fn, at="before"):
+                self.on.add(fn)
+            elif plan["Query Text"] == _MARK.format(fn=fn, at="after"):
+                self.on.remove(fn)
+        for fn in self.on:
+            for scan in scans_of(plan):
+                self.tallies[fn].add(scan)
+
 
 # run_remittance_checks without 7a's checks (its body before M2c-7a: 20261115090000 line 3710),
 # swapped into a savepoint of the measuring transaction
@@ -844,41 +850,38 @@ end $f$;
 """
 
 
-def _probe_rows(conn: psycopg.Connection[Any], fn: str) -> tuple[float, dict[str, int]]:
-    """The probe's seconds and rows read per table (temporary tables apart) around `fn`'s one
-    call."""
-    rows = conn.execute(
-        """select at, ts, rel, n from pg_temp._cover_probe
-           where fn = %s and rel not like 'pg_temp%%'""",
-        (fn,),
-    ).fetchall()
-    ts = {str(r[0]): r[1] for r in rows}
-    before = {str(r[2]): int(r[3]) for r in rows if r[0] == "before"}
-    after = {str(r[2]): int(r[3]) for r in rows if r[0] == "after"}
-    assert set(ts) == {"before", "after"}, rows[:3]
-    return (ts["after"] - ts["before"]).total_seconds(), _delta(after, before)
+def _probe_s(conn: psycopg.Connection[Any], fn: str) -> float:
+    """The probe's seconds around `fn`'s one call."""
+    ts = dict(
+        conn.execute("select at, ts from pg_temp._cover_probe where fn = %s", (fn,)).fetchall()
+    )
+    assert set(ts) == {"before", "after"}, ts
+    return float((ts["after"] - ts["before"]).total_seconds())
 
 
 def _night(
     conn: psycopg.Connection[Any], org: str, today: date, full: bool
 ) -> tuple[float, dict[str, int]]:
-    """run_advance_checks alone (a check run of its own): its seconds and rows read."""
+    """run_advance_checks alone (a check run of its own), as the worker's role: its seconds and rows
+    read."""
     run = one(
         conn,
         "insert into public.payment_check_run (organization_id) values (%s) returning id",
         (org,),
     )
-    before = _reads(conn)
-    started = time.monotonic()
-    conn.execute("select private.run_advance_checks(%s, %s, %s, %s)", (run, org, today, full))
-    elapsed = time.monotonic() - started
-    return elapsed, _delta(_reads(conn), before)
+    sql = "select private.run_advance_checks(%s, %s, %s, %s)"
+    _, elapsed, reads = timed_then_read(
+        conn, lambda: conn.execute(sql, (run, org, today, full)), "postgres"
+    )
+    return elapsed, _rows(reads)
 
 
 def _whole_nightly(conn: psycopg.Connection[Any], org: str, before_7a: bool) -> float:
-    """The servicer's whole nightly (private.run_payment_checks), in a savepoint rolled back; with
-    `before_7a`, run_remittance_checks' body before 7a's checks swapped in."""
+    """The servicer's whole nightly (private.run_payment_checks), in a savepoint rolled back, as
+    the worker's role; with `before_7a`, run_remittance_checks' body before 7a's checks swapped
+    in."""
     with conn.transaction(force_rollback=True):
+        conn.execute("set local role postgres")
         if before_7a:
             conn.execute(_BEFORE_7A)
         started = time.monotonic()
@@ -925,16 +928,23 @@ def _measure_day(w: World) -> dict[str, Any]:
             assert import_statement(conn, storage(), str(target["statement_id"])) != "skipped"
             conn.execute(_PROBE)
             conn.execute("reset role")
-            conn.execute("set local track_functions = 'all'")
-            conn.execute("set local role postgres")
-            started = time.monotonic()
-            summary = run_process_debits(conn, {"organization_id": org})
-            out["chunk_s"] = time.monotonic() - started
-            conn.execute("set constraints all immediate")
-            conn.execute("set constraints all deferred")
-            out["functions"] = _functions(conn)
-            out["cover_s"], out["cover_reads"] = _probe_rows(conn, "cover")
-            out["post_s"], out["post_reads"] = _probe_rows(conn, "post")
+            # the chunk timed, undone, then run again with its plans logged: the cover's reads
+            with conn.transaction(force_rollback=True):
+                conn.execute("set local track_functions = 'all'")
+                conn.execute("set local role postgres")
+                started = time.monotonic()
+                run_process_debits(conn, {"organization_id": org})
+                out["chunk_s"] = time.monotonic() - started
+                conn.execute("set constraints all immediate")
+                conn.execute("set constraints all deferred")
+                out["functions"] = _functions(conn)
+                out["cover_s"], out["post_s"] = _probe_s(conn, "cover"), _probe_s(conn, "post")
+            cover = _CoverReads()
+            with explained(conn, into=cover), as_role(conn, "postgres"):
+                summary = run_process_debits(conn, {"organization_id": org})
+            out["cover_reads"] = _rows(cover.tallies["cover"].per_table(conn))
+            out["post_reads"] = _rows(cover.tallies["post"].per_table(conn))
+            assert out["cover_reads"] and out["post_reads"] and not cover.on, cover.on
             out["fact_reads"] = _delta(out["cover_reads"], out["post_reads"])
             out["summary"] = summary
             covers = one(
@@ -957,9 +967,6 @@ def _measure_day(w: World) -> dict[str, Any]:
                             || 'window"}')::jsonb)""",
                 (org,),
             )
-            conn.execute("reset role")
-            conn.execute("set local track_functions = 'none'")
-            conn.execute("set local role postgres")
             today = one(conn, "select private.paris_today()")
             out["delta_s"], out["delta_reads"] = _night(conn, org, today, False)
             out["full_s"], out["full_reads"] = _night(conn, org, today, True)
@@ -969,7 +976,6 @@ def _measure_day(w: World) -> dict[str, Any]:
                 befores.append(_whole_nightly(conn, org, True))
                 afters.append(_whole_nightly(conn, org, False))
             out["nightly_before_s"], out["nightly_after_s"] = min(befores), min(afters)
-            conn.execute("reset role")
     print(
         f"\nthe day with {out['booked_runs']} booked runs (rolled back): the debit chunk"
         f" {out['chunk_s']:.1f}s"

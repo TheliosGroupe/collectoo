@@ -18,6 +18,17 @@
 -- run_payment_checks is asserted free of violations in each scenario and after the groups. Cancellation after download
 -- stays off (033 and 034 unchanged): the scenario that needs a payout cancelled after its file was handed out switches
 -- it on inside its own rolled-back subtransaction.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(10);
 

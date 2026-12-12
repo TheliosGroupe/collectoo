@@ -37,6 +37,17 @@
 -- step refuses a statement of another template (R-record).
 -- Cancellation after download stays off (033 and 034 unchanged): C, C2, D, E and H switch it on inside their own
 -- rolled-back subtransaction.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(24);
 
