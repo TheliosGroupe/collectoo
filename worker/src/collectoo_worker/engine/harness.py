@@ -13,19 +13,22 @@ override) is never validated."""
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
 
 from collectoo_worker.engine import facts as f
 from collectoo_worker.engine import schedule as sched
+from collectoo_worker.engine import value_dates
 from collectoo_worker.engine.daycount import Conventions
 from collectoo_worker.engine.numbers import euros_minor, micro_text, minor_fr, percent_micro
 from collectoo_worker.engine.rates import INDICES, RateBook, RateRow, semester_end, semester_start
 from collectoo_worker.engine.replay import Replay
 from collectoo_worker.engine.terms import terms_errors
+from collectoo_worker.engine.value_dates import Earlier
 
 SCHEMA = "golden-case/1"
 _TOP = {
@@ -98,6 +101,11 @@ class Case:
     facts: f.Facts
     rates: tuple[RateRow, ...] | None  # None: the rate tables
     expected: Mapping[str, Any]
+    #: M3b-1 follow-up review round 5 (`value_dates.choose`): the facts with each bank payment the
+    #: earlier of its booking date (`date`) and its `value_date` counts before its booking date at
+    #: that earlier date (None: no such payment), and those payments (`value_dates.Earlier`).
+    earlier: f.Facts | None = None
+    moved: tuple[Earlier, ...] = ()
 
 
 # -- reading ---------------------------------------------------------------------------------------
@@ -329,11 +337,12 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         creditor = f.CreditorTerms(
             str(ct.get("penalty_clause")), ct.get("cgv_rate_percent"), ct.get("legal_multiple")
         )
+    start = r.day(acc.get("servicing_start"), "inputs.account.servicing_start")
     facts = f.Facts(
         account_id=str(acc.get("id")),
         legal_regime=str(acc.get("legal_regime")),
         currency=str(acc.get("currency")),
-        servicing_start=r.day(acc.get("servicing_start"), "inputs.account.servicing_start"),
+        servicing_start=start,
         contract_date=r.opt_day(acc.get("contract_date"), "inputs.account.contract_date"),
         servicing_end=r.opt_day(acc.get("servicing_end"), "inputs.account.servicing_end"),
         party_public_body=acc.get("public_body"),
@@ -356,6 +365,7 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
     _check_expected(r, expected)
     if r.errors:
         raise CaseInvalid(r.errors)
+    earlier, moved = _earlier(inp.get("cash"), facts.cash, start)
     return Case(
         name,
         claim_type,
@@ -369,6 +379,8 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         facts,
         rates,
         expected,
+        replace(facts, cash=earlier) if moved else None,
+        moved,
     )
 
 
@@ -438,6 +450,7 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
         {
             "id",
             "date",
+            "value_date",
             "amount",
             "kind",
             "designation",
@@ -448,6 +461,16 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
         },
         ["id", "date", "amount"],
     )
+    # M3b-1 follow-up (brief B4): `date` is a bank payment's booking date; its `value_date`, if
+    # earlier, gives the earlier-date reading (`_earlier`, `value_dates.choose`), as engine_db's
+    # loader does
+    kind = str(x.get("kind", "payment"))
+    value = r.opt_day(x.get("value_date"), f"{w}.value_date")
+    if value is not None and kind != "payment":
+        r.fail(
+            f"{w}.value_date",
+            "a bank payment's (kind payment), never a direct payment's or a netting's",
+        )
     lines = tuple(
         (str(y.get("item")), str(y.get("component")), r.euros(y.get("amount"), f"{w}.lines"))
         for y in x.get("lines") or ()
@@ -457,13 +480,60 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
         str(x.get("id")),
         r.day(x.get("date"), f"{w}.date"),
         r.euros(x.get("amount"), f"{w}.amount"),
-        kind=str(x.get("kind", "payment")),
+        kind=kind,
         designation=tuple(x.get("designation") or ()),
-        order=str(x.get("order", "")),
+        order=_order(r, x.get("order"), f"{w}.order"),
         returned_on=r.opt_day(x.get("returned_on"), f"{w}.returned_on"),
         lines=lines,
         allocated_minor=None if allocated is None else r.euros(allocated, f"{w}.allocated"),
     )
+
+
+#: A cash `order`'s width: whole numbers compared as text sort as numbers (« 9 » before « 10 »).
+_ORDER_WIDTH = 9
+#: One to `_ORDER_WIDTH` ASCII digits (review round 3, new:harness-order-non-ascii-digits:
+#: `str.isdigit` also took superscripts and Arabic-Indic digits, which no zero-padding makes
+#: sort as their numbers).
+_ORDER = re.compile(rf"[0-9]{{1,{_ORDER_WIDTH}}}")
+
+
+def _order(r: _Reader, value: Any, where: str) -> str:
+    """A cash row's `order` among the rows of its day (the replay sorts by (day, order, id)): a
+    whole number of at most nine ASCII digits, written with leading zeros so that the replay's text
+    comparison is the numbers' (review round 2, new:harness-order-guard: as written, « 10 » came
+    before « 9 »); none, the empty text, which sorts before every order, 0 included."""
+    if value is None:
+        return ""
+    text = str(value)
+    if isinstance(value, bool) or _ORDER.fullmatch(text) is None:
+        r.fail(where, f"a whole number (0 to {10**_ORDER_WIDTH - 1}), not {value!r}")
+        return ""
+    return text.zfill(_ORDER_WIDTH)
+
+
+def _earlier(
+    rows: Any, cash: tuple[f.CashEvent, ...], start: date
+) -> tuple[tuple[f.CashEvent, ...], tuple[Earlier, ...]]:
+    """The cash of the earlier-date reading (M3b-1 follow-up review round 5, `value_dates.choose`):
+    each bank payment (kind `payment`) whose `value_date` counts it before its booking date (`date`)
+    from our servicing start (`value_dates.earlier`: the replay counts no cash before our start), at
+    that value date; the others as written. With those payments, one `value_dates.Earlier` each, in
+    the order written (none: the case has one reading)."""
+    if not isinstance(rows, list) or len(rows) != len(cash):
+        return cash, ()
+    out, moved = list(cash), []
+    for k, (row, c) in enumerate(zip(rows, cash, strict=True)):
+        if c.kind != "payment" or not isinstance(row, Mapping) or row.get("value_date") is None:
+            continue
+        try:
+            value = _day(row["value_date"])
+        except ValueError:
+            continue  # refused by `_cash` already
+        x = value_dates.earlier(c.date, value, start)
+        if x is not None:
+            out[k] = replace(c, date=value)
+            moved.append(x)
+    return tuple(out), tuple(moved)
 
 
 def _event(r: _Reader, x: Mapping[str, Any], w: str) -> f.Event:

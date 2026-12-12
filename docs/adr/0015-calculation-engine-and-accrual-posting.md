@@ -931,6 +931,371 @@ on 99dbe79 — then a mutant per fix, each killed.
   `limitation_scope` proves the scope is the text's words, not that it is the whole class (« pour les sommes dues »
   would load on L34-2); the committed scope is pinned by `test_the_statutory_figures` and the pack is TO VALIDATE.
 
+### M3b-1 follow-up (2026-12-12)
+
+Brief section C (plan `docs/design/m3b-1-followup-plan.md`), on #59's head 56a9308. One migration,
+`20261209090000_engine_dirty_nestloop.sql`, after #59's `20261208090100`.
+
+- **Dirty triggers without nested loops (B5).** plpgsql keeps a trigger statement's plan for the session; a transition
+  table has no index. A small first update cached a nested loop over `old_rows` × `new_rows`, quadratic on a later bulk
+  update: 20,000 parties' `public_body`, 1,275 ms in a fresh session, **31,191 ms** after a one-row update in the same
+  session (56a9308); 1,256 / 1,260 ms with the fix. `engine_dirty_after_party` now finds the changed parties by a hash
+  join, then reads their files by `account_party.party_id = any (…)` in a statement of its own;
+  `engine_dirty_after_confirmation` and `engine_dirty_after_billing_identity` keep their bodies; all three run with
+  `enable_nestloop = off`. On the way (B5, every read keyed): the billing identity's read of its owner's files had no
+  index and read every servicer's ownership periods; a new index `claim_ownership_period_owner_idx (owner_organization_id,
+  account_id)`, and `enable_seqscan = off` on the party's and the billing identity's functions. pgTAP `053a`: a
+  catalogue guard (no trigger function naming both of its transition tables without `enable_nestloop = off`: five
+  today, the two payment ones already had it), the three functions' exact settings, the marks of a one-row then a bulk
+  update and of a one-file then a bulk confirmation, and both reads keyed (`pg_stat_xact_user_tables`: no sequential
+  scan). Mutants killed: the party's old body, the confirmation without the setting, the index dropped, the billing
+  identity without `enable_seqscan = off`.
+- **A bank payment counts from the earlier of its booking and value dates (B4; founder question 25, default corrected
+  2026-12-04).** Every pack, B2B included, as `private.encaissement_date` (founder #2). As first built and through
+  round 4 the loader moved or held a payment by rules (never inside a netting taken back by the booking date, round 2;
+  nor inside any other rise, round 3; at the booking date when a return would give back other lines, round 4); review
+  round 5 below replaced them by a comparison of both readings (round 6: on the calculation date): the earlier date is
+  used only when the file so read claims no more than at its booking dates, else the booking dates. L441-9 I (both
+  versions read, the same sentence) dates a settlement when the funds are put at the creditor's disposal, and Cass. 1re
+  civ. 23 juin 1993 (91-14.472) when the transfer is inscribed on the beneficiary's account; neither says which of the
+  bank's two dates that is: OQ-62 stays open for counsel, the card says « à vérifier ». The ledger, the allocation job
+  and their dates are unchanged; the engine's ledger loader (`engine_db`) maps:
+  - an allocation the ledger dated at its payment's booking date, posted before the payment's first bank return of an
+    allocation, is read at `payment_day(booking, value)` (`facts.payment_day`, `engine_db.allocation_day`; since review
+    round 2, `facts.read_day`: never inside a netting of the file taken back by the booking date); every other
+    allocation keeps its ledger date (our servicing start; an allocation dated by a return; one made after a return on
+    the booking day: the money returned is never read twice). The replay clamps cash to our servicing start;
+  - a désimputation (`unalloc:`) returns the allocation at the date the engine read it at (live no day: « never
+    allocated »); a bank return (`return:`) keeps its own date, so a return on the booking day still counts the days
+    from the value date (claims less); a reversal of an allocation under any other key blocks the file
+    (`ledger_unsupported`), never guessed;
+  - one new set-based read per batch: the payments' booking and value dates and their first bank return's posting time
+    (the payment's primary key, the reversals once per batch by `payment_id = any (…)`; EXPLAIN at 50k in
+    `docs/benchmarks/engine.md`; keyed whatever the statistics only since review round 1, F4). The 50k nightly, half its
+    payments valued earlier, ran in 29.7–38.8 s against the base's 39.1 s the same hour (budget 5 minutes);
+  - a note `payment_value_date` per payment and day read earlier (its date the day the replay counts, never before our
+    start; its detail the booking date — since review round 2 « booking:value:cause »), after the replay's notes in the
+    summary row, worded on the card (since review round 2) « paiement comptabilisé le 15/06/2026, de date de valeur
+    antérieure (05/06/2026) : retenu à sa date de valeur, à vérifier (question ouverte OQ-62). »
+  The harness takes a bank payment's `value_date` (a direct payment or a netting refuses it), and golden
+  `b2b_invoice/flat-indemnity-per-invoice` gains P-A, 1 000,00 € booked 2026-06-15 and valued ten days before: F-A's
+  penalties 7,90 € instead of 9,99 € (hand-checked in exact fractions in the case's header). Tests first, seen failing
+  on 56a9308 (pure and DB): a Hypothesis ledger simulator (allocations, désimputations and bank returns over two files;
+  the engine reads each allocation between its payment's day and its ledger date, a désimputed one live no day, from
+  the booking date on what the ledger holds, never more than the payment), the golden case through the database, a
+  désimputation then a new allocation, a partial return after the booking and one on it, another key blocking, the
+  summary's note, the card's words and the E2E. Ten mutants killed (among them: the first return ignored, the
+  désimputation dated literally, the booking date kept, the harness ignoring `value_date`, the loader's notes dropped,
+  an unknown key read as a return, a later value date used, every allocation moved, the note ignoring our start).
+- **The docs quote the card's words (brief C item 3).** CALCULATION_RULES §3.3's `cgv_rate` row and design §13's
+  creditor-terms line quoted words the card never prints; both now quote it, and `card.test.ts` « the docs quote the
+  card's own words » fails on any « » quote on those lines, or on CALCULATION_RULES' new « Payment date » row, that the
+  card's functions or a card's title do not produce.
+
+### M3b-1 follow-up review round 1 (2026-12-12)
+
+One medium, three lows, each fixed and its mutant killed; F1's and F4's tests seen failing on b0f1a49 (F2 and F3
+cover code that was right). One more migration, `20261209090100_engine_payment_dates.sql`.
+
+- **F1 (medium): a payment read before a netting the ledger applied first.** B4 read a bank payment at its value date E
+  even when the ledger had applied a netting dated between E and the booking date B before allocating it: the replay
+  applied the payment first and paid F-A in full, then the netting's own lines (OQ-68) took 200,00 € from it again:
+  F-A's principal at −200,00 € and F-B left owing what the ledger says is paid (golden
+  `b2b_invoice/netting-between-value-and-booking`: 93,05 € read so, 93,44 € at the booking date). Both of the review's
+  options, each needed: (a) the loader (`engine_db.cash_days`) and the harness (by `order`) read such an allocation at
+  `facts.read_day(B, value, N) = max(E, min(B, N))`, N the latest date of a netting of the file posted before it: the
+  ledger's order kept, never after B (92,12 €, hand-checked in exact fractions in the case's header; 12-31: 95,27 €
+  against 96,64 €); (b) the replay reserves every netting's lines from its date beside the non-engine deltas
+  (`replay._reserve_nettings`, `_future_low`): a payment read earlier takes only what they leave at every later date
+  (min over t ≥ D, I6). (a) alone leaves a payment booked before a netting's date but allocated after ops applied it
+  (the credit_note_to_apply gate, a #59 hazard needing no value date) paying F-A in full; (b) alone let a payment read
+  at E with more than the file then owed leave a penalty day it could have paid (a Hypothesis search: 40,00 € against
+  39,97 €, on an amount larger than the ledger could have allocated). Tests: the golden case (34 cases), the loader's
+  date (unit and Hypothesis), the running balance (a later raise, accessories after principal, a netting returned then
+  netted again, one returned on its own day), three Hypothesis properties (100 examples each: read before a netting
+  applied first, the total is at most the booking date's and no component but the credit note's goes below zero;
+  whichever was applied first, none below zero; a netting after both dates keeps its lines), and through the database
+  (camt.053 valued before, `apply_credit_note` on the `account_detail` proposal) the golden case to the cent and a
+  payment booked before the netting's date. Mutants killed: no reservation, the loader or the harness ignoring the
+  netting, no cap at B, a netting posted after the allocation bounding it, the reservation unsorted, a netting's return
+  not giving its lines back, a same-day return kept. The reservation's clamp to our start was an equivalent mutant (the
+  replay clamps a payment's day to it): removed. The « claims less » sentences now name the netting bound
+  (CALCULATION_RULES §2 « Payment date », COMPLIANCE OQ-62, design §3.1, §18 and §19).
+- **F2 (low): the first bank return decides.** A DB test: 250,00 € returned on the booking day, the rest allocated
+  again, then 250,00 € more returned on 06-20; the allocation made after the first return keeps its ledger date, so the
+  engine never holds more than the payment's 1 000,00 € (with `max`, 1 750,00 € from 06-05 to 06-15). Mutant `max`
+  killed.
+- **F3 (low): a reversed netting or direct payment.** A unit test (`test_engine_value_date`) and a DB test
+  (`record_direct_payment`, then `ledger_reverse` of it and of a netting): each returned at its reversal's date.
+  Mutant `continue` (never returned) killed. The database-path tests of a netting's lines and of a direct payment that
+  « Left open » listed (UIO-4, UIO-5) exist now.
+- **F4 (low): the payments' read keyed whatever the statistics (B5).** `engine_db._Batch._payments` now calls
+  `private.engine_payment_dates(uuid[])` (service role only): `enable_seqscan = off`, the payment by its key, its own
+  entries by `ledger_entry_payment_idx` in a subquery fenced with `offset 0` (with statistics never analysed the plan
+  read every reversal of the database through `ledger_entry_reversal_posted_idx` and a sequential scan of
+  `ledger_entry`), the reversed entry by its key. A DB test under frozen, empty statistics: no sequential scan, no
+  other index, no live row beyond the payments' own (rows, not index entries: an updated payment keeps one per
+  version). pgTAP `053b`: the function's settings and grants. Mutants killed: no `enable_seqscan = off`, no fence.
+  `docs/benchmarks/engine.md`'s sentence corrected, EXPLAIN re-run at 50k.
+
+### M3b-1 follow-up review round 2 (2026-12-12)
+
+One medium, seven lows, each fixed and its mutant killed; the first four's tests seen failing on 1df79dc (pure and
+DB), the O3, O5 and O14 tests cover code that was right. No new migration. Plan §7.
+
+- **new:netting-bound-overrides-value-date (medium): round 1's bound (a) dropped.** `read_day(B, value, N) =
+  max(E, min(B, N))` read a payment no earlier than a netting the ledger posted before its allocation, a bound B4 does
+  not set: golden `b2b_invoice/netting-between-value-and-booking` read P on the netting's date (92,12 €) and a netting
+  dated after B on B itself. Now posting order plays no part and a netting not taken back never moves the day; the
+  reservation (b) alone keeps every item at or above zero and claims no more than B but for per-line rounding (D1:
+  the earlier date cuts a line elsewhere; 522,11 € against 522,10 € on a file without netting; round 1's properties
+  allowed none; « one cent » as written here was refuted in round 3: 3 cents with four payments read earlier, no
+  bound claimed). The golden case reads P at E: 90,80 €
+  against 93,44 € at B (12-31: 93,89 € against 96,64 €), hand-checked in exact fractions in its header. Tests: the
+  netting before, between or after the two dates, posted first or not; a Hypothesis property (with the netting posted
+  first or after, the total is the reading at E with its lines kept; the files keep the allocation within what the
+  ledger allows, and leave out a netting posted after the allocation that takes more than it left, I6); a DB test with
+  the netting dated after B (91,23 €).
+  Mutant: round 1's bound back, killed.
+- **new:reversed-netting-bounds-and-reserves (low): a netting taken back between the two dates.** Read at E, inside a
+  netting returned on R with E < R ≤ B, the payment left the netting the item it took until R, and the item owed it
+  again from R: 51,12 € against 49,39 € at B (round 1: 51,98 €). The finding's suggested fix (leave a returned netting
+  out of N) was moot once N was dropped, and reserving alone still claimed more; `facts.read_day` now reads the payment
+  at the latest such return (returns come before payments on a day): 48,74 € in new golden
+  `b2b_invoice/netting-returned-between-value-and-booking` (35 cases), conservative against B, not the least reading.
+  The loader (`engine_db.cash_days`, by the netting's reversal) and the harness (`returned_on`) feed it. Tests: seven
+  return positions × posting order (unit), the latest of two returns, a Hypothesis property over the read day, a DB
+  test (`ledger_reverse` of the netting, then P). Mutants killed: no bound, a return on the netting's own day, after
+  B, on B not bounding, the earliest return, the loader or the harness ignoring returns.
+- **new:harness-order-guard (low).** `_after_nettings` is gone (no order bounds anything). A cash `order` is a whole
+  number (0 to 999 999 999), zero-padded so the replay's text sort is the numbers' (as written, « 10 » came before « 9 »);
+  anything else (« x », 1.5, −1, true, « ») is refused. Mutants killed: orders kept as written, any order accepted.
+- **new:card-note-retained-reason (low).** The note's detail is « booking:value:cause » (`engine_db.Earlier`), the card
+  says « paiement comptabilisé le 15/06/2026, de date de valeur antérieure (05/06/2026) : retenu à sa date de valeur »,
+  or « retenu au 10/06/2026, date de reprise du dossier » (our servicing start), or « retenu au 12/06/2026, date
+  d'annulation d'une compensation du dossier » (a netting taken back), then « à vérifier (question ouverte OQ-62). »
+  A cause the page does not know shows « retenu au » the day read, never the value date. Vitest, unit, DB and E2E;
+  the docs guard covers the three. Mutants killed: cause always `value`, our start named as a netting, the detail
+  without the value date; on the card, the cause ignored, the day read shown as the value date, an unknown cause
+  called the value date.
+- **new:survivor-o3-direct-payment-bound (low).** A unit test: a direct payment between the two dates never moves the
+  day (it is neither a netting nor returned). Mutant (a direct payment read as a netting) killed.
+- **new:survivor-o5-returned-netting-reservation (low).** Running-balance test `returned_after_booking`: a netting
+  taken back after B keeps its lines from its date to its return. Mutant (skip every returned netting) killed.
+- **new:survivor-o6-harness-latest-netting (low).** The latest of two nettings taken back by B bounds (unit and
+  golden-harness tests). Mutant (`min` for `max`) killed.
+- **new:survivor-o14-forward-return (low).** A DB test: a forward reversed by a bank return (`return:`) before the
+  payment's allocation leaves the payment read at E with its note (`private.engine_payment_dates` counts returns of
+  allocations only). Mutant (no `a.entry_type = 'allocation'`) killed.
+
+### M3b-1 follow-up review round 3 (2026-12-13)
+
+Two mediums, three lows, each fixed and its mutant killed; the first finding's tests seen failing on 6722cfe (pure
+and DB) and the third's (pure), the second's text guard failing on its texts, the survivors' tests killing their
+mutants. No new migration, no new SQL read. Plan §8.
+
+- **new:bank-return-of-another-payment-between-value-and-booking (medium): a payment is never read inside any rise of
+  its file.** `read_day` was bounded by nettings taken back only: read at E inside another payment's bank return, P
+  claimed 304,69 € against 248,32 € at B (12-31: 311,75 € against 293,43 €). A rise (`facts.RISES`) is a netting taken
+  back, another payment's allocation taken back by a bank return or a direct payment taken back when the replay reads
+  that cash before P, or a delta raising an item; `facts.read_days` reads P at the latest rise it is inside (none on or
+  after its own return), settling the file's payments in the order of their returns. New golden
+  `b2b_invoice/payment-returned-between-value-and-booking`: 247,24 € (12-31: 292,33 € against 293,43 €). The card names
+  the three new causes. Loans: an instalment falling due between E and B is a rise the engine does not read yet; the
+  harness refuses a value date on a file with a schedule (Left open). Tests: unit (eight return positions, a direct
+  payment, seven deltas, the chain, any order given), a Hypothesis property against an independent oracle, golden
+  harness, DB (camt return, direct payment reversed, adjustment), vitest. Mutants killed: other payments' returns
+  ignored, every return a rise, `until` ignored (once a test listed the other payment first), a reading's base day
+  instead of its own, the readings not settled by return, deltas ignored, lowering deltas counted, direct payments
+  ignored, `<=` for `<` at the rise (`read_day` never settles: the run was stopped), a rise on the booking day left
+  out, a netting taken back on its own date made a rise, our start not clamped (in `read_day`, and in `rises_of` once a
+  test of a direct payment read at our start was added), the tie of two rises of a day named by input order (once a
+  test was added), the note never naming our start, the loader not reading bank returns, the nettings' and direct
+  payments' returns or the deltas, the harness not reading payments' returns, the schedule guard dropped, each new
+  cause missing on the card.
+- **new:rounding-excess-beyond-one-cent (medium).** The texts' one-cent bound was false: 242,89 € against 242,87 €
+  with two payments read earlier, 241,26 € against 241,23 € with four (hand-checked in exact fractions). The texts now
+  say « but for rounding » with no bound; a test pins both files, a guard rejects the old wording in the texts that
+  carried it; `ROUNDING` (1) is what the one-payment properties allow, not a bound.
+- **new:harness-order-non-ascii-digits (low).** A cash `order` is one to nine ASCII digits (`[0-9]{1,9}`): « ² », « ١٠ »
+  and « ９ » are refused. Mutant (`str.isdigit` back) killed.
+- **new:survivor-v11-v19-harness-order (low).** Ten digits refused (V11 killed); a row without an order sorts before
+  order 0 whatever the ids (V19, the empty order read as « 000000000 », killed).
+- **new:survivor-v17-note-order (low).** `_Batch._dated` with two payments read earlier, allocated in one order and read
+  in the other: the notes come by the day read (V17, unsorted, killed).
+
+### M3b-1 follow-up review round 4 (2026-12-13)
+
+One medium, one low, each fixed and its mutant killed; the first finding's tests seen failing on 3239aee (unit,
+loader, golden, harness, the round-3 property and a new one, DB), the survivors' tests pinning code that was right and
+killing their mutants. No new migration, no new SQL read. Plan §9.
+
+- **new:return-after-booking-reorders-earlier-reading (medium): a payment is read at its booking date when a return
+  would give back other lines than there.** Read at E, P comes before cash B counts before it, or cash read between E
+  and B, and takes other lines (an item not due yet bears no €40); nothing claims more while all of it stays, but a
+  return gives back the lines its cash took. P's own bank return while Q, read after it and before that return, stays
+  counted: 1 069,23 € against 1 049,56 € at B (12-31: 1 130,01 € against 1 111,13 €); the return after B of C, which B
+  counts before P: 1 557,03 € against 1 523,43 € (12-31: 1 626,07 € against 1 592,56 €); and (found by this round's
+  search) the return by B of Y, which B counts before P, while X, also counted before P at B, comes after Y there — at
+  B, P pays again the first lines Y's return gives back; read at E, Y's return leaves a hole between P's lines and
+  X's: 1 362,43 € against 1 357,46 € (12-31: 1 430,28 € against 1 425,29 €); hand-checked in exact fractions. Round
+  3's texts said « a rise on or after the payment's own return changes nothing » and that the reading claims no more
+  than B but for rounding: both untrue of these files (corrected in CALCULATION_RULES, COMPLIANCE OQ-62, design §19,
+  plan §8, PROGRESS, `facts.read_day`). `facts.read_days(…, cash=)` now holds at B (`facts.HELD`) a reading not «
+  désimputée » keyed before its key at B when other cash read after it — another payment's allocation not « désimputée
+  » (`Reading.undone`), or a direct payment; a netting keeps its lines (OQ-68) — is read before P's bank return and
+  still counted then (`own_return`), or comes before P at the booking dates and is taken back, after B or by B while
+  other such cash comes after it there (`overtakes_returned`); the readings settle again until none more is held.
+  Random searches outside Hypothesis: on 3239aee up to 40,98 € more; with `overtakes_returned` only after B (as first
+  built in this round) up to 39,31 €; with the rule as built, not a cent over 7 973 files the booking dates allocate
+  in full; a rule on the second condition alone left 1,15 €. The loader and the harness pass the direct payments.
+  **Decision: the note now covers every payment whose booking date is later than both its value date and our start,
+  whatever the day read** — its booking date included (a rise on B, or a held cause): the card says « retenu au
+  15/06/2026, sa date de comptabilisation » and why a value date was not used. New goldens
+  `b2b_invoice/returned-payment-read-at-booking` (1 049,56 €),
+  `b2b_invoice/payment-ahead-of-cash-returned-after-booking` (1 523,43 €) and
+  `b2b_invoice/payment-ahead-of-cash-returned-before-booking` (1 357,46 €); 39 cases. Tests: unit (seventeen return
+  positions, a direct payment, a netting, a désimputée payment, the chain), loader (round 2's « a direct payment taken
+  back between the two dates never moves the payment » corrected: held at B when another comes after it), harness, the
+  round-3 property (P taken back too), a new property (several payments read earlier among direct payments and
+  corrections, any of them taken back, on files the booking dates allocate in full), DB (the three goldens through the
+  database, camt returns auto-linked), vitest (`facts.HELD` worded). Mutants killed (32 of 33): each condition of
+  `own_return` and `overtakes_returned` dropped, loosened (`≥` for `>`, any return, after B only) or reversed, their
+  priority swapped, readings after P not required, a désimputée payment or a netting counted, a direct payment not,
+  one settle only, a held reading read at a value date or bearing no rise; the loader dropping `cash` or `undone`, the
+  harness dropping `cash`; the note on the old rule or on unclamped dates; V3, V9, V10, V14, V18 (both arguments),
+  V20, V21. One survivor is equivalent: the note's `r.undone` test dropped — the loader gives a désimputée allocation
+  its own read day as return day, which `back_on <= day` already skips. **Limit written, not fixed (it predates this
+  round and has no return in it):** the earlier date claims no more than B but for rounding on a file the booking
+  dates allocate in full, as the ledger allocates a payment; a correction dated after a payment that lowers the file
+  below it leaves part of the payment unallocated (an overpayment), and there it is not bounded — 1 000,00 € due
+  05-01, 600,00 € booked 07-15 valued 07-11, lowered by 500,00 € on 07-17: 0,68 € against 0,23 €, with 44,82 €
+  unallocated against 43,92 € (CALCULATION_RULES §2 « Payment date »; founder question).
+- **new:survivors-v3-v9-v10-v14-v18-v20-v21 (low).** Each now has a killing test: the `payment_returned` rise keyed by
+  the reading's unclamped day (V3) and `at = day` in `read_days` (V21) — our start 06-01, P (order 1) and Q (order 2,
+  valued 05-25, taken back 06-12) both counted from 06-01: P stays at its value date; the loader dropping « posted
+  before the payment's first return » (V9) — an allocation posted after the payment's first return elsewhere keeps
+  its date; any reversal read as a bank return (V10) — a « désimputée » allocation is no return; the loader (V14) or
+  the harness (V18) not passing our start — a direct payment of 04-10 (order 2) taken back 06-10 is counted from our
+  start after P (order 1): no rise of P's; the schedule guard reading the first cash row only (V20) — a value date on
+  the second row is refused.
+
+### M3b-1 follow-up review round 5 (2026-12-13)
+
+Two mediums and two lows (the round-4 verifier's open verdicts), all fixed, tests first, each fix's mutant re-planted
+and killed; an orchestrator directive asked for the bound by construction instead of one more shape. No migration, no
+new SQL read; the 50k nightly 28.3 s (budget 300 s). Plan §10, with the runs.
+
+- **new:return-after-booking-reorders-earlier-reading (medium; open since round 4): fixed by construction.** Round 4's
+  rules missed a fourth shape — C counted before P in both readings, taken back after P's booking date: 50 528,24 €
+  against 50 526,25 € (golden `b2b_invoice/cash-counted-first-returned-after-booking`, hand-checked in exact
+  fractions). **Decision: the earlier-date reading is used only when it claims no more on every day** (replaced in
+  review round 6: on the calculation date). A file with a payment its value date counts before its booking date (from
+  our start) is replayed twice — those payments at their
+  value dates (`Loaded.earlier`, `Case.earlier`), every payment at its booking date (the reference) — and
+  `value_dates.choose` keeps the earlier-date reading only if `first_over` finds no day from our servicing start to
+  `through` where its total claim exceeds the booking-date reading's, to the cent (`Replay.daily`, the claim of each
+  day filled in the replay's own loop, checked against replays through each day); otherwise the whole file at its
+  booking dates, the card saying so once (`payment_booking_date`: the first such day, both claims, the currency). A
+  file with no such payment is replayed once; a file blocked as a whole has no figure either way. **Decision: this
+  departs from question 25's literal rule** where the earlier date would claim more (PROGRESS « Decisions »); question
+  25's premise, « claims less », is checked instead of assumed. **Decision: rounds 1 to 4's rules are removed** —
+  `facts.read_day`, `read_days`, `_held`, `Rise`, `RISES`, `HELD`, `Reading` (with `undone`), `rises_of`, the harness's
+  `_read_days` and its schedule guard, the card's seven causes. Each moved (`netting_returned`, round 2;
+  `payment_returned`, `direct_payment_returned`, `raised`, round 3) or held (`own_return`, `overtakes_returned`, round 4)
+  a payment in a shape where the earlier date claims more; each such golden now claims more on a named day read
+  earlier and is read at its booking dates (49,39 € instead of round 2's 48,74 €; 248,32 € instead of round 3's
+  247,24 €; round 4's three figures unchanged), as are the rounding cents (242,89 € against 242,87 €), an overpayment
+  and an instalment falling due between the two dates (the schedule guard's reason; 18 021,97 € against 17 096,62 €).
+  A désimputée allocation is never moved (it takes nothing either way): `undone` is not needed. Evidence that the
+  simpler rule costs the debtor nothing in aggregate: on 1 849 random files with a payment read earlier (plain,
+  tie-heavy, netting and late-correction generators), the earlier dates with the comparison claimed less than round
+  4's rules with the comparison on 534 files (9 112,44 € in all), more on 81 (405,15 €); round 4's rules alone claimed
+  more than the booking dates on some day on 23. Tests: goldens (40 cases; 8 fail on b53d41d), units of `choose`,
+  `first_over`, `earlier`, `cash_days`, the job's and the harness's replays, Hypothesis properties (the reading used
+  against the booking dates on every day, exactly, and equal to the earlier-date reading whenever it claims no more,
+  over files with returns, nettings, corrections, direct payments, tie-heavy days; `daily` against replays), DB tests
+  through the job and the summary, vitest. Mutants: 37 planted (`first_over`, `choose`, `earlier`, `Replay.daily`,
+  `cash_days`, the harness, the golden runner, the job, the card), 37 killed (plan §10).
+- **new:overpayment-earlier-date-gap-understated (medium): question 26 rewritten, the file read at its booking
+  dates.** Question 26 told the founder « a few cents »; the gap is the interest on the principal a correction takes
+  away, over the days between the two dates, without bound (+339,04 € on a 100 000,00 € file: 395,55 € against 56,51 €
+  at 08-31, with 678,08 € more to refund). Such a file claims more from 07-31 and is now read at its booking dates.
+  **Decision: the comparison takes the claim alone.** The money a reading leaves unallocated is refunded to the payer
+  (M2b: an overpayment is never passed to the client), never set against the claim the card shows; netting it would let
+  the claim shown exceed the booking dates' (by 339,04 € here). Questions 25 and 26 do not settle it: founder question
+  27, default the claim alone (never more than the booking dates on any day), built; (b) the net position.
+- **new:survivors-x2-x4-x5-x9-x14-x18 (low): the code is removed.** They survived in `facts._held`, the readings' keys
+  and the note's skip; none of it remains. The note now names each payment the earlier-date reading moves (bank
+  returns come on or after the booking date, so none is live for no day; a désimputée one is not moved).
+- **new:netting-property-filter-misses-mid-history-overdraw (low).** `_ledger_allows` read the balances on `as_of`
+  only; it now refuses a history whose invoice principal is below zero at the end of any day. The finding's seed draws
+  other files here; the shape is pinned (N on P's booking day, posted after P, taken back 07-07: F-0 at -36,60 €;
+  round 4's property failed on it). The value-date properties pass at 3 000 examples with random seeds.
+- **Not a finding (round 4's verifier), a precondition of M3c-1:** a netting dated on the day a payment is counted at
+  its value date, applied after it that day, is not reserved from it (`replay._future_low` counts later dates only);
+  unreachable while the ledger's allocations take principal only, reachable once M3c-1 posts accruals (PROGRESS
+  « Next », plan §10).
+- **The seed-43955 case** was not kept with the finding; its mechanism is the counterexample's, pinned by the golden
+  above, and the tie-heavy property searches it on every run.
+
+### M3b-1 follow-up review round 6 (2026-12-14)
+
+One medium and four lows (the round-5 verifier's verdicts), all fixed, tests first, each fix's mutant re-planted and
+killed (23 planted, 23 killed); nothing left open. No migration, no new SQL read; the 50k nightly 31.1 s (budget
+300 s). Plan §11, with the runs.
+
+- **new:booking-fallback-claims-more-today-than-the-earlier-date (medium): the readings are compared on the calculation
+  date.** Round 5 kept the booking dates for the whole file when the earlier dates claimed more on ANY day from our
+  start, even a cent months before, so the figure given on the calculation date could exceed the earlier dates' claim
+  that day — question 25's default — by far: golden `b2b_invoice/earlier-dates-claim-more-before-the-calculation-date`
+  (round 3's file with F-C, 100,00 € due 10-15; hand-checked in exact fractions in its header) claims more at the
+  earlier dates from 07-14 to 09-30 (at most 4,55 €) and less from 10-01 (F-B, paid before it falls due, owes no €40):
+  round 5 showed 435,15 € on 12-31 where the earlier dates claim 398,99 €; the verifier's file, 103,10 € more.
+  **Decision: `value_dates.choose` compares the two readings' total claims on the calculation date** (`compare`, the
+  replays' `through`), the earlier dates on a tie; the figure given is the lower of the two readings' claims that day,
+  never more than either, and each day's figures come from a replay through that day, so the reading used can change
+  from one calculation date to the next (M3c-1, which posts, reads it per posting date: PROGRESS « Next »).
+  `Replay.daily` and `first_over` are removed (nothing reads a past day's claim); `compare` refuses two readings of
+  other dates or of other computability. The booking-date note is dated on the calculation date, both claims that day.
+  The six goldens read at their booking dates keep their figures, their notes now dated on their `as_of` (each earlier
+  figure that day hand-checked in its header); Hypothesis draws the calculation date (any day from our start to
+  12-31) and checks the figure is the lower of both readings' that day, exactly; a DB test reads the new golden's file
+  on 08-31 (booking dates) and 12-31 (value date). Questions 25 and 27, COMPLIANCE OQ-62, CALCULATION_RULES §2 and
+  §6b, design §3.1, §18, §19 and the plan say the calculation date; PROGRESS « Decisions » records the change.
+- **new:scale-test-asserts-every-valued-payment-read-earlier (low).** A file falls back to its booking dates on
+  rounding alone (the verifier: 11 295,89 € against 11 295,88 € on 11-03), so the 50k test's `valued == allocated` was
+  randomly red. It now counts the payments `payment_value_date` notes and those each `payment_booking_date` note counts
+  (`valued + fallback == allocated`), each fallback note dated on its summary's day with the earlier date's claim the
+  higher and none from our start; its docstring and docs/benchmarks/engine.md say so.
+- **new:fallback-note-says-value-date-when-start-was-read (low).** The booking-date note's detail gains a fifth field,
+  the payments the earlier reading counts from our servicing start (cause `start`): « count:earlier:booked:currency:
+  starts ». The card says « à sa date de valeur » only when it is 0, « à la date de reprise du dossier, postérieure à sa
+  date de valeur » when all are, « à leur date de valeur ou, si elle est postérieure, à la date de reprise du dossier »
+  otherwise or when it cannot read the count (round 5's rows had none).
+- **new:survivor-card-negative-claim-figures (low).** A vitest pins a file in credit's figures in the note
+  (`1:-1200:-1300:EUR:0`); the verifier's mutant M-W4 (`/^\d+$/`) is killed.
+- **new:e2e-header-says-value-date-always-lowers-charges (low).** The header of `file-calculation.spec.ts`'s value-date
+  test now says the value date is used when, so read, the file claims no more on the calculation date; a guard
+  (`test_no_text_states_round_5_s_comparison_on_every_day`) refuses round 5's every-day wording and « charges the lower
+  » in the texts that state today's rule.
+
+### M3b-1 follow-up review round 7 (2026-12-14)
+
+One medium and three lows (the round-6 verifier's verdicts), all fixed, tests first, each mutant re-planted and killed;
+nothing left open. No code change, no migration, no new SQL read. Plan §12, with the runs.
+
+- **new:q27-refund-direction-inverted (medium):** PROGRESS question 27 (a) got the refund's direction wrong (round 6
+  said the opposite): the booking dates leave less of the payment to refund (question 26's file: 7 989,87 € against
+  8 667,95 € at the value date). Text corrected; guard `test_no_text_says_the_booking_dates_leave_more_to_refund`.
+- **new:survivor-booking-note-currency (low):** the `payment_booking_date` note's currency is pinned for USD and CHF
+  files (a unit test, and the verifier's USD file: « 1:16151:5384:USD:1 », hand-checked in exact fractions); V6 killed.
+- **new:survivor-job-drops-moved-payments (low):** `jobs.engine._replay` tested with two payments counted earlier
+  (two value-date notes; a booking-date note counting 2, both files hand-checked) and a DB test through the job; V15
+  killed by both.
+- **new:survivor-card-booked-figure-guard (low):** vitest details with an unreadable booking-date claim show no
+  figures; C5 killed.
+
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
@@ -1034,7 +1399,12 @@ on 99dbe79 — then a mutant per fix, each killed.
   file (founder question 9). The start of an operator's invoice issued later than its contract's billing period (Cass.
   com. 4 déc. 2024 « … sous réserve du respect … de la fréquence d'émission des factures … ») stays OQ-105's
   sub-question: the line counts from the due date the file holds.
-- M3b-1 review round 1 (UIO-4, UIO-5): three mappings still have no DB-path test — a netting's lines, a direct
-  payment (both written by the worker's payment jobs) and an engine entry blocking its file (`ledger_unsupported`;
-  no engine entry exists before M3c-1) — nor the summary's « autres sommes » with an unclassified amount (no B2B rule
+- M3b-1 review round 1 (UIO-4, UIO-5): ~~a netting's lines and a direct payment have no DB-path test~~ (built with the
+  M3b-1 follow-up review round 1, F1 and F3); an engine entry blocking its file (`ledger_unsupported`; no engine entry
+  exists before M3c-1) still has none, nor the summary's « autres sommes » with an unclassified amount (no B2B rule
   posts one). Default: each with M3c-1, the first slice that posts from the engine and reads them back.
+- ~~M3b-1 follow-up review round 3: a loan's instalment falling due between a payment's value and booking dates is a
+  rise (`replay._not_yet_due` holds its capital back until then: 18 021,97 € read at E against 17 096,62 € at B on a
+  probe), which `facts.read_days` does not read; the harness refuses a value date on a file with one.~~ Built by
+  construction in review round 5: such a file claims more on some day read earlier and is read at its booking dates;
+  the guard is lifted.
