@@ -1,0 +1,38 @@
+# M3b-2 review round 4 (new:claim-runs-seller-and-from-date-mutants-survive, mutant V12), on the COMMITTED pack (TO
+# VALIDATE): the claim policy claims legal interest from 2026-03-01 (version 1), then nothing from 2026-06-01 with a
+# waiver from that date (version 2, `waiver: from_date`). Only a waiver « depuis l'origine » reaches back (design §5.2:
+# « the only retroactive instruction »; rules.claims): a waiver from a date is prospective, as a version without one
+# (`pack-claim-policy-stops`). The notice, recorded with its document, was received on 2026-03-20, after the invoice's
+# due date: legal interest from the next day (C. civ. 1231-6), each day claimed by the version in force that day, so
+# from 2026-03-21 to 2026-05-31 only:
+#   2026-03-21 → 2026-06-01, 72 days: 480,00 × 2,62 % × 72/365 = 113 184/45 625 = 2,48074… → 2,48.
+#   Total 480,00 + 2,48 = 482,48 €. The fact form says « comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le
+#   mandat à partir du 01/06/2026 » (card.ts claimRuns), never « rien n'est calculé ».
+schema: golden-case/1
+case: pack-claim-policy-waiver-from-date
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; M3b-2 review round 4 (new:claim-runs-seller-and-from-date-mutants-survive); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480L, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-L, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-L, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-L, kind: formal_notice, date: 2026-03-20, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+    - {from: 2026-06-01, claimed: [], waiver: from_date, version: 2}
+expected:
+  lines:
+    - {item: FAC-L, component: legal_interest, from: 2026-03-21, to: 2026-06-01, days: 72, base: "480.00", rate: "2.62", amount: "2.48"}
+  charges: []
+  totals: {principal: "480.00", interest: "2.48", indemnity: "0.00", total: "482.48"}
+  statuses: []
+  limitation:
+    - {item: FAC-L, kind: prescription, ref: l218_2, from: 2026-01-10, date: 2028-01-10, uninterrupted: 2028-01-10}
+    - {item: FAC-L, kind: prescription, ref: cpce_l34_2, from: 2026-02-10, date: 2027-02-10, uninterrupted: 2027-02-10}

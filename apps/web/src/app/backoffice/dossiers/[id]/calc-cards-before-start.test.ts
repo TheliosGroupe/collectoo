@@ -1,7 +1,8 @@
 /**
  * M3b-1 follow-up (found in M3b-2's review rounds 10 and 11): « Conditions » of a file says once, from the claim-policy
  * version in force at our servicing start, what is counted before it — the components the file's pack computes, as the
- * engine claims them (before-start.fixture.json, held to the loader and rules.claims by worker/tests/test_card_wiring.py).
+ * engine claims them (before-start.fixture.json, held to the loader and rules.claims by worker/tests/test_card_wiring.py; the
+ * B2B pack, or the case's own: M3b-2's consumers' invoices).
  * Each version's line said « ; avant la reprise, depuis leur point de départ légal » whenever that version claimed from
  * the legal start: a version from after our start, components no pack computes, or a file with no pack.
  */
@@ -9,7 +10,8 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import cases from "@/lib/calc/before-start.fixture.json";
-import { type ClaimPolicyVersion, beforeStartWords } from "@/lib/calc/card";
+import { type ClaimPolicyVersion, type PreCutoff, beforeStartWords } from "@/lib/calc/card";
+import packComponents from "@/lib/calc/pack-components.fixture.json";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: () => undefined }) }));
 vi.mock("./calc-actions", () => ({ recordAccountEvent: vi.fn(), voidAccountEvent: vi.fn() }));
@@ -18,6 +20,9 @@ const { CalcCards } = await import("./calc-cards");
 type CalcCard = import("./calc-cards").CalcCard;
 
 const B2B = "b2b_invoice.commercial_b2b";
+const COMPONENTS: Record<string, string[]> = packComponents;
+/** the committed packs' (both rule_packs/ files), as public.account_calc_card gives it */
+const PRE_CUTOFF: PreCutoff = { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true };
 const START = "2026-05-04";
 const HEAD = "Avant la date de reprise (04/05/2026) : ";
 const BOTH = "pénalités de retard, indemnité forfaitaire pour frais de recouvrement";
@@ -72,8 +77,17 @@ const WORDS: Record<string, string> = {
   "a-waiver-removes-and-leaves-only-ones-the-pack-does-not-compute": `${ONLY} (ce barème ne calcule aucun des accessoires réclamés avant elle : mandat, art. 4.2).`,
   "a-waiver-removes-one-from-a-version-that-claims-none-of-the-days": `${ONLY} (non réclamés avant elle : mandat, art. 4.2).`,
   "a-waiver-removes-the-days-of-a-version-that-claims-nothing": `${ONLY} (aucun accessoire réclamé à cette date : mandat, art. 4.2).`,
+  "a-consumers-invoice": `intérêts au taux légal, ${LEGAL} (mandat, art. 4.2).`,
+  "a-consumers-invoice-the-b2b-components": `${ONLY} (ce barème ne calcule aucun des accessoires réclamés avant elle : mandat, art. 4.2).`,
+  "a-consumers-invoice-billed-by-the-seller": `${ONLY} (déjà facturés par le cédant : intérêts au taux légal).`,
+  // the follow-up's third round on a consumer's file: every waiver that removed legal interest is cited, never one that
+  // removed only a component this pack does not compute (the €40 of art. 8 in the second); nothing left at all, both are
+  "a-consumers-invoice-two-waivers-remove-legal-interest": `${ONLY} (ce barème ne calcule aucun des accessoires restant réclamés avant elle : mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 8, art. 9) : intérêts au taux légal.`,
+  "a-consumers-invoice-the-portfolios-waiver-after-the-files-version": `${ONLY} (ce barème ne calcule aucun des accessoires restant réclamés avant elle : mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 9) : intérêts au taux légal.`,
+  "a-consumers-invoice-two-waivers-remove-all": `${ONLY} (aucun accessoire réclamé à cette date : renonciation depuis l'origine, mandat, art. 8, art. 9).`,
 };
 const LABEL: Record<string, string> = {
+  legal_interest: "intérêts au taux légal",
   late_penalty: "pénalités de retard",
   b2b_flat_indemnity: "indemnité forfaitaire pour frais de recouvrement",
 };
@@ -85,7 +99,10 @@ function conditions(o: { claim_policy: ClaimPolicyVersion[]; pack?: string | nul
     today: "2026-11-30",
     can_act: false,
     dirty: false,
-    pack: code === null ? null : { code, effective_from: "2019-04-26", revision: 1, state: "to_validate" },
+    pack:
+      code === null
+        ? null
+        : { code, effective_from: "2019-04-26", revision: 1, state: "to_validate", limitation: [], pre_cutoff: PRE_CUTOFF, components: COMPONENTS[code] },
     summary: null,
     items: [],
     events: [],
@@ -109,19 +126,28 @@ describe("« Conditions »: the days before our start, said once", () => {
   });
 
   it.each(cases)("says what the engine counts before our start: $case", (c) => {
-    const words = beforeStartWords({ pack_code: B2B, servicing_start: START, claim_policy: c.rows, seller_included: c.seller_included });
+    const pack = c.pack ?? B2B;
+    const words = beforeStartWords({
+      code: pack,
+      limitation: [],
+      servicing_start: START,
+      claim_policy: c.rows,
+      pre_cutoff: PRE_CUTOFF,
+      seller_included: c.seller_included,
+      components: COMPONENTS[pack],
+    });
     expect(words).toBe(HEAD + WORDS[c.case]);
     const said = words?.includes(LEGAL) ? words.slice(HEAD.length, words.indexOf(`, ${LEGAL}`)) : "";
     expect(said).toBe(c.counted.map((x) => LABEL[x]).join(", "));
-    const text = conditions({ claim_policy: c.rows, seller: c.seller_included });
+    const text = conditions({ claim_policy: c.rows, pack, seller: c.seller_included });
     expect(text).toContain(`|${HEAD}${WORDS[c.case]}|`);
     // once: no version's own line says it
     expect(text.split("avant la reprise").length + text.split("Avant la date de reprise").length).toBe(3);
     expect(text.split(LEGAL).length - 1).toBe(c.counted.length > 0 ? 1 : 0);
   });
 
-  it("says nothing of it without a pack that counts days before our start, or without that start", () => {
-    for (const o of [{ pack: null }, { pack: "loan.other" }, { start: null }]) {
+  it("says nothing of it without a pack, or without that start", () => {
+    for (const o of [{ pack: null }, { start: null }]) {
       const text = conditions({ claim_policy: cases[0].rows, ...o });
       expect(text).toContain(`Accessoires réclamés depuis le 01/01/2026 : ${BOTH} (mandat, art. 4.2).`);
       expect(text).not.toMatch(/avant la (date de )?reprise|point de départ légal/i);

@@ -38,7 +38,8 @@ function lines(claim_policy: ClaimPolicyVersion[], testId: string, today = "2026
     today,
     can_act: false,
     dirty: false,
-    pack: { code: B2B, effective_from: "2019-04-26", revision: 1, state: "to_validate" },
+    // limitation, pre_cutoff and components: M3b-2's, as public.account_calc_card gives them
+    pack: { code: B2B, effective_from: "2019-04-26", revision: 1, state: "to_validate", limitation: [], pre_cutoff: null, components: BOTH },
     summary: null,
     items: [],
     events: [],

@@ -68,7 +68,7 @@
       "additionalProperties": false,
       "required": ["by_claim_policy", "base", "skip_if_seller_included"],
       "properties": {
-        "by_claim_policy": {"type": "boolean"},
+        "by_claim_policy": {"const": true, "description": "Days before our servicing start are claimed only through the claim policy (design §8.5, rules.claims): the one meaning built; no reader gives false one, so it is refused (M3b-2 review round 4)."},
         "base": {"const": "cutoff_principal"},
         "skip_if_seller_included": {"type": "boolean"}
       }
@@ -499,6 +499,7 @@
     "limitationAnchor": {
       "enum": [
         "item.due_date",
+        "item.issue_date",
         "acceleration",
         "first_unregularised_incident_computed",
         "non_payment_after_termination"

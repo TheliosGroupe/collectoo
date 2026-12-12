@@ -20,7 +20,7 @@ type Doc = { id: string; file_name: string | null };
 
 /**
  * M3a-3 (design §13, D3): « Accessoires réclamés » of one mandate (R124-3 1° « […] avec l'indication distincte des
- * différents éléments de la ou des créances […] »). What the mandate claims, in words, and for an admin a form with one
+ * différents éléments de la ou des créances à recouvrer […] »). What the mandate claims, in words, and for an admin a form with one
  * explicit choice per component — « Réclamé » or « Non réclamé », none pre-selected — the treatment before our cut-off,
  * the mandate's clause and document, from tomorrow at the earliest (a choice never re-allocates earlier payments).
  */

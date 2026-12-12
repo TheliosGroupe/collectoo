@@ -196,6 +196,28 @@ describe("« Accessoires réclamés » rendered (review round 9)", () => {
     days.forEach((day, i) => expect(nextBlocks(render(rows, day)).map((b) => b.slice(1)), day).toEqual(inForce.slice(i + 1)));
   });
 
+  // the follow-up's sixth round on this slice's own row: a consumer's invoice counts legal interest before our start, a
+  // business one the penalties, so two versions that both claim those days may differ on the kinds of invoice they name
+  it("says of each version, in force or to come, the kinds of invoice its own days before our start count for", () => {
+    const legal = { pre_cutoff: "from_legal_start" };
+    const rows = [
+      row(4, "2027-09-01", ["legal_interest", "late_penalty"], "art. 4", legal),
+      row(3, "2027-06-01", ["legal_interest", "late_penalty"], "art. 3"),
+      row(2, "2027-03-01", ["late_penalty"], "art. 2", legal),
+      row(1, "2026-01-01", ["legal_interest"], "art. 1", legal),
+    ];
+    const head = "Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : ";
+    const consumers = "pour les factures de particuliers, intérêts au taux légal, seulement depuis une mise en demeure prouvée ; ";
+    const business = "pour les factures professionnelles, pénalités de retard, depuis leur point de départ légal ; ";
+    const rest =
+      "pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant. Intérêts et pénalités portent sur le principal à la date de reprise ; un accessoire déjà facturé par le cédant n'est pas recalculé.";
+    const days = [head + consumers + rest, head + business + rest, BEFORE, head + business + consumers + rest];
+    ["2026-12-20", "2027-03-01", "2027-06-01", "2027-09-01"].forEach((day, i) => {
+      const html = render(rows, day);
+      expect([current(html), ...nextBlocks(html)].map((lines) => lines.at(-1)), day).toEqual(days.slice(i));
+    });
+  });
+
   // review round 10 (new:conditions-pre-start-words-not-from-the-version-at-start): the engine reads a file's days before
   // its servicing start from the version in force AT that start, so a version's « avant la date de reprise » choice
   // concerns the files taken over while it is in force, on the page's lines (BEFORE above) and in the form (below)
@@ -208,7 +230,7 @@ describe("« Accessoires réclamés » rendered (review round 9)", () => {
 });
 
 const HELP =
-  "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant. Intérêts et pénalités portent sur le principal à la date de reprise ; un accessoire déjà facturé par le cédant n'est pas recalculé.";
+  "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour les factures de particuliers, intérêts au taux légal, seulement depuis une mise en demeure prouvée ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant. Intérêts et pénalités portent sur le principal à la date de reprise ; un accessoire déjà facturé par le cédant n'est pas recalculé.";
 
 describe("« Accessoires réclamés » rendered: the choice before our start", () => {
   // the option said « Oui : factures professionnelles depuis le point de départ légal […] ; factures de particuliers

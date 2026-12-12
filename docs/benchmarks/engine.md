@@ -272,3 +272,45 @@ The one new kind of read, on the database those runs left (50,000 files, 100,500
 - the bank's codes of the 50 lines shown: `bank_transaction_pkey`, 50 rows, 58 buffers, 4.7 ms (51 of them read from
   disk);
 - the summary job's chunk of 2,000 files among 150,000 marks: 2,061 buffers, 2.6 ms.
+
+## M3b-2 B2C pack (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's per-file work only — `limitation.dates` drops the tape's facts once per
+file (a list comprehension) and skips credit notes; `summary_row` turns an interest stream blocked for want of its
+notice into a note (one pass over the replay's statuses). No new read in the loader or the nightly. The committed B2C
+pack's row is read only for a chunk holding B2C files (`engine_db.load_packs` reads the chunk's pack codes).
+
+| Run (2026-12-12, 14:25) | Confirmation of 50,000 files | Nightly | Second nightly |
+|---|---|---|---|
+| This slice (`test_engine_summary_scale_integration.py`, the B2B world with half its payments valued earlier) | 20.2 s | **31.9 s** (marking 0.27 s, 27 messages) | 29.1 s (marking 0.38 s) |
+| Review round 1 (18:44; `first_day` reads whether a notice lacks its receipt, one pass over the notices it already holds) | 20.7 s | **31.1 s** (marking 0.25 s, 27 messages) | 28.5 s (marking 0.35 s) |
+| Review round 2 (2026-12-13, 03:11; the chunk read with `enable_sort = off` and the (organization_id, account_id, stamp) index, the follow-up's migration `20261209090200` since 2026-12-28) | 19.5 s | **26.8 s** (marking 0.27 s, 27 messages) | 26.9 s (marking 0.33 s) |
+| Rebased on the M3b-1 follow-up's review round 5 (2026-12-14, 14:06; its two readings of a file with a payment valued earlier, this slice's notice notes; no new read; the VM loaded by other sessions, load average 12–15 on 4 vCPU) | 17.6 s | **25.9 s** (marking 0.27 s, 27 messages; 240 valued payments noted, each allocated) | 26.7 s (marking 0.29 s) |
+| Review round 7 (2026-12-14, 18:57; `rules.claims` reads each waiver from origin against every version, a handful a file, and the loader gives each version its scope: no new read; stack B's integration suite ran on the same 4 vCPU meanwhile) | 47.7 s | **34.3 s** (marking 0.72 s, 27 messages; 50,000 « ok », 235 payments noted at their value date, each allocated) | 41.4 s (marking 0.34 s) |
+| Review round 8 (2026-12-20, 13:04; a waiver from origin is no version of its own in `rules.claims` and never sets a scope's first day in the loader's chain: a few list comprehensions a file, no new read; stack B's pgTAP and integration suites and other sessions' tests ran on the same 4 vCPU meanwhile) | 23.9 s | **37.2 s** (marking 0.46 s, 27 messages; 50,000 « ok », 234 payments noted at their value date, each allocated) | 34.5 s (marking 0.54 s) |
+| On the follow-up's final head (2026-12-28, 03:30 UTC; the follow-up's review rounds 6 to 13 and its chunk read under this slice, whose own lines are the ones reviewed; no new read; load average 7.5 to 8.2, other sessions' suites on the same 4 vCPU) | 60.1 s | **48.8 s** (marking 0.75 s, 27 messages; 50,000 « ok », 240 payments noted at their value date, each allocated, none read at its booking date) | 45.2 s (marking 1.39 s) |
+| Second step, on `7fd4cb9` (2026-12-28, 18:17 UTC; the follow-up's loader keeps a waiver from origin whatever its day: one more test per claim-policy row it already read, no new read; load average 4.2 to 4.8) | 18.3 s | **25.3 s** (marking 0.25 s, 27 messages; 50,000 « ok », 236 payments noted at their value date, each allocated, none read at its booking date) | 25.9 s (marking 0.36 s) |
+
+The first two runs within the M3b-1 follow-up's range on the same VM the same day (29.7–38.8 s; its base 39.1 s);
+review round 2's below it, one run (a chunk read of 2,000 files takes 2.6 ms, so the read is not what moved the
+nightly by 4 s); budget 5 minutes. Every
+summary « Calcul à jour » (50,000 « ok »), 237 files noting a payment read at its value date (237 valued payments
+allocated; 240 and 240 in review round 1's run, 239 and 239 in review round 2's). Review round 1 adds no read;
+review round 2 changes the chunk read's plan only (above).
+
+**The card's new read** (`private.rule_pack_limitation_lines`, migration `20261210090000`): no table read of its own —
+`public.account_calc_card` passes it the version row it already read; it walks that row's `content`. EXPLAIN (ANALYZE,
+BUFFERS) over both committed versions: Seq Scan of `private.rule_pack_version` (2 rows), 2.3 ms; the B2C version's
+lines 1,000 times: 224 ms, 0.22 ms a call (28 shared buffers a call: the content's TOAST pages). One call per card
+shown; nothing in the nightly calls it.
+Re-read on 2026-12-28 on the 50,000-file database, with `private.rule_pack_components` (same migration, review round
+11): both functions over both versions, the same Seq Scan, 2.2 ms (448 shared buffers); one card,
+`public.account_calc_card` called by the superuser, 5.3 ms (681 buffers).
+
+**Review round 2 (2026-12-13): the job's chunk read** (`private.engine_summary_dirty_chunk`), its plans and what each
+half of the fix reads: the follow-up holds the migration (`20261209090200`) and pgTAP `053c` since 2026-12-28, with the
+figures above (« The log's chunk read, keyed whatever its statistics »).
+
+The pure replay benchmark (`make bench-engine`), run while the pgTAP suite and another session's tests used the VM:
+200-invoice B2B file median 159.8 ms (p99 185.6 ms), mixed small files 0.80 ms per file — not comparable with the
+2026-11-30 figures above (an idle VM); the nightly's measure above is the one that bounds the summary.

@@ -1,0 +1,37 @@
+# M3b-2 review round 2 (new:notice-effect-claim-policy-versions, probe b), on the COMMITTED pack (TO VALIDATE): the
+# claim policy claims nothing from 2026-03-01 (version 1), then legal interest from 2026-06-01 (version 2). The notice,
+# recorded with its document, was received on 2026-03-20: legal interest from the next day (C. civ. 1231-6), each day
+# claimed by the version in force that day (rules.claims), so from 2026-06-01 only:
+#   2026-06-01 → 2026-07-01, 30 days: 480,00 × 2,62 % × 30/365 = 377,28/365 = 1,03364… → 1,03;
+#   2026-07-01 → 2026-09-30, 91 days: 480,00 × 2,75 % × 91/365 = 1 201,2/365 = 3,29095… → 3,29.
+#   Total 480,00 + 1,03 + 3,29 = 484,32 €. The fact form says so: « non réclamés selon le mandat du 21/03/2026 au
+#   31/05/2026 ; comptés à partir du 01/06/2026 » (card.ts claimRuns, vitest against this case).
+schema: golden-case/1
+case: pack-claim-policy-starts
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; M3b-2 review round 2 (new:notice-effect-claim-policy-versions); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480W, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-W, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-W, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-W, kind: formal_notice, date: 2026-03-20, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: []}
+    - {from: 2026-06-01, claimed: [legal_interest], version: 2}
+expected:
+  lines:
+    - {item: FAC-W, component: legal_interest, from: 2026-06-01, to: 2026-07-01, days: 30, base: "480.00", rate: "2.62", amount: "1.03"}
+    - {item: FAC-W, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "4.32", indemnity: "0.00", total: "484.32"}
+  statuses: []
+  limitation:
+    - {item: FAC-W, kind: prescription, ref: l218_2, from: 2026-01-10, date: 2028-01-10, uninterrupted: 2028-01-10}
+    - {item: FAC-W, kind: prescription, ref: cpce_l34_2, from: 2026-02-10, date: 2027-02-10, uninterrupted: 2027-02-10}

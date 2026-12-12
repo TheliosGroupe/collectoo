@@ -31,7 +31,7 @@ from engine_helpers import (
 
 from collectoo_worker import rule_packs
 from collectoo_worker.engine import facts as f
-from collectoo_worker.engine import l313_3, limitation, rules
+from collectoo_worker.engine import l313_3, limitation, packs, rules
 from collectoo_worker.engine.daycount import Conventions
 from collectoo_worker.engine.numbers import segment_amount as seg
 from collectoo_worker.engine.packs import Pack
@@ -853,6 +853,111 @@ def test_an_act_on_the_last_day_of_a_b2b_prescription_interrupts_it(
     }
 
 
+def real_b2c() -> Pack:
+    """The committed b2c_invoice pack (M3b-2)."""
+    return rule_packs.load_file(
+        rule_packs.RULE_PACKS / "b2c_invoice.consumer_b2c" / "2016-10-01.r1.yaml"
+    )
+
+
+def _by_ref(r: Replay) -> dict[tuple[str | None, str], tuple[date, date, date]]:
+    """(item, first reference) → (start, date, uninterrupted)."""
+    return {(x.item_id, x.refs[0]): (x.start, x.date, x.uninterrupted) for x in r.limitation}
+
+
+def test_the_b2c_prescriptions_run_from_the_issue_date_and_the_due_date() -> None:
+    """M3b-2 (plan §2): « L'action des professionnels, pour les biens ou les services qu'ils
+    fournissent aux consommateurs, se prescrit par deux ans. » (C. conso L218-2), from « […] la date
+    de la connaissance des faits […] laquelle peut être caractérisée par l'achèvement des travaux ou
+    l'exécution des prestations. » (Cass. 1re civ. 19 mai 2021, 20-12.520): the file holds no
+    performance date, an invoice is issued once performed, so the indicative start is the earlier
+    of its issue and due dates (OQ-104); C. postes et comm. électr. L34-2's year runs from « […] la
+    date de leur exigibilité. », the due date (OQ-105). Example 4: 10/01/2028 and 10/02/2027."""
+    r = run(b2c(), B2C, date(2026, 9, 30), pack=real_b2c())
+    assert _by_ref(r) == {
+        ("FAC-1", "l218_2"): (date(2026, 1, 10), date(2028, 1, 10), date(2028, 1, 10)),
+        ("FAC-1", "cpce_l34_2"): (date(2026, 2, 10), date(2027, 2, 10), date(2027, 2, 10)),
+    }
+    # no issue date: the due date; an issue date after the due date: the due date, the earlier
+    for issue in (None, date(2026, 2, 20)):
+        items = (f.Item("FAC-1", "invoice", due_date=date(2026, 2, 10), issue_date=issue),)
+        r = run(with_(b2c(), items=items), B2C, date(2026, 9, 30), pack=real_b2c())
+        assert _by_ref(r)[("FAC-1", "l218_2")][:2] == (date(2026, 2, 10), date(2028, 2, 10))
+
+
+def _tape(kind: str, day: date) -> f.Event:
+    return f.Event(f"T-{kind}", kind, day, source="tape")
+
+
+def test_a_tape_fact_never_interrupts_or_restarts_a_limitation() -> None:
+    """Brief B8: a fact the seller's tape reports, without its document, never extends or
+    interrupts a prescription or a forclusion — as it starts nothing (rules.first_day). Recorded
+    by ops with its document, the same fact does (C. civ. 2240, 2241, 2231)."""
+    plain = _by_ref(run(b2c(), B2C, date(2027, 12, 31), pack=real_b2c()))
+    taped = (*b2c().events, _tape("acknowledgement", date(2027, 1, 15)))
+    taped += (_tape("court_claim_filed", date(2027, 1, 20)),)
+    r = run(with_(b2c(), events=taped), B2C, date(2027, 12, 31), pack=real_b2c())
+    assert _by_ref(r) == plain
+    recorded = tuple(replace(e, source="ops") for e in taped)
+    r = run(with_(b2c(), events=recorded), B2C, date(2027, 12, 31), pack=real_b2c())
+    assert _by_ref(r)[("FAC-1", "l218_2")][1] == date(2029, 1, 20)
+    assert _by_ref(r)[("FAC-1", "cpce_l34_2")][1] == date(2028, 1, 20)
+    # B2B: the same
+    events = (
+        _tape("acknowledgement", date(2027, 1, 15)),
+        _tape("court_claim_filed", date(2027, 3, 1)),
+    )
+    r = run(b2b(events=events, claimed=()), B2B, date(2027, 6, 30), pack=real_b2b())
+    assert {x.refs[0]: x.date for x in r.limitation} == {
+        "l110_4": date(2031, 4, 1),
+        "cpce_l34_2": date(2027, 4, 1),
+    }
+    # a forclusion's restart (R312-35: after a rescheduling) and its interruption: not from the tape
+    base = consumer()
+    for kind, day in (
+        ("rescheduling", date(2025, 10, 20)),
+        ("court_claim_filed", date(2026, 1, 5)),
+    ):
+        r = run(with_(base, events=(_tape(kind, day), *base.events)), CONSUMER, date(2026, 3, 10))
+        assert _limits(r) == [("forclusion", date(2025, 9, 5), date(2027, 9, 5), date(2027, 9, 5))]
+
+
+def test_a_tape_acceleration_starts_the_same_line_as_a_recorded_one() -> None:
+    """M3b-2 review round 1 (ENG-2): only a recorded fact interrupts or restarts a line, but a
+    line's start is the pack's anchor, and the replay's `acceleration` anchor reads the tape's
+    acceleration too (`replay._limitation`): pinned here as built, so a change is a decision
+    (M3b-4), never a silent one. The M3a-4 case `acceleration-without-notice` without its schedule
+    (no first incident to compute): the forclusion runs from the acceleration of 2025-12-10, two
+    years (C. conso R312-35), whoever reported it."""
+    lines: list[tuple[str, date, date, date, str]] = []
+    for source in ("ops", "tape"):
+        facts = consumer(
+            events=(f.Event("DT-1", "acceleration", date(2025, 12, 10), source=source),)
+        )
+        r = run(with_(facts, schedule=()), CONSUMER, date(2026, 3, 10))
+        lines += [(x.kind, x.start, x.date, x.uninterrupted, x.refs[0]) for x in r.limitation]
+    expected = ("forclusion", date(2025, 12, 10), date(2027, 12, 10), date(2027, 12, 10), "r312_35")
+    assert lines == [expected, expected]
+
+
+def test_a_credit_note_gets_no_limitation_line() -> None:
+    """A credit note is the creditor's debt, not a claim on the debtor: no prescription runs
+    against the creditor for it (ADR-0015 « M3b-1 review round 2 », left to M3b-2)."""
+    items = (
+        f.Item("FAC-1", "invoice", due_date=date(2026, 2, 10), issue_date=date(2026, 1, 10)),
+        f.Item("AV-1", "credit_note", due_date=date(2026, 2, 10), issue_date=date(2026, 1, 20)),
+    )
+    r = run(with_(b2c(), items=items), B2C, date(2026, 9, 30), pack=real_b2c())
+    assert {x.item_id for x in r.limitation} == {"FAC-1"}
+    r = run(
+        with_(b2b(claimed=()), items=(*b2b().items, items[1])),
+        B2B,
+        date(2026, 9, 30),
+        pack=real_b2b(),
+    )
+    assert "AV-1" not in {x.item_id for x in r.limitation}
+
+
 def test_after_an_opening_the_kept_rate_runs_on_the_capital_only_not_on_capitalised_interest() -> (
     None
 ):
@@ -1215,16 +1320,28 @@ def test_interest_due_exactly_a_year_before_the_anniversary_is_capitalised() -> 
 
 
 def test_a_rate_beyond_six_decimals_is_blocked() -> None:
+    """A pack rate whose product needs more than six decimals is blocked, never rounded (design
+    §8.4). On the professional loan's legal-rate fallback: since M3b-2 review round 1 (LAW-1) the
+    B2C pack's rate is the creditor's legal rate exactly, a multiplier there is refused at load."""
     pack = edited_pack(
-        B2C,
+        PRO,
         (
             "rate: {index: legal_rate, category: creditor, per: semester}",
             'rate: {index: legal_rate, category: creditor, times: "1.000001"}',
         ),
     )
-    r = run(b2c(), B2C, date(2026, 9, 30), pack=pack)
-    assert r.lines == ()
-    assert ("blocked", "rate_precision", "FAC-1", "legal_interest") in statuses(r)
+    med = notice(date(2025, 9, 15), days=8)
+    r = run(pro(events=(med,), terms=_no_late_clause()), PRO, date(2026, 3, 1), pack=pack)
+    assert spans(r, "legal_interest") == []
+    assert ("blocked", "rate_precision", "P-1", "legal_interest") in statuses(r)
+    with pytest.raises(packs.RulePackInvalid, match="statutory_constant"):
+        edited_pack(
+            B2C,
+            (
+                "rate: {index: legal_rate, category: creditor, per: semester}",
+                'rate: {index: legal_rate, category: creditor, times: "1.000001"}',
+            ),
+        )
 
 
 def test_capitalisation_after_a_29_february_first_day_falls_on_1_march() -> None:

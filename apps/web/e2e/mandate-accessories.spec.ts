@@ -50,9 +50,9 @@ test("an admin chooses the accessories a mandate claims and records the client's
   ]) {
     await form.getByTestId(`accessory-${c}`).getByLabel("Non réclamé").check();
   }
-  // M3b-1 follow-up: « Oui » before the cut-off concerns the claimed accessories each file's pack computes
+  // M3b-2 review round 13: « Oui » before the cut-off concerns the claimed accessories each file's pack computes
   await expect(form).toContainText(
-    "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant.",
+    "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour les factures de particuliers, intérêts au taux légal, seulement depuis une mise en demeure prouvée ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant.",
   );
   await form.getByLabel("Clause du mandat").fill("art. 4.2 — Accessoires");
   await expect(form.getByLabel("À partir du")).toHaveValue(parisTomorrow());

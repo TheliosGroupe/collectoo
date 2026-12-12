@@ -202,6 +202,8 @@ def b2c(  # noqa: PLR0913
     cash: Sequence[f.CashEvent] = (),
     owner: str = "other",
     claimed: Iterable[str] = ("legal_interest",),
+    pre_cutoff: str = "from_servicing_start",
+    terms: Mapping[str, Any] | None = None,
 ) -> f.Facts:
     return f.Facts(
         account_id="A-B2C",
@@ -213,7 +215,8 @@ def b2c(  # noqa: PLR0913
         deltas=(f.Delta("FAC-1", "principal", start, principal),),
         events=tuple(events),
         cash=tuple(cash),
-        claim_policies=(_policy(start, claimed),),
+        contract_terms=dict(terms or {}),
+        claim_policies=(_policy(start, claimed, pre_cutoff),),
         owners=(f.OwnerPeriod(date(2015, 1, 1), owner),),
     )
 
