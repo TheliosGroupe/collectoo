@@ -163,9 +163,12 @@ def first_day(  # noqa: PLR0911 - one outcome per start form
         if start.get("date", "received_on") == "received_on":
             receipts = notice_receipts(events, item)
             if not receipts:
-                if any(received_on(e) is not None for e in candidates):
-                    return Blocked("notice_before_due_date")
-                return Blocked("notice_without_receipt")
+                # review round 1 (ENG-1): a notice recorded without its receipt date may still start
+                # the interest once its receipt is recorded; « received on or before the due date »
+                # only when every recorded notice was (OQ-102)
+                if any(received_on(e) is None for e in candidates):
+                    return Blocked("notice_without_receipt")
+                return Blocked("notice_before_due_date")
             return receipts[0] + timedelta(days=offset)
     if not candidates:
         return Blocked("not_started")

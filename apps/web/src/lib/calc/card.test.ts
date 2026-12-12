@@ -1,16 +1,27 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
 import { creditorTermsInWords, type CreditorTerms } from "./accessories";
 import {
   EVENT_KINDS,
+  INTEREST_COMPONENTS,
   NOTE_CODES,
   type ClaimPolicyVersion,
+  type FormPack,
+  type LimitationLine,
+  type Note,
+  type PreCutoff,
+  type Reason,
   type Summary,
-  claimPolicyApplied,
+  beforeStart,
+  beforeStartWords,
+  cardLines,
+  cgvWithoutEffect,
   claimPolicyChain,
   claimPolicyInForce,
+  claimRuns,
   contractTermsWords,
   eventDateLabel,
   eventDetailsFromForm,
@@ -18,7 +29,7 @@ import {
   eventKindLabel,
   floorWords,
   headline,
-  inForceOn,
+  limitationEffect,
   multipleFloorWords,
   noteText,
   packNotice,
@@ -26,8 +37,51 @@ import {
   sellerIncluded,
   statusChip,
   summaryRows,
+  unallocatedWords,
 } from "./card";
 import chainCases from "./claim-policy-chain.fixture.json";
+import noticeEffect from "./notice-effect.fixture.json";
+import packComponents from "./pack-components.fixture.json";
+import packLimitation from "./pack-limitation.fixture.json";
+import summaryRows_ from "./summary-rows.fixture.json";
+
+/** The file's pack as public.account_calc_card gives it (the worker's DB test compares its `limitation` with this
+ * fixture, `test_engine_summary_integration`). */
+const LINES = packLimitation as Record<string, LimitationLine[]>;
+/** The components each committed pack computes, as public.account_calc_card gives them (`pack.components`; review round
+ * 11: the worker's test_card_wiring writes them from the packs and holds them to the golden cases). */
+const COMPONENTS = packComponents as Record<string, string[]>;
+/** The file the form is on (review round 1, LAW-4): its servicing start and claim policy (legal interest claimed from
+ * the start, nothing before it), as pack-notice-before-cutoff.not-claimed's. */
+const POLICY: ClaimPolicyVersion[] = [
+  {
+    version: 1,
+    effective_from: "2026-03-01",
+    claimed_components: ["legal_interest"],
+    pre_cutoff: "from_servicing_start",
+    waiver_scope: null,
+    // review round 11 (new:docs-before-start-quote-without-clause-never-shown): never null, as public.claim_policy
+    // requires (mandate_clause_ref text not null) — the docs guard below quotes a real card's words
+    mandate_clause_ref: "art. 4.2",
+    scope: "account",
+  },
+];
+/** The committed B2C pack's `pre_cutoff` (worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml), as
+ * public.account_calc_card gives it (review round 2). */
+const PRE_CUTOFF: PreCutoff = { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true };
+const FILE = { servicing_start: "2026-03-01", claim_policy: POLICY, pre_cutoff: PRE_CUTOFF, seller_included: [] as string[] };
+const b2b: FormPack = {
+  code: "b2b_invoice.commercial_b2b",
+  limitation: LINES["b2b_invoice.commercial_b2b"],
+  components: COMPONENTS["b2b_invoice.commercial_b2b"],
+  ...FILE,
+};
+const b2c: FormPack = {
+  code: "b2c_invoice.consumer_b2c",
+  limitation: LINES["b2c_invoice.consumer_b2c"],
+  components: COMPONENTS["b2c_invoice.consumer_b2c"],
+  ...FILE,
+};
 
 function summary(over: Partial<Summary>): Summary {
   return {
@@ -347,7 +401,6 @@ describe("« Faits de calcul »", () => {
   });
 
   it("states the effect before sending, as the engine computes it", () => {
-    const b2b = "b2b_invoice.commercial_b2b";
     expect(eventEffect("judgment", "2026-03-12", { court: "x", case_ref: "y" }, b2b)).toBe(
       "Le dossier passe hors calcul à partir du 12/03/2026 : plus rien n'est calculé après cette date. Recalcul automatique.",
     );
@@ -358,8 +411,8 @@ describe("« Faits de calcul »", () => {
     expect(eventEffect("formal_notice", "2026-03-20", {}, b2b)).toBe(
       "Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). Recalcul automatique.",
     );
-    expect(eventEffect("formal_notice", "2026-03-20", {}, "b2c_invoice.consumer_b2c")).toBe(
-      "Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. Recalcul automatique.",
+    expect(eventEffect("formal_notice", "2026-03-20", {}, b2c)).toBe(
+      "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.",
     );
     // M3b-1 review round 2: a B2B invoice has two prescriptions (the pack's lines); an acknowledgement interrupts
     // L110-4's five years only, if they run that day (C. civ. 2240, 2231), never L34-2's year (OQ-105); a court claim
@@ -375,10 +428,8 @@ describe("« Faits de calcul »", () => {
     for (const kind of ["acknowledgement", "court_claim_filed"]) {
       // never « repart », never the bare « CPCE » (the Code des procédures civiles d'exécution in this repository)
       expect(eventEffect(kind, "2026-11-02", {}, b2b)).not.toMatch(/repart|CPCE/);
-      // another pack names no B2B text: its own lines decide (M3b-2 words the effect from them)
-      expect(eventEffect(kind, "2026-11-02", {}, "b2c_invoice.consumer_b2c")).toBe(
-        "Dates indicatives de prescription et de forclusion : recalculées selon le barème du dossier. Recalcul automatique.",
-      );
+      // the B2C pack's own lines name its texts, never the B2B pack's (M3b-2, brief B8)
+      expect(eventEffect(kind, "2026-11-02", {}, b2c)).not.toMatch(/L110-4|2224/);
     }
     expect(eventEffect("acceleration", "2026-11-02", {}, b2b)).toBe(
       "Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). Recalcul automatique.",
@@ -389,7 +440,6 @@ describe("« Faits de calcul »", () => {
   });
 
   it("says a judge's delay with a reduced rate or payments on capital first makes the file hors calcul (LM-1)", () => {
-    const b2b = "b2b_invoice.commercial_b2b";
     const delay = { from: "2026-07-01", to: "2026-08-31" };
     expect(eventEffect("judicial_delay", "2026-07-01", { ...delay, reduced_rate: true, capital_first: false }, b2b)).toBe(
       "Le dossier passe hors calcul à partir du 01/07/2026 (délai de grâce avec taux réduit par le juge : non calculé) : plus rien n'est calculé après cette date. Recalcul automatique.",
@@ -440,14 +490,12 @@ describe("« Conditions »", () => {
 
   // The claim policy as it applies (claim-policy.ts), brought down from M3b-2 with its tests: « review round N » below names
   // its rounds (docs/adr/0015-calculation-engine-and-accrual-posting.md « M3b-1 follow-up »).
-  // what the card's policy claims on a day of a file taken over on `start` (rules.claims, the seller's billing apart):
-  // the version in force that day as it applies; before our start, the one in force at it, when from its legal start
+  // what the fact form counts on a day of a consumer's file taken over on `start` (claimRuns, M3b-2: the same chain of
+  // versions; the seller billed nothing), so every case below holds the form's reading too
+  const policyPack = (rows: ClaimPolicyVersion[], start: string | null): FormPack => ({ ...b2c, servicing_start: start, claim_policy: rows });
   const claimedDays = (rows: ClaimPolicyVersion[], start: string, component: string) => {
-    const versions = claimPolicyApplied(rows);
-    return (day: string) => {
-      const v = inForceOn(versions, day < start ? start : day);
-      return v !== null && v.claimed_components.includes(component) && (day >= start || v.pre_cutoff === "from_legal_start");
-    };
+    const runs = claimRuns(component, "2025-01-01", policyPack(rows, start)).filter((r) => r.why === "claimed");
+    return (day: string) => runs.some((r) => r.from <= day && (r.to === null || day < r.to));
   };
   const claimedOn = (rows: ClaimPolicyVersion[], start: string, component: string, day: string) => claimedDays(rows, start, component)(day);
 
@@ -808,6 +856,10 @@ describe("« Conditions »", () => {
       current: applied(mandate1),
       upcoming: [applied(own)],
     });
+    // the notice effect reads the same chain: the file's own version claims legal interest from our start on
+    expect(eventEffect("formal_notice", "2026-03-20", {}, policyPack([mandate2, own, mandate1], "2026-03-01"))).toBe(
+      "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.",
+    );
     // a portfolio's version on that day is dropped too; one the day before is kept
     const portfolio = v(1, "2026-02-28", [], "portfolio");
     expect(claimPolicyChain([v(1, "2026-03-01", [], "portfolio"), own])).toEqual([own]);
@@ -943,6 +995,37 @@ describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)"
     noteText({ code: "payment_booking_date", date: "2026-06-30", detail: "2:16151:5384:EUR:1" }, new Map()),
     // M3b-4 review round 10
     noteText({ code: "allocation_outside_engine", date: "2025-08-05", detail: "2025-08-15:2025-08-20:payment:VIR-1" }, new Map()),
+    // M3b-2 review round 2: a notice under two claim-policy versions (golden pack-claim-policy-stops)
+    eventEffect("formal_notice", "2026-03-20", {}, {
+      ...b2c,
+      claim_policy: [POLICY[0], { ...POLICY[0], version: 2, effective_from: "2026-06-01", claimed_components: [] }],
+    }),
+    // review round 3: a pack without `pre_cutoff` (golden notice-before-cutoff.pack-without-pre-cutoff)
+    eventEffect("formal_notice", "2026-02-20", {}, { ...b2c, pre_cutoff: null }),
+    // review round 10: the days before our start, from the version in force at it (golden pack-claim-policy-at-start)
+    beforeStartWords({
+      ...b2c,
+      claim_policy: [POLICY[0], { ...POLICY[0], version: 2, effective_from: "2026-06-01", pre_cutoff: "from_legal_start" }],
+    }) ?? "",
+    beforeStartWords({ ...b2c, claim_policy: [{ ...POLICY[0], pre_cutoff: "from_legal_start" }] }) ?? "",
+    // review round 11: only the components the file's pack computes (golden pack-claim-policy-at-start-other-components)
+    beforeStartWords({ ...b2c, claim_policy: [{ ...POLICY[0], claimed_components: ["late_penalty"], pre_cutoff: "from_legal_start" }] }) ??
+      "",
+    // review round 12: a waiver from origin (art. 4.9) removed the only component the pack computes
+    beforeStartWords({
+      ...b2c,
+      claim_policy: [
+        { ...POLICY[0], claimed_components: ["legal_interest", "late_penalty"], pre_cutoff: "from_legal_start" },
+        {
+          ...POLICY[0],
+          version: 2,
+          claimed_components: ["late_penalty"],
+          pre_cutoff: "from_legal_start",
+          waiver_scope: "from_origin",
+          mandate_clause_ref: "art. 4.9",
+        },
+      ],
+    }) ?? "",
   ];
   // the page's own text (a card's title)
   const page = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf8");
@@ -951,6 +1034,7 @@ describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)"
   it.each([
     ["docs/CALCULATION_RULES.md", "| CGV rate (`cgv_rate`) |"],
     ["docs/CALCULATION_RULES.md", "| Payment date (every pack) |"],
+    ["docs/CALCULATION_RULES.md", "| Claimed days (every pack; review round 2) |"],
     ["docs/design/m3-calculation.md", "  - creditor terms (« Pénalités : taux des CGV"],
   ])("%s %s", (file, marker) => {
     const line = lineOf(file, marker);
@@ -1476,5 +1560,689 @@ describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)"
     expect(quotes(text)).toEqual([...others, ...notes, ...others, ...notes, ...others]);
     expect(figures(text)).toEqual([...notes, ...notes]);
     expect(figures(notes.map((q) => `« ${q} »`).join(" "))).toEqual(notes);
+  });
+});
+
+describe("M3b-2: the B2C pack on the card and the fact form (brief B6, B8)", () => {
+  type Row = {
+    case: string;
+    items: { id: string; ref: string }[];
+    status: string;
+    computable: boolean;
+    interest_minor: number | null;
+    total_minor: number | null;
+    reasons: Reason[];
+    notes: Note[];
+  };
+  // the rows engine.summary writes for golden cases (worker/tests/test_card_wiring.py regenerates and checks them)
+  const rows = summaryRows_ as unknown as Row[];
+  const asSummary = (r: Row) =>
+    summary({
+      status: r.status,
+      computable: r.computable,
+      interest_minor: r.interest_minor === null ? null : String(r.interest_minor),
+      total_minor: r.total_minor === null ? null : String(r.total_minor),
+      reasons: r.reasons,
+      notes: r.notes,
+    });
+  const rendered = (name: string) => {
+    const r = rows.find((x) => x.case === name);
+    if (!r) throw new Error(name);
+    const refs = new Map(r.items.map((i) => [i.id, i.ref]));
+    const s = asSummary(r);
+    return { chip: statusChip(s, refs).label, ...cardLines(s, refs) };
+  };
+
+  it("renders every row the summary writes in French: no code, each item by its reference, each sentence once", () => {
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+    for (const r of rows) {
+      const { chip, reasons, notes } = rendered(r.case);
+      for (const text of [chip, ...reasons, ...notes]) {
+        expect(text, r.case).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+        for (const i of r.items) expect(text, r.case).not.toMatch(new RegExp(`(?<!N° )${i.id}\\b`));
+      }
+      expect(new Set([chip, ...reasons, ...notes]).size, r.case).toBe(1 + reasons.length + notes.length);
+    }
+  });
+
+  it("says why a consumer's invoice bears no legal interest, from what the facts are (« 0 with the reason »)", () => {
+    expect(rendered("pack-no-notice")).toEqual({
+      chip: "Calcul à jour",
+      reasons: [],
+      notes: ["N° FAC-C : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6)."],
+    });
+    expect(rendered("pack-notice-without-receipt").notes).toEqual([
+      "N° FAC-D : intérêts au taux légal non comptés : une mise en demeure enregistrée n'a pas de date de réception (C. civ. 1231-6).",
+    ]);
+    // review round 1 (ENG-1): beside a notice received before the due date, the one without its receipt is the reason
+    expect(rendered("pack-notice-without-receipt-beside-an-early-one").notes).toEqual([
+      "N° FAC-R : intérêts au taux légal non comptés : une mise en demeure enregistrée n'a pas de date de réception (C. civ. 1231-6).",
+    ]);
+    expect(rendered("pack-notice-before-due-date").notes).toEqual([
+      "N° FAC-2026-481 : intérêts au taux légal non comptés : aucune mise en demeure enregistrée n'a été reçue après le jour de son échéance (question ouverte OQ-102).",
+    ]);
+    // the tape's notice is listed in « Faits de calcul »: never said « non enregistrée »
+    const tape = rendered("pack-tape-notice");
+    expect(tape.notes).toEqual([
+      "N° FAC-T : fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.",
+      "N° FAC-T : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6).",
+    ]);
+    for (const r of rows) expect(JSON.stringify(rendered(r.case)), r.case).not.toMatch(/non enregistrée/);
+    expect(rendered("pack-l722-14").notes).toEqual(["N° FAC-E : intérêts arrêtés le 15/05/2026 (surendettement)."]);
+  });
+
+  it("words a consumer's payment counted from its value date (rebased on the M3b-1 follow-up's review round 5)", () => {
+    expect(rendered("pack-payment-value-date")).toEqual({
+      chip: "Calcul à jour",
+      reasons: [],
+      notes: [
+        "paiement comptabilisé le 15/06/2026, de date de valeur antérieure (05/06/2026) : retenu à sa date de valeur, à vérifier (question ouverte OQ-62).",
+      ],
+    });
+  });
+
+  it("lists the reasons after the chip's, from a row the summary writes with two (review round 1, UI-5)", () => {
+    expect(rendered("example-3.d1+two_reasons")).toEqual({
+      chip: "Bloqué : date légale à saisir (procédure collective ou surendettement)",
+      reasons: ["date d'émission de la facture N° F-2026-118 inconnue"],
+      notes: [],
+    });
+  });
+
+  it("words a notice note by its component and its item, never legal interest's words on another (review round 1, UI-7)", () => {
+    const refs = new Map([["i-1", "F-1"]]);
+    const note = (code: string, component: string) => noteText({ code, item_id: "i-1", component }, refs);
+    expect(note("notice_missing", "late_interest")).toBe("F-1 : intérêts de retard non comptés : aucune mise en demeure saisie avec sa pièce.");
+    expect(note("notice_without_receipt", "late_interest")).toBe(
+      "F-1 : intérêts de retard non comptés : une mise en demeure enregistrée n'a pas de date de réception.",
+    );
+    expect(note("notice_before_due_date", "late_penalty")).toBe(
+      "F-1 : pénalités de retard non comptées : aucune mise en demeure enregistrée n'a été reçue après le jour de son échéance (question ouverte OQ-102).",
+    );
+    expect(note("notice_before_due_date", "legal_interest")).toBe(
+      "F-1 : intérêts au taux légal non comptés : aucune mise en demeure enregistrée n'a été reçue après le jour de son échéance (question ouverte OQ-102).",
+    );
+    for (const component of INTEREST_COMPONENTS.filter((c) => c !== "legal_interest")) {
+      for (const code of ["notice_missing", "notice_without_receipt", "notice_before_due_date"]) {
+        expect(note(code, component), `${code} ${component}`).not.toMatch(/taux légal|1231-6|facture/);
+      }
+    }
+  });
+
+  it("names the items a sentence concerns together, and lists a reason once whatever its components", () => {
+    expect(rendered("pack-prescriptions").notes).toEqual(["N° FAC-P1, N° FAC-P2 : accessoire non réclamé selon le mandat."]);
+    expect(rendered("cgv-below-floor").notes).toHaveLength(2); // two semesters, two sentences
+    const refs = new Map([
+      ["i-1", "F-1"],
+      ["i-2", "F-2"],
+    ]);
+    const rate = (item: string, component: string): Reason => ({
+      state: "provisional",
+      reason: "rate_missing",
+      item_id: item,
+      component,
+      detail: "legal_rate_other 2027-H1",
+    });
+    const provisional = summary({ status: "provisional", reasons: [rate("i-1", "legal_interest"), rate("i-1", "late_penalty"), rate("i-2", "legal_interest")] });
+    expect(statusChip(provisional, refs).label).toBe("Provisoire : taux d'intérêt légal du 1ᵉʳ semestre 2027 non chargé");
+    expect(cardLines(provisional, refs).reasons).toEqual([]);
+    const blocked = summary({
+      status: "blocked",
+      reasons: [
+        { state: "blocked", reason: "legal_date_missing" },
+        { state: "blocked", reason: "input_missing", item_id: "i-1", component: "legal_interest", detail: "item.due_date" },
+        { state: "blocked", reason: "input_missing", item_id: "i-1", component: "late_penalty", detail: "item.due_date" },
+        rate("i-2", "legal_interest"),
+      ],
+    });
+    expect(cardLines(blocked, refs).reasons).toEqual([
+      "échéance de la facture F-1 inconnue",
+      "taux d'intérêt légal du 1ᵉʳ semestre 2027 non chargé",
+    ]);
+    const notes: Note[] = [
+      { code: "not_claimed", item_id: "i-1", component: "legal_interest" },
+      { code: "not_claimed", item_id: "i-1", component: "late_penalty" },
+      { code: "not_claimed", item_id: "i-2", component: "legal_interest" },
+    ];
+    expect(cardLines(summary({ notes }), refs).notes).toEqual(["F-1, F-2 : accessoire non réclamé selon le mandat."]);
+  });
+
+  it("words a charge's missing notice apart from legal interest's", () => {
+    const refs = new Map([["i-1", "F-1"]]);
+    expect(INTEREST_COMPONENTS).toContain("legal_interest");
+    expect(noteText({ code: "notice_missing", item_id: "i-1", component: "contractual_indemnity", date: "2026-05-02" }, refs)).toBe(
+      "F-1 : accessoire non compté : aucune mise en demeure saisie avec sa pièce au 02/05/2026.",
+    );
+    expect(noteText({ code: "notice_missing", item_id: "i-1", component: "legal_interest" }, refs)).toBe(
+      "F-1 : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6).",
+    );
+  });
+
+  it("words every reason the engine can write, never its code (test_card_wiring lists them)", () => {
+    const refs = new Map([["i-1", "F-1"]]);
+    const said = (reason: string) => reasonText({ state: "blocked", reason, item_id: "i-1", since: "2026-07-01", detail: "x" }, refs);
+    expect(said("notice_missing")).toBe("aucune mise en demeure saisie avec sa pièce (F-1)");
+    expect(said("notice_without_receipt")).toBe("mise en demeure enregistrée sans date de réception (F-1)");
+    expect(said("notice_before_due_date")).toBe("aucune mise en demeure reçue après le jour de l'échéance (F-1) (question ouverte OQ-102)");
+    expect(said("surendettement_measures")).toBe("mesures de surendettement du 01/07/2026");
+    for (const reason of [
+      // review round 1 (ENG-5): the rate's own blocks (RateBlock), which test_card_wiring now finds
+      "owner_category_missing",
+      "rate_precision",
+      "acceleration_missing",
+      "acceleration_not_justified",
+      "contract_date_missing",
+      "currency",
+      "interest_forfeiture",
+      "judicial_delay",
+      "pack_versions_differ",
+      "rate_type",
+    ]) {
+      expect(said(reason), reason).not.toContain(reason);
+      expect(said(reason), reason).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+    }
+  });
+
+  it("words the prescriptions of the file's pack from its lines, the B2B texts unchanged (brief B8)", () => {
+    expect(eventEffect("acknowledgement", "2026-11-02", {}, b2c)).toBe(
+      "Prescription de deux ans (C. conso L218-2) : interrompue par la reconnaissance du 02/11/2026 si son délai court ce jour-là ; un nouveau délai de deux ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). Recalcul automatique.",
+    );
+    expect(eventEffect("court_claim_filed", "2026-11-02", {}, b2c)).toBe(
+      "Prescriptions de deux ans (C. conso L218-2) et d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du 02/11/2026 si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). Recalcul automatique.",
+    );
+    // a forclusion is never interrupted by an acknowledgement (C. civ. 2220); one line interrupted alone is singular
+    const forclusion: LimitationLine = {
+      kind: "forclusion",
+      period: "P2Y",
+      interrupted_by: ["court_claim_filed"],
+      scope_fr: null,
+      basis: ["C. conso art. R312-35"],
+      open_questions: [],
+    };
+    expect(limitationEffect("acknowledgement", "2026-11-02", [forclusion])).toBe(
+      "Forclusion de deux ans (C. conso R312-35) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai.",
+    );
+    expect(limitationEffect("court_claim_filed", "2026-11-02", [forclusion])).toBe(
+      "Forclusion de deux ans (C. conso R312-35) : interrompue par la demande en justice du 02/11/2026 si son délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242).",
+    );
+    expect(limitationEffect("court_claim_filed", "2026-11-02", [])).toBe(
+      "Le barème du dossier ne calcule aucune date de prescription ou de forclusion.",
+    );
+  });
+
+  it("states a consumer invoice's other effects", () => {
+    expect(eventEffect("acceleration", "2026-11-02", {}, b2c)).toBe(
+      "Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). Recalcul automatique.",
+    );
+    // review round 1 (LAW-3): C. civ. 1343-5 al. 4 quoted, never paraphrased; whether legal interest is one of its
+    // « majorations d'intérêts ou […] pénalités » is OQ-59, à vérifier
+    expect(eventEffect("judicial_delay", "2026-04-01", { from: "2026-04-01", to: "2026-09-30", reduced_rate: false, capital_first: false }, b2c)).toBe(
+      "Intérêts au taux légal : comptés pendant le délai du 01/04/2026 au 30/09/2026 ; C. civ. 1343-5 al. 4 : « Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le délai fixé par le juge. » — l'intérêt au taux légal n'est pas traité comme tel, à vérifier (question ouverte OQ-59). Recalcul automatique.",
+    );
+    for (const pack of [b2b, b2c]) {
+      for (const kind of EVENT_KINDS) {
+        const delay = { from: "2026-04-01", to: "2026-09-30", reduced_rate: false, capital_first: false };
+        expect(eventEffect(kind, "2026-04-01", delay, pack), `${pack.code} ${kind}`).not.toMatch(/ne suspend que/);
+      }
+    }
+    expect(eventEffect("judgment", "2026-03-12", {}, b2c)).toBe(
+      "Le dossier passe hors calcul à partir du 12/03/2026 : plus rien n'est calculé après cette date. Recalcul automatique.",
+    );
+  });
+
+  it("the page lists only cardLines' lines, never a raw reason or note", () => {
+    const page = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf8");
+    expect(page).toContain("cardLines(s, refs)");
+    expect(page).not.toMatch(/\b(?:reasonText|noteText)\(/);
+    expect(page).not.toMatch(/\bs\.(?:reasons|notes)\.(?:map|slice)/);
+  });
+});
+
+describe("M3b-2 review round 1: what the card and the form say on an invoice pack", () => {
+  const delay = (to: string) => ({ from: "2026-04-01", to, reduced_rate: false, capital_first: false });
+
+  it("never words a judge's delay with an empty end date (UI-4)", () => {
+    expect(eventEffect("judicial_delay", "2026-04-01", delay(""), b2c)).toBe(
+      "Intérêts au taux légal : comptés pendant le délai du 01/04/2026 à sa fin (à saisir) ; C. civ. 1343-5 al. 4 : « Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le délai fixé par le juge. » — l'intérêt au taux légal n'est pas traité comme tel, à vérifier (question ouverte OQ-59). Recalcul automatique.",
+    );
+    expect(eventEffect("judicial_delay", "2026-04-01", delay(""), b2b)).toBe(
+      "Les pénalités et majorations ne courent pas du 01/04/2026 à la fin du délai (à saisir) (C. civ. 1343-5 al. 4). Recalcul automatique.",
+    );
+    for (const pack of [b2b, b2c]) {
+      for (const to of ["", "2026-09", "x"]) expect(eventEffect("judicial_delay", "2026-04-01", delay(to), pack)).not.toMatch(/au [,.;]|au $|au \(/);
+    }
+  });
+
+  it("says a consumer's notice from the claim policy and the servicing start, as the engine claims (LAW-4)", () => {
+    const today = "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.";
+    const head = "Intérêts au taux légal (C. civ. 1231-6), pour les factures échues avant la réception (question ouverte OQ-102) :";
+    // received after our start: the day after its receipt
+    expect(eventEffect("formal_notice", "2026-03-20", {}, b2c)).toBe(today);
+    // received 2026-02-20, before our start (2026-03-01), the policy without « from_legal_start »: from our start, as
+    // golden pack-notice-before-cutoff.not-claimed computes (lines from 2026-03-01)
+    expect(eventEffect("formal_notice", "2026-02-20", {}, b2c)).toBe(
+      `${head} non comptés du 21/02/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+    );
+    // its next day 28/02 is before our start: one day not counted
+    expect(eventEffect("formal_notice", "2026-02-27", {}, b2c)).toBe(
+      `${head} non comptés le 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+    );
+    expect(eventEffect("formal_notice", "2026-02-28", {}, b2c)).toBe(today); // its next day is our start
+    // the policy at our start claims from the legal start: golden pack-notice-before-cutoff (lines from 2026-02-21)
+    const legal = { ...b2c, claim_policy: [{ ...POLICY[0], pre_cutoff: "from_legal_start" }] };
+    expect(eventEffect("formal_notice", "2026-02-20", {}, legal)).toBe(today);
+    // legal interest claimed by no policy, on no day: nothing is computed
+    const none = "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.";
+    expect(eventEffect("formal_notice", "2026-03-20", {}, { ...b2c, claim_policy: [] })).toBe(none);
+    expect(eventEffect("formal_notice", "2026-03-20", {}, { ...b2c, claim_policy: [{ ...POLICY[0], claimed_components: ["late_penalty"] }] })).toBe(none);
+    // review round 2: a policy that starts claiming it after today counts it from that day, whatever today is (the form
+    // states the days the engine will count, every scheduled version read)
+    expect(eventEffect("formal_notice", "2026-03-20", {}, { ...b2c, claim_policy: [{ ...POLICY[0], effective_from: "2026-12-01" }] })).toBe(
+      `${head} non réclamés selon le mandat du 21/03/2026 au 30/11/2026 ; comptés à partir du 01/12/2026. Recalcul automatique.`,
+    );
+    // no servicing start known: each day reads the version in force that day (none before 01/03/2026), never a
+    // pre-start rule
+    expect(eventEffect("formal_notice", "2026-02-20", {}, { ...b2c, servicing_start: null })).toBe(
+      `${head} non réclamés selon le mandat du 21/02/2026 au 28/02/2026 ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+    );
+    const early = [{ ...POLICY[0], effective_from: "2026-01-01" }];
+    expect(eventEffect("formal_notice", "2026-02-20", {}, { ...b2c, servicing_start: null, claim_policy: early })).toBe(today);
+    // two versions from one day: the higher `version` is in force (collectoo_worker.engine.facts.ClaimPolicy)
+    const sameDay = [POLICY[0], { ...POLICY[0], version: 2, claimed_components: [] }];
+    expect(eventEffect("formal_notice", "2026-03-20", {}, { ...b2c, claim_policy: sameDay })).toBe(none);
+    expect(eventEffect("formal_notice", "2026-03-20", {}, { ...b2c, claim_policy: [...sameDay].reverse() })).toBe(none);
+    // the seller's billing skips only the days before our start, and only with the pack's `skip_if_seller_included`
+    const billed = { ...legal, seller_included: ["legal_interest"] };
+    expect(eventEffect("formal_notice", "2026-03-20", {}, billed)).toBe(today);
+    expect(eventEffect("formal_notice", "2026-02-20", {}, { ...billed, pre_cutoff: { by_claim_policy: true } })).toBe(today);
+    // review round 3 (new:before-start-reason-without-pack-pre-cutoff): a pack without `pre_cutoff` counts nothing
+    // before our start whatever the mandate (replay `_stream`): the reason is the pack, never the mandate — here the
+    // version at our start claims it from its legal start (golden notice-before-cutoff.pack-without-pre-cutoff)
+    const packWords = `${head} non comptés du 21/02/2026 au 28/02/2026, avant la date de reprise (ce barème ne les compte pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`;
+    expect(eventEffect("formal_notice", "2026-02-20", {}, { ...legal, pre_cutoff: null })).toBe(packWords);
+    // the pack's reason first, whatever the version at our start (none in force, or one without « from_legal_start »)
+    expect(eventEffect("formal_notice", "2026-02-20", {}, { ...b2c, pre_cutoff: null })).toBe(packWords);
+    expect(eventEffect("formal_notice", "2026-02-20", {}, { ...b2c, pre_cutoff: null, claim_policy: [{ ...POLICY[0], effective_from: "2026-03-02" }] })).toBe(
+      `${head} non comptés du 21/02/2026 au 28/02/2026, avant la date de reprise (ce barème ne les compte pas avant elle) ; non réclamés selon le mandat le 01/03/2026 ; comptés à partir du 02/03/2026. Recalcul automatique.`,
+    );
+  });
+
+  // review round 2 (new:notice-effect-claim-policy-versions): the engine claims day by day (rules.claims): before our
+  // start the version in force AT the start, its « from_legal_start » and the pack's seller skip; from it the version in
+  // force that day, a waiver from origin lowering every earlier one. notice-effect.fixture.json holds, for golden cases,
+  // the inputs the form reads and the days the engine counts (test_card_wiring regenerates it from the engine).
+  type NoticeCase = {
+    case: string;
+    receipt: string;
+    as_of: string;
+    pack: Omit<FormPack, "limitation" | "components">;
+    counted: [string, string][];
+  };
+  const NOTICE_CASES = noticeEffect as unknown as NoticeCase[];
+  const formPack = (c: NoticeCase): FormPack => ({
+    ...c.pack,
+    limitation: LINES["b2c_invoice.consumer_b2c"],
+    components: COMPONENTS[c.pack.code],
+  });
+  const nextDay = (iso: string) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + 1);
+    return d.toISOString().slice(0, 10);
+  };
+
+  it("counts a consumer's notice on the days the engine counts, every claim rule (review round 2)", () => {
+    expect(NOTICE_CASES.map((c) => c.case)).toEqual([
+      "pack-example-4.d1",
+      "pack-notice-before-cutoff",
+      "pack-notice-before-cutoff.not-claimed",
+      "pack-claim-policy-stops",
+      "pack-claim-policy-starts",
+      "pack-claim-policy-waiver",
+      "pack-claim-policy-at-start",
+      "pack-seller-included-before-start",
+      // review round 3 (new:claim-runs-mutants-survive, new:before-start-reason-without-pack-pre-cutoff)
+      "pack-claim-policy-from-before-start",
+      "pack-claim-policy-claims-again",
+      "pack-claim-policy-waiver-before-start",
+      "notice-before-cutoff.pack-without-pre-cutoff",
+      // review round 4 (new:claim-runs-seller-and-from-date-mutants-survive)
+      "pack-seller-included-other-before-start",
+      "pack-claim-policy-waiver-from-date",
+      // review round 5 (new:claim-runs-version-at-start-mutants-survive, new:engine-seller-skip-flag-mutant-survives)
+      "pack-claim-policy-changed-before-start",
+      "seller-included-before-start.skip-false",
+      // review round 6 (new:waiver-from-origin-every-earlier-version-mutants-survive)
+      "pack-claim-policy-waiver-third-version",
+      // review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions,
+      // new:claim-runs-waiver-keeping-the-component-mutant-survives)
+      "pack-claim-policy-waiver-dated-as-the-command",
+      "pack-claim-policy-waiver-keeps-legal-interest",
+      // review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start,
+      // new:claim-policy-two-waivers-mutants-survive)
+      "pack-claim-policy-waiver-never-raises-before-start",
+      "pack-claim-policy-waiver-lowers-before-start",
+      "pack-claim-policy-waiver-keeps-before-start",
+      "pack-claim-policy-two-waivers",
+      // review round 9 (new:prestart-waived-component-mutant-survives)
+      "pack-claim-policy-waiver-removes-before-start",
+      // review round 10 (new:prestart-version-at-start-not-pinned-mutant-survives)
+      "pack-claim-policy-at-start-other-components",
+    ]);
+    for (const c of NOTICE_CASES) {
+      // the form's counted runs, through the case's as_of (the engine's `through`, exclusive)
+      const got = claimRuns("legal_interest", nextDay(c.receipt), formPack(c))
+        .filter((r) => r.why === "claimed" && r.from < c.as_of)
+        .map((r) => [r.from, r.to === null || r.to > c.as_of ? c.as_of : r.to]);
+      expect(got, c.case).toEqual(c.counted);
+    }
+  });
+
+  it("words a consumer's notice as the engine counts it, every claim rule (review round 2)", () => {
+    const head = "Intérêts au taux légal (C. civ. 1231-6), pour les factures échues avant la réception (question ouverte OQ-102) :";
+    const fromNext = "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.";
+    const beforeStart = `${head} non comptés du 21/02/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`;
+    const words: Record<string, string> = {
+      "pack-example-4.d1": fromNext,
+      "pack-notice-before-cutoff": fromNext,
+      "pack-notice-before-cutoff.not-claimed": beforeStart,
+      "pack-claim-policy-stops": `${head} comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du 01/06/2026. Recalcul automatique.`,
+      "pack-claim-policy-starts": `${head} non réclamés selon le mandat du 21/03/2026 au 31/05/2026 ; comptés à partir du 01/06/2026. Recalcul automatique.`,
+      "pack-claim-policy-waiver": "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // the version at our start, never a later one with « from_legal_start » (mutant O5)
+      "pack-claim-policy-at-start": beforeStart,
+      "pack-seller-included-before-start": `${head} non comptés du 21/02/2026 au 28/02/2026, avant la date de reprise (déjà facturés par le cédant) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      // review round 3: our start breaks the runs though no version starts on it (mutant M8)
+      "pack-claim-policy-from-before-start": beforeStart,
+      // a waiver from origin lowers only the earlier versions (mutant M2)
+      "pack-claim-policy-claims-again": `${head} non réclamés selon le mandat du 21/03/2026 au 31/08/2026 ; comptés à partir du 01/09/2026. Recalcul automatique.`,
+      // a waiver from origin lowers the version at our start for the days before it too (mutant M14)
+      "pack-claim-policy-waiver-before-start": "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // a pack without `pre_cutoff`: the pack's reason, not the mandate's
+      "notice-before-cutoff.pack-without-pre-cutoff": `${head} non comptés du 21/02/2026 au 28/02/2026, avant la date de reprise (ce barème ne les compte pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      // review round 4: the seller's skip is per component — other components billed, legal interest still counted
+      // before our start (mutant V7: « déjà facturés par le cédant » whenever the seller billed anything)
+      "pack-seller-included-other-before-start": fromNext,
+      // only a waiver from origin reaches back; one from a date is prospective (mutant V12: « rien n'est calculé »)
+      "pack-claim-policy-waiver-from-date": `${head} comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du 01/06/2026. Recalcul automatique.`,
+      // review round 5: before our start the version in force AT it (from our start only), never the day's own (from
+      // the legal start until 14/02/2026; mutant A6: « comptés du 02/02/2026 au 14/02/2026 ; non comptés du 15/02/2026
+      // au 28/02/2026 […] »)
+      "pack-claim-policy-changed-before-start": `${head} non comptés du 02/02/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      // the pack's `skip_if_seller_included` false: the seller's billing does not stop the days before our start
+      // (mutant A1: « déjà facturés par le cédant »)
+      "seller-included-before-start.skip-false": fromNext,
+      // review round 6: a waiver from origin at the third version lowers both earlier ones (mutant W14, the one before it
+      // only: « comptés du 21/01/2026 au 31/01/2026 ; non réclamés selon le mandat à partir du 01/02/2026 »)
+      "pack-claim-policy-waiver-third-version":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // review round 7: the waiver dated from the scope's first version, as public.set_claim_policy dates it, lowers
+      // version 2 dated after it (65ae754: « non réclamés selon le mandat du 21/01/2026 au 31/01/2026 ; comptés à partir
+      // du 01/02/2026 »); a waiver still claiming legal interest keeps it (mutant V3, clearing every component of the
+      // versions it reaches: « comptés du 21/01/2026 au 31/01/2026 ; non réclamés selon le mandat à partir du 01/02/2026 »)
+      "pack-claim-policy-waiver-dated-as-the-command":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      "pack-claim-policy-waiver-keeps-legal-interest": fromNext,
+      // review round 8: a waiver from origin's « from_legal_start » never gives version 1 the days before our start
+      // (4e8e780: « à partir du lendemain de la réception »); its « from_servicing_start » takes them from version 2, in
+      // force at our start (4e8e780 the same); every one « from_legal_start » keeps them
+      "pack-claim-policy-waiver-never-raises-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "pack-claim-policy-waiver-lowers-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "pack-claim-policy-waiver-keeps-before-start": fromNext,
+      // two waivers reaching versions 1 and 2: each keeps only what both still claim (mutant M2, `some` for `every`:
+      // legal interest kept in both, « à partir du lendemain de la réception »; review round 9: since round 8 a waiver
+      // is no version of its own, so M2 keeps version 1 too)
+      "pack-claim-policy-two-waivers":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // review round 9: a waiver claiming nothing removes legal interest from the days before our start too, though it
+      // says « from_legal_start » (the engine's mutant MP7 counted 21/01/2026 → 28/02/2026)
+      "pack-claim-policy-waiver-removes-before-start":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // review round 10: before our start the components of the version in force at it (late-payment penalties only),
+      // never a later version's (mutant O21, the latest version's components: « comptés du 21/01/2026 au 28/02/2026 ;
+      // non réclamés selon le mandat du 01/03/2026 au 31/05/2026 ; comptés à partir du 01/06/2026 »)
+      "pack-claim-policy-at-start-other-components": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; non réclamés selon le mandat du 01/03/2026 au 31/05/2026 ; comptés à partir du 01/06/2026. Recalcul automatique.`,
+    };
+    for (const c of NOTICE_CASES) expect(eventEffect("formal_notice", c.receipt, {}, formPack(c)), c.case).toBe(words[c.case]);
+  });
+
+  // review round 6 (new:claim-policy-chain-scope-mutants-survive): the form's sentence for each case of
+  // claim-policy-chain.fixture.json (« Conditions » above holds its chain and its counted days to the loader's): the rows
+  // of every scope, as public.account_calc_card gives them, a waiver from origin whatever its day.
+  type ChainCase = { case: string; servicing_start: string; receipt: string; rows: Partial<ClaimPolicyVersion>[] };
+  const CHAIN_CASES = chainCases as unknown as ChainCase[];
+  const chainPack = (c: ChainCase): FormPack => ({
+    ...formPack(NOTICE_CASES[0]),
+    servicing_start: c.servicing_start,
+    claim_policy: c.rows.map(
+      (r) => ({ pre_cutoff: "from_servicing_start", waiver_scope: null, mandate_clause_ref: "art. 4.2", ...r }) as ClaimPolicyVersion,
+    ),
+    seller_included: [],
+  });
+
+  it("words a consumer's notice from the versions the loader chooses, scope by scope (review round 6)", () => {
+    const head = "Intérêts au taux légal (C. civ. 1231-6), pour les factures échues avant la réception (question ouverte OQ-102) :";
+    const fromNext = "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.";
+    const words: Record<string, string> = {
+      // mutants W1, W12: « comptés du 21/01/2026 au 14/02/2026 ; non réclamés selon le mandat du 15/02/2026 au
+      // 28/02/2026 ; comptés à partir du 01/03/2026 »
+      "nested-cutoffs": fromNext,
+      // mutant W2: « à partir du lendemain de la réception », the mandate's version 1 in force on 13/12/2026
+      "portfolio-before-mandate": `${head} comptés du 02/02/2026 au 28/02/2026 ; non réclamés selon le mandat à partir du 01/03/2026. Recalcul automatique.`,
+      // mutant W13: « comptés du 21/01/2026 au 31/03/2026 ; non réclamés selon le mandat du 01/04/2026 au 31/05/2026 ;
+      // comptés à partir du 01/06/2026 »
+      "first-version-cutoff": fromNext,
+      "same-day-broader-version": fromNext,
+      // review round 7: the waiver dated from the file's first version lowers version 2 dated after it (65ae754:
+      // « non réclamés selon le mandat du 21/01/2026 au 30/04/2026 ; comptés à partir du 01/05/2026 »)
+      "waiver-dated-as-the-command":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      "waiver-reaches-the-mandate":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      "portfolio-waiver-spares-the-file": `${head} non réclamés selon le mandat du 21/01/2026 au 28/02/2026 ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      // mutant V1: « comptés du 21/01/2026 au 14/03/2026 ; non réclamés selon le mandat du 15/03/2026 au 31/03/2026 ;
+      // comptés à partir du 01/04/2026 »
+      "versions-scheduled-out-of-order": fromNext,
+      // review round 8: versions read by their days (the client's page too: accessories.test.ts)
+      "mandate-versions-scheduled-out-of-order": `${head} non réclamés selon le mandat du 21/01/2027 au 31/05/2027 ; comptés à partir du 01/06/2027. Recalcul automatique.`,
+      "mandate-waiver-then-an-earlier-dated-version": `${head} non réclamés selon le mandat du 11/12/2026 au 19/12/2026 ; comptés du 20/12/2026 au 31/12/2026 ; non réclamés selon le mandat à partir du 01/01/2027. Recalcul automatique.`,
+      // a waiver from a date is prospective (mutant LD3 in the loader: nothing counted)
+      "waiver-from-a-date": `${head} comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du 01/06/2026. Recalcul automatique.`,
+      // a waiver's « from_legal_start » never raises; its « from_servicing_start » lowers the mandate's version at our start
+      "waiver-never-raises-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "waiver-lowers-the-mandate-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "two-waivers-across-scopes":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // the file's waiver lowers the mandate's version whenever it was recorded (founder question 6)
+      "broader-version-recorded-after-the-waiver":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // a waiver from origin never sets its scope's first day: the portfolio's version from 01/03/2026 stays in force
+      // (read as setting it, the waiver gave « comptés à partir du 21/01/2026 »)
+      "waiver-alone-sets-no-cutoff": `${head} comptés du 21/01/2026 au 28/02/2026 ; non réclamés selon le mandat à partir du 01/03/2026. Recalcul automatique.`,
+      // review round 9: a waiver from a date, the file's first version, sets the file's first day (mutant MW17, the
+      // cutoff from versions without a waiver only: « comptés du 21/01/2026 au 28/02/2026 ; non réclamés selon le mandat
+      // du 01/03/2026 au 31/05/2026 ; comptés à partir du 01/06/2026 »)
+      "waiver-from-a-date-first-version": `${head} comptés du 21/01/2026 au 28/02/2026 ; non réclamés selon le mandat à partir du 01/03/2026. Recalcul automatique.`,
+      // M3b-1 follow-up verification, second round: the portfolio's waiver, dated on or after the file's own first day,
+      // still lowers the mandate's version before that day (ddbcbf5 dropped it: « à partir du lendemain de la réception »;
+      // « comptés du 21/01/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du 01/06/2026 »)
+      "portfolio-waiver-after-the-file-s-first-day": `${head} non réclamés selon le mandat du 21/01/2026 au 28/02/2026 ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "portfolio-waiver-from-the-file-s-first-day": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés du 01/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du 01/06/2026. Recalcul automatique.`,
+    };
+    expect(CHAIN_CASES.map((c) => c.case).sort()).toEqual(Object.keys(words).sort());
+    for (const c of CHAIN_CASES) expect(eventEffect("formal_notice", c.receipt, {}, chainPack(c)), c.case).toBe(words[c.case]);
+  });
+
+  // the form on a waiver from origin at each scope, dated before or after the file's own first version (2026-05-01; the
+  // portfolio's from 2026-03-01, the mandate's from 2026-01-01, each claiming legal interest): it lowers its scope's
+  // earlier versions and the broader ones, whatever its day, never a narrower scope's (design §5.2); and on a version
+  // recorded after a scheduled one but dated before it: versions are read by their days, so it cancels nothing
+  it("words a consumer's notice from a waiver from origin at each scope, whatever its day", () => {
+    const head = "Intérêts au taux légal (C. civ. 1231-6), pour les factures échues avant la réception (question ouverte OQ-102) :";
+    const fromNext = "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.";
+    const none = "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.";
+    const v = (scope: string, version: number, effective_from: string, claims = true, waiver_scope: string | null = null): ClaimPolicyVersion => ({
+      ...POLICY[0],
+      scope,
+      version,
+      effective_from,
+      claimed_components: claims ? ["legal_interest"] : [],
+      waiver_scope,
+    });
+    const versions = [v("mandate", 1, "2026-01-01"), v("portfolio", 1, "2026-03-01"), v("account", 1, "2026-05-01")];
+    const said = (rows: ClaimPolicyVersion[]) =>
+      eventEffect("formal_notice", "2026-01-20", {}, { ...b2c, servicing_start: "2026-01-01", claim_policy: rows });
+    const waived = (scope: string, day: string) => said([...versions, v(scope, 2, day, false, "from_origin")]);
+    expect(said(versions)).toBe(fromNext);
+    for (const day of ["2026-01-01", "2026-05-01", "2026-08-01"]) {
+      expect(waived("mandate", day), day).toBe(`${head} non réclamés selon le mandat du 21/01/2026 au 28/02/2026 ; comptés à partir du 01/03/2026. Recalcul automatique.`);
+      expect(waived("portfolio", day), day).toBe(`${head} non réclamés selon le mandat du 21/01/2026 au 30/04/2026 ; comptés à partir du 01/05/2026. Recalcul automatique.`);
+      expect(waived("account", day), day).toBe(none);
+    }
+    // version 2 scheduled from 01/09, version 3 recorded after it from 01/07: 2 still takes over on its day
+    expect(said([...versions, v("account", 2, "2026-09-01", false), v("account", 3, "2026-07-01")])).toBe(
+      `${head} comptés du 21/01/2026 au 31/08/2026 ; non réclamés selon le mandat à partir du 01/09/2026. Recalcul automatique.`,
+    );
+    // the waiver recorded as version 2 lowers what was recorded before it, not version 3, though dated before version 3
+    expect(said([...versions, v("account", 2, "2026-05-01", false, "from_origin"), v("account", 3, "2026-07-01")])).toBe(
+      `${head} non réclamés selon le mandat du 21/01/2026 au 30/06/2026 ; comptés à partir du 01/07/2026. Recalcul automatique.`,
+    );
+  });
+
+  // review round 10 (new:conditions-pre-start-words-not-from-the-version-at-start): « Avant la date de reprise » on the
+  // card's « Conditions » (beforeStart, beforeStartWords) states the days before our start as the form counts them
+  // (claimRuns, held to the engine by the notice and chain fixtures): a component is listed exactly when the form counts
+  // it on the day before our start, a billed one only when the form says « déjà facturés par le cédant » — on every
+  // notice case, every chain case and 800 seeded chains (scopes, waivers, the seller's billing, the pack's `pre_cutoff`).
+  // Review round 12 (new:before-start-pack-computes-none-hides-the-waiver-that-decided): a component the pack computes,
+  // counted before our start without the waivers from origin and not with them, is never left unsaid: the line names a
+  // waiver, and, when the waivers removed that component itself, the component and only the clauses of waivers that no
+  // longer claim one of those named.
+  it("says the days before our start as the form counts them (review rounds 10 and 12)", () => {
+    const comps = ["legal_interest", "late_penalty", "b2b_flat_indemnity"];
+    const named = (c: string) => componentLabel(c).toLowerCase();
+    const check = (pack: FormPack, label: string) => {
+      const b = beforeStart(pack);
+      if (pack.servicing_start === null) {
+        expect(b, label).toBeNull();
+        return;
+      }
+      expect(b?.start, label).toBe(pack.servicing_start);
+      const dayBefore = new Date(`${pack.servicing_start}T00:00:00Z`);
+      dayBefore.setUTCDate(dayBefore.getUTCDate() - 1);
+      const words = beforeStartWords(pack) ?? "";
+      const waivers = pack.claim_policy.filter((p) => p.waiver_scope === "from_origin");
+      // what the days before our start would be without the waivers from origin, and with their components only
+      const unwaived = { ...pack, claim_policy: pack.claim_policy.filter((p) => p.waiver_scope !== "from_origin") };
+      const componentsOnly = {
+        ...pack,
+        claim_policy: pack.claim_policy.map((p) => (p.waiver_scope === "from_origin" ? { ...p, pre_cutoff: "from_legal_start" } : p)),
+      };
+      const removed: string[] = [];
+      for (const c of comps) {
+        const on = dayBefore.toISOString().slice(0, 10);
+        const [run] = claimRuns(c, on, pack);
+        const claimedOn = (p: FormPack) => claimRuns(c, on, { ...p, seller_included: [] })[0].why === "claimed";
+        if (pack.components.includes(c) && claimedOn(unwaived) && !claimedOn(pack)) {
+          expect(words.includes("renonciation"), `${label} ${c}`).toBe(true);
+          if (!claimedOn(componentsOnly) && b?.version?.pre_cutoff === "from_legal_start") removed.push(c);
+        }
+        // review round 11 (new:before-start-line-states-components-the-pack-never-computes): only a component the file's
+        // pack computes (56b3c4e listed every component the mandate claims, computed or not)
+        const computed = pack.components.includes(c);
+        expect(b?.claimed.includes(c), `${label} ${c}`).toBe(run.why === "claimed" && computed);
+        if (b?.billed.includes(c)) expect([run.why, computed], `${label} ${c}`).toEqual(["seller_included", true]);
+        if (!computed) expect(words.includes(named(c)), `${label} ${c}`).toBe(false);
+      }
+      expect(words.startsWith(`Avant la date de reprise (${pack.servicing_start.split("-").reverse().join("/")}) : `), label).toBe(true);
+      expect(words.includes("depuis leur point de départ légal"), label).toBe((b?.claimed.length ?? 0) > 0);
+      expect(b?.waived, label).toEqual((b?.version?.waived ?? []).filter((c) => removed.includes(c)));
+      expect([...(b?.waived ?? [])].sort(), label).toEqual([...removed].sort());
+      // each component once: counted, billed by the seller or removed by a waiver
+      const once = [...(b?.claimed ?? []), ...(b?.billed ?? []), ...(b?.waived ?? [])];
+      expect(new Set(once).size, label).toBe(once.length);
+      const said = / ; non réclamés depuis l'origine \(renonciation, mandat, ([^)]*)\) : (.*)\.$/.exec(words);
+      if (removed.length > 0 && (b?.version?.claimed_components.length ?? 0) > 0) {
+        seen.waived += 1;
+        expect(said?.[2], label).toBe((b?.waived ?? []).map(named).join(", "));
+        // a waiver recorded after the version in its scope reaches it (claimPolicyApplied): cited when it removed one
+        for (const w of waivers.filter((x) => x.scope === b?.version?.scope && x.version > b.version.version)) {
+          if (removed.some((c) => !w.claimed_components.includes(c))) expect(said?.[1].split(", "), label).toContain(w.mandate_clause_ref);
+        }
+        for (const ref of said?.[1].split(", ") ?? []) {
+          const cited = waivers.filter((w) => w.mandate_clause_ref === ref);
+          expect(cited, `${label} ${ref}`).toHaveLength(1);
+          expect(removed.some((c) => !cited[0].claimed_components.includes(c)), `${label} ${ref}`).toBe(true);
+        }
+      } else {
+        expect(said, label).toBeNull();
+      }
+    };
+    const seen = { claimed: 0, billed: 0, none: 0, waived: 0 };
+    for (const c of NOTICE_CASES) check(formPack(c), c.case);
+    for (const c of CHAIN_CASES) check(chainPack(c), c.case);
+    let seed = 20261221;
+    const rand = (n: number) => {
+      seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+      return Math.floor((seed / 0x80000000) * n);
+    };
+    const day = (offset: number) => new Date(Date.UTC(2026, 0, 1 + offset)).toISOString().slice(0, 10);
+    const pres = ["from_servicing_start", "from_legal_start"];
+    const pick = () => comps.filter(() => rand(2) === 0);
+    for (let n = 0; n < 800; n += 1) {
+      // review round 12: every other draw claims more, mostly from the legal start, with more waivers from origin, so
+      // that a waiver often removes one component of a version that keeps another
+      const lowered = n % 2 === 1;
+      const rows: ClaimPolicyVersion[] = [];
+      for (const scope of ["mandate", "portfolio", "account"]) {
+        const count = rand(4);
+        for (let k = 1; k <= count; k += 1) {
+          rows.push({
+            version: k,
+            effective_from: day(rand(200)),
+            claimed_components: lowered ? comps.filter(() => rand(4) > 0) : pick(),
+            pre_cutoff: lowered && rand(6) > 0 ? "from_legal_start" : pres[rand(2)],
+            waiver_scope: rand(lowered && k > 1 ? 2 : 5) === 0 ? "from_origin" : rand(4) === 0 ? "from_date" : null,
+            mandate_clause_ref: `art. ${scope} ${k}`,
+            scope,
+          });
+        }
+      }
+      const pack: FormPack = {
+        code: "b2c_invoice.consumer_b2c",
+        limitation: [],
+        // review round 11: the pack's components drawn too (the committed packs compute one or two of them)
+        components: pick(),
+        servicing_start: rand(10) === 0 ? null : day(rand(230) - 10),
+        claim_policy: rows,
+        pre_cutoff: rand(5) === 0 ? null : { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: rand(3) !== 0 },
+        seller_included: pick(),
+      };
+      check(pack, JSON.stringify(pack));
+      const b = beforeStart(pack);
+      if (b !== null) {
+        if (b.claimed.length > 0) seen.claimed += 1;
+        else seen.none += 1;
+        if (b.billed.length > 0) seen.billed += 1;
+      }
+    }
+    // the draws reach each answer
+    expect(Math.min(seen.claimed, seen.billed, seen.none, seen.waived)).toBeGreaterThan(10);
+  });
+
+  it("says that an invoice pack reads no money pending (LAW-8, founder question 21 b)", () => {
+    const words = "Paiements rattachés au dossier mais non encore imputés : ce barème ne les lit pas, ils ne figurent dans aucun montant.";
+    expect(unallocatedWords("b2b_invoice.commercial_b2b")).toBe(words);
+    expect(unallocatedWords("b2c_invoice.consumer_b2c")).toBe(words);
+    expect(unallocatedWords("consumer_instalment_loan.consumer_credit_pre_ccd2")).toBeNull();
+    expect(unallocatedWords(null)).toBeNull();
+  });
+
+  it("says the CGV have no effect on a pack that does not read them (UI-1)", () => {
+    expect(cgvWithoutEffect("b2b_invoice.commercial_b2b")).toBeNull();
+    expect(cgvWithoutEffect(null)).toBeNull();
+    expect(cgvWithoutEffect("b2c_invoice.consumer_b2c")).toBe(
+      "CGV du client : sans effet sur ce barème (intérêts au taux légal à partir du lendemain de la réception de la mise en demeure, C. civ. 1231-6).",
+    );
+    expect(cgvWithoutEffect("consumer_instalment_loan.consumer_credit_pre_ccd2")).toBe("CGV du client : sans effet sur ce barème.");
   });
 });

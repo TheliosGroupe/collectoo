@@ -143,7 +143,7 @@ describe("« Accessoires réclamés » rendered (review round 9)", () => {
 });
 
 const HELP =
-  "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant. Intérêts et pénalités portent sur le principal à la date de reprise ; un accessoire déjà facturé par le cédant n'est pas recalculé.";
+  "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour les factures de particuliers, intérêts au taux légal, seulement depuis une mise en demeure prouvée ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant. Intérêts et pénalités portent sur le principal à la date de reprise ; un accessoire déjà facturé par le cédant n'est pas recalculé.";
 
 describe("« Accessoires réclamés » rendered: the choice before our start", () => {
   // the option said « Oui : factures professionnelles depuis le point de départ légal […] ; factures de particuliers

@@ -1,0 +1,38 @@
+{
+ "b2b_invoice.commercial_b2b": [
+  {
+   "basis": ["C. com. art. L110-4 I", "C. civ. art. 2224"],
+   "interrupted_by": ["acknowledgement", "court_claim_filed"],
+   "kind": "prescription",
+   "open_questions": [],
+   "period": "P5Y",
+   "scope_fr": null
+  },
+  {
+   "basis": ["C. postes et comm. électr. art. L34-2 al. 2"],
+   "interrupted_by": ["court_claim_filed"],
+   "kind": "prescription",
+   "open_questions": ["OQ-105"],
+   "period": "P1Y",
+   "scope_fr": "des prestations de communications électroniques d'un opérateur"
+  }
+ ],
+ "b2c_invoice.consumer_b2c": [
+  {
+   "basis": ["C. conso art. L218-2"],
+   "interrupted_by": ["acknowledgement", "court_claim_filed"],
+   "kind": "prescription",
+   "open_questions": ["OQ-104"],
+   "period": "P2Y",
+   "scope_fr": null
+  },
+  {
+   "basis": ["C. postes et comm. électr. art. L34-2 al. 2"],
+   "interrupted_by": ["court_claim_filed"],
+   "kind": "prescription",
+   "open_questions": ["OQ-105"],
+   "period": "P1Y",
+   "scope_fr": "des prestations de communications électroniques d'un opérateur"
+  }
+ ]
+}

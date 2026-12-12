@@ -1,43 +1,415 @@
-"""The wiring between the committed packs and what the web app says of them (M3b-1 follow-up; found
-in M3b-2's review rounds 11 and 13).
+"""M3b-2 (brief B6; plan docs/design/m3b-2-plan.md §6): the wiring between `engine.summary`'s row
+and the file page's card (apps/web/src/lib/calc/card.ts) — a test a mutant cannot pass on one side
+alone.
 
-The components each committed pack computes — those its streams and charges post, and capitalised
-interest when it capitalises — read from the pack's content as the replay reads it, are committed
-for the client page (`apps/web/src/lib/calc/pack-components.fixture.json`; accessories.test.ts holds
-« Accessoires réclamés » to it); the golden cases on each committed pack post exactly them, and
-before our servicing start the engine counts, of the components claimed from their legal start,
-exactly them. Regenerate with
-`COLLECTOO_WRITE_CARD_FIXTURE=1 uv run pytest tests/test_card_wiring.py`.
-
-Which of them a file's mandate claims before our start, by the loader's and the engine's own rules
-(`before-start.fixture.json`, written by hand), is what the file's card says
-(calc-cards-before-start.test.ts reads the same cases)."""
+* Every reason and note code the loader, the replay and the summary can write has its French case
+  in `card.ts` (`reasonText` or `noteText`): a code added here without its words, or a case
+  removed there, fails.
+* The rows the summary writes for a set of golden cases are committed as the card's fixture
+  (`apps/web/src/lib/calc/summary-rows.fixture.json`), which `card.test.ts` renders: a key renamed
+  or a note dropped here changes the fixture (this test fails until it is regenerated, and then
+  the vitest fails if the card does not read it); a key the card reads wrong fails the vitest.
+  Regenerate with `COLLECTOO_WRITE_CARD_FIXTURE=1 uv run pytest tests/test_card_wiring.py`.
+* Review round 2 (new:notice-effect-claim-policy-versions): the days on which the engine counts a
+  consumer's legal interest from a notice, for a set of golden cases (claim-policy versions, a
+  waiver, the servicing start, the seller's billing), are committed with the inputs the fact form
+  reads (`apps/web/src/lib/calc/notice-effect.fixture.json`); `card.test.ts` requires the form's
+  `claimRuns` to give the same days and words each case. Regenerated the same way.
+* Review round 11 (new:before-start-line-states-components-the-pack-never-computes): the components
+  each committed pack computes — those its streams and charges post, and capitalised interest when
+  it capitalises — read from the pack's content as the replay reads it, are committed for the card
+  (`apps/web/src/lib/calc/pack-components.fixture.json`; public.account_calc_card gives the same
+  list, `pack.components`) and the client page (accessories.test.ts); the golden cases on each
+  committed pack post exactly them, and before our servicing start the engine counts, of the
+  components claimed from their legal start, exactly them. Regenerated the same way.
+* Which of them a file's mandate claims before our start, by the loader's and the engine's own rules
+  (`before-start.fixture.json`, written by hand), is what the file's card says
+  (calc-cards-before-start.test.ts reads the same cases; M3b-1 follow-up).
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import re
 from collections import defaultdict
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from engine_helpers import b2b, tables
+from engine_helpers import b2b, b2c, notice, tables
 
-from collectoo_worker import golden, rule_packs
+from collectoo_worker import engine_db, golden, rule_packs
 from collectoo_worker.engine import rules
+from collectoo_worker.engine.facts import Event, term
+from collectoo_worker.engine.packs import COMPONENTS
 from collectoo_worker.engine.replay import replay
-from collectoo_worker.engine_db import _Batch
+from collectoo_worker.jobs import engine as engine_job
 
 REPO = Path(__file__).resolve().parents[2]
-PACK_COMPONENTS_FIXTURE = (
-    REPO / "apps" / "web" / "src" / "lib" / "calc" / "pack-components.fixture.json"
-)
-BEFORE_START_FIXTURE = PACK_COMPONENTS_FIXTURE.with_name("before-start.fixture.json")
+SRC = REPO / "worker" / "src" / "collectoo_worker"
+CARD = REPO / "apps" / "web" / "src" / "lib" / "calc" / "card.ts"
+FIXTURE = CARD.parent / "summary-rows.fixture.json"
+NOTICE_FIXTURE = CARD.parent / "notice-effect.fixture.json"
+PACK_COMPONENTS_FIXTURE = CARD.parent / "pack-components.fixture.json"
+BEFORE_START_FIXTURE = CARD.parent / "before-start.fixture.json"
 B2B_PACK = rule_packs.RULE_PACKS / "b2b_invoice.commercial_b2b" / "2019-04-26.r1.yaml"
+CONSUMER = "b2c_invoice.consumer_b2c"
+B2C_PACK = rule_packs.RULE_PACKS / CONSUMER / "2016-10-01.r1.yaml"
+GOLDEN = Path(__file__).parent / "golden"
+
+#: How a code is written where it is born: `Blocked("x")`, `Block("x")`, `RateBlock("x"`,
+#: `_status("state", "x"`, `InputFault("state", "x"`, `_note("x"`, `Note("x"`, the summary's
+#: `"reason": "x"` (review round 1, ENG-5: `RateBlock` was missed, and with it
+#: `owner_category_missing` and `rate_precision`), and a note's code named by a constant,
+#: `EARLIER_NOTE = "x"` (the M3b-1 follow-up's review round 5 moved the value-date notes into
+#: `value_dates`, `Note(EARLIER_NOTE, …)` and `Note(BOOKED_NOTE, …)`; found on the rebase).
+_BORN = re.compile(
+    r"""(?:\b(?:Rate)?Block(?:ed)?\(\s*"(?P<a>[a-z_]+)"|_status\(\s*"[a-z_]+",\s*"(?P<b>[a-z_]+)"|"""
+    r"""InputFault\(\s*"[a-z_]+",\s*"(?P<c>[a-z_]+)"|\b_?[Nn]ote\(\s*"(?P<d>[a-z_]+)"|"""
+    r""""reason":\s*"(?P<e>[a-z_]+)"|^[A-Z][A-Z_]*_NOTE\s*(?::\s*\w+\s*)?=\s*"(?P<f>[a-z_]+)")""",
+    re.MULTILINE,
+)
+#: Codes born from a variable or on another line than their call (each found by hand, kept here):
+#: the provisional rate gap (replay `_rate`), a stream stop's note (replay `_stops`), the hors
+#: calcul causes that are no event (rules.hors_calcul: `public_body`, `rate_type`; the events' are
+#: read from the committed packs and UNIVERSAL_HORS_CALCUL).
+_BY_HAND = {"rate_missing", "stopped", "public_body", "rate_type"}
+#: Never on a row: a stream not yet started is no reason (replay `_stream` skips it).
+_NOT_WRITTEN = {"not_started"}
+
+
+def _hors_calcul_events() -> set[str]:
+    """The events that make a file hors calcul: every committed pack's and the universal ones."""
+    rules_ = [
+        r
+        for p in rule_packs.load_dir(rule_packs.RULE_PACKS)
+        for r in p.content.get("hors_calcul_if", ())
+    ]
+    return {str(r["event"]) for r in (*rules_, *rules.UNIVERSAL_HORS_CALCUL) if "event" in r}
+
+
+def _born() -> set[str]:
+    codes: set[str] = _hors_calcul_events()
+    for path in [*(SRC / "engine").glob("*.py"), SRC / "engine_db.py", SRC / "jobs" / "engine.py"]:
+        for m in _BORN.finditer(path.read_text(encoding="utf-8")):
+            codes.add(next(v for v in m.groupdict().values() if v))
+    return (codes | _BY_HAND) - _NOT_WRITTEN
+
+
+def _worded() -> set[str]:
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index("export function reasonText") : text.index("// -- « Faits de calcul »")]
+    return set(re.findall(r'case "([a-z_]+)":', body))
+
+
+def test_the_card_knows_the_interest_components() -> None:
+    """`card.ts` words a notice note on an interest component as legal interest not counted, on a
+    charge as that charge not counted: its list is the engine's interest family."""
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index("export const INTEREST_COMPONENTS") :]
+    body = body[: body.index("] as const")]
+    assert set(re.findall(r'"([a-z_]+)"', body)) == {
+        c for c, family in COMPONENTS.items() if family == "interest"
+    }
+
+
+def test_every_code_the_summary_writes_is_worded_on_the_card() -> None:
+    born = _born()
+    assert {"notice_missing", "notice_without_receipt", "notice_before_due_date"} <= born
+    assert {"payment_value_date", "legal_date_missing", "not_computable", "stopped"} <= born
+    assert {"payment_booking_date"} <= born  # value_dates' constants (BOOKED_NOTE)
+    assert {"owner_category_missing", "rate_precision", "input_missing"} <= born  # RateBlock
+    missing = sorted(born - _worded())
+    assert missing == [], f"no French words in card.ts for {missing}"
+
+
+def _row(path: Path, *blocked: engine_db.Block) -> dict[str, Any]:
+    case = golden.run_case(path)
+    pack = golden.pack_for(case.case)
+    loaded = engine_db.Loaded(
+        account_id=case.case.facts.account_id,
+        organization_id="org",
+        pack_code=pack.code,
+        facts=case.case.facts,
+        packs=(pack,),
+        blocked=blocked,
+        ledger={"principal": 0, "interest": 0, "indemnity": 0, "other": 0, "total": 0},
+    )
+    row = engine_job.summary_row(
+        loaded,
+        None if blocked else case.result,
+        as_of=case.case.as_of,
+        stamp=1,
+        states={str(pack.version_id): ("to_validate", pack.effective_from, pack.revision)},
+    )
+    keep = ("status", "computable", "interest_minor", "total_minor", "reasons", "notes")
+    return {
+        "case": path.stem,
+        "items": [{"id": i.id, "ref": f"N° {i.id}"} for i in case.case.facts.items],
+        **{k: row.get(k) for k in keep},
+    }
+
+
+#: The cases whose rows the card renders (`card.test.ts` « renders every row the summary writes »).
+CASES = (
+    "b2c_invoice/pack-no-notice",
+    "b2c_invoice/pack-notice-without-receipt",
+    "b2c_invoice/pack-notice-without-receipt-beside-an-early-one",
+    "b2c_invoice/pack-tape-notice",
+    "b2c_invoice/pack-notice-before-due-date",
+    "b2c_invoice/pack-l722-14",
+    "b2c_invoice/judgment",
+    "b2c_invoice/pack-prescriptions",
+    "b2c_invoice/missing-rate",
+    # rebased on the M3b-1 follow-up's review round 5: a consumer's payment counted from its value
+    # date (`value_dates.choose`), its note on a B2C row
+    "b2c_invoice/pack-payment-value-date",
+    "b2b_invoice/no-clause-before-ecb",
+    "b2b_invoice/cgv-below-floor",
+    "b2b_invoice/flat-indemnity-dispute",
+)
+
+
+def _rows() -> list[dict[str, Any]]:
+    rows = [_row(GOLDEN / f"{c}.yaml") for c in CASES]
+    blocked = _row(
+        GOLDEN / "b2b_invoice" / "example-3.d1.yaml", engine_db.Block("legal_date_missing")
+    )
+    # review round 1 (UI-5): a row with two distinct reasons, so the list under the chip is rendered
+    two = _row(
+        GOLDEN / "b2b_invoice" / "example-3.d1.yaml",
+        engine_db.Block("legal_date_missing"),
+        engine_db.Block("invoice_issue_date_missing", "", "F-2026-118"),
+    )
+    return [
+        *rows,
+        {**blocked, "case": "example-3.d1+legal_date_missing"},
+        {**two, "case": "example-3.d1+two_reasons"},
+    ]
+
+
+def test_the_card_fixture_is_the_summary_s_rows() -> None:
+    text = json.dumps(_rows(), ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    if os.environ.get("COLLECTOO_WRITE_CARD_FIXTURE") == "1":
+        FIXTURE.write_text(text, encoding="utf-8")
+    assert FIXTURE.read_text(encoding="utf-8") == text, (
+        "the summary's rows changed: regenerate the card's fixture (module docstring) and run"
+        " card.test.ts"
+    )
+
+
+def test_the_fixture_holds_each_notice_reason_as_a_note_and_a_blocked_row() -> None:
+    rows = {r["case"]: r for r in _rows()}
+    for case, code in (
+        ("pack-no-notice", "notice_missing"),
+        ("pack-notice-without-receipt", "notice_without_receipt"),
+        # review round 1 (ENG-1): a notice without its receipt beside one received before the
+        # due date
+        ("pack-notice-without-receipt-beside-an-early-one", "notice_without_receipt"),
+        ("pack-notice-before-due-date", "notice_before_due_date"),
+    ):
+        assert rows[case]["status"] == "ok"
+        assert code in {n["code"] for n in rows[case]["notes"]}
+    assert rows["pack-payment-value-date"]["status"] == "ok"
+    assert [n["code"] for n in rows["pack-payment-value-date"]["notes"]] == ["payment_value_date"]
+    assert rows["example-3.d1+legal_date_missing"]["status"] == "blocked"
+    assert [r["reason"] for r in rows["example-3.d1+two_reasons"]["reasons"]] == [
+        "legal_date_missing",
+        "invoice_issue_date_missing",
+    ]
+
+
+#: Review round 2 (new:notice-effect-claim-policy-versions): the cases whose legal interest the fact
+#: form's notice effect states — one invoice due before the receipt of one notice recorded with its
+#: document, the claim policy, the servicing start and the seller's billing varying.
+NOTICE_CASES = (
+    "b2c_invoice/pack-example-4.d1",
+    "b2c_invoice/pack-notice-before-cutoff",
+    "b2c_invoice/pack-notice-before-cutoff.not-claimed",
+    "b2c_invoice/pack-claim-policy-stops",
+    "b2c_invoice/pack-claim-policy-starts",
+    "b2c_invoice/pack-claim-policy-waiver",
+    "b2c_invoice/pack-claim-policy-at-start",
+    "b2c_invoice/pack-seller-included-before-start",
+    # review round 3 (new:claim-runs-mutants-survive): our start no version's first day (mutant M8),
+    # a version after a waiver from origin claiming again (M2), a waiver from origin read before our
+    # start (M14); (new:before-start-reason-without-pack-pre-cutoff) a pack without `pre_cutoff`
+    "b2c_invoice/pack-claim-policy-from-before-start",
+    "b2c_invoice/pack-claim-policy-claims-again",
+    "b2c_invoice/pack-claim-policy-waiver-before-start",
+    "b2c_invoice/notice-before-cutoff.pack-without-pre-cutoff",
+    # review round 4 (new:claim-runs-seller-and-from-date-mutants-survive): the seller billed other
+    # components, not legal interest (mutant V7); a waiver from a date, prospective (mutant V12)
+    "b2c_invoice/pack-seller-included-other-before-start",
+    "b2c_invoice/pack-claim-policy-waiver-from-date",
+    # review round 5: two versions before our start, the day's own one claiming from the legal start
+    # (new:claim-runs-version-at-start-mutants-survive, mutants A6 and E5); the pack's seller skip
+    # false, on the test variant of the committed pack (new:engine-seller-skip-flag-mutant-survives,
+    # mutant E3)
+    "b2c_invoice/pack-claim-policy-changed-before-start",
+    "b2c_invoice/seller-included-before-start.skip-false",
+    # review round 6: a waiver from origin at the third version lowers both earlier ones
+    # (new:waiver-from-origin-every-earlier-version-mutants-survive, mutants P11 and W14)
+    "b2c_invoice/pack-claim-policy-waiver-third-version",
+    # review round 7: a waiver from origin dated from its scope's first version, as
+    # public.set_claim_policy dates it, lowers a version dated after it
+    # (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions); a waiver from
+    # origin still claiming legal interest keeps it in the versions it reaches
+    # (new:claim-runs-waiver-keeping-the-component-mutant-survives, mutant V3)
+    "b2c_invoice/pack-claim-policy-waiver-dated-as-the-command",
+    "b2c_invoice/pack-claim-policy-waiver-keeps-legal-interest",
+    # review round 8: a waiver from origin's `pre_cutoff` only lowers — never raising version 1's
+    # days before our start, lowering version 2's, keeping them when every one says
+    # `from_legal_start` (new:waiver-from-origin-pre-cutoff-raises-days-before-start); two waivers
+    # reaching one version (new:claim-policy-two-waivers-mutants-survive, mutant M2)
+    "b2c_invoice/pack-claim-policy-waiver-never-raises-before-start",
+    "b2c_invoice/pack-claim-policy-waiver-lowers-before-start",
+    "b2c_invoice/pack-claim-policy-waiver-keeps-before-start",
+    "b2c_invoice/pack-claim-policy-two-waivers",
+    # review round 9: a waiver from origin saying `from_legal_start` removes its components before
+    # our start too (new:prestart-waived-component-mutant-survives, mutant MP7)
+    "b2c_invoice/pack-claim-policy-waiver-removes-before-start",
+    # review round 10: before our start the components of the version in force at it, never a
+    # later version's (new:prestart-version-at-start-not-pinned-mutant-survives, mutant E-g; its
+    # form mirror O21)
+    "b2c_invoice/pack-claim-policy-at-start-other-components",
+)
+
+
+def _notice_case(path: Path) -> dict[str, Any]:
+    """The inputs the fact form reads (public.account_calc_card's claim policy in its shape and its
+    order, `effective_from desc, version desc`: review round 7; the pack's `pre_cutoff`, the file's
+    `seller_included`) and the days the engine counts, as half-open ranges merged across its lines
+    (a semester's rate splits a line, not a range)."""
+    out = golden.run_case(path)
+    assert out.diffs == [], out.diffs
+    facts = out.case.facts
+    [notice] = [e for e in facts.events if e.kind == "formal_notice" and e.source != "tape"]
+    receipt = rules.received_on(notice)
+    assert receipt is not None
+    assert all(i.due_date is not None and i.due_date < receipt for i in facts.items)
+    pack = golden.pack_for(out.case)
+    counted: list[list[str]] = []
+    for line in sorted(
+        (x for x in out.result.lines if x.component == "legal_interest"), key=lambda x: x.start
+    ):
+        if counted and counted[-1][1] == line.start.isoformat():
+            counted[-1][1] = line.end.isoformat()
+        else:
+            counted.append([line.start.isoformat(), line.end.isoformat()])
+    return {
+        "case": path.stem,
+        "receipt": receipt.isoformat(),
+        "as_of": out.case.as_of.isoformat(),
+        "pack": {
+            "code": pack.code,
+            "servicing_start": facts.servicing_start.isoformat(),
+            "claim_policy": [
+                {
+                    "version": p.version,
+                    "effective_from": p.effective_from.isoformat(),
+                    "claimed_components": sorted(p.claimed),
+                    "pre_cutoff": p.pre_cutoff,
+                    "waiver_scope": p.waiver_scope,
+                    "mandate_clause_ref": None,
+                    "scope": "account",
+                }
+                for p in sorted(
+                    facts.claim_policies, key=lambda p: (p.effective_from, p.version), reverse=True
+                )
+            ],
+            "pre_cutoff": pack.content.get("pre_cutoff"),
+            "seller_included": list(
+                term(facts.contract_terms, "contract_terms.seller_included") or ()
+            ),
+        },
+        "counted": counted,
+    }
+
+
+def _notice_cases() -> list[dict[str, Any]]:
+    return [_notice_case(GOLDEN / f"{c}.yaml") for c in NOTICE_CASES]
+
+
+def test_the_notice_effect_fixture_is_the_engine_s_days() -> None:
+    text = json.dumps(_notice_cases(), ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+    if os.environ.get("COLLECTOO_WRITE_CARD_FIXTURE") == "1":
+        NOTICE_FIXTURE.write_text(text, encoding="utf-8")
+    assert NOTICE_FIXTURE.read_text(encoding="utf-8") == text, (
+        "the engine's days changed: regenerate the notice fixture (module docstring) and run"
+        " card.test.ts"
+    )
+
+
+def test_the_notice_cases_cover_each_claim_rule() -> None:
+    """Each rule of rules.claims the form must follow has its case: a version that stops claiming,
+    one that starts, a waiver from origin, the version at the start read before it (never a later
+    one), the seller's billing skipped before it, and both pre-start readings; review round 3: our
+    start no version's first day, a version claiming again after a waiver from origin, a waiver
+    from origin before our start, a pack without `pre_cutoff`; review round 4: the seller's billing
+    of other components, a waiver from a date; review round 5: the version at our start, not the
+    day's own, before it; a pack whose `skip_if_seller_included` is false; review round 6: a waiver
+    from origin lowering every earlier version, two of them; review round 7: a waiver dated as the
+    command dates it, before a version it lowers, and one keeping the component; review round 8: a
+    waiver's `pre_cutoff` never raising, lowering, keeping, and two waivers reaching one version;
+    review round 9: a waiver saying `from_legal_start` removing its components before our start;
+    review round 10: the components of the version at our start before it, not a later one's."""
+    days = {c["case"]: c["counted"] for c in _notice_cases()}
+    assert days["pack-claim-policy-stops"] == [["2026-03-21", "2026-06-01"]]
+    assert days["pack-claim-policy-starts"] == [["2026-06-01", "2026-09-30"]]
+    assert days["pack-claim-policy-waiver"] == []
+    assert days["pack-claim-policy-at-start"] == [["2026-03-01", "2026-09-30"]]
+    assert days["pack-seller-included-before-start"] == [["2026-03-01", "2026-09-30"]]
+    assert days["pack-notice-before-cutoff"] == [["2026-02-21", "2026-09-30"]]
+    assert days["pack-notice-before-cutoff.not-claimed"] == [["2026-03-01", "2026-09-30"]]
+    assert days["pack-example-4.d1"] == [["2026-03-21", "2026-09-30"]]
+    # review round 3: our start breaks the days though no version starts on it; a waiver from origin
+    # lowers only the earlier versions, the days before our start included; a pack without
+    # `pre_cutoff` counts nothing before our start, whatever the mandate
+    assert days["pack-claim-policy-from-before-start"] == [["2026-03-01", "2026-09-30"]]
+    assert days["pack-claim-policy-claims-again"] == [["2026-09-01", "2026-11-30"]]
+    assert days["pack-claim-policy-waiver-before-start"] == []
+    assert days["notice-before-cutoff.pack-without-pre-cutoff"] == [["2026-03-01", "2026-09-30"]]
+    # review round 4: the seller's skip is per component (other components billed: the days before
+    # our start still counted); only a waiver from origin reaches back, a waiver from a date is
+    # prospective
+    assert days["pack-seller-included-other-before-start"] == [["2026-02-21", "2026-09-30"]]
+    assert days["pack-claim-policy-waiver-from-date"] == [["2026-03-21", "2026-06-01"]]
+    # review round 5: before our start the version in force AT it (from our start only), never the
+    # day's own (from the legal start until 2026-02-14); without the pack's skip, the seller's
+    # billing does not stop the days before our start
+    assert days["pack-claim-policy-changed-before-start"] == [["2026-03-01", "2026-09-30"]]
+    assert days["seller-included-before-start.skip-false"] == [["2026-02-21", "2026-09-30"]]
+    # review round 6: a waiver from origin lowers every earlier version, not only the one before it
+    # (a waiver lowering version 2 only would leave 2026-01-21 → 2026-02-01 counted)
+    assert days["pack-claim-policy-waiver-third-version"] == []
+    # review round 7: a waiver dated from its scope's first version still lowers version 2, dated
+    # after it (65ae754 counted 2026-02-01 → 2026-09-30); a waiver keeping legal interest keeps it
+    # in every version it reaches
+    assert days["pack-claim-policy-waiver-dated-as-the-command"] == []
+    assert days["pack-claim-policy-waiver-keeps-legal-interest"] == [["2026-01-21", "2026-09-30"]]
+    # review round 8: a waiver from origin's `pre_cutoff` never raises (4e8e780 counted
+    # 2026-01-21 → 2026-09-30 in the first two) and lowers every version it reaches, the version in
+    # force at our start included; it keeps the days when every one says `from_legal_start`; two
+    # waivers both lower version 2 (one still claiming legal interest keeps nothing the other drops)
+    assert days["pack-claim-policy-waiver-never-raises-before-start"] == [
+        ["2026-03-01", "2026-09-30"]
+    ]
+    assert days["pack-claim-policy-waiver-lowers-before-start"] == [["2026-03-01", "2026-09-30"]]
+    assert days["pack-claim-policy-waiver-keeps-before-start"] == [["2026-01-21", "2026-09-30"]]
+    assert days["pack-claim-policy-two-waivers"] == []
+    # review round 9: the waiver keeps version 1's days before our start but no component, so no
+    # day is counted (MP7, version 1's own components before our start, counted 2026-01-21 →
+    # 2026-03-01)
+    assert days["pack-claim-policy-waiver-removes-before-start"] == []
+    # review round 10: version 1, in force at our start, claims late-payment penalties only, so
+    # legal interest is counted from version 2's first day (E-g, the latest version's components
+    # before our start, counted 2026-01-21 → 2026-03-01 too)
+    assert days["pack-claim-policy-at-start-other-components"] == [["2026-06-01", "2026-09-30"]]
 
 
 def _computed(content: Mapping[str, Any]) -> list[str]:
@@ -52,22 +424,26 @@ def _computed(content: Mapping[str, Any]) -> list[str]:
 
 
 def _pack_components() -> dict[str, list[str]]:
-    """Each committed pack's components, its latest version's (`load_dir` sorts by code, first day,
-    revision)."""
+    """Each committed pack's components, its latest version's (as public.account_calc_card reads
+    the version in force today; `load_dir` sorts by code, first day, revision)."""
     latest = {p.code: p for p in rule_packs.load_dir(rule_packs.RULE_PACKS)}
     return {code: _computed(p.content) for code, p in sorted(latest.items())}
 
 
 def test_the_pack_components_fixture_is_what_each_pack_computes() -> None:
-    """The client page names before our start only what a kind of invoice's pack computes."""
+    """Review rounds 11 and 13: the card names before our start only what the file's pack computes,
+    the client page only what a kind of invoice's pack computes."""
     components = _pack_components()
-    assert components == {"b2b_invoice.commercial_b2b": ["b2b_flat_indemnity", "late_penalty"]}
+    assert components == {
+        "b2b_invoice.commercial_b2b": ["b2b_flat_indemnity", "late_penalty"],
+        "b2c_invoice.consumer_b2c": ["legal_interest"],
+    }
     text = json.dumps(components, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
     if os.environ.get("COLLECTOO_WRITE_CARD_FIXTURE") == "1":
         PACK_COMPONENTS_FIXTURE.write_text(text, encoding="utf-8")
     assert PACK_COMPONENTS_FIXTURE.read_text(encoding="utf-8") == text, (
-        "a pack's components changed: regenerate the fixture (module docstring), run"
-        " accessories.test.ts"
+        "a pack's components changed: regenerate the fixture (module docstring), run card.test.ts"
+        " and accessories.test.ts"
     )
 
 
@@ -132,6 +508,47 @@ def test_before_our_start_the_engine_counts_the_claimed_components_the_pack_comp
     assert before("from_legal_start", tuple(listed)) == {}
 
 
+@pytest.mark.parametrize("claimed", [("legal_interest",), ("late_penalty", "b2b_flat_indemnity")])
+def test_before_our_start_a_consumer_s_claimed_legal_interest_runs_from_a_proven_notice(
+    claimed: tuple[str, ...],
+) -> None:
+    """M3b-2: what the client page says for consumers' invoices (`beforeStartByKind`), an invoice of
+    480,00 € due on 2026-04-01 taken over on 2026-05-04: the pack's one component, claimed from its
+    legal start, is counted from the day after a notice's receipt (« seulement depuis une mise en
+    demeure prouvée »: 2026-04-11), on the principal at our start; the business invoices' ones never
+    are; without a notice, with one the seller's tape states, claimed from our start, or already
+    billed by the seller, none of those days."""
+    start = date(2026, 5, 4)
+    listed = _pack_components()["b2c_invoice.consumer_b2c"]
+    pack = rule_packs.load_file(B2C_PACK)
+    proven = (notice(date(2026, 4, 10)),)
+
+    def before(
+        events: Sequence[Event],
+        pre_cutoff: str = "from_legal_start",
+        seller_included: tuple[str, ...] = (),
+    ) -> dict[str, Any]:
+        facts = b2c(
+            due=date(2026, 4, 1),
+            start=start,
+            events=events,
+            claimed=claimed,
+            pre_cutoff=pre_cutoff,
+            terms={"seller_included": list(seller_included)},
+        )
+        r = replay(facts, [pack], tables(), through=date(2026, 7, 31))
+        lines = {x.component: (x.start, x.base_minor) for x in r.lines if x.start < start}
+        return lines | {x.component: (x.date, x.amount_minor) for x in r.charges}
+
+    counted = {"legal_interest": (date(2026, 4, 11), 48_000)}
+    assert sorted(counted) == listed
+    assert before(proven) == {c: v for c, v in counted.items() if c in claimed}
+    assert before(()) == {}
+    assert before((notice(date(2026, 4, 10), source="tape"),)) == {}
+    assert before(proven, "from_servicing_start") == {}
+    assert before(proven, seller_included=tuple(listed)) == {}
+
+
 BEFORE_START = json.loads(BEFORE_START_FIXTURE.read_text(encoding="utf-8"))
 
 
@@ -142,7 +559,7 @@ def test_the_files_card_says_the_components_the_engine_counts_before_our_start(
     """« Avant la date de reprise (…) : » on the file's card (card.ts `beforeStartWords`), a file
     taken over on 2026-05-04: the versions as the loader chooses them (`_Batch._policies`, its one
     read replaced by the case's rows), then what `rules.claims` claims the day before our start of
-    the pack's components, with the pack's own `pre_cutoff`."""
+    the pack's components, with the pack's own `pre_cutoff`; the B2B pack, or the case's `pack`."""
     start = date(2026, 5, 4)
     rows = [
         (
@@ -159,11 +576,11 @@ def test_the_files_card_says_the_components_the_engine_counts_before_our_start(
         for r in case["rows"]
     ]
     conn = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=lambda: rows))
-    batch = cast(_Batch, SimpleNamespace(conn=conn, blocks=defaultdict(list)))
+    batch = cast(engine_db._Batch, SimpleNamespace(conn=conn, blocks=defaultdict(list)))
     file = ("a", "o", None, "p", None, None, None, None, "m")
-    policies = _Batch._policies(batch, {"a": file})["a"]
-    content = rule_packs.load_file(B2B_PACK).content
-    claimed = rules.claims(policies, start, content["pre_cutoff"], case["seller_included"])
-    listed = _pack_components()["b2b_invoice.commercial_b2b"]
+    policies = engine_db._Batch._policies(batch, {"a": file})["a"]
+    pack = rule_packs.load_file({None: B2B_PACK, CONSUMER: B2C_PACK}[case.get("pack")])
+    claimed = rules.claims(policies, start, pack.content["pre_cutoff"], case["seller_included"])
+    listed = _pack_components()[pack.code]
     before = [c for c in listed if claimed(c, start - timedelta(days=1))]
     assert before == sorted(case["counted"])

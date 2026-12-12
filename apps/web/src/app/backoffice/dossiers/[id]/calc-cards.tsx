@@ -5,8 +5,13 @@ import { type CreditorTerms, creditorTermsInWords } from "@/lib/calc/accessories
 import {
   type AppliedClaimPolicy,
   type ClaimPolicyVersion,
+  type FormPack,
+  type LimitationLine,
+  type PreCutoff,
   type Summary,
   beforeStartWords,
+  cardLines,
+  cgvWithoutEffect,
   claimPolicyInForce,
   contractTermsWords,
   eventKindLabel,
@@ -14,13 +19,12 @@ import {
   frDate,
   headline,
   multipleFloorWords,
-  noteText,
   packLabel,
   packNotice,
-  reasonText,
   sellerIncluded,
   statusChip,
   summaryRows,
+  unallocatedWords,
   waivedWords,
 } from "@/lib/calc/card";
 import { chipWhileRecalculating, whileRecalculating } from "@/lib/calc/recalculating";
@@ -34,7 +38,16 @@ export type CalcCard = {
   today: string;
   can_act: boolean;
   dirty: boolean;
-  pack: { code: string; effective_from: string; revision: number; state: string } | null;
+  pack: {
+    code: string;
+    effective_from: string;
+    revision: number;
+    state: string;
+    limitation: LimitationLine[];
+    pre_cutoff: PreCutoff | null;
+    /** the components the version computes (review round 11; private.rule_pack_components) */
+    components: string[];
+  } | null;
   summary: Summary | null;
   items: { id: string; ref: string; kind: string; issue_date: string | null; due_date: string | null }[];
   events: {
@@ -84,18 +97,29 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
   const cur = card.account.currency;
   const refs = new Map(card.items.map((i) => [i.id, i.ref]));
   const s = card.summary;
+  const lines = s ? cardLines(s, refs) : { reasons: [], notes: [] };
   const chip = s ? statusChip(s, refs) : null;
   const notice = s ? packNotice(whileRecalculating(s, recalculating)) : null;
   const rows = s ? summaryRows(s, cur) : [];
   const status = chip ? chipWhileRecalculating(chip, recalculating) : null;
   const docs = card.documents.map((d) => ({ id: d.id, file_name: d.file_name }));
   const policy = claimPolicyInForce(card.claim_policy, card.today);
-  const beforeStart = beforeStartWords({
-    pack_code: card.pack?.code ?? null,
-    servicing_start: card.account.servicing_start,
-    claim_policy: card.claim_policy,
-    seller_included: sellerIncluded(card.contract_terms),
-  });
+  // what the file's claims depend on, for the fact form and the days before our start (review round 10)
+  const formPack: FormPack | null = card.pack
+    ? {
+        code: card.pack.code,
+        limitation: card.pack.limitation,
+        servicing_start: card.account.servicing_start,
+        claim_policy: card.claim_policy,
+        pre_cutoff: card.pack.pre_cutoff,
+        seller_included: sellerIncluded(card.contract_terms),
+        components: card.pack.components,
+      }
+    : null;
+  const beforeStart = formPack ? beforeStartWords(formPack) : null;
+  const packCode = card.pack?.code ?? null;
+  const unallocated = unallocatedWords(s?.pack?.code ?? packCode);
+  const cgvNoEffect = cgvWithoutEffect(packCode);
   return (
     <>
       <AutoRefresh active={card.dirty} abandonable={false} everyMs={2000} maxMs={120_000} />
@@ -153,17 +177,22 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
                 Couru, non comptabilisé : {money(s.pending_minor, cur)}. Les jours avant le {frDate(s.as_of)} sont comptés.
               </p>
             ) : null}
-            {s.reasons.length > 1 ? (
+            {unallocated ? (
+              <p className="text-xs text-zinc-600 dark:text-zinc-400" data-testid="calc-unallocated">
+                {unallocated}
+              </p>
+            ) : null}
+            {lines.reasons.length > 0 ? (
               <ul className="list-disc pl-5 text-xs" data-testid="calc-reasons">
-                {s.reasons.slice(1).map((r, i) => (
-                  <li key={i}>{reasonText(r, refs)}</li>
+                {lines.reasons.map((text) => (
+                  <li key={text}>{text}</li>
                 ))}
               </ul>
             ) : null}
-            {s.notes.length > 0 ? (
+            {lines.notes.length > 0 ? (
               <ul className="list-disc pl-5 text-xs text-zinc-700 dark:text-zinc-300" data-testid="calc-notes">
-                {s.notes.map((n, i) => (
-                  <li key={i}>{noteText(n, refs)}</li>
+                {lines.notes.map((text) => (
+                  <li key={text}>{text}</li>
                 ))}
               </ul>
             ) : null}
@@ -207,7 +236,7 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
               documents={docs}
               today={card.today}
               idempotencyKey={randomUUID()}
-              packCode={card.pack?.code ?? null}
+              pack={formPack}
             />
           </details>
         ) : null}
@@ -219,7 +248,9 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
             Barème :{" "}
             {card.pack ? `${packLabel(card.pack)}, ${STATE_LABEL[card.pack.state] ?? card.pack.state}` : "aucun pour ce type de créance"}
           </li>
-          {card.creditor_terms.length === 0 ? (
+          {cgvNoEffect ? (
+            <li data-testid="calc-cgv">{cgvNoEffect}</li>
+          ) : card.creditor_terms.length === 0 ? (
             <li>CGV du client : aucune clause enregistrée.</li>
           ) : (
             card.creditor_terms.map((t) => (

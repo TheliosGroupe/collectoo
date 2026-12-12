@@ -38,13 +38,13 @@ insert into public.membership (user_id, organization_id, role) values
   ('50000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000050bb', 'admin'),
   ('50000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-0000000050a1', 'client_admin');
 
--- M3b-1: the committed B2B pack (migration 20261208090100) set aside in this rolled-back transaction, so these tests
--- build their own pack rows from nothing, as a generated migration writes them (the table owner may switch its
--- append-only triggers off; they are switched back on, ALWAYS, before any test)
+-- M3b-1, M3b-2: the committed packs (migrations 20261208090100, 20261210080000) set aside in this rolled-back
+-- transaction, so these tests build their own pack rows from nothing, as a generated migration writes them (the table
+-- owner may switch its append-only triggers off; they are switched back on, ALWAYS, before any test)
 alter table private.rule_pack_version disable trigger rule_pack_version_append_only;
 alter table private.rule_pack disable trigger rule_pack_append_only;
-delete from private.rule_pack_version where pack_code = 'b2b_invoice.commercial_b2b';
-delete from private.rule_pack where code = 'b2b_invoice.commercial_b2b';
+delete from private.rule_pack_version where pack_code in ('b2b_invoice.commercial_b2b', 'b2c_invoice.consumer_b2c');
+delete from private.rule_pack where code in ('b2b_invoice.commercial_b2b', 'b2c_invoice.consumer_b2c');
 alter table private.rule_pack_version enable always trigger rule_pack_version_append_only;
 alter table private.rule_pack enable always trigger rule_pack_append_only;
 

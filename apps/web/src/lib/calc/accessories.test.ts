@@ -1,14 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { componentLabel } from "@/lib/payments/allocation";
-import { beforeStartWords, claimPolicyInForce, type ClaimPolicyVersion } from "./card";
+import { beforeStart, claimPolicyInForce, type ClaimPolicyVersion } from "./card";
+import beforeStartCases from "./before-start.fixture.json";
 import chainCases from "./claim-policy-chain.fixture.json";
 import packComponents from "./pack-components.fixture.json";
 import {
   ENGINE_COMPONENTS,
   type ClaimPolicy,
   type CreditorTerms,
-  beforeStartByKind,
-  beforeStartComponents,
   claimedFromForm,
   creditorTermsInWords,
   currentCreditorTerms,
@@ -52,33 +50,33 @@ describe("the mandate's accessories (R124-3 1°)", () => {
     expect(lines[2]).toBe("Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : seuls les montants déclarés par le cédant.");
   });
 
-  // design §8.5; found in M3b-2's review round 13
-  // (new:client-page-before-start-says-computed-where-the-pack-computes-none-of-the-claimed): each kind of invoice is
-  // said only with the claimed components its pack computes (here B2B alone: the penalties and the €40), everything
-  // else « seuls les montants déclarés par le cédant ». 44a7a03 said « factures professionnelles, calculés depuis leur
-  // point de départ légal » and « factures de particuliers, seulement depuis une mise en demeure prouvée » whatever was
-  // claimed, with no pack for consumers' invoices.
+  // design §8.5; review round 13 (new:client-page-before-start-says-computed-where-the-pack-computes-none-of-the-claimed):
+  // each kind of invoice is said only with the claimed components its pack computes (B2B: the penalties and the €40; B2C:
+  // legal interest), everything else « seuls les montants déclarés par le cédant ». 54d9954 said « factures
+  // professionnelles, calculés depuis leur point de départ légal » and « factures de particuliers, seulement depuis une
+  // mise en demeure prouvée » whatever was claimed.
   const all = new Map([...labels, ["legal_interest", "Intérêts au taux légal"], ["procedure_cost", "Frais de procédure"]]);
   const head = "Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : ";
   const other = "pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant.";
   const rule = "Intérêts et pénalités portent sur le principal à la date de reprise ; un accessoire déjà facturé par le cédant n'est pas recalculé.";
   const sellerOnly = `${head}seuls les montants déclarés par le cédant.`;
   const business = (names: string) => `pour les factures professionnelles, ${names}, depuis leur point de départ légal`;
+  const consumer = "pour les factures de particuliers, intérêts au taux légal, seulement depuis une mise en demeure prouvée";
   const both = "pénalités de retard, indemnité forfaitaire pour frais de recouvrement";
   it.each([
-    { case: "legal interest only, which no pack of this branch computes", claimed: ["legal_interest"], before: sellerOnly },
-    { case: "the penalties and the €40", claimed: ["late_penalty", "b2b_flat_indemnity"], before: `${head}${business(both)} ; ${other} ${rule}` },
+    { case: "(a) legal interest only", claimed: ["legal_interest"], before: `${head}${consumer} ; ${other} ${rule}` },
+    { case: "(b) the penalties and the €40", claimed: ["late_penalty", "b2b_flat_indemnity"], before: `${head}${business(both)} ; ${other} ${rule}` },
     { case: "the penalties only", claimed: ["late_penalty"], before: `${head}${business("pénalités de retard")} ; ${other} ${rule}` },
     {
       case: "the €40 only",
       claimed: ["b2b_flat_indemnity"],
       before: `${head}${business("indemnité forfaitaire pour frais de recouvrement")} ; ${other} ${rule}`,
     },
-    { case: "procedure costs only, which no pack computes", claimed: ["procedure_cost"], before: sellerOnly },
+    { case: "(c) procedure costs only, which no pack computes", claimed: ["procedure_cost"], before: sellerOnly },
     {
       case: "all of them",
       claimed: ["procedure_cost", "b2b_flat_indemnity", "legal_interest", "late_penalty"],
-      before: `${head}${business(both)} ; ${other} ${rule}`,
+      before: `${head}${business(both)} ; ${consumer} ; ${other} ${rule}`,
     },
   ])("says before the cut-off only what each kind of invoice's pack computes of what is claimed: $case", (c) => {
     expect(policyInWords(policy({ pre_cutoff: "from_legal_start", claimed_components: c.claimed }), all).at(-1)).toBe(c.before);
@@ -99,13 +97,13 @@ describe("the mandate's accessories (R124-3 1°)", () => {
       case: "the €40 waived",
       kept: ["legal_interest", "late_penalty"],
       waived: "Indemnité forfaitaire pour frais de recouvrement",
-      before: `${head}${business("pénalités de retard")} ; ${other} ${rule}`,
+      before: `${head}${business("pénalités de retard")} ; ${consumer} ; ${other} ${rule}`,
     },
     {
       case: "the penalties and the €40 waived",
       kept: ["legal_interest"],
       waived: "Pénalités de retard, Indemnité forfaitaire pour frais de recouvrement",
-      before: sellerOnly, // legal interest, which no pack of this branch computes
+      before: `${head}${consumer} ; ${other} ${rule}`,
     },
   ])("says the days before the cut-off a waiver from origin leaves: $case", (c) => {
     const rows = [
@@ -148,34 +146,95 @@ describe("the mandate's accessories (R124-3 1°)", () => {
     ]);
   });
 
-  // what the page says of each kind of invoice, held to the committed packs: pack-components.fixture.json is written
-  // from them by worker/tests/test_card_wiring.py, which also holds it to what the engine counts before our start
-  it("says of each kind of invoice the components its pack computes, each claimed alone and all together", () => {
-    const packs = packComponents as Record<string, string[]>;
-    const B2B = "b2b_invoice.commercial_b2b";
-    // another invoice pack would need its own words
-    expect(Object.keys(packs).filter((code) => /^[a-z0-9]+_invoice\./.test(code))).toEqual([B2B]);
-    // the same components on the file's card (beforeStartWords), nothing for another pack or none
-    expect([...(beforeStartComponents(B2B) ?? [])].sort()).toEqual([...packs[B2B]].sort());
-    expect([beforeStartComponents("loan.other"), beforeStartComponents(null)]).toEqual([null, null]);
-    const said = (claimed: readonly string[]) =>
-      /^pour les factures professionnelles, (.*?), depuis leur point de départ légal ; pour toute autre créance,/
-        .exec(beforeStartByKind(claimed, new Map()) ?? "")?.[1]
-        .split(", ") ?? [];
-    for (const c of ENGINE_COMPONENTS) {
-      expect(said([c]), c).toEqual(packs[B2B].includes(c) ? [c] : []);
-      expect(beforeStartByKind([c], new Map()) === null, c).toBe(!packs[B2B].includes(c));
-    }
-    expect(said(ENGINE_COMPONENTS).sort()).toEqual([...packs[B2B]].sort());
+  // the same on the consumers' component, on the rows of before-start.fixture.json's three consumer cases with two waivers
+  // (their file's card: calc-cards-before-start.test.ts): this page reads the mandate's versions only, so a portfolio's
+  // waiver, which lowers its own files, leaves the mandate's line as it is
+  it.each([
+    {
+      case: "a-consumers-invoice-two-waivers-remove-legal-interest",
+      lines: [
+        "Accessoires réclamés selon le mandat, art. 4.2 : Pénalités de retard.",
+        "Non réclamés depuis l'origine (renonciation, art. 8, art. 9) : Intérêts au taux légal, Indemnité forfaitaire pour frais de recouvrement.",
+        `${head}${business("pénalités de retard")} ; ${other} ${rule}`,
+      ],
+    },
+    {
+      case: "a-consumers-invoice-the-portfolios-waiver-after-the-files-version",
+      lines: [
+        "Accessoires réclamés selon le mandat, art. 4.2 : Intérêts au taux légal, Pénalités de retard.",
+        "Non réclamés depuis l'origine (renonciation, art. 8) : Indemnité forfaitaire pour frais de recouvrement.",
+        `${head}${business("pénalités de retard")} ; ${consumer} ; ${other} ${rule}`,
+      ],
+    },
+    {
+      case: "a-consumers-invoice-two-waivers-remove-all",
+      lines: [
+        "Aucun accessoire réclamé selon le mandat, art. 4.2 : principal et montants déclarés par le cédant seulement.",
+        "Non réclamés depuis l'origine (renonciation, art. 8, art. 9) : Intérêts au taux légal, Pénalités de retard.",
+        sellerOnly,
+      ],
+    },
+  ])("cites every waiver from origin of the consumers' component: $case", (c) => {
+    const rows = beforeStartCases
+      .find((x) => x.case === c.case)
+      ?.rows.map((r) =>
+        policy({
+          ...r,
+          id: `${r.scope}-${r.version}`,
+          portfolio_id: r.scope === "mandate" ? null : "p",
+          account_id: r.scope === "account" ? "a" : null,
+        }),
+      );
+    const { current } = policyState(mandateVersions(rows ?? [], "m1"), "2026-05-04");
+    const lines = policyInWords(current as NonNullable<typeof current>, all);
+    expect(lines.filter((x) => !x.startsWith("Non réclamés :"))).toEqual(c.lines);
   });
 
-  // M3b-2 review round 13: with waivers from origin too, what the page says of business invoices is what the dossier's
-  // card says of the days before the start of such a file taken over while the version is in force (card.ts
-  // beforeStartWords, held to the engine by before-start.fixture.json): 600 seeded chains of the mandate's versions.
-  it("says of business invoices what a file's card says before its start, whatever the waivers from origin", () => {
-    const names = (text: string, pattern: RegExp) => (pattern.exec(text)?.[1].split(", ") ?? []).sort();
-    const words = new Map(ENGINE_COMPONENTS.map((c) => [c as string, componentLabel(c)]));
-    const seen = { counted: 0, none: 0, waived: 0, days: 0 };
+  // review round 13: what the page says of each kind of invoice is what the dossier's card counts before the start of a
+  // file of that kind taken over while the version is in force (card.ts beforeStart, held to the engine), with the
+  // components the committed packs compute (pack-components.fixture.json, written from the packs by test_card_wiring):
+  // each component alone, then 600 seeded chains of the mandate's versions and waivers from origin.
+  it("says of each kind of invoice what its file's card counts before the start (review round 13)", () => {
+    const packs = packComponents as Record<string, string[]>;
+    const B2B = "b2b_invoice.commercial_b2b";
+    const B2C = "b2c_invoice.consumer_b2c";
+    // a third invoice pack would need its own words
+    expect(Object.keys(packs).filter((code) => /^[a-z0-9]+_invoice\./.test(code)).sort()).toEqual([B2B, B2C]);
+    const said = (words: string, code: string): string[] => {
+      const kind =
+        code === B2B
+          ? /pour les factures professionnelles, (.*?), depuis leur point de départ légal/
+          : /pour les factures de particuliers, (.*?), seulement depuis une mise en demeure prouvée/;
+      return kind.exec(words)?.[1].split(", ") ?? [];
+    };
+    const seen: Record<string, number> = { [B2B]: 0, [B2C]: 0, both: 0, none: 0, waived: 0, days: 0 };
+    const check = (rows: ClaimPolicy[], start: string, label: string) => {
+      const { current } = policyState(mandateVersions(rows, "m1"), start);
+      const words = current === null ? "" : (policyInWords(current, new Map()).at(-1) ?? "");
+      const counted = [B2B, B2C].map((code) => {
+        const b = beforeStart({
+          code,
+          limitation: [],
+          components: packs[code],
+          servicing_start: start,
+          claim_policy: rows.map((r) => ({ ...r, scope: "mandate" })),
+          pre_cutoff: { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true },
+          seller_included: [],
+        });
+        expect(said(words, code).sort(), `${label} ${start} ${code}`).toEqual([...(b?.claimed ?? [])].sort());
+        if ((b?.claimed.length ?? 0) > 0) seen[code] += 1;
+        return b?.claimed.length ?? 0;
+      });
+      if (counted.every((n) => n > 0)) seen.both += 1;
+      if (current !== null && counted.every((n) => n === 0)) {
+        seen.none += 1;
+        // « (renonciation depuis l'origine, …) » when a waiver removed the days themselves
+        expect(words.includes("seuls les montants déclarés par le cédant") && !words.includes("pour les factures"), `${label} ${start}`).toBe(true);
+      }
+      if (counted.some((n) => n > 0) && (current?.waived.length ?? 0) > 0) seen.waived += 1;
+      if (current?.waived_before_start) seen.days += 1;
+    };
+    for (const c of ENGINE_COMPONENTS) check([policy({ claimed_components: [c], pre_cutoff: "from_legal_start" })], "2026-12-01", c);
     let seed = 13;
     const rand = (n: number) => {
       seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
@@ -200,27 +259,7 @@ describe("the mandate's accessories (R124-3 1°)", () => {
           }),
         );
       }
-      for (let d = 0; d <= 210; d += 30) {
-        const start = day(d);
-        const { current } = policyState(mandateVersions(rows, "m1"), start);
-        const page = names(
-          current === null ? "" : (policyInWords(current, words).at(-1) ?? ""),
-          /pour les factures professionnelles, (.*?), depuis leur point de départ légal/,
-        );
-        const card = names(
-          beforeStartWords({
-            pack_code: "b2b_invoice.commercial_b2b",
-            servicing_start: start,
-            claim_policy: rows.map((r) => ({ ...r, scope: "mandate" })),
-            seller_included: [],
-          }) ?? "",
-          /^Avant la date de reprise \([^)]*\) : (.*?), depuis leur point de départ légal/,
-        );
-        expect(page, `${JSON.stringify(rows)} ${start}`).toEqual(card);
-        seen[page.length > 0 ? "counted" : "none"] += 1;
-        if (page.length > 0 && (current?.waived.length ?? 0) > 0) seen.waived += 1;
-        if (current?.waived_before_start) seen.days += 1;
-      }
+      for (let d = 0; d <= 210; d += 30) check(rows, day(d), JSON.stringify(rows));
     }
     expect(Math.min(...Object.values(seen)), JSON.stringify(seen)).toBeGreaterThan(50);
   });

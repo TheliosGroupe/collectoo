@@ -128,6 +128,41 @@ def test_a_limitation_line_is_named_by_its_first_reference_only() -> None:
     ]
 
 
+def test_a_variant_case_runs_on_the_variant_which_differs_from_its_pack_by_one_line() -> None:
+    """M3b-2 review round 5 (new:engine-seller-skip-flag-mutant-survives): a case whose `pack.from`
+    is `variant` runs on `worker/tests/fixtures/rule_packs/variants/`, a test copy of the committed
+    pack that differs from it by its header comment and the one value it varies — so its figures
+    stay those of the committed pack's rules but for that value."""
+    [path] = [p for p in CASES if p.stem == "seller-included-before-start.skip-false"]
+    case = golden.read_case(path)
+    assert case.pack.source == "variant"
+    variant = golden.pack_for(case)
+    committed = golden.pack_for(case, variants=golden.RULE_PACKS)
+    assert variant.content["pre_cutoff"]["skip_if_seller_included"] is False
+    assert committed.content["pre_cutoff"]["skip_if_seller_included"] is True
+    assert {**variant.content, "pre_cutoff": committed.content["pre_cutoff"]} == committed.content
+
+    def body(p: Path) -> list[str]:
+        lines = p.read_text(encoding="utf-8").splitlines()
+        return lines[lines.index("schema: rule-pack/1") :]
+
+    rel = Path(case.pack.code) / "2016-10-01.r1.yaml"
+    changed = [
+        (a, b)
+        for a, b in zip(
+            body(golden.RULE_PACKS / rel), body(golden.VARIANT_PACKS / rel), strict=True
+        )
+        if a != b
+    ]
+    line = (
+        "pre_cutoff: {by_claim_policy: true, base: cutoff_principal, skip_if_seller_included: %s}"
+    )
+    assert changed == [(line % "true", line % "false")]
+    assert sorted(
+        p.relative_to(golden.VARIANT_PACKS) for p in golden.VARIANT_PACKS.rglob("*.yaml")
+    ) == [rel]
+
+
 def _tree(tmp_path: Path) -> Path:
     root = tmp_path / "golden"
     (root / "b2c_invoice").mkdir(parents=True)
@@ -169,6 +204,7 @@ def test_the_runner_prints_the_diff_and_the_count_to_validate(
         ("case: example-4.d1", "case: another-name", "file name"),
         ("as_of: 2026-09-30", "as_of: 30/09/2026", "date"),
         ("  claim_policy:", "  unknown_key: 1\n  claim_policy:", "unknown"),
+        ("from: fixture}", "from: elsewhere}", "fixture, variant or rule_packs"),
     ],
 )
 def test_malformed_cases_are_refused_with_their_reason(

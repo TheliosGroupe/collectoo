@@ -207,6 +207,10 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   // the €40 from the day after the due date, penalties at 3 × the legal rate from then (claimed from the legal start)
   await expect(card.getByTestId("calc-row-indemnity")).toContainText("40,00 €");
   await expect(card.getByTestId("calc-row-interest")).not.toContainText("–");
+  // the invoice packs read no money pending (brief B3; M3b-2 review round 1, LAW-8)
+  await expect(card.getByTestId("calc-unallocated")).toHaveText(
+    "Paiements rattachés au dossier mais non encore imputés : ce barème ne les lit pas, ils ne figurent dans aucun montant.",
+  );
   await expect(page.getByTestId("calc-terms")).toContainText("3 fois le taux d'intérêt légal");
   // the floor (3 × the legal rate): a clause of 3 times it complies
   await expect(page.getByTestId("calc-terms")).toContainText("plancher légal : 3 fois le taux d'intérêt légal : conforme");
@@ -232,6 +236,8 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   await expect(scheduled).toHaveCount(2);
   await expect(scheduled.nth(0)).toHaveText(`À partir du ${fr(tomorrow())} : aucun (mandat, art. 4.3).`);
   await expect(scheduled.nth(1)).toHaveText(`À partir du ${fr(addDays(tomorrow(), 10))} : pénalités de retard (mandat, art. 4.4).`);
+  // version 1 still decides the days before our start, whatever the versions to come (4f47ee0: once a later version took
+  // over, the card said nothing of them while version 1's pre-start penalties stayed in the figures)
   await expect(beforeStart).toHaveText(fromLegalStart);
   await expect(card.getByTestId("calc-row-indemnity")).toContainText("40,00 €");
   await reviewElementShot(page.getByTestId("calc-terms"), testInfo, "m3-file-terms");

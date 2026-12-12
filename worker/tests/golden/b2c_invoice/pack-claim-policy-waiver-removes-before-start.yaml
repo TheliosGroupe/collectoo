@@ -1,0 +1,40 @@
+# M3b-2 review round 9 (new:prestart-waived-component-mutant-survives, mutant MP7), on the COMMITTED pack (TO VALIDATE):
+# a waiver from origin removes a component from the version it reaches on every day, the days before our start
+# included, whatever its own `pre_cutoff`. Version 1 (from 2026-01-01) claims legal interest from its legal start
+# (`from_legal_start`); version 2, a waiver from origin dated 2026-01-01 as public.set_claim_policy dates it, claims
+# nothing and says `from_legal_start` too (the command accepts any `pre_cutoff`). Version 1, in force at our start
+# (2026-03-01), keeps its days before it (both say `from_legal_start`) but claims nothing once lowered (rules.claims):
+# no line, the note `not_claimed`, 480,00 €. Reading version 1's own components before our start (mutant MP7 in
+# rules.claims, `versions[i].claimed` for `sets[i]`) would count from the day after the receipt to our start:
+#   2026-01-21 → 2026-03-01, 39 days: 48000 × 262/10000 × 39/365 = 245 232/1 825 = 134,37… → 1,34 (481,34 €).
+# The fact form says « Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien
+# n'est calculé. » (card.ts claimRuns, vitest against this case).
+schema: golden-case/1
+case: pack-claim-policy-waiver-removes-before-start
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; public.set_claim_policy; M3b-2 review round 9 (new:prestart-waived-component-mutant-survives); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480M, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-M, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-10}
+  openings:
+    - {item: FAC-M, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-M, kind: formal_notice, date: 2026-01-20, details: {sent_on: "2026-01-17", received_on: "2026-01-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [legal_interest], pre_cutoff: from_legal_start}
+    - {from: 2026-01-01, claimed: [], waiver: from_origin, pre_cutoff: from_legal_start, version: 2}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "480.00", interest: "0.00", indemnity: "0.00", total: "480.00"}
+  statuses: []
+  notes:
+    - {code: not_claimed, item: FAC-M, component: legal_interest}
+  limitation:
+    - {item: FAC-M, kind: prescription, ref: l218_2, from: 2026-01-05, date: 2028-01-05, uninterrupted: 2028-01-05}
+    - {item: FAC-M, kind: prescription, ref: cpce_l34_2, from: 2026-01-10, date: 2027-01-10, uninterrupted: 2027-01-10}

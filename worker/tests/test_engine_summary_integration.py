@@ -67,6 +67,13 @@ CHAIN_CASES = (
     / "calc"
     / "claim-policy-chain.fixture.json"
 )
+EXAMPLE_4 = Path(__file__).parent / "golden" / "b2c_invoice" / "pack-example-4.d1.yaml"
+#: The pack lines public.account_calc_card gives (the card's fixture, worded by card.test.ts)
+PACK_LINES = CHAIN_CASES.parent / "pack-limitation.fixture.json"
+#: Review round 2: the inputs the fact form reads to state a consumer's notice (test_card_wiring writes it)
+NOTICE_CASES = PACK_LINES.parent / "notice-effect.fixture.json"
+#: Review round 11: the components each committed pack computes (test_card_wiring writes it)
+PACK_COMPONENTS = PACK_LINES.parent / "pack-components.fixture.json"
 #: M3b-1 follow-up verification: the golden cases of a waiver from origin, recorded through its command
 WAIVERS = sorted(EXAMPLE_3.parent.glob("waiver-from-origin-*.yaml"))
 
@@ -204,6 +211,7 @@ def _policy(  # noqa: PLR0913 - a policy version and its scope
     *,
     account: str | None = None,
     item: str | None = None,
+    claimed: tuple[str, ...] = ("late_penalty", "b2b_flat_indemnity"),
 ) -> None:
     """A claim policy in force from `start` — written directly (a fixture: the command makes it prospective, from
     tomorrow at the earliest)."""
@@ -211,9 +219,8 @@ def _policy(  # noqa: PLR0913 - a policy version and its scope
         conn.execute(
             """insert into public.claim_policy (mandate_id, portfolio_id, account_id, claim_item_id, version, effective_from,
                  claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
-               values (%s, %s, %s, %s, 1, %s, array['late_penalty', 'b2b_flat_indemnity'], 'from_legal_start',
-                       'art. 4.2', %s, 'accessoires (test)')""",
-            (mandate, tenant["portfolio"], account, item, start, doc),
+               values (%s, %s, %s, %s, 1, %s, %s, 'from_legal_start', 'art. 4.2', %s, 'accessoires (test)')""",
+            (mandate, tenant["portfolio"], account, item, start, list(claimed), doc),
         )
 
 
@@ -266,6 +273,107 @@ def test_example_3_through_the_database_equals_its_golden_case() -> None:
     assert harness.compare(written, other) == []
     assert other.totals()["total"] == 745_820
     assert golden.run_case(AS_WRITTEN).diffs == []
+
+
+def _example_4(*, notice: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Example 4 boarded as a consumer's file (M3b-2): the invoice of 480,00 €, our servicing start 2026-03-01, a claim
+    policy claiming legal interest and, with `notice`, the mise en demeure received 2026-03-20 recorded through its
+    command with a document of the file."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-2026-480", 48_000, date(2026, 1, 10), date(2026, 2, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    _policy(tenant, mandate, doc, date(2026, 3, 1), claimed=("legal_interest",))
+    if notice:
+        ops(
+            tenant,
+            "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+            str(uuid.uuid4()),
+            f["id"],
+            date(2026, 3, 20),
+            json.dumps({"sent_on": "2026-03-17", "received_on": "2026-03-20", "method": "lrar"}),
+            evidence(tenant, f["id"]),
+        )
+    return tenant, f
+
+
+def test_example_4_through_the_database_equals_its_golden_case() -> None:
+    """M3b-2 (design §17 row M3b-2; plan §8): the consumer's file through the database — the committed B2C pack read
+    from private.rule_pack_version, the notice from its command — equals `pack-example-4.d1` to the cent (486,80 €),
+    its two indicative prescriptions included."""
+    _tenant, f = _example_4(notice=True)
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == ()
+    assert loaded.facts is not None
+    assert [p.code for p in loaded.packs] == ["b2c_invoice.consumer_b2c"]
+    (notice,) = loaded.facts.events
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    text = EXAMPLE_4.read_text(encoding="utf-8").replace("FAC-2026-480", f["items"]["FAC-2026-480"])
+    doc = yaml.safe_load(text.replace("id: MED-4", f"id: {notice.id}"))
+    case = harness.parse_case(doc, name="pack-example-4.d1", claim_type="b2c_invoice")
+    assert harness.compare(case, result) == []
+    assert result.totals()["total"] == 48_680
+    assert golden.run_case(EXAMPLE_4).diffs == []
+
+
+def test_a_consumer_s_file_without_its_notice_is_interest_zero_with_the_reason() -> None:
+    """« No notice → 0 with the reason » (design §17 row M3b-2; plan §5): the summary is « ok », the invoice's legal
+    interest 0, the reason a note of the item; with the notice recorded the interest runs. The card gives the
+    pack's two prescriptions (the fact form words their effects from them, brief B8)."""
+    tenant, bare = _example_4(notice=False)
+    _tenant2, noticed = _example_4(notice=True)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute(
+            "select private.engine_summary_mark(array[%s, %s]::uuid[])", (bare["id"], noticed["id"])
+        )
+    _run(tenant)
+    _run(_tenant2)
+    s = _summary(bare["id"])
+    assert (s["status"], s["computable"], s["reasons"]) == ("ok", True, [])
+    assert (s["interest_minor"], s["principal_minor"], s["total_minor"]) == (0, 48_000, 48_000)
+    assert s["notes"] == [
+        {
+            "code": "notice_missing",
+            "item_id": bare["items"]["FAC-2026-480"],
+            "component": "legal_interest",
+        }
+    ]
+    assert (s["pack_state"], s["final"]) == ("to_validate", False)
+    t = _summary(noticed["id"])
+    assert (t["status"], t["notes"]) == ("ok", [])
+    assert t["interest_minor"] > 680  # through today, from 2026-03-21
+    lines = json.loads(PACK_LINES.read_text(encoding="utf-8"))
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, tenant["staff"], "aal2")
+        card = one(conn, "select public.account_calc_card(%s)", (bare["id"],))
+    assert card["pack"]["code"] == "b2c_invoice.consumer_b2c"
+    assert card["pack"]["limitation"] == lines["b2c_invoice.consumer_b2c"]
+    # review round 11 (new:before-start-line-states-components-the-pack-never-computes): the components the card names
+    # before our start are the pack's, as the vitest's fixture lists them
+    components = json.loads(PACK_COMPONENTS.read_text(encoding="utf-8"))
+    assert (
+        card["pack"]["components"] == components["b2c_invoice.consumer_b2c"] == ["legal_interest"]
+    )
+    # review round 2 (new:notice-effect-claim-policy-versions): what the form reads to state a notice on the days the
+    # engine counts it, in the shape of the vitest's fixture (notice-effect.fixture.json)
+    notices = json.loads(NOTICE_CASES.read_text(encoding="utf-8"))
+    assert card["pack"]["pre_cutoff"] == notices[0]["pack"]["pre_cutoff"]
+    [policy] = card["claim_policy"]
+    assert set(policy) == set(notices[0]["pack"]["claim_policy"][0])
+    assert (policy["effective_from"], policy["claimed_components"], policy["waiver_scope"]) == (
+        "2026-03-01",
+        ["legal_interest"],
+        None,
+    )
 
 
 def _summary(account: str) -> dict[str, Any]:
@@ -482,8 +590,9 @@ def test_the_loader_blocks_what_it_cannot_map() -> None:
         "NO-PACK",
         start,
         [("D", 100_000, date(2026, 2, 1), date(2026, 3, 1))],
-        claim_type="b2c_invoice",
-        regime="consumer_b2c",
+        claim_type="rent",  # M3b-2: the B2C claim type has its pack now; rents have none yet
+        regime="civil",
+        kinds={"D": "rent_period"},
     )
     held = _file(tenant, "HELD", start, [("E", 100_000, date(2026, 2, 1), date(2026, 3, 1))])
     ops(
@@ -1322,6 +1431,189 @@ def test_a_portfolio_s_waiver_from_origin_lowers_a_file_with_its_own_earlier_ver
             (mandate,),
         ).fetchall()
     assert dated == [(date(2026, 6, 1), 2)] * 2
+
+
+def test_a_waiver_from_origin_recorded_through_its_command_lowers_a_version_dated_after_it() -> (
+    None
+):
+    """M3b-2 review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions;
+    new:loader-policies-mutants-survive, mutant L7): example 4's consumer file with its own claim
+    policy, version 1 from 2026-01-01 and version 2 from 2026-05-01 claiming legal interest (fixture
+    rows: the command makes a version prospective), then a waiver from origin claiming nothing,
+    recorded through public.set_claim_policy, which dates it from the file's first version
+    (2026-01-01, pgTAP 051) as version 3. The card gives the waiver as the command stored it; the
+    loader keeps its scope; the waiver lowers version 2, dated after it, so the replay counts no
+    day: 480,00 € and the note `not_claimed`. On 65ae754 version 2 counted its days from 2026-05-01:
+    48000 x 262/10000 x 61/365 = 383 568/1 825 = 210,17… -> 2,10 and 48000 x 275/10000 x 91/365 =
+    24 024/73 = 329,09… -> 3,29, 485,39 €; the loader dropping the waiver's scope (L7) does the
+    same."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-2026-480", 48_000, date(2026, 1, 10), date(2026, 2, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        for version, start in ((1, date(2026, 1, 1)), (2, date(2026, 5, 1))):
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
+                     claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, %s, %s, %s, array['legal_interest'], 'from_servicing_start', 'art. 4.2', %s,
+                           'le dossier (test)')""",
+                (mandate, tenant["portfolio"], f["id"], version, start, doc),
+            )
+    ops(
+        tenant,
+        "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+        str(uuid.uuid4()),
+        f["id"],
+        date(2026, 3, 20),
+        json.dumps({"sent_on": "2026-03-17", "received_on": "2026-03-20", "method": "lrar"}),
+        evidence(tenant, f["id"]),
+    )
+    admin = _servicer_admin(tenant)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, admin, "aal2")
+        conn.execute(
+            "select public.set_claim_policy(%s, %s, %s, %s, null, %s, 'from_servicing_start', 'from_origin', null,"
+            " 'art. 8', %s, 2, 'renonciation (test)')",
+            (str(uuid.uuid4()), mandate, tenant["portfolio"], f["id"], [], doc),
+        )
+        card = one(conn, "select public.account_calc_card(%s)", (f["id"],))
+    assert [
+        (p["version"], p["effective_from"], p["claimed_components"], p["waiver_scope"], p["scope"])
+        for p in card["claim_policy"]
+    ] == [
+        (2, "2026-05-01", ["legal_interest"], None, "account"),
+        (3, "2026-01-01", [], "from_origin", "account"),
+        (1, "2026-01-01", ["legal_interest"], None, "account"),
+    ]
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == () and loaded.facts is not None
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    assert [x for x in result.lines if x.component == "legal_interest"] == []
+    assert result.totals()["total"] == 48_000
+    assert ("not_claimed", f["items"]["FAC-2026-480"]) in {
+        (n.code, n.item_id) for n in result.notes
+    }
+    assert sorted(
+        (p.version, p.effective_from, sorted(p.claimed), p.waiver_scope, p.scope)
+        for p in loaded.facts.claim_policies
+    ) == [
+        (1, date(2026, 1, 1), ["legal_interest"], None, "account"),
+        (2, date(2026, 5, 1), ["legal_interest"], None, "account"),
+        (3, date(2026, 1, 1), [], "from_origin", "account"),
+    ]
+
+
+#: Review round 8: the golden cases of a waiver from origin's `pre_cutoff`, by (the file's versions'
+#: `pre_cutoff`, the waiver's): it never raises, it lowers, it keeps.
+WAIVER_PRE_CUTOFF = {
+    "never-raises": (("from_servicing_start",), "from_legal_start", 48_749),
+    "lowers": (("from_legal_start", "from_legal_start"), "from_servicing_start", 48_749),
+    "keeps": (("from_legal_start", "from_legal_start"), "from_legal_start", 48_884),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(WAIVER_PRE_CUTOFF))
+def test_a_waiver_from_origin_recorded_through_its_command_never_raises_the_days_before_our_start(
+    shape: str,
+) -> None:
+    """M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start): the
+    verifier's file through the database — our start 2026-03-01, an invoice of 480,00 € due
+    2026-01-10, a notice received 2026-01-20 through its command; the file's versions (fixture rows:
+    the command makes a version prospective) from 2026-01-01 and, for two shapes, 2026-02-01, all
+    claiming legal interest; then a waiver from origin still claiming it, recorded through
+    public.set_claim_policy, which dates it from the file's first version and accepts any
+    `pre_cutoff`. A waiver only lowers (design §5.2):
+    - « never-raises »: version 1 from our start only, the waiver `from_legal_start`: 487,49 €, as
+      without the waiver (4e8e780: 488,84 €, the days from 2026-01-21 counted:
+      48000 x 262/10000 x 161/365 = 1 012 368/1 825 = 554,72… → 5,55 instead of 48000 x 262/10000 x
+      122/365 = 767 136/1 825 = 420,34… → 4,20);
+    - « lowers »: both versions `from_legal_start`, the waiver `from_servicing_start`: version 2, in
+      force at our start, loses its days before it, 487,49 € (4e8e780: 488,84 €);
+    - « keeps »: every one `from_legal_start`: 488,84 €.
+    Each equals its golden case (pack-claim-policy-waiver-<shape>-before-start) to the cent."""
+    versions, waiver_pre, total = WAIVER_PRE_CUTOFF[shape]
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-R", 48_000, date(2026, 1, 5), date(2026, 1, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        for version, pre in enumerate(versions, start=1):
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
+                     claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, %s, %s, %s, array['legal_interest'], %s, 'art. 4.2', %s, 'le dossier (test)')""",
+                (mandate, tenant["portfolio"], f["id"], version, date(2026, version, 1), pre, doc),
+            )
+    ops(
+        tenant,
+        "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+        str(uuid.uuid4()),
+        f["id"],
+        date(2026, 1, 20),
+        json.dumps({"sent_on": "2026-01-17", "received_on": "2026-01-20", "method": "lrar"}),
+        evidence(tenant, f["id"]),
+    )
+    admin = _servicer_admin(tenant)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, admin, "aal2")
+        conn.execute(
+            "select public.set_claim_policy(%s, %s, %s, %s, null, %s, %s, 'from_origin', null, 'art. 8', %s,"
+            " %s, 'renonciation (test)')",
+            (
+                str(uuid.uuid4()),
+                mandate,
+                tenant["portfolio"],
+                f["id"],
+                ["legal_interest"],
+                waiver_pre,
+                doc,
+                len(versions),
+            ),
+        )
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == () and loaded.facts is not None
+    waiver = max(loaded.facts.claim_policies, key=lambda p: p.version)
+    assert (waiver.waiver_scope, waiver.effective_from, waiver.pre_cutoff) == (
+        "from_origin",
+        date(2026, 1, 1),
+        waiver_pre,
+    )
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    assert result.totals()["total"] == total
+    (notice,) = loaded.facts.events
+    path = Path(__file__).parent / "golden" / "b2c_invoice"
+    path /= f"pack-claim-policy-waiver-{shape}-before-start.yaml"
+    text = path.read_text(encoding="utf-8")
+    item = yaml.safe_load(text)["inputs"]["items"][0]["id"]
+    text = text.replace(item, f["items"]["FAC-R"]).replace(
+        f"id: {_golden_notice_id(text)}", f"id: {notice.id}"
+    )
+    case = harness.parse_case(yaml.safe_load(text), name=path.stem, claim_type="b2c_invoice")
+    assert harness.compare(case, result) == []
+
+
+def _golden_notice_id(text: str) -> str:
+    """The golden case's notice id."""
+    return str(yaml.safe_load(text)["inputs"]["events"][0]["id"])
 
 
 def test_the_loader_reads_no_other_portfolio_s_claim_policy() -> None:

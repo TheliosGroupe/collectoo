@@ -1,0 +1,37 @@
+# M3b-2 review round 3 (new:before-start-reason-without-pack-pre-cutoff), on the TEST FIXTURE pack (M3a-4's
+# b2c_invoice.consumer_b2c, which declares no `pre_cutoff`; TO VALIDATE): the notice, recorded with its document, was
+# received on 2026-02-20, before our servicing start (2026-03-01), and the claim policy at our start claims legal
+# interest from its legal start (`pre_cutoff: from_legal_start`, as `pack-notice-before-cutoff`). A pack without
+# `pre_cutoff` counts nothing before our start, whatever the mandate (replay `_stream` moves the stream's first day to
+# our start; rules.claims refuses a day before it): the reason is the pack, not the mandate.
+#   2026-03-01 → 2026-07-01, 122 days: 480,00 × 2,62 % × 122/365 = 1 534,272/365 = 4,20348… → 4,20;
+#   2026-07-01 → 2026-09-30, 91 days: 480,00 × 2,75 % × 91/365 = 1 201,2/365 = 3,29095… → 3,29.
+#   Total 480,00 + 4,20 + 3,29 = 487,49 €. The fact form says « non comptés du 21/02/2026 au 28/02/2026, avant la date
+#   de reprise (ce barème ne les compte pas avant elle) ; comptés à partir du 01/03/2026 » (card.ts claimRuns).
+schema: golden-case/1
+case: notice-before-cutoff.pack-without-pre-cutoff
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §3.2, §8.5; replay._stream; M3b-2 review round 3 (new:before-start-reason-without-pack-pre-cutoff); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: fixture}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480N, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-N, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-N, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-N, kind: formal_notice, date: 2026-02-20, details: {sent_on: "2026-02-17", received_on: "2026-02-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest], pre_cutoff: from_legal_start}
+expected:
+  lines:
+    - {item: FAC-N, component: legal_interest, from: 2026-03-01, to: 2026-07-01, days: 122, base: "480.00", rate: "2.62", amount: "4.20"}
+    - {item: FAC-N, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "7.49", indemnity: "0.00", total: "487.49"}
+  statuses: []
+  limitation:
+    - {item: FAC-N, kind: prescription, from: 2026-02-10, date: 2028-02-10, uninterrupted: 2028-02-10}

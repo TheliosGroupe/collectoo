@@ -93,24 +93,14 @@ type Removed = { waived?: string[]; waiver_clause_refs?: string[]; waived_before
 
 /** What the engine counts before a file's servicing start of the components claimed there from their legal start (design
  * §8.5, D6), by kind of invoice: the claimed ones among those its pack computes (`components`, the committed packs':
- * accessories.test.ts holds the words to pack-components.fixture.json), nothing for any other claim (consumers' invoices:
- * no pack yet; loans: from our start only, review round 1, LAW-7). null when no pack computes any of them (found in
- * M3b-2's review round 13, new:client-page-before-start-says-computed-where-the-pack-computes-none-of-the-claimed: every
- * kind was said whatever was claimed). */
+ * accessories.test.ts holds the words to pack-components.fixture.json and to the dossier's card), nothing for any other
+ * claim (loans: from our start only, review round 1, LAW-7). null when no pack computes any of them (M3b-2 review round
+ * 13, new:client-page-before-start-says-computed-where-the-pack-computes-none-of-the-claimed: both kinds were said
+ * whatever was claimed). */
 const INVOICE_KINDS = [
-  {
-    pack: "b2b_invoice.commercial_b2b",
-    name: "les factures professionnelles",
-    components: ["late_penalty", "b2b_flat_indemnity"],
-    from: "depuis leur point de départ légal",
-  },
+  { name: "les factures professionnelles", components: ["late_penalty", "b2b_flat_indemnity"], from: "depuis leur point de départ légal" },
+  { name: "les factures de particuliers", components: ["legal_interest"], from: "seulement depuis une mise en demeure prouvée" },
 ];
-/** The components a file's pack counts before its servicing start when they are claimed there (card.ts beforeStartWords);
- * null for a pack that counts none, or without a pack. */
-export function beforeStartComponents(packCode: string | null): string[] | null {
-  return INVOICE_KINDS.find((k) => k.pack === packCode)?.components ?? null;
-}
-
 const SELLER_ONLY = "seuls les montants déclarés par le cédant";
 export function beforeStartByKind(claimed: readonly string[], labels: Map<string, string>): string | null {
   const counted = INVOICE_KINDS.map((k) => ({ ...k, components: k.components.filter((c) => claimed.includes(c)) }))
@@ -143,10 +133,10 @@ export function policyInWords(p: ClaimPolicy & Removed, labels: Map<string, stri
   return lines;
 }
 
-/** The days before a file's servicing start are read from the version in force AT that start (rules.claims; the file's
- * « Avant la date de reprise », card.ts beforeStartWords), so a mandate's version's choice concerns the files taken over
- * while it is in force, never the others: the page says so on each version's line and in the form (found in M3b-2's
- * review round 10, new:conditions-pre-start-words-not-from-the-version-at-start). */
+/** The days before a file's servicing start are read from the version in force AT that start (rules.claims; the
+ * dossier's « Avant la date de reprise », review round 10, new:conditions-pre-start-words-not-from-the-version-at-start),
+ * so a mandate's version's choice concerns the files taken over while it is in force, never the others: the page says so
+ * on each version's line and in the form. */
 const BEFORE_START = "Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) :";
 export const BEFORE_START_LABEL = "Calcul avant la date de reprise des dossiers repris pendant que ce choix est en vigueur";
 

@@ -3,9 +3,9 @@
 
 * `run`: every case under `worker/tests/golden/<claim_type>/*.yaml` (claim-type directories only;
   the `commission/` and `pain001/` golden sets have their own runners) is read — the packs' YAML
-  scan refuses a float anywhere —, replayed on its pack (a test fixture while no pack ships, or the
-  pack under `worker/rule_packs/`) and the rate tables (or its synthetic rates), and compared to the
-  cent. A new case is a new file: no code.
+  scan refuses a float anywhere —, replayed on its pack (a test fixture while no pack ships, a test
+  variant of a committed pack, or the pack under `worker/rule_packs/`) and the rate tables (or its
+  synthetic rates), and compared to the cent. A new case is a new file: no code.
 * `SIGNOFF.yaml` (schema `golden-signoff/1`), one per claim type, lists what the founder validated:
   a pack version, its case files and their sha256, the golden-set hash, the founder's name and date.
   It is signed by the founder only, never by Claude, and ships unsigned (`signoffs: []`).
@@ -47,6 +47,9 @@ from collectoo_worker.engine.replay import Replay, replay
 REPO = Path(__file__).resolve().parents[3]
 GOLDEN = REPO / "worker" / "tests" / "golden"
 FIXTURE_PACKS = REPO / "worker" / "tests" / "fixtures" / "rule_packs" / "valid"
+#: Test variants of a committed pack (M3b-2 review round 5): read by the cases whose `pack.from` is
+#: `variant`, never by `rule_packs`, a migration or the fixtures' tests.
+VARIANT_PACKS = REPO / "worker" / "tests" / "fixtures" / "rule_packs" / "variants"
 RULE_PACKS = rule_packs.RULE_PACKS
 MIGRATIONS = REPO / "supabase" / "migrations"
 SIGNOFF = "SIGNOFF.yaml"
@@ -112,10 +115,14 @@ def read_case(path: Path) -> harness.Case:
 
 
 def pack_for(
-    case: harness.Case, *, rule_packs_root: Path = RULE_PACKS, fixtures: Path = FIXTURE_PACKS
+    case: harness.Case,
+    *,
+    rule_packs_root: Path = RULE_PACKS,
+    fixtures: Path = FIXTURE_PACKS,
+    variants: Path = VARIANT_PACKS,
 ) -> Pack:
     ref = case.pack
-    root = fixtures if ref.source == "fixture" else rule_packs_root
+    root = {"fixture": fixtures, "variant": variants}.get(ref.source, rule_packs_root)
     path = root / ref.code / f"{ref.effective_from.isoformat()}.r{ref.revision}.yaml"
     return rule_packs.load_file(path, root=root)
 

@@ -1,8 +1,8 @@
 /**
  * The claim policy as it applies (design docs/design/m3-calculation.md §5.2, §8.5; collectoo_worker.engine.rules
  * `claims`): the versions the loader chooses among a file's own, its portfolio's and its mandate's, each lowered by the
- * waivers from origin that reach it, read by their days. Shared by the dossier's card (card.ts) and the client's
- * « Accessoires réclamés » (accessories.ts), so the two pages state one policy (M3b-2 review round 8,
+ * waivers from origin that reach it, read by their days. Shared by the dossier's card and fact form (card.ts) and the
+ * client's « Accessoires réclamés » (accessories.ts), so the two pages state one policy (M3b-2 review round 8,
  * new:claim-policy-out-of-order-versions-client-page-vs-engine). Pure.
  */
 
