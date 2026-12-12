@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { money } from "@/lib/payments/statements";
 import { creditorTermsInWords, type CreditorTerms } from "./accessories";
 import {
   EVENT_KINDS,
@@ -10,6 +11,7 @@ import {
   type FormPack,
   type LimitationLine,
   type Note,
+  type NoticeChoice,
   type Reason,
   type Summary,
   cardLines,
@@ -24,10 +26,21 @@ import {
   limitationEffect,
   multipleFloorWords,
   noteText,
+  noticeChoices,
+  noticeLabel,
+  noticesOf,
+  factDetail,
+  factErrorCode,
+  type FactEvent,
   packNotice,
+  pendingWords,
   reasonText,
   statusChip,
   summaryRows,
+  ACCELERATION_CAUSES,
+  READING_TOKENS,
+  accelerationCause,
+  readingToken,
 } from "./card";
 
 import packLimitation from "./pack-limitation.fixture.json";
@@ -351,6 +364,34 @@ describe("« Conditions »", () => {
       "échéance : 1\u202f234,56\u00a0€ ; première échéance : 01/02/2026 (source : fichier du cédant)",
     );
   });
+
+  it("words a loan's terms in French, the indemnity clause with its base (M3b-3: never a code or « [object Object] »)", () => {
+    const words = contractTermsWords(
+      {
+        terms: {
+          rate_type: "fixed",
+          payment_frequency: "monthly",
+          principal_minor: "5000000",
+          contractual_indemnity: { percent: "5", base: ["principal", "contractual_interest"] },
+        },
+        source: "ops",
+      },
+      "EUR",
+    );
+    expect(words).toBe(
+      "type de taux : fixe ; périodicité : mensuelle ; capital emprunté : 50\u202f000,00\u00a0€ ; indemnité contractuelle : " +
+        "5 % (assiette : principal, intérêts conventionnels échus) (source : saisie)",
+    );
+    for (const [k, v, w] of [
+      ["rate_type", "variable", "type de taux : variable"],
+      ["rate_type", "actuarial", "type de taux : actuariel"],
+      ["payment_frequency", "quarterly", "périodicité : trimestrielle"],
+      ["payment_frequency", "semiannual", "périodicité : semestrielle"],
+      ["payment_frequency", "annual", "périodicité : annuelle"],
+    ]) {
+      expect(contractTermsWords({ terms: { [k]: v }, source: "ops" }, "EUR")).toBe(`${w} (source : saisie)`);
+    }
+  });
 });
 
 describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)", () => {
@@ -390,6 +431,23 @@ describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)"
     const line = lineOf(file, marker);
     expect(quotes(line).length).toBeGreaterThan(0);
     for (const q of quotes(line)) expect(said.some((s) => s.includes(q)) || page.includes(`title="${q}"`), q).toBe(true);
+  });
+
+  // M3b-3 review round 2: what COMPLIANCE says the card notes for a delay moved past a closed day (OQ-109) is the card's
+  // sentence, a « […] » standing for a date the card fills in
+  it("COMPLIANCE quotes the card's note on a delay extended to the next working day (OQ-109)", () => {
+    const extended = noteText(
+      { code: "notice_delay_extended", item_id: "i-1", date: "2025-10-27", detail: "2025-10-10:2025-10-25" },
+      refs,
+    );
+    const pattern = (q: string) =>
+      new RegExp(q.split("[…]").map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".+"));
+    for (const marker of ["| OQ-109 |", "the note `notice_delay_extended`"]) {
+      const line = lineOf("docs/COMPLIANCE.md", marker);
+      const card = quotes(line.slice(line.indexOf(marker.startsWith("|") ? "the card notes" : marker)));
+      expect(card.length, marker).toBeGreaterThan(0);
+      for (const q of card) expect(extended, q).toMatch(pattern(q));
+    }
   });
 });
 
@@ -453,7 +511,9 @@ describe("M3b-2: the B2C pack on the card and the fact form (brief B6, B8)", () 
       "N° FAC-T : fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.",
       "N° FAC-T : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6).",
     ]);
-    for (const r of rows) expect(JSON.stringify(rendered(r.case)), r.case).not.toMatch(/non enregistrée/);
+    // never « non enregistrée » for what is recorded (B6); a term the contract terms lack is said so (`term_missing`)
+    for (const r of rows.filter((x) => !x.notes.some((n) => n.code === "term_missing")))
+      expect(JSON.stringify(rendered(r.case)), r.case).not.toMatch(/non enregistrée/);
     expect(rendered("pack-l722-14").notes).toEqual(["N° FAC-E : intérêts arrêtés le 15/05/2026 (surendettement)."]);
   });
 
@@ -569,8 +629,395 @@ describe("M3b-2: the B2C pack on the card and the fact form (brief B6, B8)", () 
 
   it("the page lists only cardLines' lines, never a raw reason or note", () => {
     const page = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf8");
-    expect(page).toContain("cardLines(s, refs)");
+    expect(page).toContain("cardLines(s, refs, cur)");
     expect(page).not.toMatch(/\b(?:reasonText|noteText)\(/);
     expect(page).not.toMatch(/\bs\.(?:reasons|notes)\.(?:map|slice)/);
   });
 });
+
+describe("M3b-3: the professional loan on the card and the fact form (brief B2, B3, B6, B7)", () => {
+  type Row = {
+    case: string;
+    items: { id: string; ref: string }[];
+    status: string;
+    computable: boolean;
+    interest_minor: number | null;
+    total_minor: number | null;
+    reasons: Reason[];
+    notes: Note[];
+  };
+  const rows = summaryRows_ as unknown as Row[];
+  const rendered = (name: string) => {
+    const r = rows.find((x) => x.case === name);
+    if (!r) throw new Error(name);
+    const refs = new Map(r.items.map((i) => [i.id, i.ref]));
+    const s = summary({
+      status: r.status,
+      computable: r.computable,
+      interest_minor: r.interest_minor === null ? null : String(r.interest_minor),
+      total_minor: r.total_minor === null ? null : String(r.total_minor),
+      reasons: r.reasons,
+      notes: r.notes,
+    });
+    return { chip: statusChip(s, refs).label, ...cardLines(s, refs) };
+  };
+  const pro: FormPack = { code: "professional_loan.professional_credit", limitation: [] };
+  const held = `N° PRO-2022-7 : dont capital non échu ${money("1611487", "EUR")} : retenu jusqu'à la déchéance du terme, aucun paiement ne l'impute avant elle.`;
+
+  it("words each cause of an acceleration not counted as what ops should do, each once, the acceleration by its date", () => {
+    expect(rendered("pack-notice-none")).toEqual({
+      chip: "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non retenue : aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).",
+      reasons: [],
+      notes: [held],
+    });
+    for (const cause of ACCELERATION_CAUSES) {
+      const dated = cause === "delay_not_expired" || cause === "later_notice";
+      const text = accelerationCause(dated ? `${cause}:2025-09-15:2025-09-23` : cause);
+      expect(text, cause).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+      expect(text, cause).toMatch(/\.$/);
+    }
+  });
+
+  it("tells the notice's own delay (decided law) from a later notice's (OQ-106), never asking to re-date a fact (CARD-2, UI-4)", () => {
+    expect(rendered("pack-notice-not-expired").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non retenue : la mise en demeure reçue le 25/09/2025 laissait jusqu'au 03/10/2025 pour régulariser : une déchéance prononcée au plus tard ce jour-là n'est pas retenue (Cass. 1re civ. 3 juin 2015) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date.",
+    );
+    expect(rendered("pack-later-notice").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non retenue : une autre mise en demeure, reçue le 10/10/2025, au plus tôt le jour de celle sur laquelle repose la déchéance, laisse jusqu'au 27/10/2025 pour régulariser : déchéance non retenue, à vérifier (question ouverte OQ-106) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date, rattachée à cette mise en demeure.",
+    );
+    expect(accelerationCause("delay_not_expired:2025-09-15:2025-09-23")).not.toContain("OQ-106");
+    // review round 3 (new:same-day-later-notice-not-read): a notice received the same day as the acceleration's is read as
+    // a later one (the conservative default, OQ-106): the card never calls it « postérieure »
+    expect(rendered("pack-later-notice-same-day").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non retenue : une autre mise en demeure, reçue le 15/09/2025, au plus tôt le jour de celle sur laquelle repose la déchéance, laisse jusqu'au 15/10/2025 pour régulariser : déchéance non retenue, à vérifier (question ouverte OQ-106) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date, rattachée à cette mise en demeure.",
+    );
+    expect(accelerationCause("later_notice:2025-09-15:2025-10-15")).not.toContain("postérieure");
+    for (const cause of ["delay_not_expired:2025-10-10:2025-10-25", "later_notice:2025-10-10:2025-10-25"]) {
+      expect(accelerationCause(cause)).not.toContain("date postérieure");
+      expect(accelerationCause(cause)).toContain("enregistrez-la avec sa pièce et sa date");
+    }
+  });
+
+  it("names what decides an undetermined acceleration, each reading token in full with its dates (UI-13)", () => {
+    const pending = rendered("pack-pending-matched");
+    expect(pending.chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) indéterminée : selon la lecture, l'arriéré a été réglé ou non dans le délai de la mise en demeure (paiement non imputé du 20/09/2025 (rapproché, non imputé)) ; à trancher, rien n'est compté d'elle d'ici là (question ouverte OQ-108)",
+    );
+    expect(rendered("pack-payment-date-straddles").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) indéterminée : selon la lecture, l'arriéré a été réglé ou non dans le délai de la mise en demeure (paiement comptabilisé le 25/09/2025, valeur le 22/09/2025) ; à trancher, rien n'est compté d'elle d'ici là (question ouverte OQ-108)",
+    );
+    expect(rendered("pack-notice-before-start-undetermined").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) indéterminée : selon la lecture, l'arriéré a été réglé ou non dans le délai de la mise en demeure (paiements reçus par le cédant avant la reprise, délai jusqu'au 23/09/2025) ; à trancher, rien n'est compté d'elle d'ici là (question ouverte OQ-108)",
+    );
+    expect(readingToken("payment_taken_back:2025-09-20")).toBe("paiement du 20/09/2025 désimputé");
+    for (const token of READING_TOKENS) expect(readingToken(`${token}:2025-09-20:matched`), token).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+  });
+
+  it("words a bound or a missing schedule as its own sentence, never « réglé ou non » (CARD-1, UI-5)", () => {
+    expect(rendered("pack-beyond-three-payments").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non comptée : 4 paiements incertains dans le délai de la mise en demeure, au-delà de trois ils ne sont pas lus (question fondateur 26) ; à vérifier",
+    );
+    expect(rendered("pack-moves-beyond-three").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non comptée : le paiement du 20/09/2025 a été désimputé puis imputé de nouveau plus de trois fois, ses imputations ne sont pas lues (question fondateur 15) ; à vérifier",
+    );
+    expect(rendered("pack-two-loans-pending").reasons).toEqual([
+      "déchéance du terme du 30/09/2025 (N° PRO-2023-8) non comptée : plusieurs prêts au dossier et un paiement non imputé daté dans le délai de la mise en demeure ; le prêt qu'il aurait payé n'est jamais deviné : imputez-le, la déchéance est alors relue (question fondateur 24)",
+    ]);
+    expect(rendered("pack-two-loans-taken-back").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non comptée : plusieurs prêts au dossier et un paiement désimputé dans le délai de la mise en demeure ; le prêt qu'il aurait payé n'est jamais deviné : imputez-le, la déchéance est alors relue (question fondateur 14)",
+    );
+    expect(rendered("pack-schedule-missing-not-monthly").chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) indéterminée : tableau d'amortissement manquant, l'arriéré ne peut être lu ; importez-le",
+    );
+    expect(reasonText({ state: "blocked", reason: "acceleration_undetermined", detail: "several_loans_undetermined" }, new Map())).toBe(
+      "déchéance du terme indéterminée : la déchéance d'un autre prêt du dossier, antérieure, est elle-même indéterminée et peut changer ce que les paiements ont réglé ; tranchez-la d'abord",
+    );
+    expect(reasonText({ state: "blocked", reason: "acceleration_undetermined", item_id: "i", since: "2025-09-30", detail: "readings_beyond_budget:27" }, new Map([["i", "P-1"]]))).toBe(
+      "déchéance du terme du 30/09/2025 (P-1) non comptée : 27 lectures du délai de la mise en demeure seraient nécessaires, au-delà des 9 qu'un calcul lit pour une déchéance du terme (question fondateur 29) ; à vérifier",
+    );
+    // review round 2: the budget is each acceleration's, never the file's
+    expect(readingToken("readings_beyond_budget:12")).toBe(
+      "12 lectures du délai nécessaires, au-delà des 9 qu'un calcul lit pour une déchéance du terme",
+    );
+    for (const token of ["payments_beyond_three:5", "payment_moves_beyond_three:2025-09-20", "several_loans_pending", "several_loans_taken_back", "several_loans_undetermined", "readings_beyond_budget:27", "schedule_missing"]) {
+      const text = reasonText({ state: "blocked", reason: "acceleration_undetermined", detail: token }, new Map());
+      expect(text, token).not.toContain("selon la lecture");
+      expect(text, token).not.toContain("réglé ou non");
+    }
+  });
+
+  it("counts every payment not yet allocated, one per money, and says which may change the acceleration (ENG-7, UI-1, UI-7)", () => {
+    expect(rendered("pack-pending-matched").notes[0]).toBe(
+      "1 paiement non imputé au dossier : du 20/09/2025 (rapproché, non imputé), qui peut changer la déchéance du terme (N° PRO-2022-7). Il n'entre dans aucun montant ci-dessus.",
+    );
+    expect(rendered("pack-two-pending-same-day").notes[0]).toBe(
+      "2 paiements non imputés au dossier : du 20/09/2025 (rapproché, non imputé), qui peut changer la déchéance du terme (N° PRO-2022-7) ; du 20/09/2025 (rapproché, non imputé), qui peut changer la déchéance du terme (N° PRO-2022-7). Aucun n'entre dans un montant ci-dessus.",
+    );
+    // after the delay's last day: it never changes the acceleration (counted, « Calcul à jour »)
+    const after = rendered("pack-pending-after-delay");
+    expect(after.chip).toBe("Calcul à jour");
+    expect(after.notes).toEqual(["1 paiement non imputé au dossier : du 05/10/2025 (rapproché, non imputé). Il n'entre dans aucun montant ci-dessus."]);
+    // a refused direct payment is one of them (B6)
+    expect(rendered("pack-pending-direct-refused").notes[0]).toContain("(paiement direct refusé à la comptabilisation, à classer)");
+    const s = summary({
+      notes: [
+        { code: "payment_pending", date: "2025-09-20", detail: "matched:P-1" },
+        { code: "payment_pending", date: "2025-09-20", detail: "matched:P-2" },
+        { code: "payment_pending", date: "2025-09-21", detail: "direct_refused:D-1" },
+      ],
+    });
+    expect(cardLines(s, new Map()).notes).toEqual([
+      "3 paiements non imputés au dossier : du 20/09/2025 (rapproché, non imputé) ; du 20/09/2025 (rapproché, non imputé) ; du 21/09/2025 (paiement direct refusé à la comptabilisation, à classer). Aucun n'entre dans un montant ci-dessus.",
+    ]);
+    // one money deciding two loans' accelerations is one payment
+    expect(rendered("pack-two-loans-pending").notes[0]).toBe(
+      "1 paiement non imputé au dossier : du 20/09/2025 (rapproché, non imputé), qui peut changer la déchéance du terme (N° PRO-2022-7, N° PRO-2023-8). Il n'entre dans aucun montant ci-dessus.",
+    );
+  });
+
+  it("says a regularised notice and a payment taken back then allocated again, with the dates it knows (UI-8)", () => {
+    expect(rendered("pack-regularised").notes).toEqual([
+      "N° PRO-2022-7 : déchéance du terme non retenue : l'arriéré réclamé par la mise en demeure reçue le 15/09/2025 a été réglé au plus tard le 23/09/2025, dernier jour de son délai ; le prêt continue selon son tableau. À vérifier (question ouverte OQ-108).",
+      held,
+    ]);
+    expect(rendered("pack-taken-back-reallocated").notes).toContain(
+      "N° PRO-2022-7 : paiement du 20/09/2025 désimputé le 28/09/2025 puis imputé de nouveau : lu tel qu'il est imputé aujourd'hui.",
+    );
+    expect(rendered("pack-moves-beyond-three").notes).toContain(
+      "N° PRO-2022-7 : paiement du 20/09/2025 désimputé le 21/09/2025, le 22/09/2025, le 23/09/2025, le 24/09/2025 puis imputé de nouveau : lu tel qu'il est imputé aujourd'hui.",
+    );
+    expect(noteText({ code: "payment_moved", item_id: null, date: "2025-09-20", detail: "2025-09-28" }, new Map())).not.toContain("réimputé le");
+    // a later acceleration not justified after a regularised one says its cause, by its date (ENG-8)
+    expect(rendered("pack-regularised-later-not-justified").chip).toBe(
+      "Bloqué : déchéance du terme du 20/11/2025 (N° PRO-2022-7) non retenue : aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).",
+    );
+  });
+
+  it("tells a term recorded « non » from a term not recorded, in lower case after the item (B6, UI-12), its cut « […] » (QUOTE-1)", () => {
+    expect(rendered("pack-capitalisation-clause-false").notes).toEqual([
+      "N° PRO-2022-7 : clause de capitalisation des intérêts enregistrée « non » dans les conditions du contrat : pas de capitalisation des intérêts (C. civ. 1343-2 : « […] si le contrat l'a prévu […] »).",
+    ]);
+    expect(rendered("pack-capitalisation-clause-absent").notes).toEqual([
+      "N° PRO-2022-7 : clause de capitalisation des intérêts non enregistrée dans les conditions du contrat : pas de capitalisation des intérêts (C. civ. 1343-2 : « […] si le contrat l'a prévu […] »).",
+    ]);
+    expect(noteText({ code: "term_false", item_id: "i", detail: "contract_terms.contractual_indemnity" }, new Map([["i", "P-1"]]))).toBe(
+      "P-1 : clause d'indemnité contractuelle enregistrée « non » dans les conditions du contrat : accessoire non compté.",
+    );
+  });
+
+  it("says the opening's and the liquidation's defaults are to check, never the text's rule (LAW-1, LAW-2; OQ-58)", () => {
+    expect(rendered("pack-l622-28-liquidation").chip).toBe(
+      "Hors calcul : liquidation judiciaire ouverte le 01/03/2026 (C. com. L641-3) : les intérêts du prêt ne sont plus calculés : à vérifier (question ouverte OQ-58)",
+    );
+    expect(rendered("pack-l622-28-redressement").notes).toEqual([
+      "N° PRO-2022-7 : majoration de retard non comptée après l'ouverture de la procédure collective le 01/03/2026 : seul le taux du contrat court sur le capital ; à vérifier (question ouverte OQ-58).",
+    ]);
+  });
+
+  it("says a contract without a late clause gets legal interest, never a missing input (LAW-3)", () => {
+    const r = rendered("pack-no-late-clause");
+    expect(r.chip).toBe("Calcul à jour");
+    expect(r.notes).toEqual([
+      "N° PRO-2022-7 : pas de clause de retard au contrat : à la place, intérêts au taux légal à compter de la réception de la mise en demeure (C. civ. 1231-6).",
+    ]);
+  });
+
+  it("says a delay ending on a closed day ends on the next working day, to check (LAW-4; OQ-109)", () => {
+    const r = rendered("pack-notice-delay-ends-saturday");
+    expect(r.chip).toBe(
+      "Bloqué : déchéance du terme du 22/09/2025 (N° PRO-2022-7) non retenue : la mise en demeure reçue le 12/09/2025 laissait jusqu'au 22/09/2025 pour régulariser : une déchéance prononcée au plus tard ce jour-là n'est pas retenue (Cass. 1re civ. 3 juin 2015) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date.",
+    );
+    expect(r.notes).toContain(
+      "N° PRO-2022-7 : délai de la mise en demeure reçue le 12/09/2025 expirant le samedi 20/09/2025, prorogé au lundi 22/09/2025, premier jour ouvrable (C. proc. civ. 642 par analogie) : à vérifier (question ouverte OQ-109).",
+    );
+    // review round 2: the note names the later notice of the loan whose acceleration it defeats, never another loan's
+    // notice received the same day
+    const two = rendered("pack-two-loans-notice-extended");
+    expect(two.chip).toBe(
+      "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non retenue : une autre mise en demeure, reçue le 10/10/2025, au plus tôt le jour de celle sur laquelle repose la déchéance, laisse jusqu'au 27/10/2025 pour régulariser : déchéance non retenue, à vérifier (question ouverte OQ-106) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date, rattachée à cette mise en demeure.",
+    );
+    expect(two.notes).toContain(
+      "N° PRO-2022-7 : délai de la mise en demeure reçue le 10/10/2025 expirant le samedi 25/10/2025, prorogé au lundi 27/10/2025, premier jour ouvrable (C. proc. civ. 642 par analogie) : à vérifier (question ouverte OQ-109).",
+    );
+  });
+
+  it("says nothing of an acceleration a later one decided on its notice supersedes, and each one that ends the schedule (review round 2)", () => {
+    const earlier = rendered("pack-regularised-earlier-not-justified");
+    expect(earlier.chip).toBe("Calcul à jour");
+    expect(earlier.reasons).toEqual([]);
+    expect(earlier.notes[0]).toBe(
+      "N° PRO-2022-7 : déchéance du terme non retenue : l'arriéré réclamé par la mise en demeure reçue le 15/09/2025 a été réglé au plus tard le 23/09/2025, dernier jour de son délai ; le prêt continue selon son tableau. À vérifier (question ouverte OQ-108).",
+    );
+    const between = rendered("pack-regularised-between-not-justified");
+    expect(between.chip).toBe(
+      "Bloqué : déchéance du terme du 20/11/2025 (N° PRO-2022-7) non retenue : aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).",
+    );
+    expect([between.chip, ...between.reasons].join(" ")).not.toContain("19/09/2025");
+  });
+
+  it("says a seller's acceleration a later one decided on its notice supersedes, to check (review round 3; OQ-106)", () => {
+    const tape = rendered("pack-regularised-tape-earlier");
+    expect(tape.chip).toBe("Calcul à jour");
+    expect(tape.notes).toContain(
+      "N° PRO-2022-7 : déchéance du terme du 01/06/2025 connue du seul fichier du cédant, non lue : celle du 30/09/2025, décidée sur sa propre mise en demeure, lui succède ; à vérifier (question ouverte OQ-106) : si le cédant l'a prononcée, enregistrez-la avec sa pièce et sa date, elle est alors lue.",
+    );
+    // the tape's acceleration of our acceleration's own day is that one, recorded with its document: nothing more is said
+    const same = rendered("pack-regularised-same-day-tape-last");
+    expect(same.chip).toBe("Calcul à jour");
+    expect(same.notes.join(" ")).not.toContain("connue du seul fichier du cédant");
+    // an acceleration of ours the same day as the one decided is not superseded, whatever its id: said by its date
+    for (const order of ["first", "last"]) {
+      expect(rendered(`pack-regularised-same-day-not-justified-${order}`).chip, order).toBe(
+        "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) non retenue : aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).",
+      );
+    }
+  });
+
+  it("says an indemnity clause on another base is not computed, and why a schedule is missing, never a code (MONEY-1, UI-6)", () => {
+    expect(rendered("pack-indemnity-clause-base-outside").chip).toBe(
+      "Bloqué : assiette de la clause d'indemnité contractuelle hors de celle du barème (le principal et les intérêts du contrat échus) : indemnité non calculée, à vérifier",
+    );
+    expect(rendered("pack-schedule-missing-not-monthly").reasons).toEqual([
+      "tableau d'amortissement manquant (N° PRO-2022-7) : échéances non mensuelles, il n'est pas reconstitué : importez celui du contrat",
+    ]);
+    const missing = (detail: string) => reasonText({ state: "blocked", reason: "schedule_missing", item_id: "i", detail }, new Map([["i", "P-1"]]));
+    expect(missing("terms_incomplete")).toBe(
+      "tableau d'amortissement manquant (P-1) : importez celui du contrat, ou enregistrez dans ses conditions le capital emprunté, le taux, la durée et la première échéance (il est alors reconstitué)",
+    );
+    for (const detail of ["not_monthly", "deferral", "several_loans", ""]) {
+      expect(missing(detail), detail).not.toContain("capital emprunté");
+      expect(missing(detail), detail).toContain("importez");
+    }
+    expect(rendered("pack-example-2.d1+schedule_mismatch").chip).toBe(
+      "Bloqué : échéance enregistrée dans les conditions du contrat différente de celle du tableau reconstitué (N° PRO-2022-7) : importez le tableau d'amortissement du contrat",
+    );
+  });
+
+  it("says the invoice packs read no money not yet allocated, the loan packs count it (founder question 21 b)", () => {
+    expect(pendingWords("b2b_invoice.commercial_b2b")).toBe(
+      "Les paiements reçus mais pas encore imputés ne sont pas lus par ce barème : ils comptent une fois imputés.",
+    );
+    expect(pendingWords("b2c_invoice.consumer_b2c")).not.toBeNull();
+    expect(pendingWords("professional_loan.professional_credit")).toBeNull();
+    expect(pendingWords("consumer_instalment_loan.consumer_credit_pre_ccd2")).toBeNull();
+  });
+
+  const notices: NoticeChoice[] = [
+    { id: "a1b2c3d4-0000-4000-8000-000000000001", event_date: "2025-09-15", received_on: "2025-09-15", sent_on: "2025-09-12", regularisation_days: 8 },
+    { id: "a1b2c3d4-0000-4000-8000-000000000002", event_date: "2025-09-12", received_on: null, sent_on: "2025-09-12", regularisation_days: null },
+    { id: "a1b2c3d4-0000-4000-8000-000000000003", event_date: "2025-10-10", received_on: "2025-10-10", sent_on: null, regularisation_days: 1 },
+  ];
+
+  it("offers the notices dated on or before the acceleration, each short, its date first (B7, UI-3)", () => {
+    expect(noticeChoices(notices, "")).toEqual([]);
+    expect(noticeChoices(notices, "2025-09-30").map(noticeLabel)).toEqual([
+      "15/09/2025 — reçue, délai 8 j",
+      "12/09/2025 — envoyée, réception non enregistrée, sans délai",
+    ]);
+    expect(noticeChoices(notices, "2025-10-10").map((n) => n.id)).toContain("a1b2c3d4-0000-4000-8000-000000000003");
+    expect(noticeLabel(notices[2])).toBe("10/10/2025 — reçue, délai 1 j");
+    for (const n of notices) expect(noticeLabel(n).slice(0, 10), n.id).toMatch(/^\d{2}\/\d{2}\/\d{4}$/);
+  });
+
+  it("offers only live notices recorded with their document, and shows the notice an acceleration rests on (UI-2, UI-13)", () => {
+    const ev = (id: string, kind: string, day: string, details: Record<string, unknown>, extra: Partial<FactEvent> = {}): FactEvent => ({
+      id,
+      kind,
+      event_date: day,
+      details,
+      source: "ops",
+      voided: null,
+      ...extra,
+    });
+    const events = [
+      ev("n-live", "formal_notice", "2025-09-15", { received_on: "2025-09-15", regularisation_days: 8 }),
+      ev("n-void", "formal_notice", "2025-09-10", { received_on: "2025-09-10", regularisation_days: 8 }, { voided: { reason: "x" } }),
+      ev("n-tape", "formal_notice", "2025-02-01", { received_on: "2025-02-01" }, { source: "tape" }),
+      ev("a-live", "acceleration", "2025-09-30", { notice_event_id: "n-live" }),
+      ev("a-void", "acceleration", "2025-09-30", { notice_event_id: "n-void" }),
+      ev("a-tape", "acceleration", "2025-03-01", { notice_event_id: "n-tape" }, { source: "tape" }),
+      ev("a-none", "acceleration", "2025-09-30", {}),
+    ];
+    expect(noticesOf(events).map((n) => n.id)).toEqual(["n-live"]);
+    const detail = (id: string) => factDetail(events.find((e) => e.id === id) as FactEvent, events, true);
+    expect(detail("a-live")).toBe("sur la mise en demeure reçue le 15/09/2025 (délai de 8 jours)");
+    expect(detail("a-void")).toBe("sur une mise en demeure annulée");
+    expect(detail("a-tape")).toBe("sur la mise en demeure du fichier du cédant du 01/02/2025");
+    expect(detail("a-none")).toBe("sans mise en demeure rattachée");
+    expect(detail("n-live")).toBe("délai de 8 jours");
+    expect(detail("n-tape")).toBe("sans délai de régularisation");
+    expect(factDetail(events[3], events, false)).toBeNull();
+  });
+
+  it("maps the database's refusal of a fact to the page's words, a notice after the acceleration its own (UI-13)", () => {
+    expect(
+      factErrorCode(
+        "déchéance du terme : la mise en demeure choisie est postérieure à la déchéance ; une mise en demeure postérieure ne la justifie jamais",
+      ),
+    ).toBe("fact_notice_after_acceleration");
+    expect(factErrorCode("account event: stale page")).toBe("fact_stale");
+    expect(factErrorCode("not allowed")).toBe("unknown");
+    expect(factErrorCode("something else")).toBe("fact_refused");
+  });
+
+  it("reads the delay and the notice from the form, « Aucune » records none (B7)", () => {
+    const form = (entries: Record<string, string>) => {
+      const fd = new FormData();
+      for (const [k, v] of Object.entries(entries)) fd.set(k, v);
+      return fd;
+    };
+    expect(
+      eventDetailsFromForm("formal_notice", form({ event_date: "2025-09-15", method: "lrar", regularisation_days: "8" })),
+    ).toEqual({ received_on: "2025-09-15", method: "lrar", regularisation_days: 8 });
+    expect(eventDetailsFromForm("formal_notice", form({ event_date: "2025-09-15", method: "lrar", regularisation_days: "366" }))).toBeNull();
+    expect(eventDetailsFromForm("formal_notice", form({ event_date: "2025-09-15", method: "lrar", regularisation_days: "-1" }))).toBeNull();
+    expect(eventDetailsFromForm("formal_notice", form({ event_date: "2025-09-15", method: "lrar", regularisation_days: "1.5" }))).toBeNull();
+    expect(eventDetailsFromForm("acceleration", form({ notice_event_id: notices[0].id }))).toEqual({ notice_event_id: notices[0].id });
+    expect(eventDetailsFromForm("acceleration", form({ notice_event_id: "none" }))).toEqual({});
+    expect(eventDetailsFromForm("acceleration", form({ notice_event_id: "" }))).toBeNull();
+    expect(eventDetailsFromForm("acceleration", form({}))).toEqual({}); // an invoice pack's form asks for none
+  });
+
+  it("states a loan notice's and acceleration's effect, the chosen notice's own checks before saving (B7, UI-9)", () => {
+    expect(eventEffect("formal_notice", "2025-09-15", { regularisation_days: 8 }, pro)).toBe(
+      "Délai de régularisation de 8 jours à partir de la réception : une déchéance du terme n'est retenue qu'après son dernier jour, si l'arriéré n'a pas été réglé dans ce délai. Recalcul automatique.",
+    );
+    for (const details of [{}, { regularisation_days: 0 }])
+      expect(eventEffect("formal_notice", "2025-09-15", details, pro)).toBe(
+        "Sans délai de régularisation, aucune déchéance du terme ne pourra être retenue sur cette mise en demeure (Cass. 1re civ. 3 juin 2015). Recalcul automatique.",
+      );
+    expect(eventEffect("acceleration", "2025-09-30", {}, pro)).toBe(
+      "Sans mise en demeure préalable, la déchéance du terme ne sera pas comptée (Cass. 1re civ. 3 juin 2015). Recalcul automatique.",
+    );
+    const with_ = (n: (typeof notices)[number], day = "2025-09-30") => eventEffect("acceleration", day, { notice_event_id: n.id }, pro, n);
+    expect(with_(notices[0])).toBe(
+      "Le capital restant devient exigible au 30/09/2025 si le délai de la mise en demeure choisie a expiré avant cette date sans que l'arriéré soit réglé ; sinon la déchéance n'est pas comptée. Recalcul automatique.",
+    );
+    expect(with_(notices[1])).toBe(
+      "La déchéance du terme ne sera pas comptée : la mise en demeure choisie n'a pas de date de réception, sans laquelle aucun délai ne court. Recalcul automatique.",
+    );
+    expect(with_({ ...notices[0], regularisation_days: null })).toBe(
+      "La déchéance du terme ne sera pas comptée : la mise en demeure choisie n'indique pas de délai de régularisation. Recalcul automatique.",
+    );
+    expect(with_({ ...notices[0], regularisation_days: 0 })).toBe(
+      "La déchéance du terme ne sera pas comptée : la mise en demeure choisie laisse un délai de 0 jour. Recalcul automatique.",
+    );
+    // received Friday 12/09 with 8 days: Saturday 20/09, moved to Monday 22/09 — an acceleration that Monday is too early
+    const friday = { ...notices[0], received_on: "2025-09-12", event_date: "2025-09-12" };
+    expect(with_(friday, "2025-09-22")).toBe(
+      "La déchéance du terme ne sera pas comptée : le délai de la mise en demeure choisie court jusqu'au 22/09/2025 au moins (prorogé au premier jour ouvrable s'il tombe un samedi, un dimanche ou un jour férié) ; une déchéance n'est retenue qu'après ce jour. Recalcul automatique.",
+    );
+    expect(with_(friday, "2025-09-23")).toContain("Le capital restant devient exigible au 23/09/2025");
+  });
+
+  it("the fact form starts the notice at « Choisissez… », re-filters it when the date changes, passes the chosen notice (B7)", () => {
+    const form = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/fact-form.tsx"), "utf-8");
+    expect(form).toContain('const [notice, setNotice] = useState("");');
+    expect(form).toContain('<option value="">Choisissez…</option>');
+    expect(form).toContain('<option value="none">Aucune — la déchéance ne sera pas comptée</option>');
+    expect(form).toMatch(/name="regularisation_days"\s+min=\{0\}\s+max=\{365\}/);
+    expect(form).toContain("noticeChoices(notices, value).some((n) => n.id === notice)");
+    expect(form).toContain("eventEffect(kind, day, details, pack, chosen)");
+  });
+});
+

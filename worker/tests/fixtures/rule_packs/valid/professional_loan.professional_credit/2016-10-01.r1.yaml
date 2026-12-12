@@ -4,6 +4,8 @@
 # reference is quoted word for word as design §3.1 quotes it (read on LibreJustice on 2026-11-09). No limitation rule:
 # C. com. L110-4 has no quote in §3.1. The indemnity's base is read at the acceleration, where it is posted
 # (`at_date`, as D312-16's; review round 3).
+# M3b-3 (plan docs/design/m3b-3-plan.md §3): the acceleration reads its notice (`requires`, OQ-101) and the capital not yet
+# due is held until it (`not_yet_due_capital`, design §2.2 #17), as the committed pack.
 # M3b-1 (ADR-0015 LR-6): every reference names the versions read (`versions_read`, the versions LibreJustice lists,
 # checked 2026-11-30), and every `until`, `start` and `hors_calcul_if` entry its reference.
 schema: rule-pack/1
@@ -107,7 +109,7 @@ streams:
     component: late_interest
     items: [loan_principal, instalment]
     base: [principal, capitalised_interest]
-    start: {event: acceleration, ref: cass_1re_2015_06_03}
+    start: {event: acceleration, requires: {notice_event: formal_notice, with: regularisation_days, expired_before: acceleration}, ref: cass_1re_2015_06_03}
     requires_one_of: [contract_terms.late_rate_percent, contract_terms.late_margin_pp]
     rate:
       one_of:
@@ -150,6 +152,7 @@ capitalisation:
 allocation:
   accessory_rank: {default: before_principal, overridable: true}
   unclassified: last
+  not_yet_due_capital: held_until_acceleration
   ref: c_civ_1343_1
 limitation: []
 hors_calcul_if: [{event: collective_proceeding_opened, kind: liquidation, ref: l641_3}, {event: judgment, ref: c_civ_1231_7}]

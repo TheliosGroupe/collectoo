@@ -8,15 +8,16 @@ the principal (property 19). A rate of zero gives P / n. Exact rationals through
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import date
 from fractions import Fraction
+from typing import Any
 
 from collectoo_worker.engine.daycount import add_months
 from collectoo_worker.engine.facts import ScheduleLine
-from collectoo_worker.engine.numbers import MICRO, round_half_up
+from collectoo_worker.engine.numbers import MICRO, percent_micro, round_half_up
 
-__all__ = ["ScheduleLine", "capital_after_last_due", "instalment", "rebuild"]
+__all__ = ["ScheduleLine", "capital_after_last_due", "from_terms", "instalment", "rebuild"]
 
 
 def _half_up(x: Fraction) -> int:
@@ -72,3 +73,39 @@ def capital_after_last_due(lines: Sequence[ScheduleLine], day: date) -> int:
         raise ValueError("capital_after_last_due: no schedule")
     first = min(lines, key=lambda x: x.seq)
     return first.crd_after_minor + first.capital_minor
+
+
+#: Why no schedule is rebuilt (review round 1, UI-6: the card says what to do for each): the terms
+#: lack the capital lent, the rate, the term or the first due date; the instalments are not monthly;
+#: a deferral; several loans share the file's terms (the loader's).
+MISSING_WHY = ("terms_incomplete", "not_monthly", "deferral", "several_loans")
+
+
+def from_terms(item_id: str, terms: Mapping[str, Any]) -> list[ScheduleLine] | str:
+    """A loan's schedule rebuilt from its contract terms (M3b-3, plan docs/design/m3b-3-plan.md §4;
+    ROADMAP M3-07), or why it cannot be: the terms must give the capital lent (`principal_minor`),
+    the rate, the term and the first due date (`terms_incomplete`), monthly (`not_monthly`),
+    without a deferral (`deferral`); a recorded instalment the rebuild does not give blocks it
+    (`schedule_mismatch`): never a guess."""
+    principal = terms.get("principal_minor")
+    rate = terms.get("contract_rate_percent")
+    months = terms.get("term_months")
+    first = terms.get("first_due_date")
+    if not (isinstance(principal, int) and isinstance(months, int) and rate and first):
+        return "terms_incomplete"
+    if terms.get("payment_frequency", "monthly") != "monthly":
+        return "not_monthly"
+    if terms.get("deferred_payment_months"):
+        return "deferral"
+    rate_micro = percent_micro(str(rate))
+    lines = rebuild(
+        item_id,
+        principal_minor=principal,
+        rate_micro=rate_micro,
+        months=months,
+        first_due=first if isinstance(first, date) else date.fromisoformat(str(first)),
+    )
+    recorded = terms.get("instalment_minor")
+    if recorded is not None and recorded != instalment(principal, rate_micro, months):
+        return "schedule_mismatch"
+    return lines
