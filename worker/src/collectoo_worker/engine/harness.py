@@ -31,6 +31,11 @@ from collectoo_worker.engine.terms import terms_errors
 from collectoo_worker.engine.value_dates import Earlier
 
 SCHEMA = "golden-case/1"
+#: Where a case's pack comes from (`pack.from`, collectoo_worker.golden.pack_for): a test fixture
+#: (`fixture`, under `worker/tests/fixtures/rule_packs/valid/`), a test variant of a committed pack
+#: (`variant`, under `worker/tests/fixtures/rule_packs/variants/`: M3b-2 review round 5, a value the
+#: schema allows and no committed pack declares) or the committed pack (`rule_packs`).
+PACK_SOURCES = ("fixture", "variant", "rule_packs")
 _TOP = {
     "schema",
     "case",
@@ -84,7 +89,7 @@ class PackRef:
     code: str
     effective_from: date
     revision: int
-    source: str  # fixture | rule_packs
+    source: str  # fixture | variant | rule_packs (collectoo_worker.golden.pack_for)
 
 
 @dataclass(frozen=True)
@@ -291,8 +296,8 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         {"code", "effective_from", "revision", "from"},
         ["code", "effective_from", "revision", "from"],
     )
-    if pk.get("from") not in ("fixture", "rule_packs"):
-        r.fail("pack.from", "fixture or rule_packs")
+    if pk.get("from") not in PACK_SOURCES:
+        r.fail("pack.from", "fixture, variant or rule_packs")
     pack = PackRef(
         str(pk.get("code")),
         r.day(pk.get("effective_from"), "pack.effective_from"),

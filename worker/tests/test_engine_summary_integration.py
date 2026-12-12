@@ -41,7 +41,7 @@ from statement_helpers import bank_tenant, drain, upload
 from stats_helpers import forget_statistics, frozen_statistics
 
 from collectoo_worker import engine_db, golden, rate_tables
-from collectoo_worker.engine import harness
+from collectoo_worker.engine import harness, rules
 from collectoo_worker.engine.rates import RateBook
 from collectoo_worker.engine.replay import Replay, replay
 from collectoo_worker.engine.value_dates import Earlier
@@ -56,6 +56,22 @@ from collectoo_worker.synth.reconciliation import credit_entries
 pytestmark = pytest.mark.integration
 EXAMPLE_3 = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.d1.yaml"
 AS_WRITTEN = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.as-written.yaml"
+EXAMPLE_4 = Path(__file__).parent / "golden" / "b2c_invoice" / "pack-example-4.d1.yaml"
+#: The pack lines public.account_calc_card gives (the card's fixture, worded by card.test.ts)
+PACK_LINES = (
+    Path(__file__).resolve().parents[2]
+    / "apps"
+    / "web"
+    / "src"
+    / "lib"
+    / "calc"
+    / "pack-limitation.fixture.json"
+)
+#: Review round 2: the inputs the fact form reads to state a consumer's notice (test_card_wiring writes it)
+NOTICE_CASES = PACK_LINES.parent / "notice-effect.fixture.json"
+#: Review round 6: claim-policy rows of several scopes, the chain the loader chooses and the days it
+#: counts (written by hand; card.test.ts gives the same rows to the form's claimPolicyChain)
+CHAIN_CASES = PACK_LINES.parent / "claim-policy-chain.fixture.json"
 
 
 @pytest.fixture(autouse=True)
@@ -191,6 +207,7 @@ def _policy(  # noqa: PLR0913 - a policy version and its scope
     *,
     account: str | None = None,
     item: str | None = None,
+    claimed: tuple[str, ...] = ("late_penalty", "b2b_flat_indemnity"),
 ) -> None:
     """A claim policy in force from `start` — written directly (a fixture: the command makes it prospective, from
     tomorrow at the earliest)."""
@@ -198,9 +215,8 @@ def _policy(  # noqa: PLR0913 - a policy version and its scope
         conn.execute(
             """insert into public.claim_policy (mandate_id, portfolio_id, account_id, claim_item_id, version, effective_from,
                  claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
-               values (%s, %s, %s, %s, 1, %s, array['late_penalty', 'b2b_flat_indemnity'], 'from_legal_start',
-                       'art. 4.2', %s, 'accessoires (test)')""",
-            (mandate, tenant["portfolio"], account, item, start, doc),
+               values (%s, %s, %s, %s, 1, %s, %s, 'from_legal_start', 'art. 4.2', %s, 'accessoires (test)')""",
+            (mandate, tenant["portfolio"], account, item, start, list(claimed), doc),
         )
 
 
@@ -253,6 +269,101 @@ def test_example_3_through_the_database_equals_its_golden_case() -> None:
     assert harness.compare(written, other) == []
     assert other.totals()["total"] == 745_820
     assert golden.run_case(AS_WRITTEN).diffs == []
+
+
+def _example_4(*, notice: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Example 4 boarded as a consumer's file (M3b-2): the invoice of 480,00 €, our servicing start 2026-03-01, a claim
+    policy claiming legal interest and, with `notice`, the mise en demeure received 2026-03-20 recorded through its
+    command with a document of the file."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-2026-480", 48_000, date(2026, 1, 10), date(2026, 2, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    _policy(tenant, mandate, doc, date(2026, 3, 1), claimed=("legal_interest",))
+    if notice:
+        ops(
+            tenant,
+            "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+            str(uuid.uuid4()),
+            f["id"],
+            date(2026, 3, 20),
+            json.dumps({"sent_on": "2026-03-17", "received_on": "2026-03-20", "method": "lrar"}),
+            evidence(tenant, f["id"]),
+        )
+    return tenant, f
+
+
+def test_example_4_through_the_database_equals_its_golden_case() -> None:
+    """M3b-2 (design §17 row M3b-2; plan §8): the consumer's file through the database — the committed B2C pack read
+    from private.rule_pack_version, the notice from its command — equals `pack-example-4.d1` to the cent (486,80 €),
+    its two indicative prescriptions included."""
+    _tenant, f = _example_4(notice=True)
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == ()
+    assert loaded.facts is not None
+    assert [p.code for p in loaded.packs] == ["b2c_invoice.consumer_b2c"]
+    (notice,) = loaded.facts.events
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    text = EXAMPLE_4.read_text(encoding="utf-8").replace("FAC-2026-480", f["items"]["FAC-2026-480"])
+    doc = yaml.safe_load(text.replace("id: MED-4", f"id: {notice.id}"))
+    case = harness.parse_case(doc, name="pack-example-4.d1", claim_type="b2c_invoice")
+    assert harness.compare(case, result) == []
+    assert result.totals()["total"] == 48_680
+    assert golden.run_case(EXAMPLE_4).diffs == []
+
+
+def test_a_consumer_s_file_without_its_notice_is_interest_zero_with_the_reason() -> None:
+    """« No notice → 0 with the reason » (design §17 row M3b-2; plan §5): the summary is « ok », the invoice's legal
+    interest 0, the reason a note of the item; with the notice recorded the interest runs. The card gives the
+    pack's two prescriptions (the fact form words their effects from them, brief B8)."""
+    tenant, bare = _example_4(notice=False)
+    _tenant2, noticed = _example_4(notice=True)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute(
+            "select private.engine_summary_mark(array[%s, %s]::uuid[])", (bare["id"], noticed["id"])
+        )
+    _run(tenant)
+    _run(_tenant2)
+    s = _summary(bare["id"])
+    assert (s["status"], s["computable"], s["reasons"]) == ("ok", True, [])
+    assert (s["interest_minor"], s["principal_minor"], s["total_minor"]) == (0, 48_000, 48_000)
+    assert s["notes"] == [
+        {
+            "code": "notice_missing",
+            "item_id": bare["items"]["FAC-2026-480"],
+            "component": "legal_interest",
+        }
+    ]
+    assert (s["pack_state"], s["final"]) == ("to_validate", False)
+    t = _summary(noticed["id"])
+    assert (t["status"], t["notes"]) == ("ok", [])
+    assert t["interest_minor"] > 680  # through today, from 2026-03-21
+    lines = json.loads(PACK_LINES.read_text(encoding="utf-8"))
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, tenant["staff"], "aal2")
+        card = one(conn, "select public.account_calc_card(%s)", (bare["id"],))
+    assert card["pack"]["code"] == "b2c_invoice.consumer_b2c"
+    assert card["pack"]["limitation"] == lines["b2c_invoice.consumer_b2c"]
+    # review round 2 (new:notice-effect-claim-policy-versions): what the form reads to state a notice on the days the
+    # engine counts it, in the shape of the vitest's fixture (notice-effect.fixture.json)
+    notices = json.loads(NOTICE_CASES.read_text(encoding="utf-8"))
+    assert card["pack"]["pre_cutoff"] == notices[0]["pack"]["pre_cutoff"]
+    [policy] = card["claim_policy"]
+    assert set(policy) == set(notices[0]["pack"]["claim_policy"][0])
+    assert (policy["effective_from"], policy["claimed_components"], policy["waiver_scope"]) == (
+        "2026-03-01",
+        ["legal_interest"],
+        None,
+    )
 
 
 def _summary(account: str) -> dict[str, Any]:
@@ -467,8 +578,9 @@ def test_the_loader_blocks_what_it_cannot_map() -> None:
         "NO-PACK",
         start,
         [("D", 100_000, date(2026, 2, 1), date(2026, 3, 1))],
-        claim_type="b2c_invoice",
-        regime="consumer_b2c",
+        claim_type="rent",  # M3b-2: the B2C claim type has its pack now; rents have none yet
+        regime="civil",
+        kinds={"D": "rent_period"},
     )
     held = _file(tenant, "HELD", start, [("E", 100_000, date(2026, 2, 1), date(2026, 3, 1))])
     ops(
@@ -599,22 +711,45 @@ def test_writing_a_file_s_first_summary_makes_no_command_wait() -> None:
         job.rollback()
 
 
-def test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty() -> None:
+@pytest.mark.parametrize("emptied", ["pages_left", "vacuumed"])
+def test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty(emptied: str) -> None:
     """DBC-2: the log analysed while empty (its state between runs), then 40,000 marks of one servicer: the job's
     chunk read of another servicer's 4 marks, and of 2,000 of the 40,000, each read a few index entries per file and
-    never the whole log (before: a nested loop ran the chunk's subquery once per mark — over 70 s)."""
-    big, small = str(uuid.uuid4()), str(uuid.uuid4())
+    never the whole log (before: a nested loop ran the chunk's subquery once per mark — over 70 s).
+    M3b-2 review round 2: both empty states autovacuum leaves. Its deleted marks' pages still there (relpages > 0,
+    reltuples = 0), the planner takes the log for one row and read the 4 marks through the stamp, the 40,004 of the
+    log (red on b0f1a49 and 181852c: 40,004 fetched); vacuumed, it read them by the files' index. Now the files' index
+    carries the stamp (the read's order, no sort) and the chunk never sorts (pgTAP 053c)."""
+    big, small, gone = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
 
-    def reads(conn: psycopg.Connection[Any]) -> tuple[int, int]:
+    def reads(conn: psycopg.Connection[Any]) -> tuple[int, int, int]:
         row = conn.execute(
-            """select coalesce(seq_tup_read, 0), coalesce(idx_tup_fetch, 0) from pg_stat_xact_user_tables
-               where relid = 'private.engine_summary_dirty'::regclass"""
+            """select coalesce(seq_tup_read, 0), coalesce(idx_tup_fetch, 0),
+                      (select coalesce(sum(pg_stat_get_xact_tuples_returned(i.indexrelid)), 0) from pg_index i
+                       where i.indrelid = 'private.engine_summary_dirty'::regclass)
+               from pg_stat_xact_user_tables where relid = 'private.engine_summary_dirty'::regclass"""
         ).fetchone()
-        return (int(row[0]), int(row[1])) if row else (0, 0)
+        return (int(row[0]), int(row[1]), int(row[2])) if row else (0, 0, 0)
 
     with frozen_statistics("private.engine_summary_dirty") as admin:
         _purge()
+        if emptied == "pages_left":
+            admin.execute(
+                """insert into private.engine_summary_dirty (stamp, account_id, organization_id)
+                   select nextval('private.engine_summary_stamp'), gen_random_uuid(), %s
+                   from generate_series(1, 1000)""",
+                (gone,),
+            )
+            admin.execute("delete from private.engine_summary_dirty")
+        else:
+            admin.execute("vacuum private.engine_summary_dirty")
         admin.execute("analyze private.engine_summary_dirty")
+        relpages, reltuples = admin.execute(
+            "select relpages, reltuples from pg_class where oid = 'private.engine_summary_dirty'::regclass"
+        ).fetchone() or (0, -1)
+        assert reltuples == 0, reltuples
+        if emptied == "pages_left":
+            assert relpages > 0, relpages  # the planner takes the log for one row whatever it holds
         admin.execute(
             """insert into private.engine_summary_dirty (stamp, account_id, organization_id)
                select nextval('private.engine_summary_stamp'), gen_random_uuid(), %s from generate_series(1, 40000)""",
@@ -633,10 +768,11 @@ def test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty() -> None:
                     got = engine_job.dirty_chunk(conn, org, chunk)
                     after = reads(conn)
                 assert len(got) == files
-                seq, fetched = after[0] - before[0], after[1] - before[1]
+                seq, fetched, entries = (a - b for a, b in zip(after, before, strict=True))
                 assert seq == 0, (org, seq)
                 # a mark per file (the planner may read a few index ends itself): never the other servicer's
                 assert fetched <= files + 50, (org, fetched)
+                assert entries <= files + 50, (org, entries)
         finally:
             _purge()
 
@@ -955,6 +1091,276 @@ def test_the_loader_takes_the_portfolio_s_cgv_and_the_file_s_own_claim_policy() 
     only_notes = _load_one(notes["id"])
     assert only_notes.facts is not None and only_notes.facts.creditor_terms is not None
     assert only_notes.facts.creditor_terms.penalty_clause == "no_clause"
+
+
+def test_the_loader_drops_a_broader_version_from_the_file_s_first_day() -> None:
+    """M3b-2 review round 5 (new:claim-policy-chain-same-day-scope-mutant-survives): a version number is
+    per scope (claim_policy_version_uq), so the mandate's version 2 can start on the file's own first
+    day: the loader keeps a broader scope's versions strictly before that day (`_policies`), never one
+    from it — the fact form's claimPolicyChain has the same rows (card.test.ts « drops a broader
+    scope's version from the specific scope's first day »)."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"SD-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("F-SD", 48_000, date(2026, 1, 10), date(2026, 2, 10))],
+    )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        for portfolio, account, version, start, claimed in (
+            (None, None, 1, date(2026, 1, 1), ["legal_interest"]),
+            (None, None, 2, date(2026, 3, 1), []),
+            (tenant["portfolio"], f["id"], 1, date(2026, 3, 1), ["legal_interest"]),
+        ):
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
+                     claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, %s, %s, %s, %s, 'from_servicing_start', 'art. 4.2', %s, 'même jour (test)')""",
+                (mandate, portfolio, account, version, start, claimed, doc),
+            )
+    loaded = _load_one(f["id"])
+    assert loaded.facts is not None
+    assert sorted(
+        (p.effective_from, p.version, sorted(p.claimed)) for p in loaded.facts.claim_policies
+    ) == [(date(2026, 1, 1), 1, ["legal_interest"]), (date(2026, 3, 1), 1, ["legal_interest"])]
+
+
+@pytest.mark.parametrize(
+    "case",
+    json.loads(CHAIN_CASES.read_text(encoding="utf-8")),
+    ids=lambda c: str(c["case"]),
+)
+def test_the_loader_chooses_the_claim_policy_scopes_as_the_form_s_fixture_says(
+    case: dict[str, Any],
+) -> None:
+    """M3b-2 review round 6 (new:claim-policy-chain-scope-mutants-survive, the loader's mutant L3):
+    the file's own versions from its first day, the portfolio's strictly before it, the mandate's
+    strictly before the first day kept so far (the portfolio's when earlier) — `_policies`. The rows
+    of claim-policy-chain.fixture.json, which card.test.ts gives the form's claimPolicyChain, go in
+    through the database: public.account_calc_card gives the form every scope's rows, the loader
+    chooses the fixture's chain, and rules.claims (the replay's reading) counts the fixture's days
+    from the day after the receipt.
+
+    Review round 7: the card gives the rows in the fixture's order (`effective_from desc, version
+    desc`, new:claim-policy-chain-card-row-order-mutant-survives), so card.test.ts reads them as the
+    page does; rows go in in that order, a file's later version first (the loader's cutoff is the
+    scope's earliest day, not its first row's: mutant L9); a waiver from origin goes in with its
+    scope (mutant L7: the loader dropping it would count its days); on each `in_force` day from our
+    start, rules.claims claims what the form shows in force (a waiver from origin applied)."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    start = date.fromisoformat(case["servicing_start"])
+    f = _file(
+        tenant,
+        f"CH-{uuid.uuid4().hex[:6]}",
+        start,
+        [("F-CH", 48_000, date(2026, 1, 5), date(2026, 1, 10))],
+    )
+    scope = {
+        "mandate": (None, None),
+        "portfolio": (tenant["portfolio"], None),
+        "account": (tenant["portfolio"], f["id"]),
+    }
+    with psycopg.connect(DB) as conn, conn.transaction():
+        for r in case["rows"]:
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
+                     claimed_components, pre_cutoff, waiver_scope, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, %s, %s, %s, %s, 'from_servicing_start', %s, 'art. 4.2', %s, 'portées (test)')""",
+                (
+                    mandate,
+                    *scope[r["scope"]],
+                    r["version"],
+                    r["effective_from"],
+                    r["claimed_components"],
+                    r.get("waiver_scope"),
+                    doc,
+                ),
+            )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, tenant["staff"], "aal2")
+        card = one(conn, "select public.account_calc_card(%s)", (f["id"],))
+    shape = ("scope", "version", "effective_from", "claimed_components", "waiver_scope")
+    assert [tuple(p[k] for k in shape) for p in card["claim_policy"]] == [
+        tuple(r.get(k) for k in shape) for r in case["rows"]
+    ]
+    loaded = _load_one(f["id"])
+    assert loaded.blocked == () and loaded.facts is not None
+    first = {(r["effective_from"], r["version"]): r for r in case["rows"]}
+    assert len(first) == len(case["rows"])  # a loaded version names its row
+    chain = sorted(loaded.facts.claim_policies, key=lambda p: (p.effective_from, p.version))
+    got = [(first[(p.effective_from.isoformat(), p.version)], sorted(p.claimed)) for p in chain]
+    assert [[r["scope"], r["version"]] for r, _ in got] == case["chain"]
+    assert all(claimed == sorted(r["claimed_components"]) for r, claimed in got)
+    pre_cutoff = golden.pack_for(golden.read_case(EXAMPLE_4)).content.get("pre_cutoff")
+    claimed = rules.claims(
+        loaded.facts.claim_policies, loaded.facts.servicing_start, pre_cutoff, ()
+    )
+    components = sorted({c for r in case["rows"] for c in r["claimed_components"]})
+    for day_text, _scope, _version, in_force in case["in_force"]:
+        on = date.fromisoformat(day_text)
+        if on >= loaded.facts.servicing_start:
+            assert [c for c in components if claimed(c, on)] == in_force, day_text
+    day, as_of = (
+        date.fromisoformat(case["receipt"]) + timedelta(days=1),
+        date.fromisoformat(case["as_of"]),
+    )
+    counted: list[list[str]] = []
+    while day < as_of:
+        if claimed("legal_interest", day):
+            if counted and counted[-1][1] == day.isoformat():
+                counted[-1][1] = (day + timedelta(days=1)).isoformat()
+            else:
+                counted.append([day.isoformat(), (day + timedelta(days=1)).isoformat()])
+        day += timedelta(days=1)
+    assert counted == case["counted"]
+    # each loaded version with its row's scope and waiver (review round 7)
+    assert [(p.scope, p.waiver_scope) for p in chain] == [
+        (r["scope"], r.get("waiver_scope")) for r, _ in got
+    ]
+
+
+def _servicer_admin(tenant: dict[str, Any]) -> str:
+    """An admin of the servicer: public.set_claim_policy is an admin's command (at aal2)."""
+    user = uuid.uuid4()
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute(
+            "insert into auth.users (id, email, aud, role) values (%s, %s, 'authenticated', 'authenticated')",
+            (user, f"{user}@s.test"),
+        )
+        conn.execute(
+            "insert into public.membership (user_id, organization_id, role) values (%s, %s, 'admin')",
+            (user, tenant["servicer"]),
+        )
+    return str(user)
+
+
+def test_a_waiver_from_origin_recorded_through_its_command_lowers_a_version_dated_after_it() -> (
+    None
+):
+    """M3b-2 review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions;
+    new:loader-policies-mutants-survive, mutant L7): example 4's consumer file with its own claim
+    policy, version 1 from 2026-01-01 and version 2 from 2026-05-01 claiming legal interest (fixture
+    rows: the command makes a version prospective), then a waiver from origin claiming nothing,
+    recorded through public.set_claim_policy, which dates it from the file's first version
+    (2026-01-01, pgTAP 051) as version 3. The card gives the waiver as the command stored it; the
+    loader keeps its scope; the waiver lowers version 2, dated after it, so the replay counts no
+    day: 480,00 € and the note `not_claimed`. On 65ae754 version 2 counted its days from 2026-05-01:
+    48000 x 262/10000 x 61/365 = 383 568/1 825 = 210,17… -> 2,10 and 48000 x 275/10000 x 91/365 =
+    24 024/73 = 329,09… -> 3,29, 485,39 €; the loader dropping the waiver's scope (L7) does the
+    same."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-2026-480", 48_000, date(2026, 1, 10), date(2026, 2, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        for version, start in ((1, date(2026, 1, 1)), (2, date(2026, 5, 1))):
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
+                     claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, %s, %s, %s, array['legal_interest'], 'from_servicing_start', 'art. 4.2', %s,
+                           'le dossier (test)')""",
+                (mandate, tenant["portfolio"], f["id"], version, start, doc),
+            )
+    ops(
+        tenant,
+        "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+        str(uuid.uuid4()),
+        f["id"],
+        date(2026, 3, 20),
+        json.dumps({"sent_on": "2026-03-17", "received_on": "2026-03-20", "method": "lrar"}),
+        evidence(tenant, f["id"]),
+    )
+    admin = _servicer_admin(tenant)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, admin, "aal2")
+        conn.execute(
+            "select public.set_claim_policy(%s, %s, %s, %s, null, %s, 'from_servicing_start', 'from_origin', null,"
+            " 'art. 8', %s, 2, 'renonciation (test)')",
+            (str(uuid.uuid4()), mandate, tenant["portfolio"], f["id"], [], doc),
+        )
+        card = one(conn, "select public.account_calc_card(%s)", (f["id"],))
+    assert [
+        (p["version"], p["effective_from"], p["claimed_components"], p["waiver_scope"], p["scope"])
+        for p in card["claim_policy"]
+    ] == [
+        (2, "2026-05-01", ["legal_interest"], None, "account"),
+        (3, "2026-01-01", [], "from_origin", "account"),
+        (1, "2026-01-01", ["legal_interest"], None, "account"),
+    ]
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == () and loaded.facts is not None
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    assert [x for x in result.lines if x.component == "legal_interest"] == []
+    assert result.totals()["total"] == 48_000
+    assert ("not_claimed", f["items"]["FAC-2026-480"]) in {
+        (n.code, n.item_id) for n in result.notes
+    }
+    assert sorted(
+        (p.version, p.effective_from, sorted(p.claimed), p.waiver_scope, p.scope)
+        for p in loaded.facts.claim_policies
+    ) == [
+        (1, date(2026, 1, 1), ["legal_interest"], None, "account"),
+        (2, date(2026, 5, 1), ["legal_interest"], None, "account"),
+        (3, date(2026, 1, 1), [], "from_origin", "account"),
+    ]
+
+
+def test_the_loader_reads_no_other_portfolio_s_claim_policy() -> None:
+    """M3b-2 review round 7 (new:loader-policies-mutants-survive, mutant L8): a mandate can hold
+    several portfolios (pgTAP 051's P3); a policy of another portfolio of the same mandate never
+    applies to this file — neither in the loader's chain nor on the card (public.account_calc_card
+    reads the file's portfolio's rows and the mandate's)."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"P2-{uuid.uuid4().hex[:6]}",
+        date(2026, 1, 1),
+        [("F-P2", 48_000, date(2026, 1, 5), date(2026, 1, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        other = one(
+            conn,
+            "insert into public.portfolio (organization_id, client_organization_id, name) values (%s, %s, 'P2')"
+            " returning id",
+            (tenant["servicer"], tenant["client"]),
+        )
+        conn.execute("update public.portfolio set mandate_id = %s where id = %s", (mandate, other))
+        for portfolio, start, claimed in (
+            (tenant["portfolio"], date(2026, 1, 1), ["legal_interest"]),
+            (other, date(2026, 2, 1), []),
+        ):
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, version, effective_from,
+                     claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, 1, %s, %s, 'from_servicing_start', 'art. 4.2', %s, 'portefeuilles (test)')""",
+                (mandate, portfolio, start, claimed, doc),
+            )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, tenant["staff"], "aal2")
+        card = one(conn, "select public.account_calc_card(%s)", (f["id"],))
+    assert [(p["scope"], p["effective_from"]) for p in card["claim_policy"]] == [
+        ("portfolio", "2026-01-01")
+    ]
+    loaded = _load_one(f["id"])
+    assert loaded.blocked == () and loaded.facts is not None
+    assert [(p.effective_from, sorted(p.claimed)) for p in loaded.facts.claim_policies] == [
+        (date(2026, 1, 1), ["legal_interest"])
+    ]
+    assert [p.scope for p in loaded.facts.claim_policies] == ["portfolio"]
 
 
 def test_a_stored_pack_whose_content_does_not_hash_blocks_its_files() -> None:

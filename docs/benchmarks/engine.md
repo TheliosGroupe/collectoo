@@ -225,3 +225,50 @@ No plan reads `payment` or `ledger_entry` but by an index condition, whatever th
 (`test_the_payment_dates_read_is_keyed_whatever_the_statistics`, under frozen empty statistics: no sequential scan, no
 other index, no live row beyond the payments' own entries). The per-payment probe costs about 1.6 ms more per batch
 than the set-based read at 500 ids; the nightly stayed within the slice's range above.
+
+## M3b-2 B2C pack (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's per-file work only — `limitation.dates` drops the tape's facts once per
+file (a list comprehension) and skips credit notes; `summary_row` turns an interest stream blocked for want of its
+notice into a note (one pass over the replay's statuses). No new read in the loader or the nightly. The committed B2C
+pack's row is read only for a chunk holding B2C files (`engine_db.load_packs` reads the chunk's pack codes).
+
+| Run (2026-12-12, 14:25) | Confirmation of 50,000 files | Nightly | Second nightly |
+|---|---|---|---|
+| This slice (`test_engine_summary_scale_integration.py`, the B2B world with half its payments valued earlier) | 20.2 s | **31.9 s** (marking 0.27 s, 27 messages) | 29.1 s (marking 0.38 s) |
+| Review round 1 (18:44; `first_day` reads whether a notice lacks its receipt, one pass over the notices it already holds) | 20.7 s | **31.1 s** (marking 0.25 s, 27 messages) | 28.5 s (marking 0.35 s) |
+| Review round 2 (2026-12-13, 03:11; the chunk read with `enable_sort = off` and the (organization_id, account_id, stamp) index, migration `20261210090100`) | 19.5 s | **26.8 s** (marking 0.27 s, 27 messages) | 26.9 s (marking 0.33 s) |
+| Rebased on the M3b-1 follow-up's review round 5 (2026-12-14, 14:06; its two readings of a file with a payment valued earlier, this slice's notice notes; no new read; the VM loaded by other sessions, load average 12–15 on 4 vCPU) | 17.6 s | **25.9 s** (marking 0.27 s, 27 messages; 240 valued payments noted, each allocated) | 26.7 s (marking 0.29 s) |
+| Review round 7 (2026-12-14, 18:57; `rules.claims` reads each waiver from origin against every version, a handful a file, and the loader gives each version its scope: no new read; stack B's integration suite ran on the same 4 vCPU meanwhile) | 47.7 s | **34.3 s** (marking 0.72 s, 27 messages; 50,000 « ok », 235 payments noted at their value date, each allocated) | 41.4 s (marking 0.34 s) |
+
+The first two runs within the M3b-1 follow-up's range on the same VM the same day (29.7–38.8 s; its base 39.1 s);
+review round 2's below it, one run (a chunk read of 2,000 files takes 2.6 ms, so the read is not what moved the
+nightly by 4 s); budget 5 minutes. Every
+summary « Calcul à jour » (50,000 « ok »), 237 files noting a payment read at its value date (237 valued payments
+allocated; 240 and 240 in review round 1's run, 239 and 239 in review round 2's). Review round 1 adds no read;
+review round 2 changes the chunk read's plan only (below).
+
+**The card's new read** (`private.rule_pack_limitation_lines`, migration `20261210090000`): no table read of its own —
+`public.account_calc_card` passes it the version row it already read; it walks that row's `content`. EXPLAIN (ANALYZE,
+BUFFERS) over both committed versions: Seq Scan of `private.rule_pack_version` (2 rows), 2.3 ms; the B2C version's
+lines 1,000 times: 224 ms, 0.22 ms a call (28 shared buffers a call: the content's TOAST pages). One call per card
+shown; nothing in the nightly calls it.
+
+**Review round 2 (2026-12-13): the job's chunk read** (`private.engine_summary_dirty_chunk`, migration
+`20261210090100`). The log analysed empty with its deleted marks' pages still there (384 pages, 0 rows), then 40,000
+marks of one servicer and 4 of another, EXPLAIN (ANALYZE) of the read's generic plan on the stack:
+
+| | Small servicer (4 marks) | Big servicer (chunk of 2,000) |
+|---|---|---|
+| As built (b0f1a49, 181852c) | Index Scan of the primary key, Filter on the servicer, Rows Removed by Filter: 40,000, then Sort (cost 8.30; 8.47 through (organization_id, account_id)) | the same scan: 40,004 marks read, 40,000 sorted |
+| `enable_sort = off`, (organization_id, account_id, stamp) | Index Only Scan of the files' index, Index Cond on the servicer, 4 rows, no sort; the function 0.66 ms | the same, 2,001 rows then the limit; 2.6 ms |
+| The same, the log analysed as marked (the nightly) | Index Only Scan, 4 rows | Index Only Scan, 2,001 rows |
+
+The index alone, sorts allowed, kept the primary key (8.30 against 8.41 for the index's read; PostgreSQL 17.11, the
+stack's image, in a private container: 41,054 index entries for the 4 marks); `enable_sort = off` alone takes
+(organization_id, account_id) with an incremental sort (2,017 entries). pgTAP 053c reads 4 and 2,001 entries
+(42,254 as built).
+
+The pure replay benchmark (`make bench-engine`), run while the pgTAP suite and another session's tests used the VM:
+200-invoice B2B file median 159.8 ms (p99 185.6 ms), mixed small files 0.80 ms per file — not comparable with the
+2026-11-30 figures above (an idle VM); the nightly's measure above is the one that bounds the summary.

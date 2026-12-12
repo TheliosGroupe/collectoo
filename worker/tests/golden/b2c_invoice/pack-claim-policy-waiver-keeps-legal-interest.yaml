@@ -1,0 +1,41 @@
+# M3b-2 review round 7 (new:claim-runs-waiver-keeping-the-component-mutant-survives), on the COMMITTED pack (TO
+# VALIDATE): a waiver from origin removes only the components it no longer claims. Versions 1 (from 2026-01-01) and 2
+# (from 2026-02-01) claim legal interest and late-payment penalties; version 3, a waiver from origin dated 2026-01-01 as
+# public.set_claim_policy dates it, still claims legal interest (a subset of each earlier version's, as the command
+# requires). Every version keeps legal interest (rules.claims `waived_by`), so it is counted from the day after the
+# receipt (2026-01-20) on; the pack computes no late-payment penalty. Our start 2026-01-01.
+#   2026-01-21 → 2026-07-01, 161 days: 48000 × 262/10000 × 161/365 = 1 012 368/1 825 = 554,72… → 5,55;
+#   2026-07-01 → 2026-09-30, 91 days: 48000 × 275/10000 × 91/365 = 24 024/73 = 329,09… → 3,29.
+#   Total 480,00 + 5,55 + 3,29 = 488,84 €. The fact form says « à partir du lendemain de la réception » (card.ts
+#   claimRuns, vitest against this case); a waiver clearing every component of the versions it reaches would say
+#   « comptés du 21/01/2026 au 31/01/2026 ; non réclamés selon le mandat à partir du 01/02/2026 ».
+schema: golden-case/1
+case: pack-claim-policy-waiver-keeps-legal-interest
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; public.set_claim_policy; M3b-2 review round 7 (new:claim-runs-waiver-keeping-the-component-mutant-survives); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480K, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-01-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-K, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-10}
+  openings:
+    - {item: FAC-K, component: principal, date: 2026-01-01, amount: "480.00"}
+  events:
+    - {id: MED-K, kind: formal_notice, date: 2026-01-20, details: {sent_on: "2026-01-17", received_on: "2026-01-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [legal_interest, late_penalty]}
+    - {from: 2026-02-01, claimed: [legal_interest, late_penalty], version: 2}
+    - {from: 2026-01-01, claimed: [legal_interest], waiver: from_origin, version: 3}
+expected:
+  lines:
+    - {item: FAC-K, component: legal_interest, from: 2026-01-21, to: 2026-07-01, days: 161, base: "480.00", rate: "2.62", amount: "5.55"}
+    - {item: FAC-K, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "8.84", indemnity: "0.00", total: "488.84"}
+  statuses: []
+  limitation:
+    - {item: FAC-K, kind: prescription, ref: l218_2, from: 2026-01-05, date: 2028-01-05, uninterrupted: 2028-01-05}
+    - {item: FAC-K, kind: prescription, ref: cpce_l34_2, from: 2026-01-10, date: 2027-01-10, uninterrupted: 2027-01-10}

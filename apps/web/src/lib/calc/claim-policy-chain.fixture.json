@@ -1,0 +1,125 @@
+[
+ {
+  "case": "nested-cutoffs",
+  "why": "review round 6 (mutants W1, W12, L3): the file's own versions from its first day (2026-03-01), the portfolio's before it, the mandate's before the PORTFOLIO's first day (2026-02-01), not before the file's: the mandate's version 2 from 2026-02-15 is not read",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-01-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "account", "version": 1, "effective_from": "2026-03-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 2, "effective_from": "2026-02-15", "claimed_components": []},
+   {"scope": "portfolio", "version": 1, "effective_from": "2026-02-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["mandate", 1], ["portfolio", 1], ["account", 1]],
+  "in_force": [["2026-01-31", "mandate", 1, ["legal_interest"]], ["2026-02-20", "portfolio", 1, ["legal_interest"]], ["2026-03-01", "account", 1, ["legal_interest"]]],
+  "counted": [["2026-01-21", "2026-09-30"]]
+ },
+ {
+  "case": "portfolio-before-mandate",
+  "why": "review round 6 (mutants W2, L2): the portfolio's scope is read before the mandate's, whatever their days: the portfolio's version 1 from 2026-03-01 (claiming nothing) is kept, the mandate's before it",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-02-01",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "portfolio", "version": 1, "effective_from": "2026-03-01", "claimed_components": []},
+   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["mandate", 1], ["portfolio", 1]],
+  "in_force": [["2026-02-28", "mandate", 1, ["legal_interest"]], ["2026-03-01", "portfolio", 1, []], ["2026-12-13", "portfolio", 1, []]],
+  "counted": [["2026-02-02", "2026-03-01"]]
+ },
+ {
+  "case": "first-version-cutoff",
+  "why": "review round 6 (mutant W13): the cutoff is the specific scope's FIRST version's day (2026-03-01), not its last (2026-06-01): the mandate's version 2 from 2026-04-01 is not read",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-01-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "account", "version": 2, "effective_from": "2026-06-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 2, "effective_from": "2026-04-01", "claimed_components": []},
+   {"scope": "account", "version": 1, "effective_from": "2026-03-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["mandate", 1], ["account", 1], ["account", 2]],
+  "in_force": [["2026-02-28", "mandate", 1, ["legal_interest"]], ["2026-04-15", "account", 1, ["legal_interest"]], ["2026-06-01", "account", 2, ["legal_interest"]]],
+  "counted": [["2026-01-21", "2026-09-30"]]
+ },
+ {
+  "case": "same-day-broader-version",
+  "why": "review round 5 (mutants A14, L1): a broader scope's version from the specific scope's first day is not read, whatever its version number (claim_policy_version_uq is per scope)",
+  "servicing_start": "2026-03-01",
+  "receipt": "2026-03-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "mandate", "version": 2, "effective_from": "2026-03-01", "claimed_components": []},
+   {"scope": "account", "version": 1, "effective_from": "2026-03-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["mandate", 1], ["account", 1]],
+  "in_force": [["2026-02-28", "mandate", 1, ["legal_interest"]], ["2026-03-01", "account", 1, ["legal_interest"]]],
+  "counted": [["2026-03-21", "2026-09-30"]]
+ },
+ {
+  "case": "waiver-dated-as-the-command",
+  "why": "review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions, mutants L7 and the old sort-based lowering): public.set_claim_policy dates a waiver from origin from its scope's first version (2026-01-01), so the file's version 2 from 2026-05-01 sorts after the waiver (version 3); the waiver still lowers it (a lower version number), so nothing is counted and version 2 is in force from 2026-05-01 claiming nothing",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-01-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "account", "version": 2, "effective_from": "2026-05-01", "claimed_components": ["legal_interest"]},
+   {"scope": "account", "version": 3, "effective_from": "2026-01-01", "claimed_components": [], "waiver_scope": "from_origin"},
+   {"scope": "account", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["account", 1], ["account", 3], ["account", 2]],
+  "in_force": [["2026-03-01", "account", 3, []], ["2026-06-01", "account", 2, []]],
+  "counted": []
+ },
+ {
+  "case": "waiver-reaches-the-mandate",
+  "why": "review round 7: the file's waiver from origin (version 3, dated from the file's first version, 2026-03-01) lowers the mandate's version that governs the file's days before it, whatever that version's number (4: numbers are per scope), and the file's own versions 1 and 2",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-01-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "account", "version": 2, "effective_from": "2026-06-01", "claimed_components": ["legal_interest"]},
+   {"scope": "account", "version": 3, "effective_from": "2026-03-01", "claimed_components": [], "waiver_scope": "from_origin"},
+   {"scope": "account", "version": 1, "effective_from": "2026-03-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 4, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["mandate", 4], ["account", 1], ["account", 3], ["account", 2]],
+  "in_force": [["2026-02-01", "mandate", 4, []], ["2026-04-01", "account", 3, []], ["2026-07-01", "account", 2, []]],
+  "counted": []
+ },
+ {
+  "case": "portfolio-waiver-spares-the-file",
+  "why": "review round 7: the portfolio's waiver from origin (version 2) lowers the portfolio's version 1, never the file's own version 1 from 2026-03-01, whatever its number: the most specific scope wins from its first day",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-01-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "account", "version": 1, "effective_from": "2026-03-01", "claimed_components": ["legal_interest"]},
+   {"scope": "portfolio", "version": 2, "effective_from": "2026-01-01", "claimed_components": [], "waiver_scope": "from_origin"},
+   {"scope": "portfolio", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["portfolio", 1], ["portfolio", 2], ["account", 1]],
+  "in_force": [["2026-02-01", "portfolio", 2, []], ["2026-03-01", "account", 1, ["legal_interest"]]],
+  "counted": [["2026-03-01", "2026-09-30"]]
+ },
+ {
+  "case": "versions-scheduled-out-of-order",
+  "why": "review round 7 (mutants V1 in claimPolicyChain, L9 in the loader): the file's version 1 was scheduled from 2026-04-01, then version 2 from 2026-03-01 (both only need to be after the day they are recorded); the cutoff is the file's earliest day (2026-03-01), not its first row's: the mandate's version 2 from 2026-03-15 is not read",
+  "servicing_start": "2026-01-01",
+  "receipt": "2026-01-20",
+  "as_of": "2026-09-30",
+  "rows": [
+   {"scope": "account", "version": 1, "effective_from": "2026-04-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 2, "effective_from": "2026-03-15", "claimed_components": []},
+   {"scope": "account", "version": 2, "effective_from": "2026-03-01", "claimed_components": ["legal_interest"]},
+   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"]}
+  ],
+  "chain": [["mandate", 1], ["account", 2], ["account", 1]],
+  "in_force": [["2026-02-01", "mandate", 1, ["legal_interest"]], ["2026-03-20", "account", 2, ["legal_interest"]]],
+  "counted": [["2026-01-21", "2026-09-30"]]
+ }
+]

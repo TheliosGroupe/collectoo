@@ -31,7 +31,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from collectoo_worker.engine import l313_3
-from collectoo_worker.engine.facts import ClaimPolicy, Event, Facts, Item, term
+from collectoo_worker.engine.facts import CLAIM_POLICY_SCOPES, ClaimPolicy, Event, Facts, Item, term
 from collectoo_worker.engine.packs import Pack
 
 #: Design §3.3 #6: « Any accrual or charge dated inside a stop interval: after admissibility
@@ -163,9 +163,12 @@ def first_day(  # noqa: PLR0911 - one outcome per start form
         if start.get("date", "received_on") == "received_on":
             receipts = notice_receipts(events, item)
             if not receipts:
-                if any(received_on(e) is not None for e in candidates):
-                    return Blocked("notice_before_due_date")
-                return Blocked("notice_without_receipt")
+                # review round 1 (ENG-1): a notice recorded without its receipt date may still start
+                # the interest once its receipt is recorded; « received on or before the due date »
+                # only when every recorded notice was (OQ-102)
+                if any(received_on(e) is None for e in candidates):
+                    return Blocked("notice_without_receipt")
+                return Blocked("notice_before_due_date")
             return receipts[0] + timedelta(days=offset)
     if not candidates:
         return Blocked("not_started")
@@ -338,6 +341,22 @@ def hors_calcul(
 # -- claimed components (R124-3 1°; design §5.2, D3) -----------------------------------------------
 
 
+def waived_by(version: ClaimPolicy, waiver: ClaimPolicy) -> bool:
+    """Whether `waiver`, a waiver from origin, lowers `version` (design §5.2: « depuis l'origine »,
+    the only retroactive instruction, it only lowers). It reaches every version recorded before it
+    in its scope — a lower version number, WHATEVER ITS DAY: public.set_claim_policy dates a waiver
+    from its scope's first version, so a version 2 dated after version 1 sorts after the waiver
+    (M3b-2 review round 7) — and every version of a broader scope the file reads (the loader keeps
+    those strictly before the file's scope's first day: the file's days they govern are « from
+    origin » too). Never a version recorded after it (a higher number, whatever its day), nor a
+    narrower scope's, which wins from its first day."""
+    if waiver.waiver_scope != "from_origin":
+        return False
+    if version.scope == waiver.scope:
+        return version.version < waiver.version
+    return CLAIM_POLICY_SCOPES.index(version.scope) < CLAIM_POLICY_SCOPES.index(waiver.scope)
+
+
 def claims(
     policies: Sequence[ClaimPolicy],
     servicing_start: date,
@@ -346,10 +365,10 @@ def claims(
 ) -> Callable[[str, date], bool]:
     versions = sorted(policies, key=lambda p: (p.effective_from, p.version))
     sets = [set(p.claimed) for p in versions]
-    for i, p in enumerate(versions):
-        if p.waiver_scope == "from_origin":
-            for earlier in sets[:i]:
-                earlier &= set(p.claimed)  # a waiver from origin only lowers
+    for waiver in versions:
+        for i, p in enumerate(versions):
+            if waived_by(p, waiver):
+                sets[i] &= set(waiver.claimed)  # a waiver from origin only lowers
     starts = [p.effective_from for p in versions]
 
     def at(day: date) -> int | None:

@@ -16,8 +16,20 @@ export default defineConfig({
   forbidOnly: !!process.env.CI,
   retries: 0,
   reporter: process.env.CI ? "github" : "list",
-  // A failed test keeps its screenshot beside its page snapshot (test-results/; uploaded by CI on failure).
-  use: { baseURL: `http://127.0.0.1:${port}`, trace: "off", screenshot: "only-on-failure" },
+  // A failed test keeps its screenshot beside its page snapshot (test-results/; uploaded by CI on failure). The browser
+  // reads and writes as a user in France (M3b-2 review round 1, UI-10): French locale, Paris time zone, and date fields
+  // shown jj/mm/aaaa. `locale` alone leaves them mm/dd/yyyy: Chromium draws them in its own language, which it takes
+  // from LANGUAGE, and only the full build (channel "chromium", installed beside the headless shell by `playwright
+  // install chromium`) carries the French words. file-calculation-b2c.spec.ts checks the field reads Jour, Mois, Année.
+  use: {
+    baseURL: `http://127.0.0.1:${port}`,
+    trace: "off",
+    screenshot: "only-on-failure",
+    locale: "fr-FR",
+    timezoneId: "Europe/Paris",
+    channel: "chromium",
+    launchOptions: { env: { ...process.env, LANGUAGE: "fr" } },
+  },
   projects: [
     { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: SWITCH_ON },
     { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: SWITCH_ON },

@@ -202,6 +202,10 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   // the €40 from the day after the due date, penalties at 3 × the legal rate from then (claimed from the legal start)
   await expect(card.getByTestId("calc-row-indemnity")).toContainText("40,00 €");
   await expect(card.getByTestId("calc-row-interest")).not.toContainText("–");
+  // the invoice packs read no money pending (brief B3; M3b-2 review round 1, LAW-8)
+  await expect(card.getByTestId("calc-unallocated")).toHaveText(
+    "Paiements rattachés au dossier mais non encore imputés : ce barème ne les lit pas, ils ne figurent dans aucun montant.",
+  );
   await expect(page.getByTestId("calc-terms")).toContainText("3 fois le taux d'intérêt légal");
   // the floor (3 × the legal rate): a clause of 3 times it complies
   await expect(page.getByTestId("calc-terms")).toContainText("plancher légal : 3 fois le taux d'intérêt légal : conforme");

@@ -1,0 +1,57 @@
+# M3b-2 rebased on the M3b-1 follow-up (review round 5; brief B4; founder question 25, default corrected 2026-12-04;
+# OQ-62): a consumer's bank payment counted from its value date on the COMMITTED pack
+# (worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml, TO VALIDATE). Example 4's file (pack-example-4.d1:
+# 480,00 €, legal interest from the day after the notice's receipt, 2026-03-21) with P-1, 200,00 €, booked on
+# 2026-06-15 and valued on 2026-06-05. Read at its value date the file claims no more on any day than at its booking
+# date, so that reading is used (`value_dates.choose`; the note « payment_value_date »). Accessories before principal
+# (the pack's allocation, C. civ. 1343-1; OQ-7). In exact fractions (minor units, half-up per line, legal rate
+# « other » 2,62 % then 2,75 %):
+#   48000 × 262/10000 × 76/365 = 477888/1825 = 261,856… → 2,62 (2026-03-21 → 06-05);
+#   P-1 pays 2,62 of interest and 197,38 of principal: 282,62 left;
+#   28262 × 262/10000 × 26/365 = 24065093/456250 = 52,745… → 0,53 (06-05 → 07-01);
+#   28262 × 275/10000 × 91/365 = 14145131/73000 = 193,768… → 1,94 (07-01 → 09-30).
+#   Interest 2,62 + 0,53 + 1,94 − 2,62 = 2,47; principal 282,62; total 285,09.
+# Read at its booking date (2026-06-15), for comparison: 48000 × 262/10000 × 86/365 = 540768/1825 = 296,311… → 2,96;
+# 282,96 left; 28296 × 262/10000 × 16/365 = 7413552/228125 = 32,497… → 0,32; 28296 × 275/10000 × 91/365 =
+# 3540537/18250 = 194,002… → 1,94; total 282,96 + 0,32 + 1,94 = 285,22 (0,13 € more).
+# A payment is no acknowledgement the pack reads (its prescriptions are interrupted by an acknowledgement or a court
+# claim recorded as such): the two indicative prescriptions are example 4's. TO VALIDATE; synthetic.
+schema: golden-case/1
+case: pack-payment-value-date
+status: TO_VALIDATE
+source: "docs/CALCULATION_RULES.md §6 example 4 with a payment; ADR-0015 « M3b-1 follow-up review round 5 »; synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01, contract_date: 2026-01-10}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-2026-480, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-2026-480, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-4, kind: formal_notice, date: 2026-03-20, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+  cash:
+    - {id: P-1, date: 2026-06-15, value_date: 2026-06-05, amount: "200.00", designation: [FAC-2026-480]}
+expected:
+  lines:
+    - {item: FAC-2026-480, component: legal_interest, from: 2026-03-21, to: 2026-06-05, days: 76, base: "480.00", rate: "2.62", amount: "2.62"}
+    - {item: FAC-2026-480, component: legal_interest, from: 2026-06-05, to: 2026-07-01, days: 26, base: "282.62", rate: "2.62", amount: "0.53"}
+    - {item: FAC-2026-480, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "282.62", rate: "2.75", amount: "1.94"}
+  charges: []
+  allocations:
+    - cash: P-1
+      lines:
+        - {item: FAC-2026-480, component: legal_interest, amount: "2.62"}
+        - {item: FAC-2026-480, component: principal, amount: "197.38"}
+      remainder: "0.00"
+  totals: {principal: "282.62", interest: "2.47", indemnity: "0.00", total: "285.09"}
+  statuses: []
+  notes:
+    - {code: payment_value_date, date: 2026-06-05, detail: "2026-06-15:2026-06-05:value"}
+  limitation:
+    - {item: FAC-2026-480, kind: prescription, ref: l218_2, from: 2026-01-10, date: 2028-01-10, uninterrupted: 2028-01-10}
+    - {item: FAC-2026-480, kind: prescription, ref: cpce_l34_2, from: 2026-02-10, date: 2027-02-10, uninterrupted: 2027-02-10}

@@ -63,6 +63,19 @@ const percentWords = (text: string) => text.trim().replace(".", ",");
 
 const itemRef = (id: string | null | undefined, refs: Map<string, string>) => (id ? (refs.get(id) ?? id) : "");
 
+/** The interest-family components (collectoo_worker.engine.packs.COMPONENTS, family « interest »; the worker's
+ * test_card_wiring compares both lists). */
+export const INTEREST_COMPONENTS = [
+  "accrued_interest",
+  "capitalised_interest",
+  "contractual_interest",
+  "late_interest",
+  "late_penalty",
+  "legal_interest",
+] as const;
+const isInterest = (component: string | null | undefined) =>
+  (INTEREST_COMPONENTS as readonly string[]).includes(component ?? "");
+
 // -- « Solde et calcul » -----------------------------------------------------------------------------------------------
 
 export function headline(s: Summary): string {
@@ -89,6 +102,23 @@ export function packNotice(s: Summary): string | null {
     default:
       return "Aucun barème pour ce type de créance : rien n'est calculé.";
   }
+}
+
+/** The invoice packs (`b2b_invoice.*`, `b2c_invoice.*`) read no money linked to the file but not yet allocated: their
+ * card says so (brief B3, founder question 21 b; review round 1, LAW-8); null for another pack or none. */
+export function unallocatedWords(packCode: string | null): string | null {
+  if (packCode === null || !/^b2[bc]_invoice\./.test(packCode)) return null;
+  return "Paiements rattachés au dossier mais non encore imputés : ce barème ne les lit pas, ils ne figurent dans aucun montant.";
+}
+
+/** The client's CGV are read only by the B2B invoice pack (C. com. L441-10 II's penalties and their floor): on another
+ * pack « Conditions » says they have no effect instead of listing them (review round 1, UI-1); null where they are
+ * listed (that pack, or no pack). */
+export function cgvWithoutEffect(packCode: string | null): string | null {
+  if (packCode === null || packCode.startsWith("b2b_invoice.")) return null;
+  return packCode.startsWith("b2c_invoice.")
+    ? "CGV du client : sans effet sur ce barème (intérêts au taux légal à partir du lendemain de la réception de la mise en demeure, C. civ. 1231-6)."
+    : "CGV du client : sans effet sur ce barème.";
 }
 
 export type SummaryRow = { label: string; computed: string; ledger: string };
@@ -175,9 +205,39 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
       return "calcul impossible";
     case "facts_refused":
       return "faits du dossier incohérents (à corriger)";
+    case "notice_missing":
+      return `aucune mise en demeure saisie avec sa pièce${of(ref)}`;
+    case "notice_without_receipt":
+      return `mise en demeure enregistrée sans date de réception${of(ref)}`;
+    case "notice_before_due_date":
+      // review round 1 (ENG-1): every notice recorded was received on or before the due date (rules.first_day)
+      return `aucune mise en demeure reçue après le jour de l'échéance${of(ref)} (question ouverte OQ-102)`;
+    case "acceleration_missing":
+      return `déchéance du terme connue du seul fichier du cédant${of(ref)} : à enregistrer avec sa pièce`;
+    case "acceleration_not_justified":
+      return `déchéance du terme enregistrée${of(ref)}, non retenue : ses conditions préalables ne sont pas toutes établies dans les faits de calcul`;
+    case "contract_date_missing":
+      return "date du contrat inconnue (le barème s'applique selon cette date)";
+    case "pack_versions_differ":
+      return "deux versions différentes du barème s'appliquent au dossier : non pris en charge";
+    case "currency":
+      return `devise du dossier différente de celle du montant fixé par le barème${of(ref)}`;
+    case "surendettement_measures":
+      return `mesures de surendettement du ${frDate(r.since ?? "")}`;
+    case "interest_forfeiture":
+      return `déchéance du droit aux intérêts du ${frDate(r.since ?? "")}`;
+    case "judicial_delay":
+      return `délai de grâce du ${frDate(r.since ?? "")} avec taux réduit par le juge ou paiements imputés d'abord sur le capital`;
+    case "rate_type":
+      return `taux du contrat variable ou actuariel (non calculé) depuis le ${frDate(r.since ?? "")}`;
     default:
       return r.reason;
   }
+}
+
+/** « (F-1) » after a reason about one item; nothing for the file's. */
+function of(ref: string): string {
+  return ref ? ` (${ref})` : "";
 }
 
 export type Chip = { label: string; tone: "ok" | "warn" | "error" | "neutral" };
@@ -228,48 +288,64 @@ export const NOTE_CODES = [
   "allocation_outside_engine",
   "tape_event_ignored",
   "notice_missing",
+  "notice_without_receipt",
+  "notice_before_due_date",
   "term_missing",
   "acceleration_before_servicing_start",
   "payment_value_date",
   "payment_booking_date",
 ] as const;
 
-/** A note the page shows without blocking. */
+/** A note the page shows without blocking, led by its item's reference. */
 export function noteText(n: Note, refs: Map<string, string>): string {
   const ref = itemRef(n.item_id, refs);
-  const lead = ref ? `${ref} : ` : "";
+  return `${ref ? `${ref} : ` : ""}${noteSentence(n)}`;
+}
+
+/** The note's sentence, without its item (cardLines names the items a sentence concerns together). */
+function noteSentence(n: Note): string {
   const detail = n.detail ?? "";
   switch (n.code) {
     case "below_floor": {
       const [rate, floor] = detail.split("<");
-      return `${lead}taux des CGV ${percentWords(rate ?? "")} inférieur au plancher légal du ${semesterWords(n.date ?? "")} (${percentWords(floor ?? "")}) : appliqué tel quel, à vérifier.`;
+      return `taux des CGV ${percentWords(rate ?? "")} inférieur au plancher légal du ${semesterWords(n.date ?? "")} (${percentWords(floor ?? "")}) : appliqué tel quel, à vérifier.`;
     }
     case "stopped": {
       const causes = detail.split(",").map((c) => STOP_CAUSE[c] ?? c);
-      return `${lead}intérêts arrêtés le ${frDate(n.date ?? "")} (${causes.join(", ")}).`;
+      return `intérêts arrêtés le ${frDate(n.date ?? "")} (${causes.join(", ")}).`;
     }
     case "seller_included":
-      return `${lead}indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.`;
+      return "indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.";
     case "charge_held":
-      return `${lead}indemnité forfaitaire suspendue tant que la facture est contestée.`;
+      return "indemnité forfaitaire suspendue tant que la facture est contestée.";
     case "not_claimed":
-      return `${lead}accessoire non réclamé selon le mandat.`;
+      return "accessoire non réclamé selon le mandat.";
     case "before_cutoff":
-      return `${lead}avant la date de reprise : montants du cédant seulement.`;
+      return "avant la date de reprise : montants du cédant seulement.";
     case "barred":
-      return `${lead}indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).`;
+      return "indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).";
     case "charge_in_stop":
-      return `${lead}indemnité non comptée : procédure collective, surendettement ou délai de grâce en cours à sa date.`;
+      return "indemnité non comptée : procédure collective, surendettement ou délai de grâce en cours à sa date.";
     case "allocation_outside_engine":
-      return `${lead}paiement du ${frDate(n.date ?? "")} postérieur à la date hors calcul : non imputé par le calcul.`;
+      return `paiement du ${frDate(n.date ?? "")} postérieur à la date hors calcul : non imputé par le calcul.`;
     case "tape_event_ignored":
-      return `${lead}fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.`;
+      return "fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.";
     case "notice_missing":
-      return `${lead}mise en demeure requise non enregistrée : accessoire non compté.`;
+      // M3b-2 (B6): what the facts are — no notice recorded with its document (a tape's is listed, not retained)
+      return isInterest(n.component)
+        ? `${notCounted(n.component)} : aucune mise en demeure saisie avec sa pièce${civ1231_6(n.component)}.`
+        : `accessoire non compté : aucune mise en demeure saisie avec sa pièce au ${frDate(n.date ?? "")}.`;
+    case "notice_without_receipt":
+      // review round 1 (ENG-1): no notice received after the due date, and one recorded without its receipt date (whose
+      // receipt, once recorded, may start the interest) — one notice or several
+      return `${notCounted(n.component)} : une mise en demeure enregistrée n'a pas de date de réception${civ1231_6(n.component)}.`;
+    case "notice_before_due_date":
+      // every notice recorded was received on or before the item's due date (rules.first_day; OQ-102)
+      return `${notCounted(n.component)} : aucune mise en demeure enregistrée n'a été reçue après le jour de son échéance (question ouverte OQ-102).`;
     case "term_missing":
-      return `${lead}condition du contrat non enregistrée (${detail}) : accessoire non compté.`;
+      return `condition du contrat absente ou non remplie (${detail}) : accessoire non compté.`;
     case "acceleration_before_servicing_start":
-      return `${lead}déchéance du terme antérieure à la reprise : accessoire non compté.`;
+      return "déchéance du terme antérieure à la reprise : accessoire non compté.";
     case "payment_value_date": {
       // M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment counted from the earlier of its booking
       // and value dates — the earlier-date reading, used because it claims no more than the booking dates on any day
@@ -285,7 +361,7 @@ export function noteText(n: Note, refs: Map<string, string>): string {
           : cause === "start"
             ? `retenu au ${day}, date de reprise du dossier`
             : `retenu au ${day}`; // a cause this page does not know: the day read, never called the value date
-      return `${lead}paiement comptabilisé le ${frDate(booked ?? "")}, de date de valeur antérieure (${frDate(valued ?? "")}) : ${read}, à vérifier (question ouverte OQ-62).`;
+      return `paiement comptabilisé le ${frDate(booked ?? "")}, de date de valeur antérieure (${frDate(valued ?? "")}) : ${read}, à vérifier (question ouverte OQ-62).`;
     }
     case "payment_booking_date": {
       // M3b-1 follow-up review round 5 (value_dates `choose`): the file's payments are counted at their booking dates,
@@ -302,11 +378,45 @@ export function noteText(n: Note, refs: Map<string, string>): string {
       const what = many
         ? `${count} paiements comptés à leur date de comptabilisation, pas à leur date de valeur antérieure : à leur date de valeur`
         : "paiement compté à sa date de comptabilisation, pas à sa date de valeur antérieure : à sa date de valeur";
-      return `${lead}${what}, le montant réclamé serait plus élevé le ${frDate(n.date ?? "")}${figures}, à vérifier (question ouverte OQ-62).`;
+      return `${what}, le montant réclamé serait plus élevé le ${frDate(n.date ?? "")}${figures}, à vérifier (question ouverte OQ-62).`;
     }
     default:
-      return `${lead}${n.code}${detail ? ` (${detail})` : ""}`;
+      return `${n.code}${detail ? ` (${detail})` : ""}`;
   }
+}
+
+/** « intérêts de retard non comptés », « pénalités de retard non comptées »: an interest component not counted, named
+ * by its own label (review round 1, UI-7: never legal interest's words on another component). */
+function notCounted(component: string | null | undefined): string {
+  const label = componentLabel(component ?? "");
+  const words = label.charAt(0).toLowerCase() + label.slice(1);
+  return `${words} ${/^pénalités\b/.test(words) ? "non comptées" : "non comptés"}`;
+}
+
+/** C. civ. 1231-6 is legal interest's text: cited on that component only. */
+const civ1231_6 = (component: string | null | undefined) => (component === "legal_interest" ? " (C. civ. 1231-6)" : "");
+
+export type CardLines = { reasons: string[]; notes: string[] };
+
+/** What « Solde et calcul » lists under its chip (M3b-2, B6): the reasons after the chip's own, then the notes, each
+ * sentence once whatever the number of components it concerns, the items it concerns named together before it
+ * (« F-1, F-2 : accessoire non réclamé selon le mandat. »). */
+export function cardLines(s: Summary, refs: Map<string, string>): CardLines {
+  const chip = s.reasons[0] ? reasonText(s.reasons[0], refs) : null;
+  const reasons = [...new Set(s.reasons.slice(1).map((r) => reasonText(r, refs)))].filter((t) => t !== chip);
+  const items = new Map<string, string[]>();
+  for (const n of s.notes) {
+    const sentence = noteSentence(n);
+    const ref = itemRef(n.item_id, refs);
+    const list = items.get(sentence) ?? [];
+    if (!list.includes(ref)) list.push(ref);
+    items.set(sentence, list);
+  }
+  const notes = [...items].map(([sentence, list]) => {
+    const named = list.filter((r) => r !== "");
+    return named.length > 0 ? `${named.join(", ")} : ${sentence}` : sentence;
+  });
+  return { reasons, notes };
 }
 
 // -- « Faits de calcul » -----------------------------------------------------------------------------------------------
@@ -400,21 +510,215 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
   }
 }
 
-const LIMITATION_RECOMPUTED = "Dates indicatives de prescription et de forclusion : recalculées selon le barème du dossier.";
+/** A prescription or forclusion of the file's pack (public.account_calc_card `pack.limitation`): its kind, period
+ * (« P2Y »), the facts that interrupt it, the claims it covers when not all (`scope_fr`, quoted from its text), the
+ * titles of the texts that state it (its `basis`, else its first reference) and the open questions its references'
+ * notes name. */
+export type LimitationLine = {
+  kind: string;
+  period: string;
+  interrupted_by: string[];
+  scope_fr: string | null;
+  basis: string[];
+  open_questions: string[];
+};
 
-/** What the fact does to the calculation of the file's pack (`pack`: the file's rule-pack code, null without one), said
- * before it is sent, as the engine computes it: a judgment, surendettement measures, an interest forfeiture and a
- * judge's delay with a reduced rate or payments on capital first make every file hors calcul from their date
- * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL). An acknowledgement and a court claim name the B2B pack's two
- * prescriptions (M3b-1 review round 2): the acknowledgement interrupts C. com. L110-4's five years only, if they run
- * that day (C. civ. 2240, 2231), never C. postes et comm. électr. L34-2's year (OQ-105); a court claim interrupts both
- * until the proceedings end (C. civ. 2241, 2242), so no new period is said to run from its date (the engine's
- * indicative date, the claim's date plus the period, is a lower bound of the law's unless C. civ. 2243 voids the
- * interruption: COMPLIANCE INT-14). */
-export function eventEffect(kind: string, day: string, details: Record<string, unknown>, pack: string | null): string {
+/** The pack's `pre_cutoff` (design §8.5), as public.account_calc_card gives it: claims before our servicing start only
+ * through the claim policy, a component the seller already billed skipped (`skip_if_seller_included`). The schema
+ * allows `by_claim_policy: true` only (review round 4: no reader gives `false` a meaning), so a pack's `pre_cutoff`
+ * alone decides whether days before our start can count (claimRuns). */
+export type PreCutoff = { by_claim_policy?: true; base?: string; skip_if_seller_included?: boolean };
+
+/** The file's pack as the fact form reads it (null without one), with what the file's claims depend on (review round 1,
+ * LAW-4; review round 2): its servicing start, every claim-policy version (scheduled ones too), the pack's `pre_cutoff`
+ * and the components the seller already billed (the file's contract terms, `seller_included`). */
+export type FormPack = {
+  code: string;
+  limitation: LimitationLine[];
+  servicing_start: string | null;
+  claim_policy: ClaimPolicyVersion[];
+  pre_cutoff: PreCutoff | null;
+  seller_included: string[];
+};
+
+/** The day after an ISO date (UTC arithmetic on a calendar day, no time zone). */
+function nextDay(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** The components the seller already billed, as the engine reads them (`contract_terms.seller_included` of the file's
+ * terms, the head of its file-level chain: public.account_calc_card lists only heads; item-level terms block the file). */
+export function sellerIncluded(terms: { claim_item_id: string | null; terms: Record<string, unknown> }[]): string[] {
+  const head = terms.find((t) => t.claim_item_id === null);
+  const value = head?.terms.seller_included;
+  return Array.isArray(value) ? value.map(String) : [];
+}
+
+/** The day before an ISO date. */
+function previousDay(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() - 1);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Days `[from, to)` (`to` null: from `from` on) on which a component is counted (`claimed`) or not, and why: the claim
+ * policy in force that day does not claim it (`mandate`); before our servicing start, the pack has no `pre_cutoff` and
+ * so counts nothing before it, whatever the mandate (`pack_start`; review round 3), the version in force at that start
+ * does not claim it from its legal start (`before_start`) or the seller already billed it (`seller_included`). */
+export type ClaimRun = {
+  from: string;
+  to: string | null;
+  why: "claimed" | "mandate" | "pack_start" | "before_start" | "seller_included";
+};
+
+/** A component's days from `first` on, as the engine claims them (review round 2, new:notice-effect-claim-policy-versions;
+ * collectoo_worker.engine.rules.claims, read by the replay day by day): the versions the loader chooses
+ * (`claimPolicyChain`), in (effective_from, version) order, each lowered by the waivers from origin that reach it
+ * (`claimPolicyApplied`, review round 7); a day before our servicing start reads the version in force AT that start,
+ * claimed only with its `from_legal_start`, the pack's `pre_cutoff` (without it, no day before that start: the pack's
+ * reason, review round 3) and, with `skip_if_seller_included`, not for a component the seller billed; a later day reads
+ * the version in force that day. No servicing start known: every day reads its own version. */
+export function claimRuns(component: string, first: string, pack: FormPack): ClaimRun[] {
+  const versions = claimPolicyApplied(pack.claim_policy);
+  const sets = versions.map((v) => new Set(v.claimed_components));
+  const at = (day: string) => versions.reduce((found, v, i) => (v.effective_from <= day ? i : found), -1);
+  const start = pack.servicing_start;
+  const why = (day: string): ClaimRun["why"] => {
+    if (start !== null && day < start) {
+      // without the pack's `pre_cutoff` the engine counts nothing before our start, whatever the mandate (replay
+      // `_stream` moves the stream's first day to our start; rules.claims refuses the day): the pack is the reason
+      if (pack.pre_cutoff === null) return "pack_start";
+      const i = at(start);
+      if (i < 0 || versions[i].pre_cutoff !== "from_legal_start") return "before_start";
+      if (pack.pre_cutoff.skip_if_seller_included && pack.seller_included.includes(component)) return "seller_included";
+      return sets[i].has(component) ? "claimed" : "before_start";
+    }
+    const i = at(day);
+    return i >= 0 && sets[i].has(component) ? "claimed" : "mandate";
+  };
+  // the answer changes only at our start and at a version's first day
+  const breaks = [...new Set([first, ...(start !== null ? [start] : []), ...versions.map((v) => v.effective_from)])]
+    .filter((d) => d >= first)
+    .sort();
+  const runs: ClaimRun[] = [];
+  breaks.forEach((day, k) => {
+    const w = why(day);
+    const last = runs.at(-1);
+    if (last !== undefined && last.why === w) last.to = breaks[k + 1] ?? null;
+    else runs.push({ from: day, to: breaks[k + 1] ?? null, why: w });
+  });
+  return runs;
+}
+
+/** « du 21/03/2026 au 31/05/2026 », « le 28/02/2026 », « à partir du 01/06/2026 » (`to` exclusive). */
+function runDays(r: ClaimRun): string {
+  if (r.to === null) return `à partir du ${frDate(r.from)}`;
+  const end = previousDay(r.to);
+  return end === r.from ? `le ${frDate(r.from)}` : `du ${frDate(r.from)} au ${frDate(end)}`;
+}
+
+const RUN_WORDS: Record<ClaimRun["why"], (r: ClaimRun) => string> = {
+  claimed: (r) => `comptés ${runDays(r)}`,
+  mandate: (r) => `non réclamés selon le mandat ${runDays(r)}`,
+  pack_start: (r) => `non comptés ${runDays(r)}, avant la date de reprise (ce barème ne les compte pas avant elle)`,
+  before_start: (r) => `non comptés ${runDays(r)}, avant la date de reprise (le mandat ne les réclame pas avant elle)`,
+  seller_included: (r) => `non comptés ${runDays(r)}, avant la date de reprise (déjà facturés par le cédant)`,
+};
+
+/** A consumer's notice, as the engine counts its legal interest from the day after its receipt (claimRuns): counted on no
+ * day → nothing is computed; counted from that day on → « à partir du lendemain de la réception »; else each run of
+ * days, counted or not and why (review round 2: every claim-policy version, scheduled ones too, the version at our start
+ * before it, a waiver from origin, the seller's billing — never the policy in force today alone). */
+function consumerNoticeEffect(day: string, pack: FormPack, again: string): string {
+  const fromNext = `Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). ${again}`;
+  if (!DATE.test(day)) return fromNext;
+  const runs = claimRuns("legal_interest", nextDay(day), pack);
+  if (!runs.some((r) => r.why === "claimed")) {
+    return "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.";
+  }
+  if (runs.length === 1) return fromNext;
+  return `Intérêts au taux légal (C. civ. 1231-6), pour les factures échues avant la réception (question ouverte OQ-102) : ${runs.map((r) => RUN_WORDS[r.why](r)).join(" ; ")}. ${again}`;
+}
+
+const NUMBER_WORDS: Record<number, string> = { 1: "un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 10: "dix", 30: "trente" };
+
+/** « P5Y » → « de cinq ans »; « P1Y » → « d'un an ». */
+function periodWords(period: string): string {
+  const n = Number(/^P(\d+)Y$/.exec(period)?.[1] ?? Number.NaN);
+  const words = NUMBER_WORDS[n] ?? String(n);
+  return n === 1 ? "d'un an" : `de ${words} ans`;
+}
+
+/** « C. com. art. L110-4 I » → « C. com. L110-4 »: a title without « art. » and its paragraph. */
+const shortTitle = (title: string) => title.replace(" art. ", " ").replace(/ (?:al\. \d+|[IVX]+)$/, "");
+
+/** « de cinq ans (C. com. L110-4 ou C. civ. 2224) », « d'un an des prestations de communications électroniques d'un
+ * opérateur (C. postes et comm. électr. L34-2) ». */
+const lineTail = (l: LimitationLine) =>
+  `${periodWords(l.period)}${l.scope_fr ? ` ${l.scope_fr}` : ""} (${l.basis.map(shortTitle).join(" ou ")})`;
+
+const KIND_WORD: Record<string, string> = { prescription: "Prescription", forclusion: "Forclusion" };
+const kindWord = (kind: string) => KIND_WORD[kind] ?? kind;
+
+/** Several lines named together: « Prescriptions de deux ans (C. conso L218-2) et d'un an des prestations de
+ * communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) ». */
+function linesName(lines: LimitationLine[]): string {
+  const join = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} et ${parts[parts.length - 1]}` : parts[0]);
+  if (lines.every((l) => l.kind === lines[0].kind)) {
+    return `${kindWord(lines[0].kind)}${lines.length > 1 ? "s" : ""} ${join(lines.map(lineTail))}`;
+  }
+  return join(lines.map((l, i) => `${i === 0 ? kindWord(l.kind) : kindWord(l.kind).toLowerCase()} ${lineTail(l)}`));
+}
+
+const questions = (l: LimitationLine) =>
+  l.open_questions.length === 0
+    ? ""
+    : ` (${l.open_questions.length > 1 ? "questions ouvertes" : "question ouverte"} ${l.open_questions.join(", ")})`;
+
+/** What an acknowledgement or a court claim does to the indicative dates, from the pack's own lines (M3b-2, brief B8):
+ * an acknowledgement interrupts a line it is listed for, if the line's period runs that day, and a new period of the
+ * same length runs from it (C. civ. 2240, 2231); a court claim interrupts its lines until the proceedings end (C. civ.
+ * 2241, 2242), so no new period is said to run from its date (the engine's indicative date, the claim's date plus the
+ * period, is a lower bound of the law's unless C. civ. 2243 voids the interruption: COMPLIANCE INT-14); a line that
+ * does not count the fact keeps its date, with the open questions its references name. */
+export function limitationEffect(kind: "acknowledgement" | "court_claim_filed", day: string, lines: LimitationLine[]): string {
+  if (lines.length === 0) return "Le barème du dossier ne calcule aucune date de prescription ou de forclusion.";
+  const counted = lines.filter((l) => l.interrupted_by.includes(kind));
+  const fact = kind === "acknowledgement" ? "la reconnaissance" : "la demande en justice";
+  const kept = (l: LimitationLine) =>
+    `${linesName([l])} : date indicative inchangée, ${fact} n'est pas retenue pour ce délai${questions(l)}.`;
+  if (kind === "acknowledgement") {
+    return lines
+      .map((l) =>
+        counted.includes(l)
+          ? `${linesName([l])} : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai ${periodWords(l.period)} court alors de cette date (C. civ. 2240, 2231).`
+          : kept(l),
+      )
+      .join(" ");
+  }
+  const several = counted.length > 1;
+  return [
+    ...(counted.length > 0
+      ? [
+          `${linesName(counted)} : ${several ? "interrompues" : "interrompue"} par la demande en justice du ${frDate(day)} si ${several ? "leur" : "son"} délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242).`,
+        ]
+      : []),
+    ...lines.filter((l) => !counted.includes(l)).map(kept),
+  ].join(" ");
+}
+
+/** What the fact does to the calculation of the file's pack (`pack`: its code and limitation lines, null without
+ * one), said before it is sent, as the engine computes it: a judgment, surendettement measures, an interest forfeiture
+ * and a judge's delay with a reduced rate or payments on capital first make every file hors calcul from their date
+ * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL); an acknowledgement and a court claim are worded from the
+ * pack's prescriptions (limitationEffect). */
+export function eventEffect(kind: string, day: string, details: Record<string, unknown>, pack: FormPack | null): string {
   const again = "Recalcul automatique.";
   if (!pack) return "Aucun barème pour ce type de créance : le fait est enregistré, rien n'est calculé.";
-  const b2b = pack.startsWith("b2b_invoice.");
+  const b2b = pack.code.startsWith("b2b_invoice.");
+  const b2c = pack.code.startsWith("b2c_invoice.");
   const frozen = (why: string) => `Le dossier passe hors calcul à partir du ${frDate(day)} (${why}) : plus rien n'est calculé après cette date. ${again}`;
   switch (kind) {
     case "judgment":
@@ -429,23 +733,29 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
         details.capital_first === true ? "paiements imputés d'abord sur le capital" : null,
       ].filter((o): o is string => o !== null);
       if (orders.length > 0) return frozen(`délai de grâce avec ${orders.join(" et ")} : non calculé`);
-      return `Les pénalités et majorations ne courent pas du ${frDate(String(details.from ?? day))} au ${frDate(String(details.to ?? ""))} (C. civ. 1343-5 al. 4). ${again}`;
+      const from = frDate(String(details.from ?? day));
+      const to = String(details.to ?? "");
+      // review round 1 (UI-4): an end not yet entered is said to be entered, never « au , »
+      const end = DATE.test(to) ? `au ${frDate(to)}` : null;
+      // the engine suspends every stream but legal interest at the base rate (OQ-59's default): the B2C pack has only
+      // that one. Review round 1 (LAW-3): the text quoted, never paraphrased; whether legal interest is one of its
+      // « majorations d'intérêts ou […] pénalités » is OQ-59, à vérifier
+      return b2c
+        ? `Intérêts au taux légal : comptés pendant le délai du ${from} ${end ?? "à sa fin (à saisir)"} ; C. civ. 1343-5 al. 4 : « Les majorations d'intérêts ou les pénalités prévues en cas de retard ne sont pas encourues pendant le délai fixé par le juge. » — l'intérêt au taux légal n'est pas traité comme tel, à vérifier (question ouverte OQ-59). ${again}`
+        : `Les pénalités et majorations ne courent pas du ${from} ${end ?? "à la fin du délai (à saisir)"} (C. civ. 1343-5 al. 4). ${again}`;
     }
     case "formal_notice":
-      return b2b
-        ? `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`
+      if (b2b) return `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`;
+      return b2c
+        ? consumerNoticeEffect(day, pack, again)
         : `Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. ${again}`;
     case "acknowledgement":
-      return b2b
-        ? `Prescription de cinq ans (C. com. L110-4 ou C. civ. 2224) : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). ${again}`
-        : `${LIMITATION_RECOMPUTED} ${again}`;
     case "court_claim_filed":
-      return b2b
-        ? `Prescriptions de cinq ans (C. com. L110-4 ou C. civ. 2224) et d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du ${frDate(day)} si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). ${again}`
-        : `${LIMITATION_RECOMPUTED} ${again}`;
+      return `${limitationEffect(kind, day, pack.limitation)} ${again}`;
     case "acceleration":
-      return b2b
-        ? `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`
+      if (b2b) return `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`;
+      return b2c
+        ? `Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). ${again}`
         : `Le capital restant devient exigible au ${frDate(day)}. ${again}`;
     default:
       return again;
@@ -485,20 +795,19 @@ export type ClaimPolicyVersion = {
   effective_from: string;
   claimed_components: string[];
   pre_cutoff: string;
+  /** null | from_date | from_origin (a waiver from origin removes components from every earlier version, design §5.2) */
+  waiver_scope: string | null;
   mandate_clause_ref: string | null;
   scope: string;
 };
 
 const SCOPE_LEVEL: Record<string, number> = { account: 2, portfolio: 1, mandate: 0 };
 
-/** The claim policy in force on `today` and the next one scheduled, chosen as the loader chooses them
- * (collectoo_worker.engine_db `_policies`): the most specific scope from its first version, a broader scope's versions
- * before it; in force = the latest version from on or before today. A policy is prospective (from tomorrow at the
- * earliest), so the newest version is often not yet the one the figures use. */
-export function claimPolicyInForce(
-  policies: ClaimPolicyVersion[],
-  today: string,
-): { current: ClaimPolicyVersion | null; next: ClaimPolicyVersion | null } {
+/** The versions the loader chooses (collectoo_worker.engine_db `_policies`): the most specific scope from its first
+ * version, then each broader scope's versions strictly before the first day kept so far (the mandate's before the
+ * portfolio's first day when that is earlier: review round 6, claim-policy-chain.fixture.json); in (effective_from,
+ * version) order (the engine's). */
+export function claimPolicyChain(policies: ClaimPolicyVersion[]): ClaimPolicyVersion[] {
   const chosen: ClaimPolicyVersion[] = [];
   let cutoff = null as string | null;
   for (const level of [2, 1, 0]) {
@@ -511,7 +820,50 @@ export function claimPolicyInForce(
   }
   const order = (a: ClaimPolicyVersion, b: ClaimPolicyVersion) =>
     a.effective_from === b.effective_from ? a.version - b.version : a.effective_from < b.effective_from ? -1 : 1;
-  const sorted = [...chosen].sort(order);
+  return [...chosen].sort(order);
+}
+
+/** Whether `waiver`, a waiver from origin, lowers `version` (collectoo_worker.engine.rules `waived_by`, review round 7):
+ * every version recorded before it in its scope (a lower version number, whatever its day: public.set_claim_policy
+ * dates a waiver from its scope's first version, so a version dated after the first sorts after it) and every version of
+ * a broader scope the chain keeps; never one recorded after it, nor a narrower scope's (the most specific scope wins). */
+function waivedBy(version: ClaimPolicyVersion, waiver: ClaimPolicyVersion): boolean {
+  if (waiver.waiver_scope !== "from_origin") return false;
+  if (version.scope === waiver.scope) return version.version < waiver.version;
+  return SCOPE_LEVEL[version.scope] < SCOPE_LEVEL[waiver.scope];
+}
+
+/** A claim-policy version as it applies (claimPolicyApplied): `claimed_components` once the waivers from origin that
+ * reach it are applied, `waived` what they removed from what it lists, `waiver_clause_refs` those waivers' clauses. */
+export type AppliedClaimPolicy = ClaimPolicyVersion & { waived: string[]; waiver_clause_refs: string[] };
+
+/** The chain (claimPolicyChain), each version lowered by the waivers from origin that reach it (`waivedBy`): what the
+ * engine claims on a day is what the version in force that day claims here (rules.claims; review round 7). */
+export function claimPolicyApplied(policies: ClaimPolicyVersion[]): AppliedClaimPolicy[] {
+  const chain = claimPolicyChain(policies);
+  return chain.map((p) => {
+    const waivers = chain.filter((w) => waivedBy(p, w));
+    const kept = p.claimed_components.filter((c) => waivers.every((w) => w.claimed_components.includes(c)));
+    const refs = waivers
+      .filter((w) => p.claimed_components.some((c) => !w.claimed_components.includes(c)))
+      .map((w) => w.mandate_clause_ref ?? "");
+    return {
+      ...p,
+      claimed_components: kept,
+      waived: p.claimed_components.filter((c) => !kept.includes(c)),
+      waiver_clause_refs: [...new Set(refs)].filter((r) => r !== ""),
+    };
+  });
+}
+
+/** The claim policy in force on `today` and the next one scheduled (claimPolicyApplied: what each claims once the
+ * waivers from origin are applied, review round 7); in force = the latest version from on or before today. A policy is
+ * prospective (from tomorrow at the earliest), so the newest version is often not yet the one the figures use. */
+export function claimPolicyInForce(
+  policies: ClaimPolicyVersion[],
+  today: string,
+): { current: AppliedClaimPolicy | null; next: AppliedClaimPolicy | null } {
+  const sorted = claimPolicyApplied(policies);
   const past = sorted.filter((p) => p.effective_from <= today);
   return { current: past.at(-1) ?? null, next: sorted.find((p) => p.effective_from > today) ?? null };
 }

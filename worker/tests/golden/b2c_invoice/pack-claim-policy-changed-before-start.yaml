@@ -1,0 +1,42 @@
+# M3b-2 review round 5 (new:claim-runs-version-at-start-mutants-survive, mutants A6 and E5), on the COMMITTED pack (TO
+# VALIDATE): the notice, recorded with its document, was received on 2026-02-01, before our servicing start
+# (2026-03-01). Two claim-policy versions start before our start (versions recorded at the mandate's level before the
+# file was boarded): version 1, from 2026-01-01, claims legal interest from the legal start (`pre_cutoff:
+# from_legal_start`); version 2, from 2026-02-15, claims it from our start only (`pre_cutoff: from_servicing_start`).
+# Before our start the engine reads the version in force AT our start (rules.claims, design §8.5), version 2 here,
+# never the version in force on the day itself (version 1 from 2026-02-02 to 2026-02-14): nothing before 2026-03-01.
+#   2026-03-01 → 2026-07-01, 122 days: 480,00 × 2,62 % × 122/365 = 191 784/45 625 = 4,20348… → 4,20;
+#   2026-07-01 → 2026-09-30, 91 days: 480,00 × 2,75 % × 91/365 = 6 006/1 825 = 3,29095… → 3,29.
+#   Total 480,00 + 4,20 + 3,29 = 487,49 €. The day's own version would add 2026-02-02 → 2026-02-15, 13 days:
+#   480,00 × 2,62 % × 13/365 = 20 436/45 625 = 0,44791… → 0,45 claimed in excess. The fact form says « non comptés du
+#   02/02/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du
+#   01/03/2026 » (card.ts claimRuns).
+schema: golden-case/1
+case: pack-claim-policy-changed-before-start
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; M3b-2 review round 5 (new:claim-runs-version-at-start-mutants-survive); synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480G, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-G, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-20}
+  openings:
+    - {item: FAC-G, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-G, kind: formal_notice, date: 2026-02-01, details: {sent_on: "2026-01-29", received_on: "2026-02-01", method: lrar}}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [legal_interest], pre_cutoff: from_legal_start}
+    - {from: 2026-02-15, claimed: [legal_interest], version: 2}
+expected:
+  lines:
+    - {item: FAC-G, component: legal_interest, from: 2026-03-01, to: 2026-07-01, days: 122, base: "480.00", rate: "2.62", amount: "4.20"}
+    - {item: FAC-G, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "7.49", indemnity: "0.00", total: "487.49"}
+  statuses: []
+  limitation:
+    - {item: FAC-G, kind: prescription, ref: l218_2, from: 2026-01-05, date: 2028-01-05, uninterrupted: 2028-01-05}
+    - {item: FAC-G, kind: prescription, ref: cpce_l34_2, from: 2026-01-20, date: 2027-01-20, uninterrupted: 2027-01-20}

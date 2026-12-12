@@ -645,6 +645,7 @@ class _Batch:
             (sorted({str(f[8]) for f in files.values() if f[8] is not None}),),
         ).fetchall():
             by_mandate[str(r[0])].append(r)
+        scope_of = {2: "account", 1: "portfolio", 0: "mandate"}
         out: dict[str, list[ClaimPolicy]] = {}
         for account, f in files.items():
             rows = [
@@ -658,18 +659,23 @@ class _Batch:
             scopes: dict[int, list[tuple[Any, ...]]] = defaultdict(list)
             for r in rows:
                 scopes[2 if r[2] is not None else 1 if r[1] is not None else 0].append(r)
-            # the most specific scope from its first version; a broader one before it
-            chosen: list[tuple[Any, ...]] = []
+            # the most specific scope from its first version; a broader one before it; each version
+            # with its scope (a waiver from origin reaches its own scope's lower numbers and the
+            # broader scopes', rules.waived_by: M3b-2 review round 7)
+            chosen: list[ClaimPolicy] = []
             cutoff: date | None = None
             for level in sorted(scopes, reverse=True):
                 take = [r for r in scopes[level] if cutoff is None or r[5] < cutoff]
                 if take:
-                    chosen.extend(take)
+                    chosen.extend(
+                        ClaimPolicy(
+                            r[5], frozenset(r[6]), str(r[7]), r[8], int(r[4]), scope_of[level]
+                        )
+                        for r in take
+                    )
                     first = min(r[5] for r in take)
                     cutoff = first if cutoff is None else min(cutoff, first)
-            out[account] = [
-                ClaimPolicy(r[5], frozenset(r[6]), str(r[7]), r[8], int(r[4])) for r in chosen
-            ]
+            out[account] = chosen
         return out
 
     def _public_body(self) -> dict[str, bool | None]:

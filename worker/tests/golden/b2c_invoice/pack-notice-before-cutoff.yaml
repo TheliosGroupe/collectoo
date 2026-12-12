@@ -1,0 +1,33 @@
+# M3b-2 (plan docs/design/m3b-2-plan.md §2, founder question 3; design §3.2 « Before our cut-off: only from a notice in
+# evidence »): example 4's invoice whose mise en demeure, recorded with its document, was received on 2026-02-20, before
+# our servicing start (2026-03-01), the mandate claiming legal interest from the legal start (`pre_cutoff:
+# from_legal_start`). Legal interest from the day after the receipt (C. civ. 1231-6), on the cut-off principal:
+#   2026-02-21 → 2026-07-01, 130 days: 480,00 × 2,62 % × 130/365 = 4,4791… → 4,48;
+#   2026-07-01 → 2026-09-30, 91 days: 480,00 × 2,75 % × 91/365 = 3,2910… → 3,29.
+#   Total 480,00 + 4,48 + 3,29 = 487,77 €. Without the claim policy's word, from our servicing start:
+#   `pack-notice-before-cutoff.not-claimed`. On the committed pack, TO VALIDATE.
+schema: golden-case/1
+case: pack-notice-before-cutoff
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §3.2, §8.5; synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480P, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-P, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-P, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-P, kind: formal_notice, date: 2026-02-20, details: {sent_on: "2026-02-17", received_on: "2026-02-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest], pre_cutoff: from_legal_start}
+expected:
+  lines:
+    - {item: FAC-P, component: legal_interest, from: 2026-02-21, to: 2026-07-01, days: 130, base: "480.00", rate: "2.62", amount: "4.48"}
+    - {item: FAC-P, component: legal_interest, from: 2026-07-01, to: 2026-09-30, days: 91, base: "480.00", rate: "2.75", amount: "3.29"}
+  charges: []
+  totals: {principal: "480.00", interest: "7.77", indemnity: "0.00", total: "487.77"}
+  statuses: []

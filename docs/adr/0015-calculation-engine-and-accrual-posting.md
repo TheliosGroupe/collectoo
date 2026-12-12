@@ -395,9 +395,11 @@ engine computes and plans; it never reads or writes the database (posting is M3c
   plan neither restates nor reverses them (payments are then allocated on the ledger as it stands).
 
 ### The golden harness and SIGNOFF (M3-12)
-- `worker/tests/golden/<claim_type>/<case>.yaml`, schema `golden-case/1`: inputs, a `conventions:` header, the date, the
-  expected lines, schedule interest, charges, capitalisations, allocations, totals, statuses and limitation dates, as text
-  euros and percents (the packs' YAML scan refuses a float). `python -m collectoo_worker.golden run` prints a French line
+- `worker/tests/golden/<claim_type>/<case>.yaml`, schema `golden-case/1`: its pack (`pack.from`: a test fixture, a test
+  variant of a committed pack under `worker/tests/fixtures/rule_packs/variants/` — M3b-2 review round 5 — or the
+  committed pack), inputs, a `conventions:` header, the date, the expected lines, schedule interest, charges,
+  capitalisations, allocations, totals, statuses and limitation dates, as text euros and percents (the packs' YAML scan
+  refuses a float). `python -m collectoo_worker.golden run` prints a French line
   per difference (« F-2026-118 late_penalty 2026-06-15→2026-07-01 : attendu 24,93, obtenu 24,92 ») and the count to
   validate; a new case is a new file. **Deviation**: a case's validation is `{VALIDATED: {by, date, source}}`, not
   §14.1's `{by, on, source}`: YAML 1.1 reads a plain `on` key as a boolean, which the scan refuses.
@@ -1238,7 +1240,469 @@ new SQL read; the 50k nightly 28.3 s (budget 300 s). Plan §10, with the runs.
 - **The seed-43955 case** was not kept with the finding; its mechanism is the counterexample's, pinned by the golden
   above, and the tie-heavy property searches it on every run.
 
+## Decision — B2C pack (M3b-2)
+
+Plan `docs/design/m3b-2-plan.md` (its §1 the reading table, every text read on LibreJustice on 2026-12-12). Three
+migrations: `20261210080000_rule_pack_b2c_invoice_consumer_b2c_20161001_r1.sql` (`make rule-packs`; `20261209090100`
+until review round 2), `20261210090000_calc_card_limitation.sql` and `20261210090100_engine_dirty_chunk_keyed.sql`
+(review round 2: the job's chunk read, M3b-1's code).
+
+### The committed pack: `b2c_invoice.consumer_b2c` 2016-10-01 r1 — TO VALIDATE
+
+No `rule_pack_validation` row, `SIGNOFF.yaml` unsigned: every figure is « Calcul indicatif — barème à valider ».
+
+- **Applies by accrual day**, from the first late day 2016-10-01 (`coverage.first_late_day_from`), `transitional_ref:
+  ord_2016_131_art_9`. A civil tape gives a B2C file no contract date, so `contract_date` would block every file; the
+  old law art. 9 keeps for earlier contracts starts legal interest at the same act (C. civ. 1153 al. 3 « Ils ne sont dus
+  que du jour de la sommation de payer, ou d'un autre acte équivalent […] », 1139 in their versions to 2016-09-30), at
+  the same legal rate (founder question 1).
+- **Legal interest from the notice's receipt**: one stream `legal_interest` on the invoices' principal, `start:
+  {event: formal_notice, date: received_on, requires_evidence: true}` (C. civ. 1231-6 « […] à compter de la mise en
+  demeure. », 1344), the legal rate of the creditor's category per semester (CMF L313-2 al. 2, cited since review
+  round 1), D1/D2 conventions. The engine's rules are M3a-4's: a notice counts recorded with its document (never the
+  tape's), received after the invoice's due date (OQ-102), from the day after. C. civ. 1344's contract route (« […] si
+  le contrat le prévoit, par la seule exigibilité de l'obligation. ») is not used for a consumer (OQ-3).
+- **Stop at a surendettement admissibility** (C. conso L722-14, both versions read: word for word the same from « Les
+  créances figurant » to « L. 733-1, »).
+- **No €40** (`charges: []`: C. com. L441-10 II binds « Tout professionnel »; `flat_indemnity_regime` already refuses
+  it outside B2B), **no capitalisation**, interest first (C. civ. 1343-1), `pre_cutoff` as B2B (founder question 3).
+- **Two indicative prescriptions** (back office; nothing displays them yet, M3-06's alerts will): two years (C. conso
+  L218-2) from the earlier of the invoice's **issue** and due dates — the law's start is « la date de la connaissance
+  des faits qui permet au professionnel d'exercer son action, laquelle peut être caractérisée par l'achèvement des
+  travaux ou l'exécution des prestations » (Cass. 1re civ. 19 mai 2021, 20-12.520, pt 7; in that very case the court
+  kept the invoice's issue date, pt 11), which the file does not hold; if an invoice is issued once the services are
+  performed, its issue date is the latest known bound of that start — whether it is, is new **OQ-104**'s question, « à
+  vérifier » (founder question 2: design §7.3 and §12 said the due date, 10/02/2028 for example 4; the pack gives
+  10/01/2028) — interrupted by an acknowledgement or a court claim (C. civ. 2240, 2241, 2231, 2242); and one year from
+  the due date for the sums due for an operator's electronic communications services (C. postes et comm. électr. L34-2
+  al. 2; Cass. 2e civ. 14 mai 2009, on Orange's invoices to a user, Mme X..., under C. civ. 2244 in its version then in
+  force: a registered letter does not interrupt the year), interrupted only by a court claim (OQ-105, as the B2B pack).
+  Example 4: 10/02/2027 beside 10/01/2028.
+- **Hors calcul**: a judgment (C. civ. 1231-7).
+
+### Validators (each with its named error and a failing fixture)
+
+- `consumer_notice_start` (rule 10): a `consumer_b2c` interest stream starts at `{event: formal_notice, date:
+  received_on, requires_evidence: true}` — never the due date (OQ-3), the sending date or without evidence.
+- `admissibility_stop_missing` (rule 6): every stream of a consumer debtor's pack (`CONSUMER_DEBTORS`: consumer credit
+  too, founder question 5; its fixture complies) stops at `surendettement_admissible`, by `stop` or `until`.
+- `statutory_constant` (rule 7) for B2C: `P2Y` citing C. conso L218-2 from `item.issue_date` and/or `item.due_date`;
+  `P1Y` citing L34-2 from `[item.due_date]`; no other period. Review round 1: the rate `{index: legal_rate, category:
+  creditor, per: semester}` only; no line declared a forclusion (B2B too); L34-2's year interrupted by a court claim
+  only and restarted after nothing (B2B too); a text cited by its URL's end; an anchor that is not a name refused by
+  name, never a crash.
+- Schema: `limitationAnchor` gains `item.issue_date`.
+
+### Engine
+
+- **A tape fact never interrupts or restarts a prescription (brief B8)**: `limitation.dates` counts only facts recorded
+  with their document (`source != 'tape'`). A line's start is the pack's anchor: the `acceleration` anchor
+  (`replay._limitation`) reads the tape's acceleration too, an earlier or the only start, so an earlier date (review
+  round 1, ENG-2: pinned by a test; whether tape events are read at all is M3b-4's).
+- **A credit note gets no limitation line** (`limitation.NOT_CLAIMS`: no claim of the creditor).
+- `replay._limitation` resolves `item.issue_date`.
+
+### The summary: « 0 with the reason »
+
+An interest-family stream blocked because its notice is missing (`notice_missing`), has no receipt date
+(`notice_without_receipt`) or was received on or before the invoice's due date (`notice_before_due_date`) bears
+nothing: that is the computation. `engine.summary` writes it as a **note** of the item and component and shows the
+figures (that invoice's interest 0); every other blocked status still blocks; the engine's statuses are unchanged
+(founder question 4).
+
+### The card and the fact form (brief B6, B8)
+
+- Each note worded from what the facts are: never « non enregistrée » when a notice is listed (the tape's is listed,
+  not retained: « aucune mise en demeure saisie avec sa pièce »); a charge's missing notice names the charge's day;
+  « condition du contrat absente ou non remplie » (`term_missing` covers a term recorded false: M3b-4 separates them).
+- `cardLines(summary, refs)`: the reasons after the chip's, then the notes, each sentence once whatever the number of
+  components, the items it concerns named together before it (« F-1, F-2 : accessoire non réclamé selon le mandat. »);
+  `calc-cards.tsx` renders only it.
+- **The wiring is tested on both sides**: `worker/tests/test_card_wiring.py` derives every code the loader, the replay
+  and the summary can write and requires its French case in `card.ts`, compares `card.ts`'s interest components with
+  the engine's, and commits the summary's rows as `apps/web/src/lib/calc/summary-rows.fixture.json` (as built: eleven
+  golden cases and one blocked variant; review round 1: twelve golden cases and two blocked variants, one with two
+  reasons), which `card.test.ts` renders (no code, every item by its reference, each sentence once). As built, a
+  mutant in `calc-cards.tsx`'s lists survived (nothing rendered the page): review round 1 added
+  `calc-cards.test.ts`, which renders the cards (UI-5).
+- `public.account_calc_card`'s `pack` gains `limitation` (`private.rule_pack_limitation_lines`: kind, period,
+  interrupted_by, scope_fr, the titles of its basis else its first reference, the OQs its references' notes name);
+  `limitationEffect` words an acknowledgement's and a court claim's effect from those lines (C. civ. 2240, 2231; 2241,
+  2242). The B2B texts come out word for word as before; the worker's DB test compares the card's lines of a B2C file
+  with the vitest's fixture (`pack-limitation.fixture.json`), pgTAP both packs'.
+- B2C effects: the notice « Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les
+  factures échues avant elle (question ouverte OQ-102). » (review round 1: from the claim policy and the servicing
+  start; review round 2: day by day, as `rules.claims` claims, below); an acceleration has none on an invoice; a judge's delay leaves legal interest at the base rate counted
+  (OQ-59's default; review round 1: C. civ. 1343-5 al. 4 quoted and « à vérifier »).
+- B3: the invoice packs read no pending money; review round 1 (LAW-8): « Solde et calcul » says so on a `b2b_invoice.*`
+  or `b2c_invoice.*` file.
+
+### M3b-2 « B2C pack » review round 1 (2026-12-12)
+
+Twenty-six finding ids in twenty-three entries (seven medium, sixteen low), each fixed at its root with a test seen
+failing on `c9429fc` (or a guard) and its mutant re-planted and killed; none left open (OQ-104 and OQ-59 stay counsel's
+questions, their defaults built and « à vérifier »). One line per finding. Hand-checked: LAW-1's figures are example 4's
+lines at the consumer creditor's rates (480 × 6,67 % × 102/365 = 8,947… → 8,95; 480 × 6,84 % × 91/365 = 8,185… →
+8,19: 497,14 €) and at ECB + 10 fixed at each semester's start (12,15 %: 16,297… → 16,30; 12,40 %: 14,839… → 14,84:
+511,14 €).
+
+- **LAW-1 (medium)**: no check of the B2C rate — a pack at the consumer creditor's rate (497,14 € for example 4) or at
+  ECB + 10 (511,14 €) loaded beside the committed 486,80 €. `statutory_constant` refuses any rate but `{index:
+  legal_rate, category: creditor, per: semester}` (C. civ. 1231-6 « l'intérêt au taux légal »; CMF L313-2 al. 2, new
+  reference `cmf_l313_2`, cited by the stream); fixtures `r07_b2c_rate_consumer_creditor`, `r07_b2c_rate_ecb_plus_10`.
+  The engine's six-decimal block (`test_a_rate_beyond_six_decimals_is_blocked`) crafted a B2C multiplier, now refused at
+  load: it runs on the professional loan's legal-rate fallback and asserts the B2C refusal.
+- **LAW-2 (medium)**: Cass. 1re civ. 19 mai 2021 was described as starting L218-2 « at the performance »; pt 7 starts it
+  at the knowledge of the facts, which the performance « peut » characterise, and the court kept the invoice's date in
+  that case (pt 11). Reworded in the pack's notes (migration regenerated), this ADR, COMPLIANCE INT-14 and OQ-104,
+  CALCULATION_RULES §3.4 and example 4, the plan, design §7.3, DOMAIN, `packs.py` and the golden headers; the 2009
+  decision described as it states (Orange's invoices to a user, under 2244 then in force).
+- **LAW-3 / UI-3 (medium)**: the judge's delay on a B2C file paraphrased C. civ. 1343-5 al. 4 (« ne suspend que »). The
+  form now quotes al. 4 and says legal interest is not treated as one of its « majorations », « à vérifier » (OQ-59).
+- **LAW-4 / UI-2 (medium)**: the notice's effect ignored the claim policy and the servicing start. Not claimed → « rien
+  n'est calculé »; received before our start without `pre_cutoff: from_legal_start` → from our start (oracles: goldens
+  `pack-notice-before-cutoff` and `.not-claimed`).
+- **LAW-5 / UI-8 (low)**: quotes cut with a bare ellipsis now cut with « […] » (pack, migration, plan, docs, validators, comments); guard
+  `test_no_quote_of_the_slice_is_cut_with_an_ellipsis`.
+- **LAW-6 (low)**: a B2C (or B2B) line declared a forclusion escaped the period checks; refused (`statutory_constant`;
+  `r07_b2c_forclusion`, `r07_b2b_forclusion`).
+- **LAW-7 (low)**: the admissibility stop must cite C. conso L722-14 (`r06_b2c_admissibility_stop_citing_another_text`).
+- **LAW-8 (low)**: the card now says the invoice packs read no money pending (« Solde et calcul »).
+- **LAW-9 (low)**: the slice is ROADMAP M3-09, not M3-08; the B2C status moved to the M3-09 row.
+- **LAW-10 (low)**: L218-2's and the decision's notes say « à vérifier » (OQ-104), pinned by `test_b2c_pack`.
+- **ENG-1 (medium)**: a notice without its receipt beside one received before the due date gave « reçue au plus tard
+  le jour de l'échéance », telling ops no recorded notice can start the interest. `notice_without_receipt` now wins
+  unless every notice has its receipt (golden `pack-notice-without-receipt-beside-an-early-one`).
+- **ENG-2 (medium)**: the docs said tape facts never start a line; the `acceleration` anchor reads them. Texts
+  corrected, behaviour pinned (`test_a_tape_acceleration_starts_the_same_line_as_a_recorded_one`).
+- **ENG-3 (low)**: an unhashable anchor crashed `_b2c_prescription`; now named (`test_a_crafted_anchor_is_named_never_a_crash`).
+- **ENG-4 (low)**: L34-2's year (B2B and B2C) is interrupted by a court claim only and restarts after nothing
+  (Cass. 2e civ. 14 mai 2009); fixtures `r07_b2c_one_year_interrupted_by_an_acknowledgement` and
+  `r07_b2b_one_year_interrupted_by_an_acknowledgement`, a restart refused on each real pack (`test_b2c_pack`,
+  `test_b2b_pack`).
+- **ENG-5 (low)**: `test_card_wiring` missed `RateBlock`'s codes (`owner_category_missing`, `rate_precision`); found now.
+- **ENG-6 (low)**: « Left open » holds only legal questions; `term_false` (M3b-4) and the acceleration cause (M3b-3)
+  are PROGRESS « next » items; the invoice packs' pending sentence is built (LAW-8).
+- **UI-1 (medium)**: « Conditions » listed the CGV and the L441-10 floor on a B2C file; it now says they have no effect.
+- **UI-4 (low)**: a judge's delay without its end said « au , »; now « à sa fin (à saisir) ».
+- **UI-5 (low)**: the page's lists had no test; `calc-cards.test.ts` renders them (mutants on both sides killed), and
+  the fixture has a row with two reasons.
+- **UI-6 (low)**: `r07_b2c_l34_2_cited_at_the_end_of_its_url` pins the URL-end check (`…/l34-2-1` refused).
+- **UI-7 (low)**: notice notes named legal interest and « la facture » on every component; worded by component now.
+- **UI-9 (low)**: ROADMAP row, OQ-105's pointer, this ADR's case count and the plan's card words corrected (plan §11).
+- **UI-10 (low)**: the screenshots showed the French form's dates as mm/dd/yyyy. Playwright runs in `fr-FR`,
+  `Europe/Paris`, on the full Chromium build with `LANGUAGE=fr` (`locale` alone left the fields mm/dd/yyyy: Chromium
+  draws them in its own language); `file-calculation-b2c.spec.ts` reads the receipt date's parts from the accessibility
+  tree, « Jour », « Mois », « Année » (« Month », « Day », « Year » on `c9429fc` and with the locale alone).
+
+### M3b-2 « B2C pack » review round 2 (2026-12-13)
+
+Nine finding ids (two medium, seven low), each checked against the code and the texts first and fixed at its root: a
+test seen failing on `181852c` (or, for a mutant that survived, the mutant re-planted and killed); none left open.
+Hand-checked in exact fractions, the new golden cases' lines: 480 × 2,62 % × 72/365 = 905,472/365 = 2,48074… → 2,48
+(`pack-claim-policy-stops`, 482,48 €); 480 × 2,62 % × 30/365 = 377,28/365 = 1,03364… → 1,03 and 480 × 2,75 % × 91/365
+= 1 201,2/365 = 3,29095… → 3,29 (`pack-claim-policy-starts`, 484,32 €); 480 × 2,62 % × 122/365 = 1 534,272/365 =
+4,20348… → 4,20, then 3,29 (`pack-claim-policy-at-start` and `pack-seller-included-before-start`, 487,49 €).
+
+- **new:notice-effect-claim-policy-versions (medium)**: the fact form stated a consumer's notice from the claim policy
+  in force today and the one at our start, while the engine claims day by day (`rules.claims`): under several versions
+  it said « rien n'est calculé » where 2,48 € were counted, « à partir du lendemain de la réception » where the interest
+  started on 01/06/2026 or at our start (the seller's billing). `card.ts` `claimRuns` now follows `rules.claims`: the
+  loader's versions in (effective_from, version) order (`claimPolicyChain`), a waiver from origin lowering every
+  earlier version, a day before our start reading the version in force at our start with its `from_legal_start`, the
+  pack's `pre_cutoff` and its seller skip, a later day the version in force that day, every scheduled version read; the
+  form states each run of days (« comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du
+  01/06/2026 »), its one-run texts unchanged. `public.account_calc_card`'s `pack` gains `pre_cutoff` (migration
+  `20261210090000`, this slice's, edited in place: not merged); it already gave `waiver_scope`; the seller's billing
+  is the file's terms' `seller_included`. The oracle is the engine: five new golden cases (`pack-claim-policy-stops`,
+  `-starts`, `-waiver`, `-at-start`, `pack-seller-included-before-start`) beside three existing ones; `test_card_wiring`
+  commits, for those eight, the form's inputs and the days the engine counts (`notice-effect.fixture.json`), and
+  `card.test.ts` requires `claimRuns` to give those days and pins each text. Nine mutants killed (the version at our
+  start, a waiver, the seller skip, the version of the day, the later runs, the pack's `pre_cutoff`, same-day versions,
+  the terms' `seller_included`, a later version read before our start). CALCULATION_RULES §3.4's « Claimed days » row
+  states the rule, its quote guarded by the vitest.
+- **new:mutant-o5-policy-at-start (low)**: no test held two versions with a pre-start notice; `pack-claim-policy-at-start`
+  (the version at our start without `from_legal_start`, a later one with it) now does, through the fixture.
+- **new:mutant-o4-tape-receiptless (low)**: no case had a tape notice without its receipt beside an early recorded one;
+  golden `pack-tape-notice-without-receipt-beside-an-early-one` expects `notice_before_due_date` (the tape's notice is
+  no reason); mutant O4 (`rules.first_day` reading every notice for a missing receipt) killed.
+- **LAW-5 / UI-8 (low, not fixed by round 1)**: COMPLIANCE INT-01 and INT-14 still cut their quotes with a bare
+  ellipsis; now « […] ». The guard read OQ-104's row only; it reads every COMPLIANCE row the slice changes (INT-01,
+  INT-14, OQ-104, OQ-105), each reverted cut seen failing it.
+- **new:compliance-oq105-double-bracket (low)**: OQ-105's 2009 quote opened with a doubled bracket; now « […] »; the
+  guard refuses a doubled bracket (`test_the_cut_guard_reads_a_bare_and_a_doubled_ellipsis`).
+- **new:stale-counts-and-comment (low)**: PROGRESS's counts now come with the command that gives them (17 `pack-*`
+  golden cases, 17 failing fixtures); `jobs/engine.py`'s `NOTICE_REASONS` comment states round 1's rule (every recorded
+  notice; on or before the due date).
+- **new:dirty-read-keyed-test-red-preexisting (medium; M3b-1's code)**: the job's chunk read
+  (`private.engine_summary_dirty_chunk`) read every mark of the log for a servicer with 4 when autovacuum had analysed
+  the log empty with its deleted marks' pages still there (relpages > 0, reltuples = 0: the planner takes it for one
+  row): through the stamp, then a sort of the one row expected, 8.30 against 8.47 through (organization_id,
+  account_id) (generic plan, PostgreSQL 17). The DBC-2 test passed or failed as the log's pages had been truncated or
+  not (red on b0f1a49 and 181852c). Now (migration `20261210090100`) the function also runs with `enable_sort = off`
+  (a read through the stamp must sort: never taken), and the files' index carries the stamp, (organization_id,
+  account_id, stamp), the read's own order: an index-only scan with no sort, the chunk's marks and one entry more. The
+  index alone did not do it (the planner still took the stamp, 8.30 against 8.41 for the index's read). The DBC-2
+  test runs both empty states (deleted marks' pages left, vacuumed) and also counts index entries read; pgTAP 053c
+  pins the index, the settings and the reads in the pages-left state (4 entries for 4 marks, 2,001 for the job's
+  chunk of 2,000 of 40,000; 42,254 on the stack as built), each half of the fix alone failing it. The 50k nightly:
+  26.8 s (budget 300 s; `docs/benchmarks/engine.md`, with the read's EXPLAIN).
+- **new:migration-version-shared-with-amended-base (low)**: the pack's migration shared its version, 20261209090100,
+  with the amended follow-up's `engine_payment_dates` (Supabase records an applied migration by its version); renamed
+  `20261210080000_…` (its content unchanged; `make rule-packs` finds a version by its key line).
+  `scripts/check-migration-order.sh` now compares versions, not names, and refuses two files of the tree with one
+  version (`test_migration_order`: two tests seen failing first).
+
+### M3b-2 « B2C pack » review round 3 (2026-12-13)
+
+Two finding ids (both low), each checked against the code first and fixed at its root, none left open. Hand-checked in
+exact fractions, the new golden cases' lines: 480 × 2,62 % × 122/365 = 191 784/45 625 = 4,20348… → 4,20 and 480 × 2,75 %
+× 91/365 = 6 006/1 825 = 3,29095… → 3,29 (`pack-claim-policy-from-before-start` and
+`notice-before-cutoff.pack-without-pre-cutoff`, 487,49 €); 480 × 2,75 % × 90/365 = 1 188/365 = 3,25479… → 3,25
+(`pack-claim-policy-claims-again`, 483,25 €); `pack-claim-policy-waiver-before-start` counts nothing (480,00 €,
+`not_claimed`).
+
+- **new:claim-runs-mutants-survive (low)**: three mutants of `card.ts` `claimRuns` passed every test, each bringing back
+  a wrong notice text (every fixture case had a version starting on our servicing start): our start dropped from the
+  runs' breaks (M8), a waiver from origin applied to later versions too (M2), a day before our start read from the
+  version's own components, not the waiver-lowered ones (M14). Three golden cases on the committed pack join
+  `NOTICE_CASES` (`test_card_wiring`, `notice-effect.fixture.json`): `pack-claim-policy-from-before-start` (one version
+  from 2026-01-01 without `from_legal_start`, start 2026-03-01, received 2026-02-20: counted from 01/03/2026),
+  `pack-claim-policy-claims-again` (claims, a waiver from origin on 2026-06-01, claims again on 2026-09-01: counted
+  from 01/09/2026) and `pack-claim-policy-waiver-before-start` (the version at our start claiming from the legal start,
+  a waiver from origin on 2026-06-01: nothing). Each mutant re-planted on `26bf9bf`'s code passes its tests (40 of 40)
+  and fails the new ones (« counts » and « words »); on the fixed code too. The code was right: no figure or text
+  changes.
+- **new:before-start-reason-without-pack-pre-cutoff (low)**: with no `pre_cutoff` on the pack, `claimRuns` gave
+  `before_start`, worded « (le mandat ne les réclame pas avant elle) », though the engine counts nothing before our
+  start whatever the mandate (replay `_stream` moves the stream's first day to our start; `rules.claims` refuses the
+  day). No committed pack reaches it (both invoice packs declare `pre_cutoff`), but the schema makes it optional. The
+  pack's reason is now its own run, `pack_start`, read first: « non comptés du 21/02/2026 au 28/02/2026, avant la date
+  de reprise (ce barème ne les compte pas avant elle) ». Its oracle is golden `notice-before-cutoff.pack-without-pre-cutoff`
+  on M3a-4's fixture pack (no `pre_cutoff`; the version at our start claims from the legal start), in
+  `notice-effect.fixture.json`; `card.test.ts` pins the words, also with no version in force at our start and with one
+  without `from_legal_start` (seen failing on `26bf9bf`: two tests); CALCULATION_RULES' « Claimed days » row states the
+  rule, its quote guarded. Mutants killed: the old reason back, the pack checked after the version, the check removed.
+
+### M3b-2 « B2C pack » review round 4 (2026-12-13)
+
+Two finding ids (both low), each checked against the code first and fixed at its root, none left open. No figure or
+text the product shows changes. Hand-checked in exact fractions, the new golden cases' lines: 480 × 2,62 % × 130/365 =
+40 872/9 125 = 4,47912… → 4,48 and 480 × 2,75 % × 91/365 = 6 006/1 825 = 3,29095… → 3,29
+(`pack-seller-included-other-before-start`, 487,77 €); 480 × 2,62 % × 72/365 = 113 184/45 625 = 2,48074… → 2,48
+(`pack-claim-policy-waiver-from-date`, 482,48 €).
+
+- **new:claim-runs-seller-and-from-date-mutants-survive (low)**: two mutants of `card.ts` `claimRuns` passed every
+  test, each bringing back a wrong notice text: the seller's skip on any billing (V7, `seller_included.length > 0`:
+  « déjà facturés par le cédant » where the seller billed only other components and the engine counts the days before
+  our start) and a waiver from a date read as one from origin (V12, `waiver_scope === null`: « rien n'est calculé »
+  where the engine counts until the waiver's first day; design §5.2: a waiver « depuis l'origine » is « the only
+  retroactive instruction »). Two golden cases on the committed pack join `NOTICE_CASES` (`test_card_wiring`,
+  `notice-effect.fixture.json`), their words pinned in `card.test.ts`: `pack-seller-included-other-before-start`
+  (`seller_included: [late_penalty, statutory_indemnity]`, received 2026-02-20: « à partir du lendemain de la
+  réception ») and `pack-claim-policy-waiver-from-date` (claims from 2026-03-01, nothing from 2026-06-01 with `waiver:
+  from_date`, received 2026-03-20: « comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du
+  01/06/2026 »). Each mutant re-planted on `c6ed156` passes the card's and the page's vitest files (40 of 40; 48 of 48
+  with `accessories.test.ts`, as review round 5 corrected); on the fixed tree it fails the new cases (« counts » and « words »: 2 of the 830 vitest tests). The code was right.
+- **new:pre-cutoff-by-claim-policy-unread (low)**: `pre_cutoff.by_claim_policy` was a schema boolean that no reader
+  reads (`rules.claims`, replay `_stream`, `card.ts`; `grep -rln by_claim_policy worker/src apps/web/src` finds the
+  schema, `card.ts` (its type only), `card.test.ts` and the notice fixture): a pack declaring `false` loaded and still claimed the days before our start through the
+  mandate, and design §8.5 gives `false` no meaning. Without inventing one, the schema now allows `true` only (`const`,
+  as `base: cutoff_principal`), so a pack's `pre_cutoff` alone decides whether days before our start can count; failing
+  fixture `r01_pre_cutoff_not_by_claim_policy` (`invalid_cases.yaml`, seen loading on `c6ed156`); the card's
+  `PreCutoff` type says `true`. Both committed packs declare `true`: their compute hashes and migrations unchanged
+  (`make rule-packs`). The card mutant that read the flag (V19, `!pack.pre_cutoff?.by_claim_policy`) is now equivalent
+  on every pack the loader accepts.
+
+### M3b-2 « B2C pack » review round 5 (2026-12-13)
+
+Four finding ids (all low), each checked against the code first and fixed at its root, none left open. No figure or text
+the product shows changes: the code was right, the tests did not pin it. Hand-checked in exact fractions: 480 × 2,62 % ×
+122/365 = 191 784/45 625 = 4,20348… → 4,20 and 480 × 2,75 % × 91/365 = 6 006/1 825 = 3,29095… → 3,29
+(`pack-claim-policy-changed-before-start`, 487,49 €; the day's own version would add 480 × 2,62 % × 13/365 =
+20 436/45 625 = 0,44791… → 0,45); 480 × 2,62 % × 130/365 = 40 872/9 125 = 4,47912… → 4,48 and 3,29
+(`seller-included-before-start.skip-false`, 487,77 €).
+
+- **new:claim-runs-version-at-start-mutants-survive (low)**: a day before our start read from the version in force
+  that day, not at our start (mutants A6 in `claimRuns`, E5 in `rules.claims`), passed every test: no case had two
+  versions before our start with a receipt between them. Golden `pack-claim-policy-changed-before-start` (version 1 from
+  2026-01-01 with `from_legal_start`, version 2 from 2026-02-15 without, start 2026-03-01, received 2026-02-01: counted
+  from 01/03/2026; « non comptés du 02/02/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas
+  avant elle) ») joins `NOTICE_CASES` and the notice fixture, its words pinned in `card.test.ts`; a `rules.claims` unit
+  test both ways round. E5 gives the golden case a line 2026-02-02→2026-02-15 (0,45 €) and fails 6 tests of
+  `test_engine_rules`, `test_card_wiring`, `test_engine_golden` and `test_b2c_pack`; A6 passes the card's and the page's
+  vitest files on `2013b2b` (40 of 40) and fails 2 of 41 on the fixed tree.
+- **new:claim-policy-chain-same-day-scope-mutant-survives (low)**: `claimPolicyChain` kept a broader scope's version
+  dated on the specific scope's first day under `<=` (mutant A14), unlike the loader (`engine_db._policies`, `r[5] <
+  cutoff`): no test had one. A version number is per scope (`claim_policy_version_uq`), so a mandate's version 2 can
+  start on a file's version 1's day. `card.test.ts` gains the case (`claimPolicyChain`, `claimPolicyInForce` and the
+  notice effect: « à partir du lendemain de la réception », not « rien n'est calculé »); the loader's integration test
+  `test_the_loader_drops_a_broader_version_from_the_file_s_first_day` has the same rows. A14 passes 40 of 40 on
+  `2013b2b` and fails 1 of 41 on the fixed tree; the loader's `<=` fails the integration test.
+- **new:engine-seller-skip-flag-mutant-survives (low)**: `rules.claims` skipping a component the seller billed whatever
+  the pack's `skip_if_seller_included` (mutant E3) passed every test: no committed pack declares `false`, which the
+  schema and design §8.5 allow. The golden harness gains a third pack source, `pack.from: variant`
+  (`worker/tests/fixtures/rule_packs/variants/`, never signed, never in a migration), and its first variant: the
+  committed B2C pack with `skip_if_seller_included: false` (`test_engine_golden` checks it differs by that line only).
+  Golden `seller-included-before-start.skip-false` (the seller billed legal interest; counted from the day after the
+  receipt) joins `NOTICE_CASES`, so the card's reading of the flag is tied to the engine's; a parametrised
+  `rules.claims` test (true, false, absent). E3 moves the golden case's first line to 2026-03-01 (487,49 €) and fails 6
+  tests, two each of `test_engine_rules`, `test_card_wiring` and `test_engine_golden`, none of `test_b2c_pack` (review
+  round 6 corrected « 7 tests of the same four files »: the seventh of the unit suite is the VAT tripwire, which fails on
+  every tree); the card's mirror A1, killed before only by a hand-written expectation, now fails the fixture's two cases
+  too.
+- **new:adr-round4-vitest-count (low)**: round 4 said each mutant passed « the card's and the page's vitest files (48
+  of 48) »; those two files hold 40 tests on `c6ed156` (37 and 3), 48 only with `accessories.test.ts`. Re-planted on
+  `c6ed156`, V7 and V12 each pass 40 of 40 (card and page) and 48 of 48 (with the accessories); round 4 and the commit
+  message now say so. Round 3's « 40 of 40 » on `26bf9bf` is right (the same two files, 37 and 3 there too).
+- **Found by the round's final runs (not a review finding; M2c-7d-3's pgTAP file)**: `046c_declarations_statement`
+  failed its tests 16, 21 and 23 on a loaded machine (stack B, 1 624 s for the suite against about 860), and another
+  agent's run on another branch failed the same three the same day. Each records an event « after the run's K » at
+  `now() + 1 minute` (`pg_temp.evt(..., '-1 minute')`), but `now()` is the file's transaction start while K
+  (`approved_at`, the postings) is `clock_timestamp()`: once the file has run a minute before it reaches a K, the event
+  falls before K and the statement or the alert takes it in. Test-only fix at the root, no product code: a helper
+  `pg_temp.after_clock()` records the three events a minute after the clock. Shown deterministically: with the file's
+  transaction made 61 s old before its first test (`pg_sleep(61)`), the file as it was fails 16, 21 and 23 and the fixed
+  one passes all 29.
+
+### M3b-2 rebased on the M3b-1 follow-up's review round 5 (2026-12-13)
+
+The follow-up moved from `b0f1a49` to `0e11669` during its review rounds 1 to 5 (the rebase's task named round 4's head
+`b53d41d`, which round 5 superseded the same day; the slice sits on the follow-up's published head). Round 5 replaced
+rounds 1 to 4's bounds on a payment read at its value date by a comparison: a file with a payment its value date counts
+before its booking date is replayed twice and read at the earlier dates only if that claims no more on any day
+(`value_dates.choose`), else at its booking dates with the note `payment_booking_date`. Nothing in this slice reads a
+payment's date.
+
+- **Conflicts, each resolved keeping both slices' intent.** `jobs/engine.py`: both imports (`value_dates`, `Facts`;
+  `COMPONENTS`), the notice reasons' notes after the chosen reading's own (round 5 dropped the loader's notes).
+  `card.ts`: the follow-up's two value-date notes (`payment_value_date` with its cause, `payment_booking_date` with both
+  claims) in this slice's `noteSentence`, without the item lead (`noteText` and `cardLines` put a reference first; both
+  notes are the file's, with no item). `card.test.ts`: the follow-up's four notes and this slice's two notice effects in
+  the docs-quote guard. PROGRESS, this ADR and `docs/benchmarks/engine.md`: both, the follow-up's first. The value-date
+  card's screenshots: re-taken on the rebased page.
+- **Found by the rebase (low): the wiring test no longer saw the value-date notes.** `test_card_wiring` finds the codes
+  the summary writes where they are born, a note's as a literal (`Note("x"`); round 5 names its two by constants
+  (`Note(EARLIER_NOTE, …)`, `Note(BOOKED_NOTE, …)` in `value_dates`). `payment_value_date` failed the test's own list;
+  `payment_booking_date` was not checked at all: with its case renamed in `card.ts` the test passed on the rebased tree.
+  The scan now also reads a `*_NOTE = "x"` constant and the test names `payment_booking_date`; the same mutant fails it
+  (« no French words in card.ts for ['payment_booking_date'] »). No product text changes.
+- **Golden figures.** No B2C case of the slice carried a value date (`git grep -l value_date 95168cb --
+  worker/tests/golden/b2c_invoice` lists none of its 35 cases, `SIGNOFF.yaml` apart: review round 7), so round 5's rule
+  changes no B2C figure; the golden run gives 66 cases, 0 gaps. One case added on the committed pack,
+  `pack-payment-value-date`: example 4's file with P-1, 200,00 € booked on 2026-06-15 and valued on 2026-06-05,
+  hand-checked in exact fractions (minor units, half-up per line, the pack's accessories before principal). At the value
+  date: 48000 × 262/10000 × 76/365 = 477 888/1 825 = 261,856… → 2,62; P-1 pays 2,62 and 197,38 of principal (282,62
+  left); 28262 × 262/10000 × 26/365 = 24 065 093/456 250 = 52,745… → 0,53; 28262 × 275/10000 × 91/365 = 14 145 131/73 000
+  = 193,768… → 1,94; total 285,09 €. At the booking date: 540 768/1 825 = 296,311… → 2,96; 7 413 552/228 125 = 32,497…
+  → 0,32; 3 540 537/18 250 = 194,002… → 1,94; total 285,22 €. The earlier dates claim no more on any day, so they are
+  used, with the note « payment_value_date ». The case joins the card's fixture rows (`summary-rows.fixture.json`) and
+  `card.test.ts` pins its sentence on a consumer's row. On 2026-12-14 every B2C golden figure was checked again in exact
+  fractions by a script independent of the engine (each expected line's days, its half-up amount from base × rate ×
+  days / days of the year, each case's totals from its openings and allocations): 46 lines in 37 cases (round 6's
+  included), none off; and the two readings of `pack-payment-value-date` were recomputed day by day from our start to
+  its `as_of`: the earlier dates never claim more (285,09 € against 285,22 € on the last day).
+
+### M3b-2 « B2C pack » review round 6 (2026-12-14)
+
+The round-5 verifier's three open lows (on `95168cb`, before the rebase), each checked against the code first and fixed
+on the rebased tree, none left open. No figure or text the product shows changes: the code was right, the tests and one
+sentence of the docs were not. Hand-checked in exact fractions: 480 × 2,62 % × 11/365 = 17 292/45 625 = 0,37900… → 0,38
+(the excess P11 would claim).
+
+- **new:adr-round5-e3-count (low)**: round 5 said E3 « fails 7 tests of the same four files »; re-planted on `c3c60e6`
+  it fails 6 (two each of `test_engine_rules`, `test_card_wiring`, `test_engine_golden`; none of `test_b2c_pack`), the
+  unit suite's seventh being the VAT tripwire, which fails on every tree. Round 5's block and the commit message say so.
+- **new:claim-policy-chain-scope-mutants-survive (low)**: four `claimPolicyChain` mutants (W1 the cutoff not lowered to
+  a broader scope's first day, W2 the levels read 2, 0, 1, W12 the mandate at the portfolio's level, W13 the cutoff at
+  the specific scope's last version) passed every vitest, and the loader's L3 (the same as W1) every integration test:
+  no test had three scopes, or a portfolio beginning after the mandate. A hand-written fixture,
+  `apps/web/src/lib/calc/claim-policy-chain.fixture.json`, holds four cases (rows of several scopes as
+  `public.account_calc_card` gives them, the chain, the version in force on some days, the days counted from a notice):
+  `card.test.ts` gives its rows to `claimPolicyChain`, `claimPolicyInForce`, `claimRuns` and the notice's words (e.g.
+  « comptés du 02/02/2026 au 28/02/2026 ; non réclamés selon le mandat à partir du 01/03/2026 » for a portfolio whose
+  first version, claiming nothing, comes after the mandate's); `test_engine_summary_integration` inserts the same rows
+  through the database, checks the card's rows, the loader's chain and the days `rules.claims` counts on it. W1, W2,
+  W12 and W13 pass the card's and the page's vitest files on `c3c60e6` (44 of 44) and each fails the new test now. L3
+  passes the file's claim-policy integration tests as on `c3c60e6` and fails the new `nested-cutoffs` case; L1 (`<=`)
+  fails it and round 5's test, L2 (the scopes read in ascending order) all six claim-policy tests, L4 (the cutoff at
+  the specific scope's last version) the `first-version-cutoff` case.
+  CALCULATION_RULES « Claimed days » now states the nested cutoff: « the mandate's before the portfolio's first day when
+  the portfolio has versions before the file's, else before the file's ».
+- **new:waiver-from-origin-every-earlier-version-mutants-survive (low)**: a waiver from origin lowering only the
+  version just before it (P11 in `rules.claims`, W14 in `claimRuns`) passed every test: no case had the waiver as a
+  third version. Golden `pack-claim-policy-waiver-third-version` on the committed pack (versions from 2026-01-01 and
+  2026-02-01 claiming legal interest, a waiver from origin from 2026-03-01, our start 2026-01-01, received 2026-01-20:
+  480,00 €, note `not_claimed`; P11 adds a line 2026-01-21→2026-02-01, 0,38 €) joins `NOTICE_CASES` and the notice
+  fixture, its words pinned in `card.test.ts` (« Intérêts au taux légal non réclamés selon le mandat : la mise en
+  demeure est enregistrée, rien n'est calculé. »); a `rules.claims` unit test has four versions (both earlier ones
+  lowered, the waiver's own component kept, a later version not reached). P11 passed the worker suites and the golden
+  run on `95168cb` (the round-5 verifier's runs) and now fails 6 tests and the golden run (1 gap); W14 passes the card's
+  and the page's vitest files on `c3c60e6` (44 of 44) and now fails 2.
+
+### M3b-2 « B2C pack » review round 7 (2026-12-14)
+
+Five finding ids (one medium, four lows) on `65ae754`, each checked against the code first, all fixed, none left open.
+The medium is pre-existing (`rules.claims` since M3a-4, `set_claim_policy` since M3a-3) and this slice's form and card
+inherited it. Hand-checked in exact fractions: 48000 × 262/10000 × 150/365 = 37 728/73 = 516,82… → 5,17 and
+48000 × 275/10000 × 91/365 = 24 024/73 = 329,09… → 3,29 (the 8,46 € the golden case lost); 48000 × 262/10000 × 61/365 =
+383 568/1 825 = 210,17… → 2,10 (the DB case: 485,39 € on `65ae754`, 480,00 € now); 48000 × 262/10000 × 161/365 =
+1 012 368/1 825 = 554,72… → 5,55 (the waiver keeping legal interest: 488,84 €).
+
+- **new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions (medium, fixed at the root)**:
+  `public.set_claim_policy` dates a waiver from origin from its scope's first version, so a version 2 dated after
+  version 1 sorted after the waiver and was never lowered: 488,46 € instead of 480,00 € (golden), 485,39 € through the
+  database, the form « comptés à partir du 01/05/2026 » and the card showing version 2 in force claiming legal interest.
+  A waiver from origin now lowers every version recorded before it in its scope (a lower version number, whatever its
+  day) and the broader scopes' versions the file reads, never a version recorded after it nor a narrower scope's
+  (`rules.waived_by`; `ClaimPolicy.scope`, set by the loader, version numbers being per scope; two versions of one scope
+  with one number are refused, as `claim_policy_version_uq` refuses them). The form mirrors it (`claimPolicyApplied`, read
+  by `claimRuns` and `claimPolicyInForce`), and « Conditions » shows the version in force as it applies, with what a
+  waiver removed and the waiver's clause (« aucun (mandat, art. 4.3) ; non réclamés depuis l'origine (renonciation,
+  mandat, art. 8) : intérêts au taux légal »). Tests seen failing on `65ae754`: golden
+  `pack-claim-policy-waiver-dated-as-the-command` (the waiver dated 2026-01-01 as the command dates it), two
+  `rules.claims` unit tests, the notice fixture's case and words, two new chain-fixture cases, `claimPolicyInForce` and
+  the page's rendered line (vitest), the DB test recording the waiver through `set_claim_policy` (example 4's file:
+  version 2's lines from 2026-05-01). The E2E `file-calculation-b2c.spec.ts` stores the waiver as the command does,
+  after a version 2 from 2026-05-01: the interest drops to 0,00 € and « Conditions » shows the line above (screenshot
+  `m3-b2c-file-waiver`). Mutants killed: the old sort-based lowering in the engine (6 worker tests and the golden run)
+  and in the form (5 vitest tests), the scope ignored, the broader scopes inverted or not reached (engine and form),
+  the in-force line read before the waivers.
+- **new:claim-policy-chain-card-row-order-mutant-survives (low)**: V1 (the cutoff read from the scope's first row)
+  passed because the chain fixture's rows were ascending while `public.account_calc_card` orders them `effective_from
+  desc, version desc`. The fixture's rows are now in the card's order, `card.test.ts` checks that order, and the
+  integration test compares the card's rows in order (no longer sorted); a new case,
+  `versions-scheduled-out-of-order`, has a file whose version 1 is dated after its version 2. V1 now fails the chain
+  test.
+- **new:claim-runs-waiver-keeping-the-component-mutant-survives (low)**: golden
+  `pack-claim-policy-waiver-keeps-legal-interest` (a waiver from origin still claiming legal interest, dated as the
+  command dates it: 488,84 €, « à partir du lendemain de la réception ») joins `NOTICE_CASES` and the notice fixture, and
+  `claimPolicyInForce` has the case; V3 (every component of the versions it reaches cleared) fails 3 vitest tests and
+  its engine mirror (`sets[i].clear()`) 7 worker tests and the golden run.
+- **new:loader-policies-mutants-survive (low)**: DB tests for each — a waiver from origin recorded through its command
+  and the chain fixture's three waiver cases (L7, the waiver's scope dropped: version 2's days counted again; 4 of the
+  14 integration tests selected, the claim policy's and example 4's, fail), another portfolio's policy of the same
+  mandate (L8: read by the loader though the card does not list it; 1 fails), the fixture's rows inserted in the card's
+  order, a file's later-dated version first (L9, the cutoff from the first row: the mandate's version 2 from 2026-03-15
+  read; 2 fail). The loader also gives each version its scope (a mutant giving every version the file's scope fails
+  8). Each mutant planted in a full copy of the fixed tree, the copy unmutated passing the 14.
+- **new:adr-rebase-b2c-case-count (low)**: the rebase block now reads « none of its 35 cases, `SIGNOFF.yaml` apart »
+  (`git ls-tree --name-only 95168cb worker/tests/golden/b2c_invoice/ | grep -vc SIGNOFF` gives 35).
+
+Found while fixing, outside this round's findings (PROGRESS « Next »; not changed here): a waiver from origin whose own
+`pre_cutoff` is `from_legal_start` after versions `from_servicing_start` counts days before our start that no earlier
+version claimed (a probe: 488,84 € against 487,49 €; `set_claim_policy` checks only the components); and two versions
+of one scope scheduled out of date order are read by date in the engine and the dossier's card but by version number on
+the client's page (`policyState`).
+
 ## Left open
+- M3b-2 (OQ-104, counsel): L218-2's start is « la date de la connaissance des faits qui permet au professionnel
+  d'exercer son action », which the completion of the works or the performance of the services can characterise (Cass.
+  1re civ. 19 mai 2021, pt 7); the file holds neither, so the pack starts the two years at the invoice's issue date when
+  earlier than its due date, « à vérifier » in L218-2's and the decision's notes. Whether an invoice is issued once the
+  services are performed (its issue date then the latest known bound) is the question; a performance date on the tape
+  or the item would move the start, none is mapped. (Review round 1 moved the card's `term_missing`/`term_false` split
+  and `acceleration_not_justified`'s cause, which are no legal question, to PROGRESS « next »: M3b-4 and M3b-3.)
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
   (claiming less, never more). Default: per loan, each with its own acceleration and exclusive group, in the slice that

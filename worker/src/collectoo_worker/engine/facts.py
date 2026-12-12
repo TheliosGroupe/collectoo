@@ -104,18 +104,27 @@ class Hold:
         return self.placed_on <= day and (self.lifted_on is None or self.lifted_on > day)
 
 
+#: A claim policy's scopes, broadest first (design §5.2: the most specific scope wins; an item's
+#: scope blocks the file in the loader, `claim_policy_item_scope`)
+CLAIM_POLICY_SCOPES = ("mandate", "portfolio", "account")
+
+
 @dataclass(frozen=True, slots=True)
 class ClaimPolicy:
     """A claim-policy version (design §5.2): the components the mandate claims from `effective_from`
-    (prospective); a waiver from origin removes components from every earlier version. Of two
-    versions from one day, the higher `version` (public.claim_policy.version) is in force; two with
-    the same day and version are an input error (their order would decide)."""
+    (prospective); a waiver from origin removes components from every earlier version of its scope
+    and from a broader scope's (rules.waived_by). Of two versions from one day, the higher `version`
+    (public.claim_policy.version) is in force; two with the same day and version, or two of one
+    scope with one version, are an input error (their order would decide). `scope` is the level the
+    row was recorded at (`engine_db._policies`; version numbers are per scope,
+    claim_policy_version_uq); a golden case's versions are all the file's own."""
 
     effective_from: date
     claimed: frozenset[str]
     pre_cutoff: str = "from_servicing_start"  # or from_legal_start
     waiver_scope: str | None = None  # None | from_date | from_origin
     version: int = 1
+    scope: str = "account"  # account | portfolio | mandate (CLAIM_POLICY_SCOPES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -193,14 +202,22 @@ def payment_day(booking: date, value: date | None) -> date:
 
 def check(facts: Facts) -> None:
     """Refuse inputs whose order would decide the result (design §8.1: « their order never
-    matters »): two claim-policy versions of one day and number, two owner periods from one day.
-    Refuse a debtor's event tagged to one claim (`DEBTOR_EVENTS`): it would stop that claim only."""
+    matters »): two claim-policy versions of one day and number, two of one scope and number (a
+    waiver from origin reaches the lower numbers of its scope: M3b-2 review round 7), a scope the
+    engine does not know, two owner periods from one day. Refuse a debtor's event tagged to one
+    claim (`DEBTOR_EVENTS`): it would stop that claim only."""
     tagged = sorted(e.id for e in facts.events if e.kind in DEBTOR_EVENTS and e.item_id is not None)
     if tagged:
         raise ValueError(f"a debtor's event tagged to one claim: {', '.join(tagged)}")
     versions = [(p.effective_from, p.version) for p in facts.claim_policies]
     if len(set(versions)) != len(versions):
         raise ValueError("two claim-policy versions with the same effective_from and version")
+    unknown = sorted({p.scope for p in facts.claim_policies} - set(CLAIM_POLICY_SCOPES))
+    if unknown:
+        raise ValueError(f"a claim-policy scope the engine does not know: {', '.join(unknown)}")
+    numbers = [(p.scope, p.version) for p in facts.claim_policies]
+    if len(set(numbers)) != len(numbers):
+        raise ValueError("two claim-policy versions of one scope with the same version")
     starts = [o.start for o in facts.owners]
     if len(set(starts)) != len(starts):
         raise ValueError("two owner periods from the same day")

@@ -7,6 +7,10 @@
 # never re-applies a version it has applied, so an edited migration would reach every fresh reset and CI but never
 # production (`make rates` rewrites a migration's generated block when a committed rate entry is edited: this refuses
 # it). A branch behind the base shows the base's newer files as removed: rebase it.
+# M3b-2 review round 2 (new:migration-version-shared-with-amended-base): Supabase records an applied migration by its
+# version, the timestamp before the first underscore, so the comparison is by version: a new file sharing the base's
+# latest version sorts after it by name yet collides with it. Two files of this tree with one version are refused too
+# (as after a rebase onto a base that added the other).
 #
 #   scripts/check-migration-order.sh [base-ref]
 set -euo pipefail
@@ -29,12 +33,24 @@ for f in $changed; do
     "new migration; if this branch is behind $base, rebase it)" >&2
   status=1
 done
+latest_version="${latest%%_*}"
 for f in $added; do
-  if [[ "$f" < "$latest" || "$f" == "$latest" ]]; then
+  version="${f%%_*}"
+  if [[ "$version" == "$latest_version" ]]; then
+    echo "migration $f shares version $latest_version with $latest, the latest on $base: rename it with a later" \
+      "timestamp" >&2
+    status=1
+  elif [[ "$version" < "$latest_version" ]]; then
     echo "migration $f sorts before $latest, the latest on $base: rename it with a later timestamp" >&2
     status=1
   fi
 done
+# one version per file in this tree (HEAD)
+while read -r count version; do
+  [ -n "$version" ] || continue
+  echo "$count migrations share version $version: rename all but one with a later timestamp" >&2
+  status=1
+done < <(git ls-tree --name-only HEAD "$dir/" | sed "s|^$dir/||" | grep '\.sql$' | sed 's/_.*//' | sort | uniq -cd)
 if [ "$status" -eq 0 ]; then
   echo "new migrations sort after $latest (${added:-none added})"
 fi
