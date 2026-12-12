@@ -648,6 +648,15 @@ limitation: [{kind: prescription, period: P5Y, from: item.due_date, ref: l110_4}
 hors_calcul_if: [{event: collective_proceeding_opened, kind: liquidation}, {event: judgment}]
 ```
 
+*As built (M3b-3, plan `docs/design/m3b-3-plan.md`; TO VALIDATE):* the committed pack
+`worker/rule_packs/professional_loan.professional_credit/2016-10-01.r1.yaml` follows this sketch, normalised as the M3a-2
+fixture (full input paths, `one_of` rates, the late base `[principal, capitalised_interest]`), with the acceleration's
+`requires` (a notice stating its delay, expired before it: OQ-101's conservative default), `not_yet_due_capital:
+held_until_acceleration`, liquidation hors calcul (L641-3) and one prescription: five years (C. com. L110-4 I) from
+`[first_unregularised_incident_computed, acceleration]`, the earlier (OQ-107). The acceleration counts only when its notice
+was left without effect under every reading of what the file does not date (brief B2; OQ-106, OQ-108); money pending is
+an input (brief B3). The schedule is imported by ops or rebuilt from the terms' `principal_minor` (§5.2).
+
 ### 7.5 Consumer instalment loan, pre-CCD2 (the `_ccd2` pack starts as a copy, TO VALIDATE, OQ-10)
 
 ```yaml
@@ -1234,7 +1243,7 @@ After each step:
 | **M3a-4** Engine core + golden harness (M3-03, M3-04 engine, M3-06, M3-12) | `numbers`, `daycount`, `rates`, `timeline`, segments and merging, rounding, starts/stops/suspend/hors calcul, charges, capitalisation, limitation, L313-3 primitive, replay and plan (pure, no writes), harness with `conventions:` and SIGNOFF | examples 1–4 to the cent under both conventions; §14.2 properties 1–19, 23–24 green; static tests; readable diff; a new case needs no code |
 | **M3b-1** B2B pack (M3-08) + live calculation | `b2b_invoice` pack; `engine.summary` (nightly + on change, no lock); file-page cards « Solde et calcul », « Faits de calcul », « Conditions »; statuses | example 3 per D1 ✓; `no_clause` blocked until ECB; €40 rules; an event changes the page within seconds (E2E); 50k nightly ≤ 5 min; screenshots |
 | **M3b-2** B2C pack (M3-09) | `b2c_invoice` pack | example 4; no notice or no receipt proof → 0 with the reason; no €40; L722-14 stop — *built (TO VALIDATE): example 4 486,80 € / 486,84 € pure and through the database; plan `docs/design/m3b-2-plan.md`* |
-| **M3b-3** Schedules + professional loan (M3-07, M3-10) | schedule import and rebuild, instalment items, `not_yet_due_capital` held, `professional_loan` pack | rebuilt schedule = example 2 extract to the cent; example 2; capitalisation only with a clause at the anniversary; L622-28 (contract rate kept, margin and capitalisation stopped; liquidation hors calcul) |
+| **M3b-3** Schedules + professional loan (M3-07, M3-10) | schedule import and rebuild, instalment items, `not_yet_due_capital` held, `professional_loan` pack | rebuilt schedule = example 2 extract to the cent; example 2; capitalisation only with a clause at the anniversary; L622-28 (contract rate kept, margin and capitalisation stopped; liquidation hors calcul) — *built (TO VALIDATE): the extract's #38–#39 to the cent; example 2 22 143,22 € / 22 147,37 € pure and through the database; plan `docs/design/m3b-3-plan.md`* |
 | **M3b-4** Consumer instalment loan (M3-11) | `consumer_instalment_loan` pre_ccd2 + ccd2 packs | example 1; regime by contract date (2026-11-19 vs 2026-11-20); no acceleration notice → nothing added; no indemnity when accelerated before the cut-off; whitelist guard; capitalisation property; forclusion date |
 | **M3c-1** Posting (M3-13) | posting dates, `engine_post_begin`/`engine_post_plan`, stored plans and keys, `engine.close` gated on statements, dirty triggers, `engine.recompute` (accrual corrections), drift check and « Contrôles » rows | every seeded account: I-E1 at every posting date; close idempotent; re-run with no change → empty plan; A→B→A posts correctly; 50k close ≤ 2 min; a planted drift is found |
 | **M3c-2** Allocation from the pack + restatements (M3-15, M2b #16) | replay inside `payments.allocate` (crystallise, then allocate per date), `alloc-2`, inline restatement of late payments, `restatement` + review page, receipts `quittance-fr-3` behind the gate, feed `recalculation`, `restate_all`, M2c-7 net-cover integration (fail-closed until merged) | M2b properties pass with pack-driven policies; a back-dated event gives the same balances and live lines as from scratch; a cash-total change waits for approval; a remitted line before M2c-7 → review; 50k allocations ≤ 2 × today; property machine green; screenshots |

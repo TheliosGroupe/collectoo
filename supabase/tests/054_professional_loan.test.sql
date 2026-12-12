@@ -1,0 +1,230 @@
+-- M3b-3 « schedules + professional loan » (plan docs/design/m3b-3-plan.md §4, §5.3, §7; brief B2, B3, B5):
+-- * the schedule import: staff at aal2 (admin, ops manager), a loan of the file, a document of the file, a whole table
+--   (seq without a gap, due dates increasing, the capital remaining chained down to 0), the next version, compare and
+--   set, idempotent;
+-- * the acceleration's notice: a notice dated after the acceleration is refused with its own French message;
+-- * direct_payment_settlement: RLS and tenant isolation, no API write, append-only; its command (a refused one, once,
+--   with a reason);
+-- * terms-1's principal_minor;
+-- * dirty marking for money pending: the payment, candidate, direct payment, settlement and schedule triggers mark the
+--   files of the pending-reading packs (a co-debtor's file too), an invoice servicer's nothing; the planner settings
+--   pinned (nested loops off where the transition tables join, on in the keyed marking helper);
+-- * public.account_calc_card's `schedule` and `refused_direct_payments`.
+begin;
+select plan(40);
+
+create function pg_temp.as_user(p_user text, p_aal text default 'aal2') returns void language sql as $$
+  select set_config('request.jwt.claims',
+    json_build_object('sub', '54000000-0000-0000-0000-0000000000' || p_user, 'role', 'authenticated',
+                      'aal', p_aal)::text, true);
+$$;
+create function pg_temp.err(p_sql text) returns text language plpgsql as $$
+begin
+  execute p_sql;
+  return 'ok';
+exception when others then
+  return sqlstate || ' ' || sqlerrm;
+end $$;
+create function pg_temp.err_as(p_user text, p_sql text, p_aal text default 'aal2') returns text language plpgsql as $$
+begin
+  perform pg_temp.as_user(p_user, p_aal);
+  return pg_temp.err(p_sql);
+end $$;
+grant execute on all functions in schema pg_temp to authenticated, anon;
+
+-- Fixtures: servicer A (client A1) with three loan files (F-01 and F-02 of one debtor) and an invoice file, servicer B
+insert into public.organization (id, kind, legal_name) values
+  ('00000000-0000-0000-0000-0000000054aa', 'servicer', 'Cabinet A'),
+  ('00000000-0000-0000-0000-0000000054bb', 'servicer', 'Cabinet B');
+insert into public.organization (id, kind, servicer_organization_id, legal_name) values
+  ('00000000-0000-0000-0000-0000000054a1', 'creditor_client', '00000000-0000-0000-0000-0000000054aa', 'Client A1'),
+  ('00000000-0000-0000-0000-0000000054b1', 'creditor_client', '00000000-0000-0000-0000-0000000054bb', 'Client B1');
+insert into auth.users (id, email, aud, role)
+select ('54000000-0000-0000-0000-0000000000' || n)::uuid, 'u' || n || '@loan.test', 'authenticated', 'authenticated'
+from unnest(array['01', '02', '03', '04', '06']) n;
+insert into public.membership (user_id, organization_id, role) values
+  ('54000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000054aa', 'admin'),
+  ('54000000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000054aa', 'ops_manager'),
+  ('54000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-0000000054aa', 'collector'),
+  ('54000000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-0000000054a1', 'client_admin'),
+  ('54000000-0000-0000-0000-000000000006', '00000000-0000-0000-0000-0000000054bb', 'admin');
+insert into public.portfolio (id, organization_id, client_organization_id, name) values
+  ('54200000-0000-0000-0000-0000000000a1', '00000000-0000-0000-0000-0000000054aa', '00000000-0000-0000-0000-0000000054a1', 'P1'),
+  ('54200000-0000-0000-0000-0000000000b1', '00000000-0000-0000-0000-0000000054bb', '00000000-0000-0000-0000-0000000054b1', 'PB');
+create function pg_temp.f(p_n text) returns uuid language sql as $$ select ('54a10000-0000-0000-0000-0000000000' || p_n)::uuid $$;
+create function pg_temp.item(p_n text) returns uuid language sql as $$ select ('54c10000-0000-0000-0000-0000000000' || p_n)::uuid $$;
+create function pg_temp.doc(p_n text) returns uuid language sql as $$ select ('54d10000-0000-0000-0000-0000000000' || p_n)::uuid $$;
+insert into public.account (id, organization_id, client_organization_id, portfolio_id, claim_type_code, external_ref,
+                            legal_regime, status, contract_date)
+select pg_temp.f(n), p.organization_id, p.client_organization_id, p.id, c, 'F-' || n, r, 'in_collection', '2022-06-01'
+from (values ('01', '54200000-0000-0000-0000-0000000000a1', 'professional_loan', 'professional_credit'),
+             ('02', '54200000-0000-0000-0000-0000000000a1', 'professional_loan', 'professional_credit'),
+             ('03', '54200000-0000-0000-0000-0000000000a1', 'b2b_invoice', 'commercial_b2b'),
+             ('04', '54200000-0000-0000-0000-0000000000b1', 'b2b_invoice', 'commercial_b2b')) v (n, pid, c, r)
+join public.portfolio p on p.id = v.pid::uuid;
+insert into public.claim_item (id, account_id, kind, ref, issue_date, due_date, original_minor) values
+  (pg_temp.item('01'), pg_temp.f('01'), 'loan_principal', 'L-01', '2022-06-01', null, 300000),
+  (pg_temp.item('02'), pg_temp.f('02'), 'loan_principal', 'L-02', '2022-06-01', null, 300000),
+  (pg_temp.item('03'), pg_temp.f('03'), 'invoice', 'I-03', '2026-08-01', '2026-09-01', 10000),
+  (pg_temp.item('04'), pg_temp.f('04'), 'invoice', 'I-04', '2026-08-01', '2026-09-01', 10000);
+insert into public.party (id, organization_id, client_organization_id, kind, display_name) values
+  ('54b10000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000054aa', '00000000-0000-0000-0000-0000000054a1',
+   'legal_entity', 'Emprunteur SARL');
+insert into public.account_party (account_id, party_id, role, capacity) values
+  (pg_temp.f('01'), '54b10000-0000-0000-0000-000000000001', 'borrower', 'legal_entity'),
+  (pg_temp.f('02'), '54b10000-0000-0000-0000-000000000001', 'co_borrower', 'legal_entity');
+insert into public.document (id, organization_id, client_organization_id, account_id, kind, storage_path, sha256, mime_type)
+select pg_temp.doc(n), a.organization_id, a.client_organization_id, a.id, 'evidence', 'test/loan-' || n || '.pdf',
+       repeat('a', 64), 'application/pdf'
+from unnest(array['01', '02', '03', '04']) n join public.account a on a.id = pg_temp.f(n);
+-- a three-instalment table of 3 000,00 €
+create function pg_temp.table3() returns jsonb language sql as $$ select
+  '[{"seq": 1, "due_date": "2025-01-10", "capital_minor": 100000, "interest_minor": 1000, "crd_after_minor": 200000},
+    {"seq": 2, "due_date": "2025-02-10", "capital_minor": 100000, "interest_minor": 667, "crd_after_minor": 100000},
+    {"seq": 3, "due_date": "2025-03-10", "capital_minor": 100000, "interest_minor": 333, "crd_after_minor": 0}]'::jsonb $$;
+grant execute on all functions in schema pg_temp to authenticated, anon;
+
+-- Catalogue ------------------------------------------------------------------------------------------------------
+select ok((select c.relrowsecurity from pg_class c where c.oid = 'public.direct_payment_settlement'::regclass),
+  'RLS on direct_payment_settlement');
+select is((select jsonb_object_agg(p.proname, (select jsonb_agg(c order by c) from unnest(p.proconfig) c))
+           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+           where n.nspname = 'private' and p.proname in ('engine_dirty_after_payment', 'engine_mark_pending_files',
+                                                         'engine_dirty_after_pending_rows')),
+  jsonb_build_object(
+    'engine_dirty_after_payment', jsonb_build_array('enable_nestloop=off', 'search_path=""'),
+    'engine_mark_pending_files', jsonb_build_array('enable_nestloop=on', 'enable_seqscan=off', 'search_path=""'),
+    'engine_dirty_after_pending_rows', jsonb_build_array('search_path=""')),
+  'the pending-money triggers'' planner settings: nested loops off where old and new rows join (B5), on in the keyed helper, sequential scans off there');
+select ok((select tgenabled = 'A' from pg_trigger where tgname = 'payment_change_engine_summary_dirty'),
+  'the payment trigger fires ALWAYS');
+select ok(private.contract_terms_ok('{"principal_minor": 5000000}') and not private.contract_terms_ok('{"principal_minor": 0}')
+          and not private.contract_terms_ok('{"principal_minor": "5000000"}'),
+  'terms-1 carries the capital lent, integer minor units above 0 (the Python twin: engine.terms)');
+
+-- The schedule import ----------------------------------------------------------------------------------------------
+select matches(pg_temp.err_as('03', $$select public.import_schedule('sched-0001', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), null)$$), '^42501 ', 'a collector cannot import a schedule');
+select matches(pg_temp.err_as('06', $$select public.import_schedule('sched-0001', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), null)$$), '^42501 ', 'nor another servicer''s admin');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0001', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), null)$$, 'aal1'), '^42501 ', 'nor staff at aal1');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0002', pg_temp.f('03'), pg_temp.item('03'),
+    pg_temp.table3(), pg_temp.doc('03'), null)$$), '^23514 schedule: the item is not a loan', 'an invoice has no schedule');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0003', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('02'), null)$$), '^23514 schedule: the evidence is a document of the file',
+  'the evidence is a document of the file');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0004', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3() - 2, pg_temp.doc('01'), null)$$), '^23514 .*never an extract', 'an extract is refused');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0005', pg_temp.f('01'), pg_temp.item('01'),
+    jsonb_set(pg_temp.table3(), '{1,seq}', '3'), pg_temp.doc('01'), null)$$), '^23514 .*seq 2 expected', 'a gap in the seq');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0006', pg_temp.f('01'), pg_temp.item('01'),
+    jsonb_set(pg_temp.table3(), '{1,due_date}', '"2025-01-10"'), pg_temp.doc('01'), null)$$), '^23514 .*strictly increasing',
+  'due dates strictly increasing');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0007', pg_temp.f('01'), pg_temp.item('01'),
+    jsonb_set(pg_temp.table3(), '{1,crd_after_minor}', '150000'), pg_temp.doc('01'), null)$$),
+  '^23514 .*the capital remaining is the previous', 'the capital remaining chained');
+select is(pg_temp.err_as('02', $$select public.import_schedule('sched-0008', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), null)$$), 'ok', 'an ops manager imports a whole table');
+select is((select array_agg(seq || ':' || source || ':' || schedule_version order by seq) from public.schedule_line
+           where account_id = pg_temp.f('01')), array['1:imported:1', '2:imported:1', '3:imported:1'],
+  'its lines, imported, version 1');
+select is(pg_temp.err_as('02', $$select public.import_schedule('sched-0008', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), null)$$), 'ok', 'the same request again replays (idempotent)');
+select matches(pg_temp.err_as('02', $$select public.import_schedule('sched-0009', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), null)$$), '^23514 .*stale page', 'compare and set on the version the page showed');
+select is(pg_temp.err_as('01', $$select public.import_schedule('sched-0010', pg_temp.f('01'), pg_temp.item('01'),
+    pg_temp.table3(), pg_temp.doc('01'), 1)$$), 'ok', 'a new version on the current one');
+select is((select max(schedule_version) from public.schedule_line where account_id = pg_temp.f('01')), 2, 'version 2');
+select ok(exists (select 1 from private.engine_summary_dirty where account_id = pg_temp.f('01')),
+  'an imported schedule marks its file');
+
+-- The acceleration's notice ------------------------------------------------------------------------------------------
+select is(pg_temp.err_as('02', $$select public.record_account_event('ev-key-0001', pg_temp.f('01'), 'formal_notice',
+    '2025-09-15', '{"received_on": "2025-09-15", "method": "lrar", "regularisation_days": 8}', pg_temp.doc('01'),
+    'mise en demeure', null)$$), 'ok', 'a notice with its delay');
+select is(pg_temp.err_as('02', $$select public.record_account_event('ev-key-0002', pg_temp.f('01'), 'acceleration',
+    '2025-09-10', jsonb_build_object('notice_event_id', (select id from public.account_event where account_id = pg_temp.f('01'))),
+    pg_temp.doc('01'), 'déchéance', (select id from public.account_event where account_id = pg_temp.f('01')))$$),
+  '23514 déchéance du terme : la mise en demeure choisie est postérieure à la déchéance ; une mise en demeure postérieure ne la justifie jamais',
+  'a notice dated after the acceleration is refused, its own French message');
+select is(pg_temp.err_as('02', $$select public.record_account_event('ev-key-0003', pg_temp.f('01'), 'acceleration',
+    '2025-09-30', jsonb_build_object('notice_event_id', (select id from public.account_event where account_id = pg_temp.f('01'))),
+    pg_temp.doc('01'), 'déchéance', (select id from public.account_event where account_id = pg_temp.f('01')))$$),
+  'ok', 'an acceleration after its notice is recorded');
+
+-- Money pending: the triggers mark the pending-reading files ---------------------------------------------------------
+delete from private.engine_summary_dirty;
+insert into public.payment (id, organization_id, channel, method, amount_minor, currency, booking_date, status,
+                            account_id, match_method, matched_at)
+values ('54e10000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000054aa', 'psp', 'card', 50000, 'EUR',
+        '2025-09-20', 'matched', pg_temp.f('01'), 'manual', now());
+select is((select array_agg(distinct account_id order by account_id) from private.engine_summary_dirty),
+  array[pg_temp.f('01'), pg_temp.f('02')], 'a payment matched on a loan marks it and the same debtor''s other loan');
+delete from private.engine_summary_dirty;
+update public.payment set status = 'partially_allocated' where id = '54e10000-0000-0000-0000-000000000001';
+select is((select array_agg(distinct account_id order by account_id) from private.engine_summary_dirty),
+  array[pg_temp.f('01'), pg_temp.f('02')], 'its status changed: the same files again');
+delete from private.engine_summary_dirty;
+update public.payment set updated_at = now() where id = '54e10000-0000-0000-0000-000000000001';
+select is((select count(*)::int from private.engine_summary_dirty), 0, 'nothing the loader reads changed: no mark');
+insert into public.payment (id, organization_id, channel, method, amount_minor, currency, booking_date, status)
+values ('54e10000-0000-0000-0000-000000000002', '00000000-0000-0000-0000-0000000054aa', 'psp', 'card', 20000, 'EUR',
+        '2025-09-21', 'unmatched');
+insert into public.payment_match_candidate (payment_id, rank, organization_id, account_id, rule)
+values ('54e10000-0000-0000-0000-000000000002', 1, '00000000-0000-0000-0000-0000000054aa', pg_temp.f('02'), 'R4');
+select is((select array_agg(distinct account_id order by account_id) from private.engine_summary_dirty),
+  array[pg_temp.f('01'), pg_temp.f('02')], 'a candidate marks its file (and its co-debtor''s)');
+delete from private.engine_summary_dirty;
+insert into public.payment (id, organization_id, channel, method, amount_minor, currency, booking_date, status,
+                            account_id, match_method, matched_at)
+values ('54e10000-0000-0000-0000-000000000004', '00000000-0000-0000-0000-0000000054bb', 'psp', 'card', 10000, 'EUR',
+        '2025-09-20', 'matched', pg_temp.f('04'), 'manual', now());
+select is((select count(*)::int from private.engine_summary_dirty), 0,
+  'a servicer without a loan file: its payments mark nothing (the partial index answers first)');
+insert into public.direct_payment (id, organization_id, client_organization_id, portfolio_id, account_id, currency,
+                                   amount_minor, paid_on, evidence_document_id, reason, requested_by)
+values ('54f10000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-0000000054aa', '00000000-0000-0000-0000-0000000054a1',
+        '54200000-0000-0000-0000-0000000000a1', pg_temp.f('01'), 'EUR', 16000, '2025-09-17', pg_temp.doc('01'), 'relevé',
+        '54000000-0000-0000-0000-000000000002');
+select ok(exists (select 1 from private.engine_summary_dirty where account_id = pg_temp.f('01')),
+  'a direct payment requested marks its file');
+update public.direct_payment set status = 'refused', refusal_code = 'more_than_due', decided_at = now()
+where id = '54f10000-0000-0000-0000-000000000001';
+
+-- The settlement of a refused direct payment ---------------------------------------------------------------------
+select matches(pg_temp.err_as('03', $$select public.settle_refused_direct_payment('settle-0001',
+    '54f10000-0000-0000-0000-000000000001', 'non reçu')$$), '^42501 ', 'a collector cannot classify');
+select matches(pg_temp.err_as('02', $$select public.settle_refused_direct_payment('settle-0002',
+    '54f10000-0000-0000-0000-000000000001', '  ')$$), '^23514 direct payment: a reason is required', 'a reason');
+-- the card lists it while it is not classified
+select pg_temp.as_user('02');
+select is(jsonb_array_length(public.account_calc_card(pg_temp.f('01')) -> 'refused_direct_payments'), 1,
+  'the card lists the refused direct payment to classify');
+delete from private.engine_summary_dirty;
+select is(pg_temp.err_as('02', $$select public.settle_refused_direct_payment('settle-0003',
+    '54f10000-0000-0000-0000-000000000001', 'le client confirme n''avoir rien reçu')$$), 'ok', 'ops classify it');
+select ok(exists (select 1 from private.engine_summary_dirty where account_id = pg_temp.f('01')),
+  'a settlement marks its file');
+select matches(pg_temp.err_as('02', $$select public.settle_refused_direct_payment('settle-0004',
+    '54f10000-0000-0000-0000-000000000001', 'encore')$$), '^23514 direct payment: already classified', 'once');
+set local role authenticated;
+select pg_temp.as_user('04');
+select is((select count(*)::int from public.direct_payment_settlement), 1, 'the client''s member reads its file''s');
+select pg_temp.as_user('06');
+select is((select count(*)::int from public.direct_payment_settlement), 0, 'another servicer reads nothing');
+select matches(pg_temp.err($$insert into public.direct_payment_settlement (direct_payment_id, organization_id,
+    client_organization_id, portfolio_id, account_id, reason) values ('54f10000-0000-0000-0000-000000000001',
+    '00000000-0000-0000-0000-0000000054aa', '00000000-0000-0000-0000-0000000054a1', '54200000-0000-0000-0000-0000000000a1',
+    pg_temp.f('01'), 'x')$$), '^42501 ', 'no API write');
+reset role;
+select matches(pg_temp.err($$delete from public.direct_payment_settlement$$), '^(P0001|23514|55000|42501) ',
+  'append-only, even for the service');
+select pg_temp.as_user('02');
+select is((select jsonb_array_length(public.account_calc_card(pg_temp.f('01')) -> 'schedule')
+           || ':' || (public.account_calc_card(pg_temp.f('01')) -> 'schedule' -> 0 ->> 'version')
+           || ':' || jsonb_array_length(public.account_calc_card(pg_temp.f('01')) -> 'refused_direct_payments')),
+  '1:2:0', 'the card gives each loan''s latest schedule, and no refused direct payment once classified');
+
+select * from finish();
+rollback;

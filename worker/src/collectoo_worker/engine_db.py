@@ -45,6 +45,13 @@ The mapping (plan §5):
   current contract terms of the file, the client's CGV clause by invoice issue date (a portfolio's
   own terms before the client's), the claim-policy versions of the most specific scope from its
   first version (the broader scope's before it), the debtor's `public_body`.
+* (M3b-3, plan docs/design/m3b-3-plan.md §4, §5.3, §5.4) each loan's schedule: its latest imported
+  version (`schedule_line`), else, for a file of one loan, the schedule its contract terms rebuild
+  (`engine.schedule.from_terms`; a recorded instalment the rebuild does not give blocks the file,
+  `schedule_mismatch`). The money pending on the files of the packs whose acceleration reads a
+  notice (`private.pack_reads_pending`): one keyed read for the batch (`_pending`). A bank
+  payment's allocations carry the payment, its two dates and the Paris day a « désimputation » took
+  one back (`CashEvent.payment_id`, `booking`, `value`, `undone_on`: the notice readings, brief B2).
 """
 
 from __future__ import annotations
@@ -59,6 +66,7 @@ from zoneinfo import ZoneInfo
 import psycopg
 
 from collectoo_worker import rate_tables
+from collectoo_worker.engine import schedule as sched
 from collectoo_worker.engine.facts import (
     CashEvent,
     ClaimPolicy,
@@ -69,6 +77,8 @@ from collectoo_worker.engine.facts import (
     Hold,
     Item,
     OwnerPeriod,
+    PendingMoney,
+    ScheduleLine,
     payment_day,
 )
 from collectoo_worker.engine.packs import COMPONENTS, Pack, canonical_json, compute_view, sha256
@@ -291,6 +301,11 @@ class _Batch:
         creditor = self._creditor_terms(files, items)
         policies = self._policies(files)
         public_body = self._public_body()
+        reading = [
+            a for a, f in files.items() if pending_reading(None if f[6] is None else str(f[6]))
+        ]
+        schedules = self._schedules(reading, items, terms)
+        pending = self._pending(reading)
         self._legal_dates()
         packs = load_packs(self.conn, {str(r[6]) for r in files.values() if r[6] is not None})
         out: dict[str, Loaded] = {}
@@ -320,6 +335,8 @@ class _Batch:
                     claim_policies=tuple(policies.get(account, ())),
                     owners=tuple(owners.get(account, ())),
                     party_public_body=public_body.get(account),
+                    schedule=tuple(schedules.get(account, ())),
+                    pending=tuple(pending.get(account, ())),
                 )
             else:
                 self.blocks[account].append(Block("servicing_start_missing"))
@@ -473,6 +490,12 @@ class _Batch:
             sums = dict.fromkeys(FAMILIES, 0)
             dated = self._dated(account, es, payments, starts.get(account))
             returned = dated.returned
+            # « désimputer »: the Paris day the allocation was taken back (brief B2)
+            undone = {
+                x.reverses: _paris(x.posted_at)
+                for x in es.values()
+                if x.type == "reversal" and x.reverses and (x.key or "").startswith(UNALLOCATED)
+            }
             for x in es.values():
                 for _item, component, amount in x.lines:
                     if x.day <= self.as_of:
@@ -499,6 +522,7 @@ class _Batch:
                 order = f"{x.posted_at.isoformat()} {x.id}"
                 if x.type == "allocation":
                     policy, designation = plans.get(x.id, (None, None))
+                    paid = payments.get(x.payment_id or "")
                     cash[account].append(
                         CashEvent(
                             x.id,
@@ -511,6 +535,10 @@ class _Batch:
                             order=order,
                             returned_on=returned.get(x.id),
                             policy=policy,
+                            payment_id=x.payment_id,
+                            booking=None if paid is None else paid.booking,
+                            value=None if paid is None else paid.value,
+                            undone_on=undone.get(x.id),
                         )
                     )
                 elif x.type == "netting":
@@ -541,6 +569,135 @@ class _Batch:
             sums["total"] = sum(sums.values())
             ledger[account] = sums
         return cash, deltas, ledger
+
+    def _schedules(
+        self,
+        files: Sequence[str],
+        items: Mapping[str, Sequence[Item]],
+        terms: Mapping[str, Mapping[str, Any]],
+    ) -> dict[str, list[ScheduleLine]]:
+        """Each loan's schedule: its latest imported version, else, for a file of one loan, the one
+        its terms rebuild (plan §4). One keyed read (`schedule_line`'s primary key by file)."""
+        out: dict[str, list[ScheduleLine]] = defaultdict(list)
+        if not files:
+            return out
+        imported: set[tuple[str, str]] = set()
+        for r in self.conn.execute(
+            # keyed whatever the statistics (brief B5): the file's lines by the primary key's
+            # leading column, in a lateral subquery (`offset 0` keeps it one)
+            """select v.id, l.claim_item_id, l.seq, l.due_date, l.capital_minor,
+                      l.interest_minor, l.crd_after_minor, l.insurance_minor
+               from unnest(%s::uuid[]) v (id)
+               cross join lateral (select s.claim_item_id, max(s.schedule_version) as version
+                                   from public.schedule_line s where s.account_id = v.id
+                                   group by s.claim_item_id offset 0) m
+               cross join lateral (select x.claim_item_id, x.seq, x.due_date, x.capital_minor,
+                                          x.interest_minor, x.crd_after_minor, x.insurance_minor
+                                   from public.schedule_line x
+                                   where x.account_id = v.id and x.schedule_version = m.version
+                                     and x.claim_item_id = m.claim_item_id offset 0) l
+               order by v.id, l.claim_item_id, l.seq""",
+            (list(files),),
+        ).fetchall():
+            account, item = str(r[0]), str(r[1])
+            imported.add((account, item))
+            out[account].append(
+                ScheduleLine(item, int(r[2]), r[3], int(r[4]), int(r[5]), int(r[6]), int(r[7]))
+            )
+        for account in files:
+            loans = [i for i in items.get(account, ()) if i.kind == "loan_principal"]
+            if len(loans) != 1 or (account, loans[0].id) in imported:
+                continue  # several loans share the file's terms: only an import tells them apart
+            rebuilt = sched.from_terms(loans[0].id, terms.get(account, {}))
+            if isinstance(rebuilt, list):
+                out[account].extend(rebuilt)
+            elif rebuilt == "schedule_mismatch":
+                self.blocks[account].append(Block("schedule_mismatch", "", loans[0].id))
+        return out
+
+    def _pending(self, files: Sequence[str]) -> dict[str, list[PendingMoney]]:
+        """The money pending on each file (brief B3; plan §5.3), one keyed read for the batch: its
+        payments matched or partially allocated (their unallocated part,
+        `private.payment_positions`; not an overpayment's review), the unmatched ones it is a
+        candidate for, the unallocated rest of a payment held on another file of the same debtor (a
+        borrower or co-borrower of both, the same client and currency), its direct payments
+        requested, and those refused at booking that ops have not classified since
+        (`public.direct_payment_settlement`: « non reçu », or recorded again and booked)."""
+        out: dict[str, list[PendingMoney]] = defaultdict(list)
+        if not files:
+            return out
+        for r in self.conn.execute(
+            # keyed whatever the statistics (brief B5): each table read through its key in a lateral
+            # subquery (`offset 0` keeps it one): the file's own, then its debtor's other files
+            """with f as (select a.id, a.client_organization_id, a.currency
+                          from unnest(%s::uuid[]) v (id)
+                          cross join lateral (select x.id, x.client_organization_id, x.currency
+                                              from public.account x where x.id = v.id offset 0) a),
+               co as (select distinct f.id as file, x.id as other
+                      from f
+                      cross join lateral (select ap.party_id from public.account_party ap
+                                          where ap.account_id = f.id
+                                            and ap.role in ('borrower', 'co_borrower') offset 0) ap
+                      cross join lateral (select bp.account_id from public.account_party bp
+                                          where bp.party_id = ap.party_id
+                                            and bp.role in ('borrower', 'co_borrower')
+                                            and bp.account_id <> f.id offset 0) bp
+                      cross join lateral (select y.id from public.account y
+                                          where y.id = bp.account_id
+                                            and y.client_organization_id = f.client_organization_id
+                                            and y.currency = f.currency offset 0) x),
+               held as (select f.id as file, p.id, p.account_id, p.status, p.booking_date,
+                               p.value_date
+                        from f
+                        cross join lateral (select q.id, q.account_id, q.status, q.booking_date,
+                                                   q.value_date
+                                            from public.payment q
+                                            where q.account_id = f.id
+                                              and q.status in ('matched', 'partially_allocated')
+                                              and q.review_reason is distinct from 'overpayment'
+                                            offset 0) p
+                        union all
+                        select co.file, p.id, p.account_id, 'held_other_file', p.booking_date,
+                               p.value_date
+                        from co
+                        cross join lateral (select q.id, q.account_id, q.booking_date, q.value_date
+                                            from public.payment q
+                                            where q.account_id = co.other
+                                              and q.status in ('matched', 'partially_allocated')
+                                              and q.review_reason is distinct from 'overpayment'
+                                            offset 0) p)
+               select h.file, h.id, h.status, pos.unallocated_minor, h.booking_date, h.value_date
+               from held h
+               join private.payment_positions(array(select distinct h2.id from held h2)) pos
+                 on pos.payment_id = h.id
+               where pos.unallocated_minor > 0
+               union all
+               select c.account_id, p.id, 'unmatched_candidate', p.amount_minor, p.booking_date,
+                      p.value_date
+               from unnest(%s::uuid[]) v (id)
+               cross join lateral (select m.account_id, m.payment_id
+                                   from public.payment_match_candidate m
+                                   where m.account_id = v.id offset 0) c
+               cross join lateral (select q.id, q.amount_minor, q.booking_date, q.value_date
+                                   from public.payment q
+                                   where q.id = c.payment_id and q.status = 'unmatched' offset 0) p
+               union all
+               select d.account_id, d.id,
+                      case d.status when 'requested' then 'direct_requested'
+                                    else 'direct_refused' end,
+                      d.amount_minor, d.paid_on, null::date
+               from unnest(%s::uuid[]) v (id)
+               cross join lateral (select r.id, r.account_id, r.status, r.amount_minor, r.paid_on
+                                   from public.direct_payment r
+                                   where r.account_id = v.id
+                                     and r.status in ('requested', 'refused') offset 0) d
+               left join lateral (select 1 as settled from public.direct_payment_settlement s
+                                  where s.direct_payment_id = d.id offset 0) s on true
+               where d.status = 'requested' or s.settled is null""",
+            (list(files), list(files), list(files)),
+        ).fetchall():
+            out[str(r[0])].append(PendingMoney(str(r[1]), str(r[2]), int(r[3]), r[4], r[5]))
+        return out
 
     def _events(self) -> dict[str, list[Event]]:
         out: dict[str, list[Event]] = defaultdict(list)
@@ -691,6 +848,12 @@ class _Batch:
             self.blocks[str(r[0])].append(
                 Block("legal_date_missing", ",".join(str(h) for h in (r[1] or ())))
             )
+
+
+def pending_reading(code: str | None) -> bool:
+    """The packs whose acceleration reads a notice, so money pending and their loans' schedules
+    (= `private.pack_reads_pending`, a test compares them): the loan packs."""
+    return code is not None and code.startswith(("professional_loan.", "consumer_instalment_loan."))
 
 
 def _terms_for(

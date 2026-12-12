@@ -102,6 +102,24 @@ calcul ». It posts nothing (posting is M3c-1).
 | Allocation | interest first, then principal | C. civ. 1343-1; OQ-7 |
 | Prescription (indicative) | two years from the earlier of the invoice's issue and due dates, interrupted by an acknowledgement or a court claim; **and** one year from the due date for the sums due for an operator's electronic communications services, interrupted only by a court claim. A fact known only from the seller's tape never interrupts either | C. conso L218-2; Cass. 1re civ. 19 mai 2021 (OQ-104); C. postes et comm. électr. L34-2 al. 2 (OQ-105); C. civ. 2231, 2240-2242 |
 
+### 3.5 Professional loan pack (M3b-3 — TO VALIDATE)
+
+`worker/rule_packs/professional_loan.professional_credit/2016-10-01.r1.yaml`, applying by contract date from 2016-10-01
+(earlier contracts keep the old law, ord. 2016-131 art. 9: hors calcul). Not validated: every figure it gives is
+« Calcul indicatif », never a balance owed. Texts read on 2026-12-12 (plan `docs/design/m3b-3-plan.md` §1).
+
+| Rule | As built | Text |
+|---|---|---|
+| Schedule | imported by ops from the contract's table (a whole table, a document of the file), else rebuilt from the terms (capital lent, rate, term, first due date; monthly, no deferral): French constant instalments, interest = capital remaining × rate / 12 rounded per period, the last adjusted; a recorded instalment the rebuild does not give blocks the file; no schedule: « tableau d'amortissement manquant » | design §8.3; ROADMAP M3-07 |
+| Before the acceleration | the schedule's contract interest falls due at each instalment; the capital not yet due is held (no payment imputes it) | C. civ. 1343-1; design §2.2 #17 |
+| The acceleration | counted only after a notice recorded with its document, received, stating a delay that expired before it, left without effect: the arrears due at its receipt still unpaid at the end of its last day (a partial payment does not regularise); a later notice whose delay had not expired on its date defeats it; an input the file does not date (a payment's two bank dates around the last day, money not yet allocated, a payment taken back, the seller's payments before our start) is read both ways — when the readings differ, « déchéance du terme indéterminée » (blocked, what decides named); all paid: not counted, « à vérifier » | Cass. 1re civ. 3 juin 2015, 14-15.655; Cass. 1re civ. 23 juin 1993, 91-14.472; CA Angers 16 juin 2026, 21/01605; OQ-62, OQ-101, OQ-106, OQ-108 |
+| Late interest | from the day after the acceleration, at the contract's late rate or its rate plus the late margin, on the capital and the capitalised interest; without a late clause, legal interest from a received notice | C. civ. 1343-1, 1231-6 |
+| Contractual indemnity | once per loan at its acceleration, the clause's percent of principal and échu contract interest, after a notice | C. civ. 1231-5 al. 1, 5 |
+| Capitalisation | only with the contract's clause (« non » or absent: none, said on the card), a whole year after the late interest's first day, then yearly; never after an opening | C. civ. 1343-2; C. com. L622-28; OQ-63 |
+| Opening judgment | sauvegarde or redressement, a loan of a year or more: the contract rate keeps running on the capital, the margin and capitalisation stop; under a year: everything stops; liquidation: hors calcul | C. com. L622-28, L641-3; OQ-58 |
+| Prescription (indicative) | five years from the earlier of the first unpaid instalment and the acceleration, interrupted by an acknowledgement or a court claim | C. com. L110-4 I; C. civ. 2224, 2231, 2240–2242; OQ-107 |
+| Hors calcul | a judgment; a variable or actuarial rate; liquidation | C. civ. 1231-7; design §1 |
+
 ## 4. Rate tables (M3a-1: loaded from the texts, one value per source)
 
 Source of truth: `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` — one entry per value with its source title, URL, verbatim quote, publication date where the Journal officiel notice was opened, and the day it was read (2026-11-29). `make rates` generates the rows of `public.rate_value` (migration `20261205090000_rates.sql`; CI fails on any difference). The tables below are rendered from those files. The engine reads them through `RateBook` (`collectoo_worker.engine.rates`) or its SQL twin `private.rate_at`, in integer micro-percent: a day's rate is the value of its semester; a semester with no row is `Missing`, never guessed nor derived (ADR-0015 « Rates »; design §6).
@@ -327,7 +345,12 @@ F1 above*)
 6. Late interest on #39 between 2025-09-10 and 2025-09-30: not included (contract-dependent).
 
 **Statement at 2026-10-31: 19 560.47 + 68.46 + 981.45 + 1 408.35 + 119.61 + 9.03 = 22 147.37 € — TO VALIDATE** (*as built,
-M3a-4: reproduced as written; 22 143,22 € under D1 — finding F2 above*)
+M3a-4: reproduced as written; 22 143,22 € under D1 — finding F2 above.* *M3b-3: on the committed pack
+`professional_loan.professional_credit` 2016-10-01 r1, the same figures through the pure path (golden cases
+`pack-example-2.d1`, `pack-example-2.as-written`) and through the database (the loan's terms with the capital lent
+rebuild the schedule, whose #38 and #39 equal the extract above to the cent; an imported table gives the same: 
+`test_professional_loan_integration.py`); the notice (received 2025-09-15, 8 days) was left without effect, #39 unpaid
+on 2025-09-23; prescription 10/09/2030 (OQ-107).*)
 
 ### Example 3 — B2B invoice
 

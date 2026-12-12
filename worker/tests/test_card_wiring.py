@@ -42,7 +42,18 @@ _BORN = re.compile(
 #: the provisional rate gap (replay `_rate`), a stream stop's note (replay `_stops`), the hors
 #: calcul causes that are no event (rules.hors_calcul: `public_body`, `rate_type`; the events' are
 #: read from the committed packs and UNIVERSAL_HORS_CALCUL).
-_BY_HAND = {"rate_missing", "stopped", "public_body", "rate_type"}
+_BY_HAND = {
+    "rate_missing",
+    "stopped",
+    "public_body",
+    "rate_type",
+    # M3b-3: an acceleration's outcome (replay `_acceleration_status`), a move's note (readings,
+    # through
+    # `out.notes`), a term recorded « non » (`code = "term_false" if … else "term_missing"`)
+    "acceleration_undetermined",
+    "payment_moved",
+    "term_false",
+}
 #: Never on a row: a stream not yet started is no reason (replay `_stream` skips it).
 _NOT_WRITTEN = {"not_started"}
 
@@ -130,6 +141,19 @@ CASES = (
     "b2b_invoice/no-clause-before-ecb",
     "b2b_invoice/cgv-below-floor",
     "b2b_invoice/flat-indemnity-dispute",
+    # M3b-3: the professional loan's reasons and notes
+    "professional_loan/pack-notice-none",
+    "professional_loan/pack-notice-not-expired",
+    "professional_loan/pack-later-notice",
+    "professional_loan/pack-regularised",
+    "professional_loan/pack-pending-matched",
+    "professional_loan/pack-pending-direct-refused",
+    "professional_loan/pack-taken-back-reallocated",
+    "professional_loan/pack-moves-beyond-three",
+    "professional_loan/pack-two-loans-pending",
+    "professional_loan/pack-capitalisation-clause-false",
+    "professional_loan/pack-capitalisation-clause-absent",
+    "professional_loan/pack-l622-28-short-loan",
 )
 
 
@@ -161,3 +185,53 @@ def test_the_fixture_holds_each_notice_reason_as_a_note_and_a_blocked_row() -> N
         assert rows[case]["status"] == "ok"
         assert code in {n["code"] for n in rows[case]["notes"]}
     assert rows["example-3.d1+legal_date_missing"]["status"] == "blocked"
+
+
+def _returns(function: str, path: Path) -> set[str]:
+    """The string causes a function returns (`return "x"` or `return f"x:…"`)."""
+    text = path.read_text(encoding="utf-8")
+    body = text[text.index(f"def {function}(") :]
+    body = body[: body.index("\ndef ", 1)]
+    return set(re.findall(r'return f?"([a-z_]+)', body))
+
+
+def test_every_acceleration_cause_and_reading_token_is_worded_on_the_card() -> None:
+    """M3b-3 (brief B6): `acceleration_not_justified` carries the rule's named cause and
+    `acceleration_undetermined` the tokens of what decides; each is worded in `card.ts`
+    (`accelerationCause`, `readingToken`) and listed there (ACCELERATION_CAUSES, READING_TOKENS): a
+    cause added on one side only fails."""
+    causes = _returns("acceleration_cause", SRC / "engine" / "rules.py")
+    assert causes == {
+        "no_notice",
+        "notice_not_found",
+        "notice_from_tape",
+        "other_loan",
+        "no_receipt",
+        "notice_without_delay",
+        "notice_delay_zero",
+        "delay_not_expired",
+    }
+    readings_src = (SRC / "engine" / "readings.py").read_text(encoding="utf-8")
+    tokens = set(re.findall(r'f?"([a-z_]+):\{', readings_src)) | set(
+        re.findall(r'detail=f?"([a-z_]+)', readings_src)
+    )
+    tokens |= set(
+        re.findall(r'detail="([a-z_]+)"', (SRC / "engine" / "replay.py").read_text("utf-8"))
+    )
+    tokens |= {"before_servicing_start"}  # readings.combine's f-string
+    tokens -= {"pending"}  # `pending:<id>:<date>`: a reading's own cash id, never a token
+    text = CARD.read_text(encoding="utf-8")
+
+    def listed(name: str) -> set[str]:
+        body = text[text.index(f"export const {name}") :]
+        return set(re.findall(r'"([a-z_]+)"', body[: body.index("] as const")]))
+
+    def worded(function: str) -> set[str]:
+        body = text[text.index(f"export function {function}") :]
+        body = body[: body.index("\n}\n")]
+        return set(re.findall(r'case "([a-z_]+)":', body))
+
+    assert listed("ACCELERATION_CAUSES") == causes == worded("accelerationCause")
+    assert tokens <= listed("READING_TOKENS") == worded("readingToken"), tokens - worded(
+        "readingToken"
+    )

@@ -898,3 +898,40 @@ cases:
     base: b2c
     replace: [["    period: P2Y\n", "    period: P5Y\n"]]
     expect: {code: statutory_constant, path: "limitation[0].period", reason: "se prescrit par deux ans"}
+  # -- M3b-3 (plan docs/design/m3b-3-plan.md §3): a loan pack's acceleration and L622-28's loan exception ----------------
+  # Cass. 1re civ. 3 juin 2015 « […] sans la délivrance d'une mise en demeure restée sans effet, précisant le délai dont
+  # dispose le débiteur pour y faire obstacle […] »: a loan pack's acceleration reads a notice with its delay (OQ-101)
+  - id: r10_loan_acceleration_without_its_notice
+    rule: 10
+    base: pro
+    replace: [["requires: {notice_event: formal_notice, with: regularisation_days, expired_before: acceleration}, ", ""]]
+    expect: {code: acceleration_notice_required, path: "streams[1].start", reason: "3 juin 2015"}
+  # C. com. L622-28: « … à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou
+  # supérieure à un an … » — the contract's interest, never in liquidation (L641-3: the first sentence only)
+  - id: r06_loan_keep_in_liquidation
+    rule: 6
+    base: pro
+    replace: [["keep_if: {kinds: [sauvegarde, redressement], loan_term_ge: P1Y}", "keep_if: {kinds: [sauvegarde, redressement, liquidation], loan_term_ge: P1Y}"]]
+    expect: {code: opening_keep_scope, path: "streams[1].stop[0].keep_if.kinds", reason: "L641-3"}
+  - id: r06_loan_keep_with_the_margin
+    rule: 6
+    base: pro
+    replace: [["keep_rate: {term: contract_terms.contract_rate_percent}", "keep_rate: {term: contract_terms.contract_rate_percent, plus_term_pp: contract_terms.late_margin_pp}"]]
+    expect: {code: opening_keep_scope, path: "streams[1].stop[0].keep_rate", reason: "margin"}
+  - id: r06_loan_keep_from_two_years
+    rule: 6
+    base: pro
+    replace: [["loan_term_ge: P1Y}", "loan_term_ge: P2Y}"]]
+    expect: {code: opening_keep_scope, path: "streams[1].stop[0].keep_if.loan_term_ge", reason: "un an"}
+  - id: r06_loan_liquidation_not_hors_calcul
+    rule: 6
+    base: pro
+    replace: [["{event: collective_proceeding_opened, kind: liquidation, ref: l641_3}, ", ""]]
+    expect: {code: liquidation_hors_calcul, path: "hors_calcul_if", reason: "L641-3"}
+  # design §2.2 #17: « before acceleration, capital not yet due is not passed to the waterfall (held for ops) »
+  - id: r08_loan_capital_not_yet_due_not_held
+    rule: 8
+    base: pro
+    replace: [["  not_yet_due_capital: held_until_acceleration\n", ""]]
+    expect: {code: not_yet_due_capital, path: "allocation", reason: "§2.2 #17"}
+

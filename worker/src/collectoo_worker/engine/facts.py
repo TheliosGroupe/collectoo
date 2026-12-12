@@ -77,6 +77,14 @@ class CashEvent:
     lines: tuple[tuple[str, str, int], ...] = ()
     policy: Mapping[str, Any] | None = None  # the policy stored with a restated allocation
     allocated_minor: int | None = None
+    # M3b-3 (brief B2): the bank payment an allocation comes from (its moves between loans), its two
+    # dates (an acceleration's delay reads both: Cass. 1re civ. 23 juin 1993; OQ-62), and the Paris
+    # day it was taken back (« désimputer »: the allocation is then live no day, `returned_on` its
+    # own date)
+    payment_id: str | None = None
+    booking: Day | None = None
+    value: Day | None = None
+    undone_on: Day | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -148,6 +156,42 @@ class ScheduleLine:
     insurance_minor: int = 0
 
 
+#: Money linked to the file but not yet allocated (M3b-3, brief B3; plan docs/design/m3b-3-plan.md
+#: §5.3), by state: a payment matched or partially allocated on the file (not for an overpayment's
+#: review), unmatched with the file among its candidates, the unallocated rest of a payment held on
+#: another file of the same debtor; a direct payment requested, or refused at booking and not
+#: settled since. Refunds pending, refunded or returned money is rejected, never pending.
+PENDING_STATES = frozenset(
+    {
+        "matched",
+        "partially_allocated",
+        "unmatched_candidate",
+        "held_other_file",
+        "direct_requested",
+        "direct_refused",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class PendingMoney:
+    """Money pending on the file (`PENDING_STATES`): what may still pay it, read by the packs whose
+    acceleration reads a notice — at both its dates (a direct payment's one date: the day the
+    client's statement gives), and as rejected. It is in no figure."""
+
+    id: str
+    state: str
+    amount_minor: int
+    booking: date
+    value: Day | None = None
+
+    def days(self) -> tuple[date, ...]:
+        """Its distinct dates, the earlier first."""
+        if self.value is None or self.value == self.booking:
+            return (self.booking,)
+        return tuple(sorted((self.booking, self.value)))
+
+
 @dataclass(frozen=True, slots=True)
 class Facts:
     account_id: str
@@ -169,6 +213,7 @@ class Facts:
     servicing_end: date | None = None
     party_public_body: bool | None = None
     allocation_policy: Mapping[str, Any] | None = None
+    pending: tuple[PendingMoney, ...] = ()
 
 
 #: Events about the debtor, not about one claim: an opening judgment stops the interest « de toutes
@@ -200,6 +245,9 @@ def check(facts: Facts) -> None:
     starts = [o.start for o in facts.owners]
     if len(set(starts)) != len(starts):
         raise ValueError("two owner periods from the same day")
+    for p in facts.pending:
+        if p.state not in PENDING_STATES or p.amount_minor <= 0:
+            raise ValueError(f"money pending {p.id}: a state of PENDING_STATES and an amount > 0")
 
 
 def live_events(events: Iterable[Event]) -> list[Event]:

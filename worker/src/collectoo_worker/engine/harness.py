@@ -55,6 +55,7 @@ _INPUTS = {
     "close_dates",
     "rates",
     "allocation_policy",
+    "pending",
 }
 _EXPECTED = {
     "lines",
@@ -351,6 +352,7 @@ def parse_case(doc: Any, *, name: str, claim_type: str) -> Case:
         schedule=_schedule(r, inp.get("schedule")),
         close_dates=tuple(r.day(d, "inputs.close_dates") for d in inp.get("close_dates") or ()),
         allocation_policy=inp.get("allocation_policy"),
+        pending=r.many(inp.get("pending"), "inputs.pending", lambda x, w: _pending(r, x, w)),
     )
     expected = r.keys(top.get("expected"), "expected", _EXPECTED)
     _check_expected(r, expected)
@@ -446,6 +448,8 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
             "returned_on",
             "lines",
             "allocated",
+            "payment",
+            "undone_on",
         },
         ["id", "date", "amount"],
     )
@@ -463,16 +467,40 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
         for y in x.get("lines") or ()
     )
     allocated = x.get("allocated")
+    booking = r.day(x.get("date"), f"{w}.date")
+    day = f.payment_day(booking, value)
+    # M3b-3 (brief B2): a payment taken back (« désimputé ») on `undone_on` is live no day, as
+    # engine_db's loader reads it; `payment` groups the allocations of one bank payment (its moves)
+    undone = r.opt_day(x.get("undone_on"), f"{w}.undone_on")
+    returned = r.opt_day(x.get("returned_on"), f"{w}.returned_on")
     return f.CashEvent(
         str(x.get("id")),
-        f.payment_day(r.day(x.get("date"), f"{w}.date"), value),
+        day,
         r.euros(x.get("amount"), f"{w}.amount"),
         kind=kind,
         designation=tuple(x.get("designation") or ()),
         order=str(x.get("order", "")),
-        returned_on=r.opt_day(x.get("returned_on"), f"{w}.returned_on"),
+        returned_on=day if undone is not None else returned,
         lines=lines,
         allocated_minor=None if allocated is None else r.euros(allocated, f"{w}.allocated"),
+        payment_id=None if x.get("payment") is None else str(x.get("payment")),
+        booking=booking if kind == "payment" else None,
+        value=value,
+        undone_on=undone,
+    )
+
+
+def _pending(r: _Reader, x: Mapping[str, Any], w: str) -> f.PendingMoney:
+    """Money pending on the file (M3b-3, brief B3): its state, amount and dates."""
+    r.keys(x, w, {"id", "state", "amount", "date", "value_date"}, ["id", "state", "amount", "date"])
+    if x.get("state") not in f.PENDING_STATES:
+        r.fail(f"{w}.state", f"one of {sorted(f.PENDING_STATES)}")
+    return f.PendingMoney(
+        str(x.get("id")),
+        str(x.get("state")),
+        r.euros(x.get("amount"), f"{w}.amount"),
+        r.day(x.get("date"), f"{w}.date"),
+        r.opt_day(x.get("value_date"), f"{w}.value_date"),
     )
 
 
@@ -513,7 +541,8 @@ _ENTRY_KEYS: Mapping[str, tuple[set[str], list[str]]] = {
     ),
     "capitalisations": ({"item", "date", "amount", "moves"}, ["item", "date", "amount"]),
     "allocations": ({"cash", "lines", "remainder"}, ["cash", "lines"]),
-    "statuses": ({"state", "reason", "item", "component", "since"}, ["state", "reason"]),
+    # `detail` (M3b-3): compared when given (an acceleration's cause, what decides a reading)
+    "statuses": ({"state", "reason", "item", "component", "since", "detail"}, ["state", "reason"]),
     # M3b-1 (ADR-0015 « Left open », ENG-8): what the page shows without blocking (below the CGV
     # floor, a charge held, barred or seller-included, a tape event ignored, a stream stopped)
     "notes": ({"code", "item", "component", "date", "detail"}, ["code"]),
@@ -733,15 +762,23 @@ def _statuses(want: Sequence[Mapping[str, Any]], result: Replay) -> list[str]:
         return " ".join(str(p) for p in k if p)
 
     wanted = {
-        (x["state"], x["reason"], x.get("item"), x.get("component")): x.get("since") for x in want
+        (x["state"], x["reason"], x.get("item"), x.get("component")): (
+            x.get("since"),
+            x.get("detail"),
+        )
+        for x in want
     }
-    got = {(s.state, s.reason, s.item_id, s.component): s.since for s in result.statuses}
+    got = {
+        (s.state, s.reason, s.item_id, s.component): (s.since, s.detail) for s in result.statuses
+    }
     out = [f"statut attendu {label(k)} : absent" for k in sorted(set(wanted) - set(got), key=str)]
     out += [f"statut inattendu {label(k)}" for k in sorted(set(got) - set(wanted), key=str)]
     for k in sorted(set(wanted) & set(got), key=str):
-        since = wanted[k]
-        if since is not None and _day(since) != got[k]:
-            out.append(f"statut {label(k)} : depuis {since} attendu, obtenu {got[k]}")
+        since, detail = wanted[k]
+        if since is not None and _day(since) != got[k][0]:
+            out.append(f"statut {label(k)} : depuis {since} attendu, obtenu {got[k][0]}")
+        if detail is not None and str(detail) != got[k][1]:
+            out.append(f"statut {label(k)} : « {detail} » attendu, obtenu « {got[k][1]} »")
     return out
 
 

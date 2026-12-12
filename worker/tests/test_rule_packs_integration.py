@@ -35,9 +35,14 @@ def _fixtures() -> list[packs.Pack]:
 
 
 #: The committed packs whose versions the fixtures are named as: M3b-1's b2b_invoice.commercial_b2b
-#: 2019-04-26 r1 (migration 20261208090100) and M3b-2's b2c_invoice.consumer_b2c 2016-10-01 r1
-#: (migration 20261209090100).
-COMMITTED = ["b2b_invoice.commercial_b2b", "b2c_invoice.consumer_b2c"]
+#: 2019-04-26 r1 (migration 20261208090100), M3b-2's b2c_invoice.consumer_b2c 2016-10-01 r1
+#: (migration 20261209090100) and M3b-3's professional_loan.professional_credit 2016-10-01 r1
+#: (migration 20261211090100).
+COMMITTED = [
+    "b2b_invoice.commercial_b2b",
+    "b2c_invoice.consumer_b2c",
+    "professional_loan.professional_credit",
+]
 
 
 def _set_aside_committed(conn: psycopg.Connection[Any]) -> None:

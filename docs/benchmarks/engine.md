@@ -224,3 +224,64 @@ shown; nothing in the nightly calls it.
 The pure replay benchmark (`make bench-engine`), run while the pgTAP suite and another session's tests used the VM:
 200-invoice B2B file median 159.8 ms (p99 185.6 ms), mixed small files 0.80 ms per file — not comparable with the
 2026-11-30 figures above (an idle VM); the nightly's measure above is the one that bounds the summary.
+
+## M3b-3 schedules + professional loan (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed paths:
+
+- **The nightly** (`engine.summary`): for a loan file, the loader rebuilds its schedule from the terms (or reads the
+  imported one, `_Batch._schedules`) and reads its money pending (`_Batch._pending`, loan packs only); the replay reads
+  each acceleration's notice through probe replays (one per reading of the undated inputs, at most 3³).
+- **Statement import, matching, allocation, direct payments**: statement triggers on `payment` (insert; update of its
+  status, file, review reason, amount or dates), `payment_match_candidate` (insert, delete), `direct_payment` (insert,
+  update) and `direct_payment_settlement` mark the files that read money pending (`private.engine_mark_pending_files`:
+  one probe of `account_pending_reading_idx` per servicer, so an invoice servicer stops there).
+
+Every new read is keyed whatever the statistics (brief B5): each table through its key in a lateral subquery (`offset
+0`), pinned by `worker/tests/test_pending_reads_integration.py` (10,000 other files planted with their borrowers, two
+matched payments, an unmatched one proposed to them and a schedule each, every table analysed; a chunk of 500 loan
+files read: no plan node handles more than 4,000 rows of a planted table, eight a file). The first version of these reads — the
+pushed one, `= any(array)` joins — failed it: sequential scans of `payment` (20,501 and 30,500 rows), `account_party`
+and `payment_match_candidate`, a hash of each.
+
+| Run (2026-12-12) | Result | Budget |
+|---|---|---|
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 20:01) | **34.6 s** (marking 0.29 s, 27 messages), second 29.9 s; 50,000 « ok » | 300 s |
+| 50k professional loans' nightly, first reads (`test_professional_loan_scale_integration.py`, 20:45) | **113.9 s** (marking 0.35 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, keyed reads (22:04) | **135.8 s** (marking 0.32 s); the same checks | 300 s |
+| 50k statement import (`test_statement_scale_integration.py`) | import job 25.3 s (parse 4.6 s, ingest 8.1 s); again 7.9 s | 240 s |
+| 50k credits imported and matched (`test_matching_scale_integration.py`) | 43.1 s (apply 15.6 s) | — |
+| 50k allocation (`test_allocation_scale_integration.py`), see below | 74.2–92.3 s (five runs) | 240 s |
+
+The loans' nightly is about three times the B2B one per file: 60 schedule lines rebuilt per loan, and each file's
+acceleration read through a probe replay of its delay (two for the tenth of files with money pending). The world of
+the loan run posts one opening per file (`private.ledger_post`, about 13 ms each: 673 s for 50,000); CI's `scale` job
+runs it with `LOAN_FILES=10000` to stay within its 45 minutes, the 50k figures above being the benchmark.
+
+**The allocation and the payment triggers.** Posts ran 11–15 s a 10k chunk on this VM today, against 8–9 s on
+2026-11-30 (the same base load: the VM is shared). Three runs on fresh resets within fifteen minutes, the same test:
+
+| Run | Allocated in | Post per 10k chunk |
+|---|---|---|
+| A — the payment triggers, the first marking helper (20:51) | 87.5 s | 11.8–15.5 s |
+| B — the payment triggers switched off (20:55) | 80.0 s | 11.6–12.6 s |
+| A' — the payment triggers, the keyed marking helper (21:00) | **74.2 s** | 11.2–11.7 s |
+| A'' — the keyed helper again, after the 50k loans' run (22:09) | 84.3 s | 12.2–13.9 s |
+
+With the keyed helper the triggers cost nothing measurable: A' and A'' (74.2 s, 84.3 s) bracket B (80.0 s), within the
+VM's spread that hour; the first helper's hash of `account_party` may account for A's slower chunks.
+
+The two loans' nightlies differ by the VM's load, not by the reads: on the 50k loan world, one chunk of 2,000 files
+(`auto_explain`, analyze, rows handled per node; 50,250 `account_party` rows, 5,000 payments), the keyed reads take
+49 ms (money pending, 182 rows) and 17 ms (schedules) a chunk — under 2 s of the nightly's 25 chunks:
+
+- money pending: `account` by `account_ledger_key` (2,000 loops, one row each), `payment` by `payment_account_idx`,
+  `account_party` by its primary key and by `account_party_party_idx` (2,000 loops each), `payment_match_candidate`
+  by `payment_match_candidate_account_idx`, `direct_payment` by `direct_payment_account_idx`; no sequential scan;
+- schedules: `schedule_line` by its primary key's leading column (2,000 loops); no sequential scan;
+- the marking helper (181 ms for 2,000 files, not on the nightly's path): `account` and `account_party` by key (2,000
+  loops each). Its first question, « has this servicer a file of a pending-reading pack? », was a sequential scan
+  « limit 1 » of `account` there (251 rows: nearly every file is a loan); for an invoice servicer the same plan would
+  read every servicer's files. The helper now runs with sequential scans off, and the keyed-read test asks the
+  question for an invoice servicer beside 10,500 loans (one probe of `account_pending_reading_idx`; with sequential
+  scans back on, the same test fails on a sequential scan of 11,250 accounts).

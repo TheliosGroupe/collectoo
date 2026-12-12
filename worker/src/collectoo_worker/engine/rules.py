@@ -104,23 +104,85 @@ def acceleration_requires(content: Mapping[str, Any]) -> Mapping[str, Any] | Non
     return None
 
 
+def delay_last_day(notice: Event, requires: Mapping[str, Any]) -> date | None:
+    """The last day of a notice's delay: its receipt plus its regularisation days (None: no receipt
+    or no delay; a notice without a recorded receipt starts no delay, brief B2)."""
+    days = notice.details.get(requires["with"])
+    receipt = received_on(notice)
+    if days is None or receipt is None:
+        return None
+    return receipt + timedelta(days=int(days))
+
+
+def acceleration_cause(  # noqa: PLR0911 - one cause per condition, in the order ops read them
+    acceleration: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any],
+    item_id: str | None = None,
+) -> str | None:
+    """Why the notice an acceleration rests on does not justify it (M3b-3, brief B2; plan
+    docs/design/m3b-3-plan.md §5.2), None when it does: « […] une mise en demeure restée sans
+    effet, précisant le délai dont dispose le débiteur pour y faire obstacle […] » (Cass. 1re civ.
+    3 juin 2015). The acceleration names its notice (`no_notice`), a live notice of the file
+    (`notice_not_found`: `events` are the live ones), recorded with its document
+    (`notice_from_tape`), of this loan (`other_loan`), received (`no_receipt`), with a delay
+    (`notice_without_delay`, `notice_delay_zero`), expired before the acceleration
+    (`delay_not_expired:<received>:<last day>`). A later notice of the loan received after it, with
+    a delay that had not expired on the acceleration's date (received after the acceleration
+    included), defeats it the same way, with its own dates (CA Angers 16 juin 2026; OQ-106)."""
+    notice_id = acceleration.details.get("notice_event_id")
+    if notice_id is None:
+        return "no_notice"
+    found = [e for e in events if e.id == notice_id and e.kind == requires["notice_event"]]
+    if not found:
+        return "notice_not_found"
+    notice = found[0]
+    if notice.source == "tape":
+        return "notice_from_tape"
+    if item_id is not None and not concerns(notice, item_id):
+        return "other_loan"
+    receipt = received_on(notice)
+    if receipt is None:
+        return "no_receipt"
+    days = notice.details.get(requires["with"])
+    if days is None:
+        return "notice_without_delay"
+    if int(days) == 0:
+        return "notice_delay_zero"
+    last = receipt + timedelta(days=int(days))
+    if last >= acceleration.date:
+        return f"delay_not_expired:{receipt.isoformat()}:{last.isoformat()}"
+    for later in sorted(
+        (
+            e
+            for e in events
+            if e.kind == requires["notice_event"]
+            and e.id != notice.id
+            and e.source != "tape"
+            and (item_id is None or concerns(e, item_id))
+        ),
+        key=lambda e: (received_on(e) or date.max, e.id),
+    ):
+        got = received_on(later)
+        if got is None or got <= receipt or later.details.get(requires["with"]) is None:
+            continue
+        end = got + timedelta(days=int(later.details[requires["with"]]))
+        if end >= acceleration.date:
+            return f"delay_not_expired:{got.isoformat()}:{end.isoformat()}"
+    return None
+
+
 def effective(
-    acceleration: Event, events: Sequence[Event], requires: Mapping[str, Any] | None
+    acceleration: Event,
+    events: Sequence[Event],
+    requires: Mapping[str, Any] | None,
+    item_id: str | None = None,
 ) -> bool:
     if acceleration.source == "tape":
         return False
     if requires is None:
         return True
-    notice_id = acceleration.details.get("notice_event_id")
-    notices = [e for e in events if e.id == notice_id and e.kind == requires["notice_event"]]
-    if not notices or notices[0].source == "tape":
-        return False
-    notice = notices[0]
-    days = notice.details.get(requires["with"])
-    receipt = received_on(notice)
-    if days is None or receipt is None:
-        return False
-    return receipt + timedelta(days=int(days)) < acceleration.date
+    return acceleration_cause(acceleration, events, requires, item_id) is None
 
 
 def acceleration(
@@ -130,7 +192,7 @@ def acceleration(
     recorded = of_kind(events, "acceleration", item_id)
     if not recorded:
         return Blocked("not_started")
-    ok = [e for e in recorded if effective(e, events, requires)]
+    ok = [e for e in recorded if effective(e, events, requires, item_id)]
     if ok:
         return ok[0]
     if any(e.source != "tape" for e in recorded):
@@ -435,7 +497,12 @@ def input_faults(
 # -- the pack version (design §7.1) ----------------------------------------------------------------
 
 
-def select_version(
+def _covers_from(pack: Pack) -> date | None:
+    since = pack.content.get("coverage", {}).get("contract_date_from")
+    return None if since is None else _iso(since)
+
+
+def select_version(  # noqa: PLR0912 - one branch per applies_by
     packs: Sequence[Pack], facts: Facts, first: date, through: date
 ) -> Pack | Blocked:
     """The version the file is computed with. Several versions over the period with other rules
@@ -462,6 +529,10 @@ def select_version(
     chosen: list[Pack] = []
     for day in days:
         inforce = [v for v in versions if v.effective_from <= day]
+        if not inforce and by == "contract_date" and _covers_from(versions[0]) is not None:
+            # a contract before the pack's coverage: its first version says it is outside it (hors
+            # calcul `outside_coverage`, M3b-3), never « no pack »
+            inforce = versions[:1]
         if not inforce and by != "accrual_day":
             return Blocked("pack_version_missing")
         chosen.append(inforce[-1] if inforce else versions[0])

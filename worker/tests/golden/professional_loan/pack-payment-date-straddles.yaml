@@ -1,0 +1,41 @@
+# Example 2 where #39 (925,35 €) was paid by a transfer booked 2025-09-25 with value date 2025-09-22: the delay's last
+# day 2025-09-23 falls between its two dates. Credited « au compte du bénéficiaire » once (Cass. 1re civ. 23 juin 1993:
+# « […] en a justement déduit que le paiement était tardif […] »), on which of the bank's two dates no text read says
+# (OQ-62): read at each, it pays in time and late — the acceleration is undetermined, the token naming the payment
+# (brief B2, founder question 19). TO VALIDATE.
+schema: golden-case/1
+case: pack-payment-date-straddles
+status: TO_VALIDATE
+source: "docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: VIR-S, date: 2025-09-25, value_date: 2025-09-22, amount: "925.35"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, detail: "payment_date:2025-09-25:2025-09-22"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, detail: "payment_date:2025-09-25:2025-09-22"}

@@ -175,6 +175,10 @@ export type ErrorCode =
   | "fact_future"
   | "fact_void_reason"
   | "fact_refused"
+  | "fact_notice_after_acceleration"
+  | "schedule_lines"
+  | "schedule_refused"
+  | "settlement_refused"
   | "legal_name_required"
   | "siren_invalid"
   | "address_invalid"
@@ -565,6 +569,13 @@ const ERROR_TEXT: Record<ErrorCode, string> = {
   fact_future: "Un fait n'est jamais daté dans le futur.",
   fact_void_reason: "Indiquez le motif de la correction.",
   fact_refused: "Ce fait ne peut pas être enregistré ou corrigé ainsi : rechargez la page.",
+  fact_notice_after_acceleration:
+    "La mise en demeure choisie est postérieure à la déchéance du terme : une mise en demeure postérieure ne la justifie jamais. Choisissez une mise en demeure reçue avant, ou « Aucune ».",
+  schedule_lines:
+    "Le tableau n'est pas lisible : une ligne par échéance, « n ; date ; capital ; intérêts ; assurance ; capital restant dû », de la première à la dernière (capital restant dû 0).",
+  schedule_refused:
+    "Le tableau n'a pas été importé : il doit être complet (capital restant dû décroissant jusqu'à 0) et la pièce doit être un document du dossier. Rechargez la page si un autre tableau a été importé entre-temps.",
+  settlement_refused: "Ce paiement direct ne peut pas être classé : rechargez la page (il l'a peut-être déjà été).",
   changed_since_read:
     "Les données ont changé depuis leur affichage : rechargez la page et recommencez.",
   legal_name_required:

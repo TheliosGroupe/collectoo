@@ -183,7 +183,7 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
     case "outside_coverage":
       return "période hors du champ du barème";
     case "schedule_missing":
-      return "tableau d'amortissement manquant";
+      return `tableau d'amortissement manquant${of(ref)} : importez celui du contrat ou enregistrez le capital emprunté dans ses conditions`;
     case "not_computable":
       return "calcul impossible";
     case "facts_refused":
@@ -197,7 +197,18 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
     case "acceleration_missing":
       return `déchéance du terme connue du seul fichier du cédant${of(ref)} : à enregistrer avec sa pièce`;
     case "acceleration_not_justified":
-      return `déchéance du terme enregistrée${of(ref)}, non retenue : ses conditions préalables ne sont pas toutes établies dans les faits de calcul`;
+      // M3b-3 (brief B6): the rule's named cause, worded as what ops should do — the same words on every loan pack
+      return detail
+        ? `déchéance du terme${of(ref)} non retenue : ${accelerationCause(detail)}`
+        : `déchéance du terme enregistrée${of(ref)}, non retenue : ses conditions préalables ne sont pas toutes établies dans les faits de calcul`;
+    case "acceleration_undetermined":
+      // M3b-3 (brief B2, B3): the readings of the notice's delay differ; what decides is named
+      return `déchéance du terme${of(ref)} indéterminée : selon la lecture, l'arriéré a été réglé ou non dans le délai de la mise en demeure (${detail
+        .split(",")
+        .map(readingToken)
+        .join(" ; ")}) ; à trancher, rien n'est compté d'elle d'ici là (question ouverte OQ-108)`;
+    case "schedule_mismatch":
+      return `échéance enregistrée dans les conditions du contrat différente de celle du tableau reconstitué${of(ref)} : importez le tableau d'amortissement du contrat`;
     case "contract_date_missing":
       return "date du contrat inconnue (le barème s'applique selon cette date)";
     case "pack_versions_differ":
@@ -206,6 +217,9 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
       return `devise du dossier différente de celle du montant fixé par le barème${of(ref)}`;
     case "surendettement_measures":
       return `mesures de surendettement du ${frDate(r.since ?? "")}`;
+    case "collective_proceeding_opened":
+      // the professional loan's hors calcul (M3b-3): a liquidation (C. com. L641-3, the first sentence of L622-28 only)
+      return `liquidation judiciaire ouverte le ${frDate(r.since ?? "")} (C. com. L641-3) : les intérêts du prêt ne sont plus calculés`;
     case "interest_forfeiture":
       return `déchéance du droit aux intérêts du ${frDate(r.since ?? "")}`;
     case "judicial_delay":
@@ -220,6 +234,91 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
 /** « (F-1) » after a reason about one item; nothing for the file's. */
 function of(ref: string): string {
   return ref ? ` (${ref})` : "";
+}
+
+/** Why the notice an acceleration rests on does not justify it (collectoo_worker.engine.rules.acceleration_cause),
+ * worded as what ops should do (brief B6). */
+export const ACCELERATION_CAUSES = [
+  "no_notice",
+  "notice_not_found",
+  "notice_from_tape",
+  "other_loan",
+  "no_receipt",
+  "notice_without_delay",
+  "notice_delay_zero",
+  "delay_not_expired",
+] as const;
+
+export function accelerationCause(detail: string): string {
+  const [cause, received, last] = detail.split(":");
+  switch (cause) {
+    case "no_notice":
+      return "aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).";
+    case "notice_not_found":
+      return "la mise en demeure rattachée a été annulée ; corrigez la déchéance et rattachez une mise en demeure en vigueur.";
+    case "notice_from_tape":
+      return "la mise en demeure rattachée n'est connue que du fichier du cédant ; enregistrez-la avec sa pièce, puis la déchéance qui la cite.";
+    case "other_loan":
+      return "la mise en demeure rattachée vise un autre prêt ; rattachez celle de ce prêt.";
+    case "no_receipt":
+      return "la mise en demeure rattachée n'a pas de date de réception, sans laquelle aucun délai ne court ; corrigez-la avec sa date de réception.";
+    case "notice_without_delay":
+      return "la mise en demeure rattachée n'indique pas de délai de régularisation ; corrigez-la avec le délai qu'elle laissait.";
+    case "notice_delay_zero":
+      return "la mise en demeure rattachée laisse un délai de 0 jour ; une déchéance n'est retenue qu'après un délai de régularisation resté sans effet.";
+    case "delay_not_expired":
+      return `la mise en demeure reçue le ${frDate(received ?? "")} laissait jusqu'au ${frDate(last ?? "")} pour régulariser ; une déchéance n'est retenue qu'après ce jour : enregistrez-la à une date postérieure (question ouverte OQ-106).`;
+    default:
+      return `${cause}.`;
+  }
+}
+
+const PENDING_STATE: Record<string, string> = {
+  matched: "rapproché, non imputé",
+  partially_allocated: "partiellement imputé",
+  unmatched_candidate: "non rapproché, ce dossier parmi ses candidats",
+  held_other_file: "reste d'un paiement retenu sur un autre dossier du débiteur",
+  direct_requested: "paiement direct en cours de comptabilisation",
+  direct_refused: "paiement direct refusé à la comptabilisation, à classer",
+};
+
+/** What decides an undetermined acceleration (collectoo_worker.engine.readings tokens), one by one. */
+export const READING_TOKENS = [
+  "payment_date",
+  "payment_pending",
+  "payment_taken_back",
+  "before_servicing_start",
+  "payments_beyond_three",
+  "payment_moves_beyond_three",
+  "several_loans_pending",
+  "several_loans_taken_back",
+  "schedule_missing",
+] as const;
+
+export function readingToken(token: string): string {
+  const [kind, a, b] = token.split(":");
+  switch (kind) {
+    case "payment_date":
+      return `paiement comptabilisé le ${frDate(a ?? "")}, valeur le ${frDate(b ?? "")}`;
+    case "payment_pending":
+      return `paiement non imputé du ${frDate(a ?? "")} (${PENDING_STATE[b ?? ""] ?? b})`;
+    case "payment_taken_back":
+      return `paiement du ${frDate(a ?? "")} désimputé`;
+    case "before_servicing_start":
+      return `paiements reçus par le cédant avant la reprise, délai jusqu'au ${frDate(a ?? "")}`;
+    case "payments_beyond_three":
+      return `${a} paiements incertains dans le délai : au-delà de trois, la déchéance n'est pas comptée`;
+    case "payment_moves_beyond_three":
+      return `paiement du ${frDate(a ?? "")} réimputé plus de trois fois : la déchéance n'est pas comptée`;
+    case "several_loans_pending":
+      return "plusieurs prêts au dossier et un paiement non imputé daté dans le délai";
+    case "several_loans_taken_back":
+      return "plusieurs prêts au dossier et un paiement désimputé dans le délai";
+    case "schedule_missing":
+      return "tableau d'amortissement manquant";
+    default:
+      return token;
+  }
 }
 
 export type Chip = { label: string; tone: "ok" | "warn" | "error" | "neutral" };
@@ -275,16 +374,21 @@ export const NOTE_CODES = [
   "term_missing",
   "acceleration_before_servicing_start",
   "payment_value_date",
+  "acceleration_regularised",
+  "payment_pending",
+  "payment_moved",
+  "not_yet_due_capital",
+  "term_false",
 ] as const;
 
 /** A note the page shows without blocking, led by its item's reference. */
-export function noteText(n: Note, refs: Map<string, string>): string {
+export function noteText(n: Note, refs: Map<string, string>, currency = "EUR"): string {
   const ref = itemRef(n.item_id, refs);
-  return `${ref ? `${ref} : ` : ""}${noteSentence(n)}`;
+  return `${ref ? `${ref} : ` : ""}${noteSentence(n, currency)}`;
 }
 
 /** The note's sentence, without its item (cardLines names the items a sentence concerns together). */
-function noteSentence(n: Note): string {
+function noteSentence(n: Note, currency = "EUR"): string {
   const detail = n.detail ?? "";
   switch (n.code) {
     case "below_floor": {
@@ -321,7 +425,24 @@ function noteSentence(n: Note): string {
     case "notice_before_due_date":
       return "intérêts au taux légal non comptés : la mise en demeure enregistrée a été reçue au plus tard le jour de l'échéance de la facture (question ouverte OQ-102).";
     case "term_missing":
-      return `condition du contrat absente ou non remplie (${detail}) : accessoire non compté.`;
+      // brief B6: absent — a term recorded « non » is `term_false`
+      return `${termLabel(detail)} non enregistrée dans les conditions du contrat : ${termConsequence(detail)}`;
+    case "term_false":
+      return `${termLabel(detail)} enregistrée « non » dans les conditions du contrat : ${termConsequence(detail)}`;
+    case "acceleration_regularised":
+      // M3b-3 (brief B2): every reading pays the arrears within the notice's delay
+      return `déchéance du terme non retenue : l'arriéré réclamé par la mise en demeure reçue le ${frDate(detail)} a été réglé au plus tard le ${frDate(n.date ?? "")}, dernier jour de son délai ; le prêt continue selon son tableau. À vérifier (question ouverte OQ-108).`;
+    case "payment_pending":
+      // one sentence for every pending payment (cardLines), refused direct payments included (brief B6)
+      return `paiement non imputé du ${frDate(n.date ?? "")} (${PENDING_STATE[detail] ?? detail}) : n'entre dans aucun montant ci-dessus.`;
+    case "payment_moved":
+      return `paiement du ${frDate(n.date ?? "")} réimputé le ${detail
+        .split(",")
+        .filter((d) => d)
+        .map(frDate)
+        .join(", le ")} : lu tel qu'il est imputé aujourd'hui.`;
+    case "not_yet_due_capital":
+      return `dont capital non échu ${money(detail, currency)} : retenu jusqu'à la déchéance du terme, aucun paiement ne l'impute avant elle.`;
     case "acceleration_before_servicing_start":
       return "déchéance du terme antérieure à la reprise : accessoire non compté.";
     case "payment_value_date":
@@ -333,17 +454,42 @@ function noteSentence(n: Note): string {
   }
 }
 
+/** A term of the contract named for the card (the `requires_term` paths the packs read). */
+const TERM_NAME: Record<string, string> = {
+  "contract_terms.capitalisation_clause": "clause de capitalisation des intérêts",
+  "contract_terms.contractual_indemnity": "clause d'indemnité contractuelle",
+  "contract_terms.statutory_indemnity_clause": "clause d'indemnité légale",
+};
+const termLabel = (path: string) => {
+  const name = TERM_NAME[path] ?? `condition ${path.replace("contract_terms.", "")}`;
+  return name.charAt(0).toUpperCase() + name.slice(1);
+};
+const termConsequence = (path: string) =>
+  path === "contract_terms.capitalisation_clause"
+    ? "pas de capitalisation des intérêts (C. civ. 1343-2 : « … si le contrat l'a prévu … »)."
+    : "accessoire non compté.";
+
 export type CardLines = { reasons: string[]; notes: string[] };
 
 /** What « Solde et calcul » lists under its chip (M3b-2, B6): the reasons after the chip's own, then the notes, each
  * sentence once whatever the number of components it concerns, the items it concerns named together
- * (« F-1, F-2 : … »). */
-export function cardLines(s: Summary, refs: Map<string, string>): CardLines {
+ * (« F-1, F-2 : … »); the payments not yet allocated in one sentence that counts them all, refused direct payments
+ * included (M3b-3, brief B6). */
+export function cardLines(s: Summary, refs: Map<string, string>, currency = "EUR"): CardLines {
   const chip = s.reasons[0] ? reasonText(s.reasons[0], refs) : null;
   const reasons = [...new Set(s.reasons.slice(1).map((r) => reasonText(r, refs)))].filter((t) => t !== chip);
   const items = new Map<string, string[]>();
+  const pending = s.notes.filter((n) => n.code === "payment_pending");
+  if (pending.length > 0) {
+    const each = pending.map((n) => `du ${frDate(n.date ?? "")} (${PENDING_STATE[n.detail ?? ""] ?? n.detail})`);
+    items.set(
+      `${pending.length} paiement${pending.length > 1 ? "s" : ""} non imputé${pending.length > 1 ? "s" : ""} au dossier, ${each.join(", ")} : chacun des paiements non imputés peut changer la déchéance du terme et n'entre dans aucun montant ci-dessus.`,
+      [""],
+    );
+  }
   for (const n of s.notes) {
-    const sentence = noteSentence(n);
+    if (n.code === "payment_pending") continue;
+    const sentence = noteSentence(n, currency);
     const ref = itemRef(n.item_id, refs);
     const list = items.get(sentence) ?? [];
     if (!list.includes(ref)) list.push(ref);
@@ -354,6 +500,18 @@ export function cardLines(s: Summary, refs: Map<string, string>): CardLines {
     return named.length > 0 ? `${named.join(", ")} : ${sentence}` : sentence;
   });
   return { reasons, notes };
+}
+
+/** The packs whose acceleration reads a notice, so money not yet allocated (collectoo_worker.engine_db.pending_reading,
+ * = private.pack_reads_pending): the loan packs. */
+export const isLoanPack = (code: string | null | undefined) =>
+  !!code && (code.startsWith("professional_loan.") || code.startsWith("consumer_instalment_loan."));
+
+/** What the card says of the payments not yet allocated (brief B3; founder question 21 b): an invoice pack reads none;
+ * a loan pack's notes count them (cardLines). */
+export function pendingWords(code: string | null | undefined): string | null {
+  if (!code || isLoanPack(code)) return null;
+  return "Les paiements reçus mais pas encore imputés ne sont pas lus par ce barème : ils comptent une fois imputés.";
 }
 
 // -- « Faits de calcul » -----------------------------------------------------------------------------------------------
@@ -417,8 +575,19 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
     case "formal_notice": {
       const sent = text(fd, "sent_on");
       const method = text(fd, "method");
+      const delay = text(fd, "regularisation_days");
       if (!method || !DATE.test(day) || (sent && (!DATE.test(sent) || sent > day))) return null;
-      return { ...(sent ? { sent_on: sent } : {}), received_on: day, method };
+      // the delay it gave the debtor (M3b-3, B7): a whole number of days, 0 to 365 (public.account_event_details_ok)
+      if (delay && (!/^\d{1,3}$/.test(delay) || Number(delay) > 365)) return null;
+      return { ...(sent ? { sent_on: sent } : {}), received_on: day, method, ...(delay ? { regularisation_days: Number(delay) } : {}) };
+    }
+    case "acceleration": {
+      // B7: on a loan pack, the notice it rests on, chosen (required); « Aucune » records none (the déchéance will
+      // not be counted); an invoice pack's form asks for none
+      if (!fd.has("notice_event_id")) return {};
+      const notice = text(fd, "notice_event_id");
+      if (notice === "none") return {};
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(notice) ? { notice_event_id: notice } : null;
     }
     case "judgment": {
       const court = text(fd, "court");
@@ -445,6 +614,32 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
     default:
       return {};
   }
+}
+
+/** A notice of the file as the fact form offers it (B7): live, recorded with its document. */
+export type NoticeChoice = {
+  id: string;
+  event_date: string;
+  received_on: string | null;
+  sent_on: string | null;
+  regularisation_days: number | null;
+};
+
+/** « reçue le 15/09/2025, délai de 8 jours », « envoyée le 12/09/2025 (réception non enregistrée), sans délai ». */
+export function noticeLabel(n: NoticeChoice): string {
+  const when = n.received_on
+    ? `reçue le ${frDate(n.received_on)}`
+    : `envoyée le ${frDate(n.sent_on ?? n.event_date)} (réception non enregistrée)`;
+  const delay =
+    n.regularisation_days === null ? "sans délai" : `délai de ${n.regularisation_days} jour${n.regularisation_days > 1 ? "s" : ""}`;
+  return `Mise en demeure ${when}, ${delay}`;
+}
+
+/** The notices an acceleration dated `day` may rest on (B7): dated on or before it (public.account_event_guard refuses
+ * a later one); every notice while no date is chosen is never offered — the list starts empty. */
+export function noticeChoices(notices: NoticeChoice[], day: string): NoticeChoice[] {
+  if (!DATE.test(day)) return [];
+  return notices.filter((n) => n.event_date <= day).sort((a, b) => (a.event_date < b.event_date ? 1 : -1));
 }
 
 /** A prescription or forclusion of the file's pack (public.account_calc_card `pack.limitation`): its kind, period
@@ -538,6 +733,7 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
   if (!pack) return "Aucun barème pour ce type de créance : le fait est enregistré, rien n'est calculé.";
   const b2b = pack.code.startsWith("b2b_invoice.");
   const b2c = pack.code.startsWith("b2c_invoice.");
+  const loan = isLoanPack(pack.code);
   const frozen = (why: string) => `Le dossier passe hors calcul à partir du ${frDate(day)} (${why}) : plus rien n'est calculé après cette date. ${again}`;
   switch (kind) {
     case "judgment":
@@ -561,6 +757,13 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
     }
     case "formal_notice":
       if (b2b) return `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`;
+      if (loan) {
+        // M3b-3 (B7): the delay is what a déchéance du terme needs (Cass. 1re civ. 3 juin 2015)
+        const days = details.regularisation_days;
+        return typeof days === "number" && days > 0
+          ? `Délai de régularisation de ${days} jour${days > 1 ? "s" : ""} à partir de la réception : une déchéance du terme n'est retenue qu'après son dernier jour, si l'arriéré n'a pas été réglé dans ce délai. ${again}`
+          : `Sans délai de régularisation, aucune déchéance du terme ne pourra être retenue sur cette mise en demeure (Cass. 1re civ. 3 juin 2015). ${again}`;
+      }
       return b2c
         ? `Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). ${again}`
         : `Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. ${again}`;
@@ -569,8 +772,12 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
       return `${limitationEffect(kind, day, pack.limitation)} ${again}`;
     case "acceleration":
       if (b2b) return `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`;
-      return b2c
-        ? `Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). ${again}`
+      if (b2c) return `Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). ${again}`;
+      if (loan && !details.notice_event_id) {
+        return `Sans mise en demeure préalable, la déchéance du terme ne sera pas comptée (Cass. 1re civ. 3 juin 2015). ${again}`;
+      }
+      return loan
+        ? `Le capital restant devient exigible au ${frDate(day)} si le délai de la mise en demeure choisie a expiré avant cette date sans que l'arriéré soit réglé ; sinon la déchéance n'est pas comptée. ${again}`
         : `Le capital restant devient exigible au ${frDate(day)}. ${again}`;
     default:
       return again;
@@ -651,6 +858,7 @@ const TERM_LABEL: Record<string, string> = {
   deferred_payment_months: "différé (mois)",
   first_due_date: "première échéance",
   instalment_minor: "échéance",
+  principal_minor: "capital emprunté",
   late_rate_percent: "taux de retard",
   late_margin_pp: "majoration de retard (points)",
   contractual_indemnity: "indemnité contractuelle",
@@ -660,11 +868,23 @@ const TERM_LABEL: Record<string, string> = {
   seller_included: "déjà facturé par le cédant",
 };
 
+/** The terms' coded values in words (terms-1's enumerations; M3b-3 shows a loan's). */
+const TERM_VALUE: Record<string, Record<string, string>> = {
+  rate_type: { fixed: "fixe", variable: "variable", actuarial: "actuariel" },
+  payment_frequency: { monthly: "mensuelle", quarterly: "trimestrielle", semiannual: "semestrielle", annual: "annuelle" },
+};
+
 /** Contract terms in words, each with its source (public.account_calc_card gives numbers as text). */
 export function contractTermsWords(t: { terms: Record<string, unknown>; source: string }, currency: string): string {
   const value = (k: string, v: unknown): string => {
     if (typeof v === "boolean") return v ? "oui" : "non";
     if (Array.isArray(v)) return v.map((c) => componentLabel(String(c)).toLowerCase()).join(", ");
+    if (k === "contractual_indemnity" && v !== null && typeof v === "object") {
+      // terms-1: {percent, base}, the clause's rate and the components it bears on
+      const clause = v as { percent?: unknown; base?: unknown };
+      return `${percentWords(String(clause.percent))} % (assiette : ${value("base", clause.base ?? [])})`;
+    }
+    if (TERM_VALUE[k]?.[String(v)]) return TERM_VALUE[k][String(v)];
     const text = String(v);
     if (k.endsWith("_minor") && /^-?\d+$/.test(text)) return money(text, currency);
     if (DATE.test(text)) return frDate(text);

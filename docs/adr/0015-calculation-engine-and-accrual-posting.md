@@ -1069,16 +1069,148 @@ figures (that invoice's interest 0); every other blocked status still blocks; th
   leaves legal interest at the base rate counted (OQ-59's default), said with OQ-59.
 - B3: the invoice packs read no pending money; the card's words on it come with M3b-3.
 
+## Decision — Schedules and professional loan (M3b-3)
+
+Plan `docs/design/m3b-3-plan.md` (its §1 the reading table, every text read on LibreJustice on 2026-12-12; its §10 the
+founder questions 1–26 with their defaults, each built). Two migrations: `20261211090000_professional_loan.sql` and
+`20261211090100_rule_pack_professional_loan_professional_credit_20161001_r1.sql` (`make rule-packs`). Brief rules B2
+(notice readings), B3 (money pending), B6 (card) and B7 (the loan fact form) are built here first.
+
+### The committed pack: `professional_loan.professional_credit` 2016-10-01 r1 — TO VALIDATE
+
+No `rule_pack_validation` row, `SIGNOFF.yaml` unsigned: every figure is « Calcul indicatif — barème à valider ».
+
+- **Applies by contract date** from 2016-10-01 (`coverage.contract_date_from`; ord. 2016-131 art. 9: earlier contracts
+  keep the old law, whose art. 1154 is not encoded). A contract before it is hors calcul (`outside_coverage`), never
+  « no pack »: `rules.select_version` gives such a file the first version, whose coverage says so.
+- **Streams** as design §7.4: the schedule's contract interest until the acceleration; late interest at the late rate,
+  or the contract rate + the late margin, on `[principal, capitalised_interest]` from the day after a **counted**
+  acceleration (`requires` a notice stating its delay, expired before it: Cass. 1re civ. 3 juin 2015; OQ-101's
+  conservative default); legal interest from a received notice only without a late clause (C. civ. 1231-6).
+- **L622-28** (version from 2016-10-01): in sauvegarde or redressement, a loan of a year or more keeps its contract rate
+  on the capital, the late margin and capitalisation stop (OQ-58); **liquidation is hors calcul** (L641-3, both
+  versions from 2016-01-01: « … par la première phrase de l'article L. 622-28 … »).
+- **The contractual indemnity** once per loan, at its acceleration, the clause's percent of principal and échu contract
+  interest, after a notice (C. civ. 1231-5 al. 1 and 5). **Capitalisation** only by the clause, a whole year after the
+  late interest's first day, never after an opening (C. civ. 1343-2; L622-28 « … les intérêts échus de ces créances ne
+  peuvent produire des intérêts. »).
+- **Prescription** (indicative): five years (C. com. L110-4 I) from the earlier of the first unpaid instalment the
+  replay finds and the acceleration, interrupted by an acknowledgement or a court claim (new **OQ-107**).
+
+### Validators (each with its named error and a failing fixture)
+
+`acceleration_notice_required` (rule 10: a loan pack's acceleration reads a notice with its delay),
+`opening_keep_scope` (rule 6: L622-28's exception for sauvegarde and redressement only, `P1Y`, the contract rate
+without the margin), `liquidation_hors_calcul` (rule 6), `not_yet_due_capital` (rule 8: a loan pack holds the capital
+not yet due), `statutory_constant` for a professional loan (`P5Y` citing L110-4). The M3a-2 professional fixture gains
+`requires` and `not_yet_due_capital` (its golden cases unchanged).
+
+### Schedules and instalments (M3-07)
+
+- **Import**: `public.import_schedule` (admin, ops manager, aal2; idempotent; compare and set on the file's latest
+  version; a document of the file): a whole table only — seq 1…n, due dates increasing, the capital remaining chained
+  down to 0 (`private.schedule_lines_error`); never an extract, never completed by a guess. The loader reads each
+  loan's latest version.
+- **Rebuild**: with no import, a file of one loan whose terms give `principal_minor` (terms-1 gains it, « capital
+  emprunté », SQL and Python twins), the rate, the term and the first due date, monthly, without a deferral, gets
+  `engine.schedule.from_terms` (French constant instalments, exact rationals): example 2's #38 and #39 to the cent. A
+  recorded instalment the rebuild does not give blocks the file (`schedule_mismatch`). Rebuilt lines are computed at
+  each replay, never stored. A loan of a pack with a schedule stream and no schedule is `blocked: schedule_missing`.
+- **Instalments**: read per loan, due or not yet due each day; the waterfall unchanged (interest first, then the due
+  capital, on the loan item); the capital not yet due held until a counted acceleration, noted on the card
+  (`not_yet_due_capital`; founder question 10: one claim item per instalment is option b).
+
+### Engine: per loan, covered items only, notice readings (brief B2)
+
+- `_Run` computes coverage **before** the loans and iterates only covered items (EDC-2: an outside-coverage loan's
+  acceleration never blocks the file); acceleration-anchored charges are computed **per loan** (the M3a-4 limit lifted).
+- `rules.acceleration_cause` names why a notice does not justify an acceleration: `no_notice`, `notice_not_found`,
+  `notice_from_tape`, `other_loan`, `no_receipt`, `notice_without_delay`, `notice_delay_zero`,
+  `delay_not_expired:<received>:<last day>` — a later notice of the loan whose delay had not expired on the acceleration's
+  date (received after it included) defeats it the same way (CA Angers 16 juin 2026, 21/01605, described in the plan
+  exactly as it holds: a waiver on its facts; the engine judges none; new **OQ-106**).
+- `engine.readings`: the notice was « restée sans effet » when the arrears due at its receipt were unpaid at the end of
+  its delay's last day (a probe replay of the file through that day: `arrears(L) − due_in(r, L] > 0`; OQ-108). Each input
+  the file does not date is read both ways — a bank payment whose two dates straddle the last day (Cass. 1re civ. 23
+  juin 1993: a transfer pays once credited, « le paiement était tardif »; OQ-62), money pending (rejected, or at each
+  of its dates), a payment taken back by then, the seller's payments before our start — and an outcome is stated only
+  when every reading gives it: `counted`; `regularised` (a note, the loan running on its schedule, « à vérifier »);
+  else `blocked: acceleration_undetermined` with the tokens of what decides. Bounds (claims less): more than three
+  uncertain payments in one delay (`payments_beyond_three`), a payment moved more than three times
+  (`payment_moves_beyond_three`), several loans with money pending or a payment taken back (`several_loans_pending`,
+  `several_loans_taken_back`). Moves are noted with their dates (`payment_moved`).
+- A schedule stream's `until` reads the counted acceleration where the pack reads a notice; a regularised one ends
+  nothing; any other recorded acceleration still ends it (claims less, as M3a-4).
+- `term_false` (a term recorded « non ») is told from `term_missing` (absent), for the indemnity and the capitalisation.
+
+### Money pending (brief B3)
+
+`Facts.pending` (`PendingMoney`): read only by the packs whose acceleration reads a notice (`private.pack_reads_pending`
+= `engine_db.pending_reading`: the loan packs). The loader's `_pending`, one keyed statement per batch: payments matched
+or partially allocated on the file (their unallocated part, `private.payment_positions`; never an overpayment's review),
+unmatched ones the file is a candidate for, the unallocated rest of a payment held on another file of the same debtor
+(a borrower or co-borrower of both, the same client and currency), direct payments requested, and those refused at
+booking until ops classify them (`public.direct_payment_settlement`, `public.settle_refused_direct_payment`: one row,
+one command — the smallest mechanism; founder question 23). Refunds pending, refunded and returned money is rejected.
+A note `payment_pending` per money (it is in no figure); the card counts them in one sentence, refused direct payments
+included. The invoice packs read none; their cards say so (founder question 21 b).
+
+### Dirty marking (brief B3, B5)
+
+Statement-level triggers on `payment` (insert; update joining old and new rows with `enable_nestloop = off`, marking
+only when what the loader reads changed), `payment_match_candidate` (insert, delete), `direct_payment` (insert, update),
+`direct_payment_settlement` and `schedule_line` (insert). The keyed helper `private.engine_mark_pending_files` (nested
+loops on) marks the files of the pending-reading packs and the same debtor's other ones; a servicer with no such file is
+answered by one probe of the partial index `account_pending_reading_idx`. pgTAP 054 pins the settings.
+
+Every new read — the loader's schedules and money pending, the helper's — reads each table through its key in a lateral
+subquery (`offset 0`), whatever the statistics (brief B5): `test_pending_reads_integration.py` plants 10,000 other files
+in each table read and fails on `= any(array)` joins (the first version's sequential scans of `payment` and
+`account_party`). The helper runs with sequential scans off: in a loan servicer's book its first question (« has this
+servicer a file of a pending-reading pack? ») was planned as a scan « limit 1 », which for an invoice servicer would
+read every servicer's files; the test asks it for an invoice servicer beside 10,500 loans. The 50k loans' world posts an opening per file (about 11 minutes): CI's `scale` job times 10,000
+loans (`LOAN_FILES`), the 50k nightly being the local benchmark (`docs/benchmarks/engine.md`).
+
+### The acceleration's notice in the database
+
+`private.account_event_guard` (redefined whole): a named notice not a live notice of the file keeps its message; one
+dated after the acceleration is refused with its own French message « déchéance du terme : la mise en demeure choisie
+est postérieure à la déchéance ; une mise en demeure postérieure ne la justifie jamais », mapped on the page
+(`fact_notice_after_acceleration`).
+
+### The card and the fact form (brief B6, B7)
+
+- `acceleration_not_justified` worded per cause as what ops should do (`accelerationCause`), the same words for every
+  loan pack; `acceleration_undetermined` per token (`readingToken`); `schedule_missing`, `schedule_mismatch`; the
+  liquidation's hors calcul. `test_card_wiring` derives the causes and tokens from the engine and requires each worded
+  and listed (`ACCELERATION_CAUSES`, `READING_TOKENS`); the summary rows of twelve professional cases join the card's
+  fixture.
+- The fact form on a loan pack: a notice's « Délai de régularisation laissé (jours) » (0–365); an acceleration's «
+  Mise en demeure préalable », required, from « Choisissez… », the file's live notices recorded with their document and
+  dated on or before the acceleration (re-filtered when the date changes), each labelled with its receipt and delay, and
+  « Aucune — la déchéance ne sera pas comptée »; effects said before sending; fact rows show a notice's delay and the
+  notice an acceleration rests on.
+- « Conditions »: each loan's schedule (source, version, next instalments) and « Importer le tableau d'amortissement »;
+  the refused direct payments to « Classer ».
+
 ## Left open
 - M3b-2: L218-2's start is the performance of the services; the file holds no performance date, the pack starts the
   two years at the invoice's issue date when earlier than its due date (OQ-104, « à vérifier » in the reference's note).
   A performance date on the tape or the item would move it; none is mapped.
-- M3b-2 (brief B6): `term_missing` also covers a term recorded false; the card says « absente ou non remplie ». M3b-4
-  (the consumer pack that reads terms) gives each its own code. `acceleration_not_justified` names no cause yet (M3b-3).
-- M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
+- ~~M3b-2 (brief B6): `term_missing` also covers a term recorded false; the card says « absente ou non remplie ». M3b-4
+  (the consumer pack that reads terms) gives each its own code. `acceleration_not_justified` names no cause yet
+  (M3b-3).~~ Built with M3b-3: `term_false` apart from `term_missing`; `acceleration_not_justified` carries its cause.
+- ~~M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
-  (claiming less, never more). Default: per loan, each with its own acceleration and exclusive group, in the slice that
-  boards a file with several loans (M3b-3 instalment items, M3b-4 consumer pack), with a two-loan golden case.
+  (claiming less, never more).~~ Built with M3b-3: per covered loan, each at its own acceleration, one charge per
+  exclusive group and loan (golden `pack-two-loans-indemnity`).
+- M3b-3: a professional loan's contract terms have no form yet (the tape's or `public.record_contract_terms`); a
+  loan's capital lent (`principal_minor`) is not mapped from the EU tape. Until then, ops import the contract's table
+  (« Importer le tableau d'amortissement »). Default: a terms form in a later slice (PROGRESS « Next »).
+- M3b-3 (OQ-106, OQ-107, OQ-108): a later notice defeats an acceleration whose date its delay had not reached (the engine
+  judges no waiver); the prescription runs from the earlier of the first unpaid instalment and the acceleration; what
+  regularises a notice (partial payments, instalments falling due in the delay, money pending) — each the conservative
+  default, « à vérifier » on the card, for counsel.
 - ~~M3a-4 review round 1 (ENG-7 1): a signed entry whose listed cases are missing or changed is history, so `golden
   check` accepts it and its rendered migration although no VALIDATED case backs the new row.~~ Built with M3b-1:
   `golden check --base origin/main` (CI) refuses a new validation migration without every listed case present,
@@ -1100,7 +1232,8 @@ figures (that invoice's interest 0); every other blocked status still blocks; th
   at the earliest), but a waiver from origin lowers earlier days, and the plan then restates the allocations it changes
   (review when a cash total changes, §10.2); each allocation's stored policy (§8.6) comes with M3c-2. Several pack versions with other rules over one file's period block the file (M3b); the first unregularised incident is
   an estimate when the arrears predate our servicing start; the €40 on each instalment of an invoice schedule (C-370/21
-  pt 25, OQ-56) needs instalment items (M3b-3).
+  pt 25, OQ-56) needs instalment items — still open: M3b-3 reads a loan's instalments from its schedule, one claim
+  item per loan (founder question 10, default a), and creates no instalment item.
 - Public buyers (R2192-31) and any rule needing the ECB rate on another day: hors calcul (design §1).
 - Pre-2015 legal rates and pre-2019 ECB rates: not loaded; a claim needing them is blocked.
 - M3a-2: ~~the DB side of the whitelist, the capitalisation refusal and the cost-title guard and the engine components~~
