@@ -438,6 +438,7 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
         {
             "id",
             "date",
+            "value_date",
             "amount",
             "kind",
             "designation",
@@ -448,6 +449,15 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
         },
         ["id", "date", "amount"],
     )
+    # M3b-1 follow-up (brief B4): `date` is a bank payment's booking date; with its `value_date`,
+    # the engine reads it at the earlier of both (f.payment_day), as engine_db's loader does
+    kind = str(x.get("kind", "payment"))
+    value = r.opt_day(x.get("value_date"), f"{w}.value_date")
+    if value is not None and kind != "payment":
+        r.fail(
+            f"{w}.value_date",
+            "a bank payment's (kind payment), never a direct payment's or a netting's",
+        )
     lines = tuple(
         (str(y.get("item")), str(y.get("component")), r.euros(y.get("amount"), f"{w}.lines"))
         for y in x.get("lines") or ()
@@ -455,9 +465,9 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str) -> f.CashEvent:
     allocated = x.get("allocated")
     return f.CashEvent(
         str(x.get("id")),
-        r.day(x.get("date"), f"{w}.date"),
+        f.payment_day(r.day(x.get("date"), f"{w}.date"), value),
         r.euros(x.get("amount"), f"{w}.amount"),
-        kind=str(x.get("kind", "payment")),
+        kind=kind,
         designation=tuple(x.get("designation") or ()),
         order=str(x.get("order", "")),
         returned_on=r.opt_day(x.get("returned_on"), f"{w}.returned_on"),

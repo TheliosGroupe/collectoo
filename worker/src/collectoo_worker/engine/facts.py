@@ -61,10 +61,11 @@ class Delta:
 
 @dataclass(frozen=True, slots=True)
 class CashEvent:
-    """A payment, a direct payment (made to the client) or a netting on the file, at its booking
-    date (design §8.6). A netting keeps its given lines (OQ-68); a payment's lines are the
-    waterfall's. `allocated_minor` is the live allocated amount A of a payment being restated (None:
-    a new one)."""
+    """A payment, a direct payment (made to the client) or a netting on the file, at its day (design
+    §8.6): a bank payment's is `payment_day` of its booking and value dates (M3b-1 follow-up, brief
+    B4), a direct payment's its date on the client's statement, a netting's its own. A netting keeps
+    its given lines (OQ-68); a payment's lines are the waterfall's. `allocated_minor` is the live
+    allocated amount A of a payment being restated (None: a new one)."""
 
     id: str
     date: date
@@ -174,6 +175,16 @@ class Facts:
 #: créances » (C. com. L622-28 al. 1) and an admissibility suspends every claim (C. conso L722-14),
 #: so each is recorded on the file (the DB records them so: `place_account_hold`, tape boarding).
 DEBTOR_EVENTS = frozenset({"collective_proceeding_opened", "surendettement_admissible"})
+
+
+def payment_day(booking: date, value: date | None) -> date:
+    """A bank payment's day for the engine: the EARLIER of its booking and value dates (M3b-1
+    follow-up, brief B4; founder question 25, default corrected 2026-12-04, claims less; OQ-62 open
+    for counsel) — as `private.encaissement_date` and `remittance.deadline.encaissement_date` date
+    an encaissement (founder #2, OQ-36). C. com. L441-9 I: « Le règlement est réputé réalisé à la
+    date à laquelle les fonds sont mis, par le client, à la disposition du bénéficiaire ou de son
+    subrogé. » No text says which of the two dates that is on our dedicated account."""
+    return booking if value is None or value >= booking else value
 
 
 def check(facts: Facts) -> None:

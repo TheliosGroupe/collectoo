@@ -214,7 +214,8 @@ export function statusChip(s: Summary, refs: Map<string, string> = new Map()): C
   return { label: "Calcul à jour", tone: "ok" };
 }
 
-/** The note codes the replay writes (collectoo_worker.engine.replay `_note`), each worded below. */
+/** The note codes the replay writes (collectoo_worker.engine.replay `_note`) and the loader's (collectoo_worker.engine_db
+ * `_dated`: `payment_value_date`), each worded below. */
 export const NOTE_CODES = [
   "below_floor",
   "stopped",
@@ -229,6 +230,7 @@ export const NOTE_CODES = [
   "notice_missing",
   "term_missing",
   "acceleration_before_servicing_start",
+  "payment_value_date",
 ] as const;
 
 /** A note the page shows without blocking. */
@@ -267,6 +269,10 @@ export function noteText(n: Note, refs: Map<string, string>): string {
       return `${lead}condition du contrat non enregistrée (${detail}) : accessoire non compté.`;
     case "acceleration_before_servicing_start":
       return `${lead}déchéance du terme antérieure à la reprise : accessoire non compté.`;
+    case "payment_value_date":
+      // M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment read at the earlier of its booking and
+      // value dates (never before our start); the date is the day the calculation counts it from, the detail its booking
+      return `${lead}paiement comptabilisé le ${frDate(detail)}, retenu au ${frDate(n.date ?? "")}, sa date de valeur étant antérieure : à vérifier (question ouverte OQ-62).`;
     default:
       return `${lead}${n.code}${detail ? ` (${detail})` : ""}`;
   }

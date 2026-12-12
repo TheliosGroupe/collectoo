@@ -134,3 +134,68 @@ loaded set-based by `collectoo_worker.engine_db`, one replay per file through to
   one servicer: the pre-fix self-join timed out at 10 s for a 4-mark servicer and for a 2,000-file chunk (a nested loop
   over every mark); `private.engine_summary_dirty_chunk` reads one index entry per file (≤ files + 50 fetches, no
   sequential read; `test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty`).
+
+## M3b-1 follow-up (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+Plan `docs/design/m3b-1-followup-plan.md` §1, §2, §5; ADR-0015 « M3b-1 follow-up ».
+
+### Dirty triggers without nested loops (brief B5)
+
+The brief's repro: 20,000 parties, each the borrower of one confirmed file of one servicer (`account_party`), then
+`update public.party set public_body = true where display_name like 'R13P%'` in a transaction rolled back, timed by psql.
+
+| Run | 56a9308 (base) | This slice |
+|---|---|---|
+| Fresh session | 1,275 ms | 1,256 ms |
+| After a one-row update of a party in the same session (the trigger's plan kept) | **31,191 ms** | **1,260 ms** |
+| Fresh session again | 1,351 ms | 1,264 ms |
+| The same, after a 50,000-file world was built in the database (final migration) | — | 1,560 / 1,468 / 1,404 ms |
+
+The brief measured 1.3 s, 29.8 s and 1.2 s. The confirmation trigger is timed by the nightly's world below (50,000 files
+confirmed in one statement).
+
+**The billing identity's read of its owner's files** (`claim_ownership_period.owner_organization_id = any (…)`), on the
+50,000-file world (50,250 ownership periods, three owners), as the trigger runs it (`enable_seqscan = off`,
+`enable_nestloop = off`):
+
+| Owner | With `claim_ownership_period_owner_idx` | Without an index (the plan before this migration) |
+|---|---|---|
+| A small owner (125 files) | Index Only Scan, 125 rows, 0.05 ms | Seq Scan of 50,250 rows (50,125 removed by the filter), 8.5 ms |
+| The 50,000-file owner | Index Only Scan, 50,000 rows, 6 ms | — |
+
+The 50,000-file owner's flag flipped (its trigger marks its 50,000 files): 358–550 ms for the statement.
+
+### The nightly `engine.summary` of 50,000 files, half its payments valued ten days before their booking (B4)
+
+`worker/tests/test_engine_summary_scale_integration.py` now values every other of its 500 payments ten days before its
+booking (camt.053 `ValDt`), so the loader's new read and mapping run at scale; it checks that every valued payment the
+ledger allocated is noted on its file (232–242 of 250 per run: the others were left « nothing due » by M2b, with no
+allocation to read). Five runs of this slice on fresh resets (the last four with the set-based read below), one run
+of the base the same hour:
+
+| Run (2026-12-12) | Confirmation of 50,000 files | Nightly | Second nightly |
+|---|---|---|---|
+| This slice (the read's first, correlated version), 11:23 | 20.4 s | 32.3 s (marking 0.32 s, 27 messages) | 31.8 s |
+| This slice, 11:30 | 28.4 s | 36.9 s | 37.4 s |
+| **Base 56a9308 (its own migrations, code and test), 11:27** | 30.7 s | **39.1 s** (marking 0.43 s) | 42.6 s |
+| This slice, 11:35 | 27.7 s | 38.8 s | 38.6 s |
+| This slice, 11:39 | 23.9 s | 34.5 s | 32.8 s |
+| This slice, 11:42 | 19.9 s | 29.7 s (marking 0.25 s) | 32.2 s |
+
+Budget 5 minutes. The VM's load varied during the hour (other sessions share it); the base ran within the slice's range.
+Every summary « Calcul à jour » (50,000 « ok »), none final, nothing left dirty, the second nightly's figures the same.
+
+**The new read** (`engine_db._Batch._payments`, once per chunk): the payments' booking and value dates and their first
+bank return of an allocation, set-based (the reversals read once per chunk by `payment_id = any (…)`, not once per
+payment). On the same world (500 payments, 50,471 ledger entries, no reversal), EXPLAIN (ANALYZE, BUFFERS):
+
+- 500 payment ids (the first chunk holds them all): the payment table, 48 pages, read whole (it is the answer), then the
+  reversals through `ledger_entry_reversed_once_uq` (empty here) and the reversed entry by `ledger_entry_pkey` (never
+  executed): 0.27–0.40 ms;
+- 50 of the 500: the same plan (Postgres prefers reading 48 pages to 50 probes), 0.14 ms;
+- 50 of the 500 with sequential scans off, the path once the table outgrows a few pages: `payment_org_key` (Bitmap
+  Index Scan, 2 buffers) and the same reversal path.
+
+No plan reads `ledger_entry` beyond an index. A first version of the read (a correlated subquery per payment) was
+replaced by this set-based one: its reversal subplan ran once per payment (loops=500) through whichever index the
+planner chose, which would multiply a poor choice by the chunk's payments.

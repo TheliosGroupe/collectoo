@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { creditorTermsInWords, type CreditorTerms } from "./accessories";
 import {
@@ -165,6 +167,14 @@ describe("« Solde et calcul »: never a figure to validate shown as owed", () =
     );
   });
 
+  it("words a payment read at its value date, earlier than its booking (M3b-1 follow-up, B4; OQ-62)", () => {
+    const refs = new Map<string, string>();
+    expect(NOTE_CODES).toContain("payment_value_date");
+    expect(noteText({ code: "payment_value_date", date: "2026-06-05", detail: "2026-06-15" }, refs)).toBe(
+      "paiement comptabilisé le 15/06/2026, retenu au 05/06/2026, sa date de valeur étant antérieure : à vérifier (question ouverte OQ-62).",
+    );
+  });
+
   it("words every note the replay writes in French, never its code (LM-2)", () => {
     const refs = new Map([["i-1", "F-1"]]);
     for (const code of NOTE_CODES) {
@@ -328,5 +338,45 @@ describe("« Conditions »", () => {
     expect(contractTermsWords({ terms: { instalment_minor: "123456", first_due_date: "2026-02-01" }, source: "tape" }, "EUR")).toBe(
       "échéance : 1\u202f234,56\u00a0€ ; première échéance : 01/02/2026 (source : fichier du cédant)",
     );
+  });
+});
+
+describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)", () => {
+  const root = join(__dirname, "../../../../..");
+  const quotes = (line: string) => [...line.matchAll(/« ([^»]+) »/g)].map((m) => m[1]);
+  const lineOf = (file: string, marker: string) => {
+    const found = readFileSync(join(root, file), "utf8")
+      .split("\n")
+      .filter((l) => l.includes(marker));
+    expect(found, `${file}: ${marker}`).toHaveLength(1);
+    return found[0];
+  };
+  const refs = new Map([["i-1", "F-1"]]);
+  const said = [
+    noteText({ code: "below_floor", item_id: "i-1", date: "2026-07-01", detail: "5.00 % < 8.25 %" }, refs),
+    floorWords("5.000000", "8250000"),
+    floorWords("10.000000", "8250000"),
+    multipleFloorWords("2.5"),
+    creditorTermsInWords({
+      id: "t-1",
+      portfolio_id: null,
+      applies_to_invoices_issued_from: "2026-09-01",
+      penalty_clause: "cgv_rate",
+      cgv_rate_percent: "10.000000",
+      supersedes_id: null,
+      recorded_at: "2026-09-01T08:00:00Z",
+    }),
+    noteText({ code: "payment_value_date", date: "2026-06-05", detail: "2026-06-15" }, new Map()),
+  ];
+  // the page's own text (a card's title)
+  const page = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf8");
+  it.each([
+    ["docs/CALCULATION_RULES.md", "| CGV rate (`cgv_rate`) |"],
+    ["docs/CALCULATION_RULES.md", "| Payment date (every pack) |"],
+    ["docs/design/m3-calculation.md", "  - creditor terms (« Pénalités : taux des CGV"],
+  ])("%s %s", (file, marker) => {
+    const line = lineOf(file, marker);
+    expect(quotes(line).length).toBeGreaterThan(0);
+    for (const q of quotes(line)) expect(said.some((s) => s.includes(q)) || page.includes(`title="${q}"`), q).toBe(true);
   });
 });

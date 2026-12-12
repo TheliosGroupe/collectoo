@@ -171,7 +171,7 @@ def summary_row(
             )
             if v
         }
-        for n in result.notes
+        for n in (*result.notes, *loaded.notes)  # the loader's after the replay's (M3b-1 follow-up)
     ]
     if status in ("ok", "provisional"):
         t = result.totals()

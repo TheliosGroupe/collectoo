@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from collectoo_worker import engine_db, golden
+from collectoo_worker.engine.replay import Note
 from collectoo_worker.jobs import engine as engine_job
 
 B2B = Path(__file__).parent / "golden" / "b2b_invoice"
@@ -124,3 +125,33 @@ def test_hors_calcul_keeps_its_first_day_and_no_figure() -> None:
         case.result.frozen_from.isoformat(),
     )
     assert "total_minor" not in row and row["reasons"][0]["reason"] == "judgment"
+
+
+def test_the_loader_s_notes_follow_the_replay_s() -> None:
+    """M3b-1 follow-up (brief B4; founder question 25; OQ-62): a payment the loader read at its
+    value date, earlier than its booking, is noted « à vérifier » on the card — after the replay's
+    notes; a blocked file shows none."""
+    case = golden.run_case(B2B / "cgv-below-floor.yaml")
+    noted = replace(
+        _loaded(case),
+        notes=(Note("payment_value_date", None, None, date(2026, 6, 5), "2026-06-15"),),
+    )
+    version = str(noted.packs[0].version_id)
+    states = {version: ("to_validate", date(2019, 4, 26), 1)}
+    row = engine_job.summary_row(noted, case.result, as_of=case.case.as_of, stamp=1, states=states)
+    assert [n["code"] for n in row["notes"]] == [
+        *(n.code for n in case.result.notes),
+        "payment_value_date",
+    ]
+    assert row["notes"][-1] == {
+        "code": "payment_value_date",
+        "date": "2026-06-05",
+        "detail": "2026-06-15",
+    }
+    blocked = replace(noted, blocked=(engine_db.Block("ledger_unsupported", "reversal x"),))
+    assert (
+        engine_job.summary_row(blocked, None, as_of=case.case.as_of, stamp=1, states=states)[
+            "notes"
+        ]
+        == []
+    )

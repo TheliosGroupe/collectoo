@@ -6,14 +6,17 @@ The world: a synthetic civil B2B tape of SUMMARY_FILES invoices (one file each: 
 customer accounts made unique), boarded end to end (profile, mapping, commit, confirmation: the
 openings posted, every file marked once by its confirmation), the client's CGV clause « 3 fois le
 taux légal » and a claim policy from the legal start (penalties and the €40 from the first late
-day), and one payment by RF on SUMMARY_PAID files, matched and allocated by M2b.
+day), and one payment by RF on SUMMARY_PAID files, matched and allocated by M2b — every other one
+valued ten days before its booking (M3b-1 follow-up, brief B4: the loader reads it at that earlier
+date and notes it).
 
 Measured: the nightly's marking statement (`private.queue_engine_summary_nightly`, every open file)
 and the `engine` queue drained by its consumer (chunks of 2,000 files: load, replay through today,
 write) — under 5 minutes in all (CI `scale` job; docs/benchmarks/engine.md). The dirty log is
 analysed empty first, autovacuum off (its state between runs: M3b-1 review round 1, DBC-2, where
 the planner then read a chunk once per mark). Checked: one summary
-per file, the paid files' payments in their ledger figures, every summary TO VALIDATE (never final),
+per file, the paid files' payments in their ledger figures, each valued payment the ledger
+allocated noted on its file (`payment_value_date`), every summary TO VALIDATE (never final),
 nothing left dirty, and a second nightly gives the same figures.
 """
 
@@ -25,28 +28,33 @@ import os
 import random
 import time
 import uuid
-from datetime import date
+from dataclasses import replace
+from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
-from allocation_helpers import credit, statement
+from allocation_helpers import credit
 from engine_helpers import carried_to
 from integration_helpers import DB, as_user, board, drain, one, ready_mandate, storage
-from statement_helpers import bank_tenant
+from statement_helpers import bank_tenant, upload
+from statement_helpers import drain as drain_payments
 from stats_helpers import frozen_statistics
 
 from collectoo_worker import engine_db, rate_tables
 from collectoo_worker.engine.rates import RateBook
 from collectoo_worker.jobs import engine as engine_job
 from collectoo_worker.runtime.queue import QueueConsumer
+from collectoo_worker.synth.camt053 import make_doc, render_camt053
 from collectoo_worker.synth.civil import DIALECT_SPECS, generate_civil
+from collectoo_worker.synth.reconciliation import credit_entries
 
 pytestmark = pytest.mark.integration
 FILES = int(os.environ.get("SUMMARY_FILES", "50000"))
 PAID = int(os.environ.get("SUMMARY_PAID", "500"))
 BUDGET_S = 300
+PAID_ON = date(2026, 11, 2)
 
 
 @pytest.fixture(autouse=True)
@@ -134,15 +142,20 @@ def _payments(tenant: dict[str, Any]) -> list[str]:
         ).fetchall()
     rng = random.Random(7)
     started = time.monotonic()
-    statement(
-        tenant,
-        storage(),
-        [credit(rng.randint(5_000, 50_000), "REGLEMENT", rf=rf) for _a, rf in rows],
-        "SUM",
-        date(2026, 11, 2),
+    credits = [credit(rng.randint(5_000, 50_000), "REGLEMENT", rf=rf) for _a, rf in rows]
+    entries = [
+        replace(e, value_date=PAID_ON - timedelta(days=10)) if k % 2 else e
+        for k, e in enumerate(credit_entries(credits, start=PAID_ON, days=1, prefix="SUM"))
+    ]
+    doc = make_doc(
+        entries, iban=tenant["iban"], from_date=PAID_ON, to_date=PAID_ON, stmt_id="S-SUM"
     )
+    store = storage()
+    upload(tenant, store, render_camt053(doc, "08"), name="SUM.xml")
+    drain_payments(store)
     print(
-        f"{len(rows)} payments imported, matched and allocated: {time.monotonic() - started:.1f}s"
+        f"{len(rows)} payments imported, matched and allocated ({len(rows) // 2} valued ten days"
+        f" before their booking): {time.monotonic() - started:.1f}s"
     )
     return [a for a, _rf in rows]
 
@@ -216,6 +229,22 @@ def test_the_nightly_summary_of_50k_b2b_files(tmp_path: Path) -> None:
             (tenant["portfolio"],),
         )
         dirty = one(conn, "select count(*) from private.engine_summary_dirty")
+        valued = one(
+            conn,
+            """select count(*) from public.account_engine_summary s
+               where s.portfolio_id = %s
+                 and s.notes @> '[{"code": "payment_value_date", "date": "2026-10-23", "detail": "2026-11-02"}]'""",
+            (tenant["portfolio"],),
+        )
+        # the valued payments the ledger allocated (one left « nothing due » has no allocation to read)
+        allocated = one(
+            conn,
+            """select count(distinct p.id) from public.payment p
+               join public.account a on a.id = p.account_id
+               join public.ledger_entry e on e.payment_id = p.id and e.entry_type = 'allocation'
+               where a.portfolio_id = %s and p.value_date < p.booking_date""",
+            (tenant["portfolio"],),
+        )
         paid_ledger = one(
             conn,
             """select count(*) from public.account_engine_summary s
@@ -227,7 +256,8 @@ def test_the_nightly_summary_of_50k_b2b_files(tmp_path: Path) -> None:
         )
     print(
         f"nightly engine.summary of {files} files: {total_s:.1f}s (marking {marked_s:.2f}s, {messages} messages);"
-        f" statuses {statuses}"
+        f" statuses {statuses}; {valued} files noting a payment read at its value date"
+        f" ({allocated} valued payments allocated)"
     )
     assert files >= FILES * 0.95
     assert sum(statuses.values()) == files
@@ -235,6 +265,8 @@ def test_the_nightly_summary_of_50k_b2b_files(tmp_path: Path) -> None:
     assert finals == 0  # the pack is TO VALIDATE: never a balance owed
     assert dirty == 0
     assert paid_ledger >= len(paid) * 0.9  # the payments are in the ledger's figures
+    # B4: each valued payment the ledger allocated is read ten days earlier, noted on its file
+    assert valued == allocated >= len(paid) // 2 * 0.9, (valued, allocated)
     assert total_s < BUDGET_S, total_s
     first = _figures(tenant)
     marked2_s, total2_s, _ = _nightly()

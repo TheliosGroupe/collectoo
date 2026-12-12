@@ -11,6 +11,7 @@ import yaml
 
 from collectoo_worker import golden
 from collectoo_worker.engine import harness
+from collectoo_worker.engine.replay import Replay, replay
 
 CASES = golden.case_paths()
 
@@ -288,3 +289,73 @@ def test_an_expected_note_with_a_mistyped_key_is_refused() -> None:
     doc["expected"]["notes"][0]["details"] = "x"
     with pytest.raises(harness.CaseInvalid, match="details"):
         harness.parse_case(doc, name="cgv-below-floor", claim_type="b2b_invoice")
+
+
+# -- M3b-1 follow-up (plan docs/design/m3b-1-followup-plan.md §2; brief B4; question 25; OQ-62) --
+
+
+def _per_invoice() -> Path:
+    (path,) = [p for p in CASES if p.stem == "flat-indemnity-per-invoice"]
+    return path
+
+
+def _penalties(result: Replay, item: str) -> int:
+    return sum(
+        ln.amount_minor
+        for ln in result.lines
+        if ln.item_id == item and ln.component == "late_penalty"
+    )
+
+
+def test_a_payment_is_read_at_the_earlier_of_its_booking_and_value_dates() -> None:
+    """flat-indemnity-per-invoice's P-A, 1 000,00 € on F-A, booked 2026-06-15 and valued ten days
+    earlier: the engine reads it on 2026-06-05, so F-A's penalties come to 7,90 € (9,99 € at its
+    booking date)."""
+    outcome = golden.run_case(_per_invoice())
+    assert outcome.diffs == []
+    (paid,) = [c for c in outcome.case.facts.cash if c.id == "P-A"]
+    assert paid.date.isoformat() == "2026-06-05"
+    assert _penalties(outcome.result, "F-A") == 790
+    doc = yaml.safe_load(_per_invoice().read_text(encoding="utf-8"))
+    for row in doc["inputs"]["cash"]:
+        row.pop("value_date", None)
+    booked = harness.parse_case(doc, name="flat-indemnity-per-invoice", claim_type="b2b_invoice")
+    (late,) = [c for c in booked.facts.cash if c.id == "P-A"]
+    assert late.date.isoformat() == "2026-06-15"
+    again = replay(
+        booked.facts,
+        (golden.pack_for(booked),),
+        golden.book_for(booked),
+        through=booked.as_of,
+        conventions=booked.conventions,
+    )
+    assert _penalties(again, "F-A") == 999
+
+
+def test_a_value_date_later_than_the_booking_changes_nothing() -> None:
+    doc = yaml.safe_load(_per_invoice().read_text(encoding="utf-8"))
+    for row in doc["inputs"]["cash"]:
+        if "value_date" in row:
+            row["value_date"] = "2026-06-20"
+    later = harness.parse_case(doc, name="flat-indemnity-per-invoice", claim_type="b2b_invoice")
+    (paid,) = [c for c in later.facts.cash if c.id == "P-A"]
+    assert paid.date.isoformat() == "2026-06-15"
+
+
+@pytest.mark.parametrize(
+    ("kind", "value", "message"),
+    [
+        ("direct_payment", "2026-06-05", "value_date: a bank payment's"),
+        ("netting", "2026-06-05", "value_date: a bank payment's"),
+        ("payment", "05/06/2026", "value_date: an ISO date"),
+    ],
+)
+def test_a_value_date_only_on_a_bank_payment(kind: str, value: str, message: str) -> None:
+    doc = yaml.safe_load(_per_invoice().read_text(encoding="utf-8"))
+    (row,) = [r for r in doc["inputs"]["cash"] if r["id"] == "P-A"]
+    row["kind"] = kind
+    row["value_date"] = value
+    if kind == "netting":
+        row["lines"] = [{"item": "F-A", "component": "principal", "amount": "1000.00"}]
+    with pytest.raises(harness.CaseInvalid, match=message):
+        harness.parse_case(doc, name="flat-indemnity-per-invoice", claim_type="b2b_invoice")

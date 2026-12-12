@@ -4,8 +4,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { adminClient, createClientDocument, createMandate, createMember, createTenant, type Tenant } from "./support/admin";
+import { camt053, ibanFr } from "./support/camt";
 import { firstMissingSemester } from "./support/semesters";
 import { loginAsStaff } from "./support/session";
+import { expectOwnImport } from "./support/statements";
 import { reviewElementShot, reviewShot } from "./screenshot";
 
 /**
@@ -277,4 +279,84 @@ test("a collector reads the cards, with no form", async ({ page }) => {
   await expect(page.getByTestId("calc-facts")).toBeVisible();
   await expect(page.getByTestId("fact-form")).toHaveCount(0);
   await expect(page.getByText("Ajouter un fait")).toHaveCount(0);
+});
+
+/**
+ * M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment whose value date is earlier than its booking
+ * date counts from the value date — the earlier of the two, the debtor's charges the lower (C. com. L441-9 I: « Le
+ * règlement est réputé réalisé à la date à laquelle les fonds sont mis, par le client, à la disposition du bénéficiaire
+ * ou de son subrogé. ») — and the card says so, à vérifier. Synthetic statement: 300,00 € booked 16/11/2026, valued
+ * 06/11/2026, paid to C2929 by its RF reference.
+ */
+test("a payment valued before its booking counts from its value date, the card says so to be checked", async ({ page }, testInfo) => {
+  test.setTimeout(300_000);
+  const tenant = await createTenant();
+  const mandate = await createMandate(tenant);
+  const bank = ibanFr(929292);
+  const { error } = await adminClient().from("bank_account").insert({
+    organization_id: tenant.servicerId,
+    iban: bank,
+    currency: "EUR",
+    label: "Fonds de tiers – Banque V",
+    feed: "camt053",
+    opened_on: "2026-01-01",
+  });
+  if (error) throw error;
+  await loginAsStaff(page, await createMember(tenant.servicerId, "admin"));
+  await boardAndConfirm(page);
+  // the client's CGV « 3 × le taux légal », so the card computes (as above)
+  await page.goto(`/backoffice/clients/${tenant.clientId}/reversement`);
+  const cgv = page.getByTestId("creditor-terms");
+  await cgv.getByText("Enregistrer la clause des CGV").click();
+  const cgvForm = cgv.getByTestId("creditor-terms-form");
+  await cgvForm.getByLabel("Multiple du taux légal (CGV)", { exact: true }).check();
+  await cgvForm.getByLabel(/^Multiple du taux d'intérêt légal/).fill("3");
+  await cgvForm.getByLabel("Pour les factures émises à partir du").fill("2025-01-01");
+  await cgvForm.getByRole("button", { name: "Enregistrer la clause" }).click();
+  await expect(cgv.getByTestId("creditor-terms-current")).toContainText("3 fois le taux d'intérêt légal");
+  // the penalties claimed from their legal start (as above): the payment's day changes what they come to
+  await claimFromLegalStart(tenant, mandate);
+  const admin = adminClient();
+  const { data: account, error: e2 } = await admin
+    .from("account")
+    .select("id")
+    .eq("portfolio_id", tenant.portfolioId)
+    .eq("external_ref", "C2929")
+    .single();
+  if (e2) throw e2;
+  const { data: ref, error: e3 } = await admin
+    .from("payment_reference")
+    .select("rf")
+    .eq("account_id", account.id)
+    .eq("status", "active")
+    .single();
+  if (e3) throw e3;
+
+  await page.goto("/backoffice/encaissements");
+  const form = page.getByTestId("statement-upload");
+  await form.getByLabel("Relevé CAMT.053 (XML)").setInputFiles({
+    name: "releve-date-de-valeur.xml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(
+      camt053(bank, "2026-11-16", [
+        { ref: "VD-1", amountMinor: BigInt(30000), name: "DIALLO", iban: ibanFr(29), rf: ref.rf, valueDate: "2026-11-06" },
+      ]),
+      "utf-8",
+    ),
+  });
+  await form.getByRole("button", { name: "Importer le relevé" }).click();
+  await expectOwnImport(page);
+  await expect(page.getByTestId("match-counts")).toContainText("Rapprochés automatiquement 100 %", { timeout: 60_000 });
+
+  await page.goto(`/backoffice/dossiers/${account.id}`);
+  const card = page.getByTestId("calc-card");
+  // computed (never « Bloqué » or « À compléter »), the payment counted from its value date
+  await expect(card.getByTestId("calc-status")).toHaveText(await expectedStatus(account.id), { timeout: 30_000 });
+  await expect(card.getByTestId("calc-notes")).toContainText(
+    "paiement comptabilisé le 16/11/2026, retenu au 06/11/2026, sa date de valeur étant antérieure : à vérifier (question ouverte OQ-62).",
+    { timeout: 30_000 },
+  );
+  await expect(card.getByTestId("calc-row-principal")).toContainText("700,00 €");
+  await expect(card.getByTestId("calc-row-interest")).not.toContainText("–");
+  await reviewElementShot(card, testInfo, "m3-file-calc-value-date");
 });

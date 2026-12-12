@@ -931,6 +931,62 @@ on 99dbe79 — then a mutant per fix, each killed.
   `limitation_scope` proves the scope is the text's words, not that it is the whole class (« pour les sommes dues »
   would load on L34-2); the committed scope is pinned by `test_the_statutory_figures` and the pack is TO VALIDATE.
 
+### M3b-1 follow-up (2026-12-12)
+
+Brief section C (plan `docs/design/m3b-1-followup-plan.md`), on #59's head 56a9308. One migration,
+`20261209090000_engine_dirty_nestloop.sql`, after #59's `20261208090100`.
+
+- **Dirty triggers without nested loops (B5).** plpgsql keeps a trigger statement's plan for the session; a transition
+  table has no index. A small first update cached a nested loop over `old_rows` × `new_rows`, quadratic on a later bulk
+  update: 20,000 parties' `public_body`, 1,275 ms in a fresh session, **31,191 ms** after a one-row update in the same
+  session (56a9308); 1,256 / 1,260 ms with the fix. `engine_dirty_after_party` now finds the changed parties by a hash
+  join, then reads their files by `account_party.party_id = any (…)` in a statement of its own;
+  `engine_dirty_after_confirmation` and `engine_dirty_after_billing_identity` keep their bodies; all three run with
+  `enable_nestloop = off`. On the way (B5, every read keyed): the billing identity's read of its owner's files had no
+  index and read every servicer's ownership periods; a new index `claim_ownership_period_owner_idx (owner_organization_id,
+  account_id)`, and `enable_seqscan = off` on the party's and the billing identity's functions. pgTAP `053a`: a
+  catalogue guard (no trigger function naming both of its transition tables without `enable_nestloop = off`: five
+  today, the two payment ones already had it), the three functions' exact settings, the marks of a one-row then a bulk
+  update and of a one-file then a bulk confirmation, and both reads keyed (`pg_stat_xact_user_tables`: no sequential
+  scan). Mutants killed: the party's old body, the confirmation without the setting, the index dropped, the billing
+  identity without `enable_seqscan = off`.
+- **A bank payment counts from the earlier of its booking and value dates (B4; founder question 25, default corrected
+  2026-12-04).** Every pack, B2B included; it claims less, as `private.encaissement_date` (founder #2). L441-9 I (both
+  versions read, the same sentence) dates a settlement when the funds are put at the creditor's disposal, and Cass. 1re
+  civ. 23 juin 1993 (91-14.472) when the transfer is inscribed on the beneficiary's account; neither says which of the
+  bank's two dates that is: OQ-62 stays open for counsel, the card says « à vérifier ». The ledger, the allocation job
+  and their dates are unchanged; the engine's ledger loader (`engine_db`) maps:
+  - an allocation the ledger dated at its payment's booking date, posted before the payment's first bank return of an
+    allocation, is read at `payment_day(booking, value)` (`facts.payment_day`, `engine_db.allocation_day`); every other
+    allocation keeps its ledger date (our servicing start; an allocation dated by a return; one made after a return on
+    the booking day: the money returned is never read twice). The replay clamps cash to our servicing start;
+  - a désimputation (`unalloc:`) returns the allocation at the date the engine read it at (live no day: « never
+    allocated »); a bank return (`return:`) keeps its own date, so a return on the booking day still counts the days
+    from the value date (claims less); a reversal of an allocation under any other key blocks the file
+    (`ledger_unsupported`), never guessed;
+  - one new set-based read per batch: the payments' booking and value dates and their first bank return's posting time
+    (the payment's primary key, the reversals once per batch by `payment_id = any (…)`; EXPLAIN at 50k in
+    `docs/benchmarks/engine.md`: no plan reads `ledger_entry` beyond an index). The 50k nightly, half its payments
+    valued earlier, ran in 29.7–38.8 s against the base's 39.1 s the same hour (budget 5 minutes);
+  - a note `payment_value_date` per payment and day read earlier (its date the day the replay counts, never before our
+    start; its detail the booking date), after the replay's notes in the summary row, worded on the card « paiement
+    comptabilisé le 15/06/2026, retenu au 05/06/2026, sa date de valeur étant antérieure : à vérifier (question ouverte
+    OQ-62). »
+  The harness takes a bank payment's `value_date` (a direct payment or a netting refuses it), and golden
+  `b2b_invoice/flat-indemnity-per-invoice` gains P-A, 1 000,00 € booked 2026-06-15 and valued ten days before: F-A's
+  penalties 7,90 € instead of 9,99 € (hand-checked in exact fractions in the case's header). Tests first, seen failing
+  on 56a9308 (pure and DB): a Hypothesis ledger simulator (allocations, désimputations and bank returns over two files;
+  the engine reads each allocation between its payment's day and its ledger date, a désimputed one live no day, from
+  the booking date on what the ledger holds, never more than the payment), the golden case through the database, a
+  désimputation then a new allocation, a partial return after the booking and one on it, another key blocking, the
+  summary's note, the card's words and the E2E. Ten mutants killed (among them: the first return ignored, the
+  désimputation dated literally, the booking date kept, the harness ignoring `value_date`, the loader's notes dropped,
+  an unknown key read as a return, a later value date used, every allocation moved, the note ignoring our start).
+- **The docs quote the card's words (brief C item 3).** CALCULATION_RULES §3.3's `cgv_rate` row and design §13's
+  creditor-terms line quoted words the card never prints; both now quote it, and `card.test.ts` « the docs quote the
+  card's own words » fails on any « » quote on those lines, or on CALCULATION_RULES' new « Payment date » row, that the
+  card's functions or a card's title do not produce.
+
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
