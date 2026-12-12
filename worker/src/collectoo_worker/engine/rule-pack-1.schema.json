@@ -499,6 +499,7 @@
     "limitationAnchor": {
       "enum": [
         "item.due_date",
+        "item.issue_date",
         "acceleration",
         "first_unregularised_incident_computed",
         "non_payment_after_termination"

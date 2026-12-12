@@ -15,7 +15,7 @@
 -- * the CGV clause « multiple du taux légal » (creditor_terms.cgv_legal_multiple);
 -- * public.account_calc_card: the file page's cards, for the file's staff only.
 begin;
-select plan(74);
+select plan(79);
 
 create function pg_temp.as_user(p_user text, p_aal text default 'aal2') returns void language sql as $$
   select set_config('request.jwt.claims',
@@ -434,6 +434,27 @@ select is(public.account_calc_card(pg_temp.f('01')), null, 'another servicer rea
 select pg_temp.as_user('04');
 select is(public.account_calc_card(pg_temp.f('01')), null, 'the client''s members read no card (back office)');
 reset role;
+
+-- M3b-2 (brief B8): the fact form words an acknowledgement's and a court claim's effect from the pack's own lines
+-- (apps/web/src/lib/calc/pack-limitation.fixture.json holds these lines; card.test.ts words them)
+select is(private.rule_pack_limitation_lines((select content from private.rule_pack_version
+                                              where pack_code = 'b2b_invoice.commercial_b2b'
+                                                and effective_from = '2019-04-26' and revision = 1)),
+  '[{"basis": ["C. com. art. L110-4 I", "C. civ. art. 2224"], "interrupted_by": ["acknowledgement", "court_claim_filed"], "kind": "prescription", "open_questions": [], "period": "P5Y", "scope_fr": null}, {"basis": ["C. postes et comm. électr. art. L34-2 al. 2"], "interrupted_by": ["court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-105"], "period": "P1Y", "scope_fr": "des prestations de communications électroniques d''un opérateur"}]'::jsonb,
+  'the B2B pack''s lines: kind, period, what interrupts them, the claims covered, their texts'' titles, the open questions their references name');
+select is(private.rule_pack_limitation_lines((select content from private.rule_pack_version
+                                              where pack_code = 'b2c_invoice.consumer_b2c'
+                                                and effective_from = '2016-10-01' and revision = 1)),
+  '[{"basis": ["C. conso art. L218-2"], "interrupted_by": ["acknowledgement", "court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-104"], "period": "P2Y", "scope_fr": null}, {"basis": ["C. postes et comm. électr. art. L34-2 al. 2"], "interrupted_by": ["court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-105"], "period": "P1Y", "scope_fr": "des prestations de communications électroniques d''un opérateur"}]'::jsonb,
+  'the B2C pack''s lines: two years (C. conso L218-2, OQ-104) and one year (L34-2, OQ-105)');
+select is(private.rule_pack_limitation_lines('{"schema": "rule-pack/1"}'), '[]'::jsonb, 'a pack without lines: none');
+set local role authenticated;
+select pg_temp.as_user('01');
+select is(public.account_calc_card(pg_temp.f('01')) -> 'pack' -> 'limitation', '[{"basis": ["C. com. art. L110-4 I", "C. civ. art. 2224"], "interrupted_by": ["acknowledgement", "court_claim_filed"], "kind": "prescription", "open_questions": [], "period": "P5Y", "scope_fr": null}, {"basis": ["C. postes et comm. électr. art. L34-2 al. 2"], "interrupted_by": ["court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-105"], "period": "P1Y", "scope_fr": "des prestations de communications électroniques d''un opérateur"}]'::jsonb,
+  'the card gives the lines of the file''s version in force');
+reset role;
+select ok(not has_function_privilege('authenticated', 'private.rule_pack_limitation_lines(jsonb)', 'execute'),
+  'the helper is the card''s only');
 
 select * from finish();
 rollback;

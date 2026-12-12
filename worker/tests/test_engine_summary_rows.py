@@ -155,3 +155,78 @@ def test_the_loader_s_notes_follow_the_replay_s() -> None:
         ]
         == []
     )
+
+
+B2C = Path(__file__).parent / "golden" / "b2c_invoice"
+
+
+def _b2c_row(name: str) -> tuple[golden.Outcome, dict[str, Any]]:
+    case = golden.run_case(B2C / f"{name}.yaml")
+    loaded = replace(_loaded(case), pack_code="b2c_invoice.consumer_b2c")
+    version = str(loaded.packs[0].version_id)
+    row = engine_job.summary_row(
+        loaded,
+        case.result,
+        as_of=case.case.as_of,
+        stamp=3,
+        states={version: ("to_validate", date(2016, 10, 1), 1)},
+    )
+    return case, row
+
+
+def test_no_notice_is_interest_zero_with_its_reason_not_a_blocked_file() -> None:
+    """M3b-2 (design §17 « no notice or no receipt proof → 0 with the reason »; plan §5): a stream
+    that starts at a mise en demeure (C. civ. 1231-6 « … à compter de la mise en demeure. ») bears
+    nothing while none is recorded, none has its receipt date, or the one recorded was received
+    before the invoice was due (OQ-102). That is the computation: the file shows its figures, that
+    invoice's interest 0, and the reason as a note of the item and component — the engine's own
+    status unchanged (the M3a-4 cases expect it)."""
+    for name, reason, item in (
+        ("pack-no-notice", "notice_missing", "FAC-C"),
+        ("pack-notice-without-receipt", "notice_without_receipt", "FAC-D"),
+        ("pack-tape-notice", "notice_missing", "FAC-T"),
+    ):
+        case, row = _b2c_row(name)
+        assert [(s.state, s.reason) for s in case.result.statuses] == [("blocked", reason)]
+        assert (row["status"], row["computable"]) == ("ok", True), name
+        assert row["reasons"] == [], name
+        assert {"code": reason, "item_id": item, "component": "legal_interest"} in row["notes"]
+        assert (row["interest_minor"], row["total_minor"]) == (0, 48_000), name
+    # the tape's notice: its own note too, so the card says it is not retained
+    _, row = _b2c_row("pack-tape-notice")
+    assert {n["code"] for n in row["notes"]} == {"notice_missing", "tape_event_ignored"}
+    # one invoice put on notice, the other received the notice before it was due: figures, a note
+    case, row = _b2c_row("pack-notice-before-due-date")
+    assert row["status"] == "ok" and row["reasons"] == []
+    assert row["interest_minor"] == case.result.totals()["interest"] == 680
+    assert {
+        "code": "notice_before_due_date",
+        "item_id": "FAC-2026-481",
+        "component": "legal_interest",
+    } in row["notes"]
+
+
+def test_a_notice_reason_still_yields_to_a_worse_state() -> None:
+    """Only the three notice reasons of an interest stream become notes: any other blocked status
+    blocks, and a provisional or hors calcul file keeps its state."""
+    case = golden.run_case(B2C / "pack-no-notice.yaml")
+    loaded = replace(
+        _loaded(case),
+        pack_code="b2c_invoice.consumer_b2c",
+        blocked=(engine_db.Block("legal_date_missing"),),
+    )
+    status, reasons = engine_job._status(loaded, case.result)
+    assert status == "blocked"
+    assert [r["reason"] for r in reasons] == ["legal_date_missing"]
+    # the M3a-4 fixture's missing rate: provisional, the notice reasons absent
+    provisional = golden.run_case(B2C / "missing-rate.yaml")
+    status, reasons = engine_job._status(_loaded(provisional), provisional.result)
+    assert status == "provisional"
+    # a charge's « notice_missing » (a note already) and another component's blocked status stay
+    other = replace(
+        case.result,
+        statuses=(*case.result.statuses, replace(case.result.statuses[0], reason="input_missing")),
+    )
+    status, reasons = engine_job._status(_loaded(case), other)
+    assert status == "blocked"
+    assert [r["reason"] for r in reasons] == ["input_missing"]

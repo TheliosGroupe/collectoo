@@ -1,0 +1,35 @@
+# M3b-2 (plan docs/design/m3b-2-plan.md §8, brief B6): example 4's invoice whose mise en demeure is known only from the
+# seller's tape, without its document. A notice counts once recorded with its document (`requires_evidence: true`;
+# rules.first_day never reads a tape event): legal interest 0, blocked `notice_missing` for the component, and the
+# replay's note `tape_event_ignored` — the card says the tape's notice is not retained and asks for its document, never
+# that no notice exists. On the committed pack, TO VALIDATE. Prescriptions: C. conso L218-2's two years from the issue
+# date (OQ-104), C. postes et comm. électr. L34-2's year from the due date (OQ-105).
+schema: golden-case/1
+case: pack-tape-notice
+status: TO_VALIDATE
+source: "docs/design/m3b-2-plan.md §5, §6; C. civ. 1231-6; synthetic"
+pack: {code: b2c_invoice.consumer_b2c, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: E-480T, legal_regime: consumer_b2c, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: FAC-T, kind: invoice, issue_date: 2026-01-10, due_date: 2026-02-10}
+  openings:
+    - {item: FAC-T, component: principal, date: 2026-03-01, amount: "480.00"}
+  events:
+    - {id: MED-T, kind: formal_notice, date: 2026-03-20, source: tape, details: {sent_on: "2026-03-17", received_on: "2026-03-20", method: lrar}}
+  claim_policy:
+    - {from: 2026-03-01, claimed: [legal_interest]}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "480.00", interest: "0.00", indemnity: "0.00", total: "480.00"}
+  statuses:
+    - {state: blocked, reason: notice_missing, item: FAC-T, component: legal_interest}
+  notes:
+    - {code: tape_event_ignored, item: FAC-T, component: legal_interest}
+  limitation:
+    - {item: FAC-T, kind: prescription, ref: l218_2, from: 2026-01-10, date: 2028-01-10, uninterrupted: 2028-01-10}
+    - {item: FAC-T, kind: prescription, ref: cpce_l34_2, from: 2026-02-10, date: 2027-02-10, uninterrupted: 2027-02-10}

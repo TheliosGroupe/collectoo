@@ -40,14 +40,18 @@ def _pack() -> packs.Pack:
     return rule_packs.load_file(PACK)
 
 
-def test_the_pack_loads_and_is_the_only_claim_type_pack() -> None:
+def test_the_pack_loads_beside_the_b2c_pack() -> None:
     pack = _pack()
     assert (pack.code, pack.effective_from.isoformat(), pack.revision) == (
         "b2b_invoice.commercial_b2b",
         "2019-04-26",
         1,
     )
-    assert [p.code for p in rule_packs.load_dir(rule_packs.RULE_PACKS)] == [pack.code]
+    # M3b-2: the B2C pack is committed beside it
+    assert [p.code for p in rule_packs.load_dir(rule_packs.RULE_PACKS)] == [
+        pack.code,
+        "b2c_invoice.consumer_b2c",
+    ]
     assert pack.indices == ("ecb_mro", "legal_rate_consumer_creditor", "legal_rate_other")
     assert pack.components == ("b2b_flat_indemnity", "late_penalty")
 

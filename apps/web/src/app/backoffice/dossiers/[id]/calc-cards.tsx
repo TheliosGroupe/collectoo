@@ -4,7 +4,9 @@ import { Badge, Section } from "@/components/ui";
 import { type CreditorTerms, creditorTermsInWords } from "@/lib/calc/accessories";
 import {
   type ClaimPolicyVersion,
+  type LimitationLine,
   type Summary,
+  cardLines,
   claimPolicyInForce,
   contractTermsWords,
   eventKindLabel,
@@ -12,10 +14,8 @@ import {
   frDate,
   headline,
   multipleFloorWords,
-  noteText,
   packLabel,
   packNotice,
-  reasonText,
   statusChip,
   summaryRows,
 } from "@/lib/calc/card";
@@ -29,7 +29,7 @@ export type CalcCard = {
   today: string;
   can_act: boolean;
   dirty: boolean;
-  pack: { code: string; effective_from: string; revision: number; state: string } | null;
+  pack: { code: string; effective_from: string; revision: number; state: string; limitation: LimitationLine[] } | null;
   summary: Summary | null;
   items: { id: string; ref: string; kind: string; issue_date: string | null; due_date: string | null }[];
   events: {
@@ -71,6 +71,7 @@ export function CalcCards({ card }: { card: CalcCard }) {
   const cur = card.account.currency;
   const refs = new Map(card.items.map((i) => [i.id, i.ref]));
   const s = card.summary;
+  const lines = s ? cardLines(s, refs) : { reasons: [], notes: [] };
   const chip = s ? statusChip(s, refs) : null;
   const notice = s ? packNotice(s) : null;
   const rows = s ? summaryRows(s, cur) : [];
@@ -133,17 +134,17 @@ export function CalcCards({ card }: { card: CalcCard }) {
                 Couru, non comptabilisé : {money(s.pending_minor, cur)}. Les jours avant le {frDate(s.as_of)} sont comptés.
               </p>
             ) : null}
-            {s.reasons.length > 1 ? (
+            {lines.reasons.length > 0 ? (
               <ul className="list-disc pl-5 text-xs" data-testid="calc-reasons">
-                {s.reasons.slice(1).map((r, i) => (
-                  <li key={i}>{reasonText(r, refs)}</li>
+                {lines.reasons.map((text) => (
+                  <li key={text}>{text}</li>
                 ))}
               </ul>
             ) : null}
-            {s.notes.length > 0 ? (
+            {lines.notes.length > 0 ? (
               <ul className="list-disc pl-5 text-xs text-zinc-700 dark:text-zinc-300" data-testid="calc-notes">
-                {s.notes.map((n, i) => (
-                  <li key={i}>{noteText(n, refs)}</li>
+                {lines.notes.map((text) => (
+                  <li key={text}>{text}</li>
                 ))}
               </ul>
             ) : null}
@@ -187,7 +188,7 @@ export function CalcCards({ card }: { card: CalcCard }) {
               documents={docs}
               today={card.today}
               idempotencyKey={randomUUID()}
-              packCode={card.pack?.code ?? null}
+              pack={card.pack ? { code: card.pack.code, limitation: card.pack.limitation } : null}
             />
           </details>
         ) : null}

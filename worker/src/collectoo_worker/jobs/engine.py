@@ -45,8 +45,9 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from collectoo_worker import engine_db
+from collectoo_worker.engine.packs import COMPONENTS
 from collectoo_worker.engine.rates import RateBook
-from collectoo_worker.engine.replay import ENGINE_VERSION, Replay, replay
+from collectoo_worker.engine.replay import ENGINE_VERSION, Replay, Status, replay
 
 Conn = psycopg.Connection[Any]
 CHUNK = 2000
@@ -80,6 +81,23 @@ def dry_run(
 # -- engine.summary (M3b-1) ------------------------------------------------------------------------
 
 
+#: An interest stream that starts at a mise en demeure bears nothing while none is recorded with its
+#: document, the one recorded has no receipt date, or it was received before the item was due
+#: (rules.first_day; C. civ. 1231-6 « … à compter de la mise en demeure. »; OQ-102). That is the
+#: computation, not a gap in it (design §17 row M3b-2 « no notice or no receipt proof → 0 with the
+#: reason »): the summary writes the reason as a note of the item and component and shows the
+#: figures. Every other blocked status blocks.
+NOTICE_REASONS = frozenset({"notice_missing", "notice_without_receipt", "notice_before_due_date"})
+
+
+def _bears_nothing(s: Status) -> bool:
+    return (
+        s.state == "blocked"
+        and s.reason in NOTICE_REASONS
+        and COMPONENTS.get(s.component or "") == "interest"
+    )
+
+
 def _status(loaded: engine_db.Loaded, result: Replay | None) -> tuple[str, list[dict[str, Any]]]:
     reasons: list[dict[str, Any]] = [
         {
@@ -98,6 +116,8 @@ def _status(loaded: engine_db.Loaded, result: Replay | None) -> tuple[str, list[
         if not result.computable and not any(s.state == "blocked" for s in result.statuses):
             reasons.append({"state": "blocked", "reason": "not_computable"})
         for s in result.statuses:
+            if _bears_nothing(s):
+                continue
             reasons.append(
                 {
                     k: v
@@ -172,6 +192,16 @@ def summary_row(
             if v
         }
         for n in (*result.notes, *loaded.notes)  # the loader's after the replay's (M3b-1 follow-up)
+    ]
+    # an interest stream without its notice: 0, with the reason (NOTICE_REASONS), after the notes
+    row["notes"] += [
+        {
+            k: v
+            for k, v in (("code", s.reason), ("item_id", s.item_id), ("component", s.component))
+            if v
+        }
+        for s in result.statuses
+        if _bears_nothing(s)
     ]
     if status in ("ok", "provisional"):
         t = result.totals()

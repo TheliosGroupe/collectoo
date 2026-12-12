@@ -199,3 +199,28 @@ payment). On the same world (500 payments, 50,471 ledger entries, no reversal), 
 No plan reads `ledger_entry` beyond an index. A first version of the read (a correlated subquery per payment) was
 replaced by this set-based one: its reversal subplan ran once per payment (loops=500) through whichever index the
 planner chose, which would multiply a poor choice by the chunk's payments.
+
+## M3b-2 B2C pack (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's per-file work only — `limitation.dates` drops the tape's facts once per
+file (a list comprehension) and skips credit notes; `summary_row` turns an interest stream blocked for want of its
+notice into a note (one pass over the replay's statuses). No new read in the loader or the nightly. The committed B2C
+pack's row is read only for a chunk holding B2C files (`engine_db.load_packs` reads the chunk's pack codes).
+
+| Run (2026-12-12, 14:25) | Confirmation of 50,000 files | Nightly | Second nightly |
+|---|---|---|---|
+| This slice (`test_engine_summary_scale_integration.py`, the B2B world with half its payments valued earlier) | 20.2 s | **31.9 s** (marking 0.27 s, 27 messages) | 29.1 s (marking 0.38 s) |
+
+Within the M3b-1 follow-up's range on the same VM the same day (29.7–38.8 s; its base 39.1 s); budget 5 minutes. Every
+summary « Calcul à jour » (50,000 « ok »), 237 files noting a payment read at its value date (237 valued payments
+allocated).
+
+**The card's new read** (`private.rule_pack_limitation_lines`, migration `20261210090000`): no table read of its own —
+`public.account_calc_card` passes it the version row it already read; it walks that row's `content`. EXPLAIN (ANALYZE,
+BUFFERS) over both committed versions: Seq Scan of `private.rule_pack_version` (2 rows), 2.3 ms; the B2C version's
+lines 1,000 times: 224 ms, 0.22 ms a call (28 shared buffers a call: the content's TOAST pages). One call per card
+shown; nothing in the nightly calls it.
+
+The pure replay benchmark (`make bench-engine`), run while the pgTAP suite and another session's tests used the VM:
+200-invoice B2B file median 159.8 ms (p99 185.6 ms), mixed small files 0.80 ms per file — not comparable with the
+2026-11-30 figures above (an idle VM); the nightly's measure above is the one that bounds the summary.

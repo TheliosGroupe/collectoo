@@ -240,6 +240,27 @@ B2B_PRESCRIPTIONS: Mapping[str, tuple[str, tuple[str, ...] | None]] = {
     B2B_PRESCRIPTION: ("code-de-commerce/l110-4", None),
     "P1Y": ("code-des-postes-et-des-communications-electroniques/l34-2", ("item.due_date",)),
 }
+#: The B2C prescriptions (M3b-2, plan docs/design/m3b-2-plan.md §1-§3): period → (the path of the
+#: text that states it, the anchors the line may run from). « L'action des professionnels, pour les
+#: biens ou les services qu'ils fournissent aux consommateurs, se prescrit par deux ans. » (C. conso
+#: L218-2), from « … la date de la connaissance des faits qui permet au professionnel d'exercer son
+#: action, laquelle peut être caractérisée par l'achèvement des travaux ou l'exécution des
+#: prestations. » (Cass. 1re civ. 19 mai 2021, 20-12.520): the file holds no performance date, so a
+#: line runs from the item's issue or due date, the earlier (OQ-104); one year « … à compter de la
+#: date de leur exigibilité. » for the sums due for an operator's electronic communications services
+#: (C. postes et comm. électr. L34-2 al. 2): from the due date.
+B2C_PRESCRIPTIONS: Mapping[str, tuple[str, frozenset[str], tuple[str, ...] | None]] = {
+    "P2Y": (
+        "code-de-la-consommation/l218-2",
+        frozenset({"item.issue_date", "item.due_date"}),
+        None,
+    ),
+    "P1Y": (
+        "code-des-postes-et-des-communications-electroniques/l34-2",
+        frozenset({"item.due_date"}),
+        ("item.due_date",),
+    ),
+}
 #: L441-10 II's rates (M3b-1 review round 1, LM-3): « … ce taux est égal au taux d'intérêt appliqué
 #: par la Banque centrale européenne à son opération de refinancement la plus récente majoré de 10
 #: points de pourcentage. … le taux en vigueur au 1er janvier … au 1er juillet … » (no clause);
@@ -317,6 +338,11 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         "a computed interest stream of a professional debtor's pack without the stop at an opening"
         " judgment (C. com. L622-28)",
     ),
+    "admissibility_stop_missing": (
+        6,
+        "a stream of a consumer debtor's pack without the stop at a surendettement admissibility"
+        " (C. conso L722-14), by `stop` or `until`",
+    ),
     "indemnity_multiplicity": (
         6,
         "a second charge posting one indemnity (the €40, D312-16, the contract's indemnity)",
@@ -348,11 +374,18 @@ ERRORS: Mapping[str, tuple[int, str]] = {
         " (five years, L110-4, or, for the sums due for an operator's electronic communications"
         " services, one year from the due date, C. postes et comm. électr. L34-2 — each citing"
         " its text), the no-clause rate (ECB + 10), the floor (three times legal), the unknown"
-        " clause (the lower of both), the €40 bearing no penalty",
+        " clause (the lower of both), the €40 bearing no penalty; a B2C prescription other than"
+        " its text's (two years, C. conso L218-2, from the item's issue or due date; one year"
+        " from the due date, C. postes et comm. électr. L34-2 — each citing its text)",
     ),
     "allocation_order": (8, "an allocation key that could order principal before interest"),
     "l313_3_scope": (9, "an L313-3 step on a stream whose rate is not the legal rate"),
     "indemnity_without_notice": (10, "an indemnity without a notice event (C. civ. 1231-5 al. 5)"),
+    "consumer_notice_start": (
+        10,
+        "a consumer's interest stream starting elsewhere than at a notice's receipt recorded with"
+        " its document (C. civ. 1231-6, 1344; the contract's exigibility route not used, OQ-3)",
+    ),
     "contractual_indemnity_clause": (
         10,
         "a contractual indemnity without the contract's clause (C. civ. 1231-5 al. 1)",
@@ -1017,6 +1050,8 @@ class _Checker:
             for j, until in enumerate(_list(s.get("until"))):
                 self._require_ref(until, (*path, "until", j))
             self._opening_stop(s, path)
+            self._admissibility_stop(s, path)
+            self._consumer_notice_start(s, path)
             self._b2b_rates(s, path)
             self._component_ref(s.get("component"), (*path, "component"))
             self._posted(s.get("component"), (*path, "component"), "stream")
@@ -1070,6 +1105,59 @@ class _Checker:
                 " tous intérêts"
                 " de retard et majorations … » (C. com. L622-28): `stop: [{event:"
                 " collective_proceeding_opened, ref: …}]`",
+            )
+
+    def _admissibility_stop(self, s: dict[str, Any], path: Path_) -> None:
+        """Every stream of a consumer debtor's pack ends at a surendettement admissibility, by
+        `stop` or `until` (M3b-2): « Les créances figurant dans l'état d'endettement du débiteur
+        dressé par la commission ne peuvent produire d'intérêts ou générer de pénalités de retard à
+        compter de la date de recevabilité […] » (C. conso L722-14). The engine applies the stop
+        anyway (rules.UNIVERSAL_STOPS); the pack states it with its text."""
+        if self.regime not in CONSUMER_DEBTORS:
+            return
+        ends = [*_list(s.get("stop")), *_list(s.get("until"))]
+        if not any(_dict(x).get("event") == "surendettement_admissible" for x in ends):
+            self.add(
+                "admissibility_stop_missing",
+                (*path, "stop"),
+                "a consumer debtor's claims « … ne peuvent produire d'intérêts ou générer de"
+                " pénalités de retard à compter de la date de recevabilité […] » (C. conso"
+                " L722-14): `stop: [{event: surendettement_admissible, ref: …}]` (or the same in"
+                " `until`)",
+            )
+
+    def _consumer_notice_start(self, s: dict[str, Any], path: Path_) -> None:
+        """A consumer's legal interest runs « … à compter de la mise en demeure. » (C. civ.
+        1231-6): from its receipt, the notice recorded with its document (M3b-2). Never from the
+        due date — C. civ. 1344's « … si le contrat le prévoit, par la seule exigibilité de
+        l'obligation. » is not used for a consumer (OQ-3) —, never from the day it was sent, never
+        from the seller's tape."""
+        if self.regime != "consumer_b2c" or "rate" not in s:
+            return
+        start = _dict(s.get("start"))
+        where: Path_ = (*path, "start")
+        if start.get("event") != "formal_notice":
+            self.add(
+                "consumer_notice_start",
+                where,
+                "a consumer's legal interest runs « … à compter de la mise en demeure. » (C. civ."
+                " 1231-6); the contract's exigibility as the notice (C. civ. 1344) is not used"
+                " for a consumer (OQ-3): `start: {event: formal_notice, date: received_on,"
+                " requires_evidence: true, ref: …}`",
+            )
+        elif start.get("date") != "received_on":
+            self.add(
+                "consumer_notice_start",
+                (*where, "date"),
+                "a notice puts the debtor on notice once received: `date: received_on`, not"
+                f" {start.get('date')!r}",
+            )
+        elif start.get("requires_evidence") is not True:
+            self.add(
+                "consumer_notice_start",
+                (*where, "requires_evidence"),
+                "a notice counts only recorded with its document, never from the seller's tape:"
+                " `requires_evidence: true`",
             )
 
     # rule 3 (hors calcul): each cause cites its text (M3b-1, LR-6)
@@ -1515,6 +1603,8 @@ class _Checker:
             elif r.get("kind") == "prescription":
                 if self.regime == "commercial_b2b":
                     self._b2b_prescription(i, r)
+                elif self.regime == "consumer_b2c":
+                    self._b2c_prescription(i, r)
                 for j, what in enumerate(_list(r.get("restart_after"))):
                     if isinstance(what, str) and what not in PRESCRIPTION_RESTARTS:
                         self.add(
@@ -1668,6 +1758,58 @@ class _Checker:
                 "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
                 " (C. postes et comm. électr. L34-2 al. 2):"
                 f" `from: {list(anchors)}`, not {r.get('from')!r}",
+            )
+
+    def _b2c_prescription(self, i: int, r: dict[str, Any]) -> None:
+        """A B2C prescription is one of its texts', citing it (M3b-2): « … se prescrit par deux
+        ans. » (C. conso L218-2), from the item's issue or due date (the file holds no performance
+        date, Cass. 1re civ. 19 mai 2021; OQ-104); or, for the sums due for an operator's
+        electronic communications services, one year « … à compter de la date de leur
+        exigibilité. » (C. postes et comm. électr. L34-2 al. 2): from the due date."""
+        period = r.get("period")
+        if not isinstance(period, str) or period not in B2C_PRESCRIPTIONS:
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "period"),
+                "« L'action des professionnels, pour les biens ou les services qu'ils fournissent"
+                " aux consommateurs, se prescrit par deux ans. » (C. conso L218-2); « … dans un"
+                " délai d'un an courant à compter de la date de leur exigibilité. » (C. postes et"
+                f" comm. électr. L34-2 al. 2): `period: P2Y` or `P1Y`, not {period!r}",
+            )
+            return
+        text, allowed, exact = B2C_PRESCRIPTIONS[period]
+        urls = [
+            str(_dict(self.references.get(key)).get("url", "")).rstrip("/")
+            for _, key in _refs(r.get("ref"))
+            if isinstance(key, str)
+        ]
+        if not any(u.endswith(f"/{text}") for u in urls):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "ref"),
+                f"`period: {period}` is the text's at …/{text} (two years: C. conso L218-2; one"
+                " year: C. postes et comm. électr. L34-2, the sums due for an operator's"
+                " electronic communications services): cite it",
+            )
+        raw = r.get("from")
+        froms: list[Any] = raw if isinstance(raw, list) else [raw]
+        if exact is not None and froms != list(exact):
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "from"),
+                "« … dans un délai d'un an courant à compter de la date de leur exigibilité. »"
+                " (C. postes et comm. électr. L34-2 al. 2):"
+                f" `from: {list(exact)}`, not {r.get('from')!r}",
+            )
+        elif not set(froms) <= allowed:
+            self.add(
+                "statutory_constant",
+                ("limitation", i, "from"),
+                "two years from « … la date de la connaissance des faits qui permet au"
+                " professionnel d'exercer son action, laquelle peut être caractérisée par"
+                " l'achèvement des travaux ou l'exécution des prestations. » (Cass. 1re civ. 19 mai"
+                " 2021, 20-12.520): the file holds no performance date, so the line runs from"
+                f" {sorted(allowed)} (OQ-104), not {r.get('from')!r}",
             )
 
     # rule 12

@@ -843,3 +843,58 @@ cases:
     base: b2b
     replace: [["    base: [principal]\n", "    base: [principal, b2b_flat_indemnity]\n"]]
     expect: {code: base_bears_no_interest, path: "streams[0].base[1]", reason: "bears_interest: false"}
+  # -- M3b-2 (plan docs/design/m3b-2-plan.md §3): the B2C pack's rules, each with its text ------------------------------
+  # a consumer's legal interest runs « … à compter de la mise en demeure. » (C. civ. 1231-6), received, proved by its
+  # document: never from the due date (C. civ. 1344's « … si le contrat le prévoit, par la seule exigibilité de
+  # l'obligation. », not used for a consumer: OQ-3), never from the day it was sent, never from the tape
+  - id: r10_b2c_interest_from_the_due_date
+    rule: 10
+    base: b2c
+    replace: [["    start: {event: formal_notice, date: received_on, requires_evidence: true, ref: [c_civ_1231_6, c_civ_1344]}\n", "    start: {anchor: item.due_date, ref: [c_civ_1231_6, c_civ_1344]}\n"]]
+    expect: {code: consumer_notice_start, path: "streams[0].start", reason: "OQ-3"}
+  - id: r10_b2c_interest_from_the_notice_sent
+    rule: 10
+    base: b2c
+    replace: [["date: received_on, requires_evidence: true", "date: sent_on, requires_evidence: true"]]
+    expect: {code: consumer_notice_start, path: "streams[0].start.date", reason: "received_on"}
+  - id: r10_b2c_notice_without_evidence
+    rule: 10
+    base: b2c
+    replace: [["date: received_on, requires_evidence: true", "date: received_on, requires_evidence: false"]]
+    expect: {code: consumer_notice_start, path: "streams[0].start.requires_evidence", reason: "requires_evidence: true"}
+  # « Les créances figurant dans l'état d'endettement du débiteur dressé par la commission ne peuvent produire d'intérêts
+  # ou générer de pénalités de retard à compter de la date de recevabilité […] » (C. conso L722-14): every interest stream
+  # of a consumer debtor's pack ends there (`stop` or `until`)
+  - id: r06_b2c_without_the_admissibility_stop
+    rule: 6
+    base: b2c
+    replace: [["    stop: [{event: surendettement_admissible, ref: l722_14}]\n", ""]]
+    expect: {code: admissibility_stop_missing, path: "streams[0].stop", reason: "L722-14"}
+  - id: r06_consumer_without_the_admissibility_stop
+    rule: 6
+    base: consumer
+    replace: [["      - {event: surendettement_admissible, ref: l722_14}\n", ""]]
+    expect: {code: admissibility_stop_missing, path: "streams[1].stop", reason: "date de recevabilité"}
+  # « L'action des professionnels, pour les biens ou les services qu'ils fournissent aux consommateurs, se prescrit par
+  # deux ans. » (C. conso L218-2), from the item's issue or due date; one year, from the due date, for the sums due for
+  # an operator's electronic communications services (C. postes et comm. électr. L34-2 al. 2); no other period
+  - id: r07_b2c_two_years_is_l218_2s
+    rule: 7
+    base: b2c
+    replace: [["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [c_civ_2240, c_civ_2241]\n"]]
+    expect: {code: statutory_constant, path: "limitation[0].ref", reason: "C. conso L218-2"}
+  - id: r07_b2c_two_years_from_an_acceleration
+    rule: 7
+    base: b2c
+    replace: [["    from: item.due_date\n", "    from: [item.due_date, acceleration]\n"]]
+    expect: {code: statutory_constant, path: "limitation[0].from", reason: "item.issue_date"}
+  - id: r07_b2c_l34_2_from_the_due_date
+    rule: 7
+    base: b2c
+    replace: [["legal_references:\n", "legal_references:\n  cpce_l34_2:\n    title: \"C. postes et comm. électr. art. L34-2 al. 2\"\n    url: https://librejustice.fr/norm/fr/code-des-postes-et-des-communications-electroniques/l34-2\n    versions_read: [\"2004-07-10/\"]\n    read_on: 2026-12-12\n    quote: \"La prescription est acquise, au profit de l'usager, pour les sommes dues en paiement des prestations de communications électroniques d'un opérateur appartenant aux catégories visées au précédent alinéa lorsque celui-ci ne les a pas réclamées dans un délai d'un an courant à compter de la date de leur exigibilité.\"\n"], ["    ref: [l218_2, c_civ_2240, c_civ_2241]\n", "    ref: [l218_2, c_civ_2240, c_civ_2241]\n  - {kind: prescription, period: P1Y, from: [item.issue_date], interrupted_by: [court_claim_filed], ref: cpce_l34_2}\n"]]
+    expect: {code: statutory_constant, path: "limitation[1].from", reason: "date de leur exigibilité. » (C. postes et comm. électr. L34-2 al. 2)"}
+  - id: r07_b2c_five_years
+    rule: 7
+    base: b2c
+    replace: [["    period: P2Y\n", "    period: P5Y\n"]]
+    expect: {code: statutory_constant, path: "limitation[0].period", reason: "se prescrit par deux ans"}

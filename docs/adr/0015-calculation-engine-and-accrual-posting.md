@@ -987,7 +987,94 @@ Brief section C (plan `docs/design/m3b-1-followup-plan.md`), on #59's head 56a93
   card's own words » fails on any « » quote on those lines, or on CALCULATION_RULES' new « Payment date » row, that the
   card's functions or a card's title do not produce.
 
+## Decision — B2C pack (M3b-2)
+
+Plan `docs/design/m3b-2-plan.md` (its §1 the reading table, every text read on LibreJustice on 2026-12-12). Two
+migrations: `20261209090100_rule_pack_b2c_invoice_consumer_b2c_20161001_r1.sql` (`make rule-packs`) and
+`20261210090000_calc_card_limitation.sql`.
+
+### The committed pack: `b2c_invoice.consumer_b2c` 2016-10-01 r1 — TO VALIDATE
+
+No `rule_pack_validation` row, `SIGNOFF.yaml` unsigned: every figure is « Calcul indicatif — barème à valider ».
+
+- **Applies by accrual day**, from the first late day 2016-10-01 (`coverage.first_late_day_from`), `transitional_ref:
+  ord_2016_131_art_9`. A civil tape gives a B2C file no contract date, so `contract_date` would block every file; the
+  old law art. 9 keeps for earlier contracts starts legal interest at the same act (C. civ. 1153 al. 3 « Ils ne sont dus
+  que du jour de la sommation de payer, ou d'un autre acte équivalent … », 1139 in their versions to 2016-09-30), at the
+  same legal rate (founder question 1).
+- **Legal interest from the notice's receipt**: one stream `legal_interest` on the invoices' principal, `start:
+  {event: formal_notice, date: received_on, requires_evidence: true}` (C. civ. 1231-6 « … à compter de la mise en
+  demeure. », 1344), the legal rate of the creditor's category per semester, D1/D2 conventions. The engine's rules are
+  M3a-4's: a notice counts recorded with its document (never the tape's), received after the invoice's due date
+  (OQ-102), from the day after. C. civ. 1344's contract route (« … si le contrat le prévoit, par la seule exigibilité de
+  l'obligation. ») is not used for a consumer (OQ-3).
+- **Stop at a surendettement admissibility** (C. conso L722-14, both versions read: the same words to « … L. 733-1, »).
+- **No €40** (`charges: []`: C. com. L441-10 II binds « Tout professionnel »; `flat_indemnity_regime` already refuses
+  it outside B2B), **no capitalisation**, interest first (C. civ. 1343-1), `pre_cutoff` as B2B (founder question 3).
+- **Two indicative prescriptions** (back office; nothing displays them yet, M3-06's alerts will): two years (C. conso
+  L218-2) from the earlier of the invoice's **issue** and due dates — the law's start is the performance of the services
+  (Cass. 1re civ. 19 mai 2021, 20-12.520 pt 7), which the file does not hold; an invoice is issued once they are
+  performed, so its issue date is the latest known bound of that start (new **OQ-104**; founder question 2: design §7.3
+  and §12 said the due date, 10/02/2028 for example 4; the pack gives 10/01/2028) — interrupted by an acknowledgement or
+  a court claim (C. civ. 2240, 2241, 2231, 2242); and one year from the due date for the sums due for an operator's
+  electronic communications services (C. postes et comm. électr. L34-2 al. 2; Cass. 2e civ. 14 mai 2009: a letter does
+  not interrupt it), interrupted only by a court claim (OQ-105, as the B2B pack). Example 4: 10/02/2027 beside
+  10/01/2028.
+- **Hors calcul**: a judgment (C. civ. 1231-7).
+
+### Validators (each with its named error and a failing fixture)
+
+- `consumer_notice_start` (rule 10): a `consumer_b2c` interest stream starts at `{event: formal_notice, date:
+  received_on, requires_evidence: true}` — never the due date (OQ-3), the sending date or without evidence.
+- `admissibility_stop_missing` (rule 6): every stream of a consumer debtor's pack (`CONSUMER_DEBTORS`: consumer credit
+  too, founder question 5; its fixture complies) stops at `surendettement_admissible`, by `stop` or `until`.
+- `statutory_constant` (rule 7) for B2C: `P2Y` citing C. conso L218-2 from `item.issue_date` and/or `item.due_date`;
+  `P1Y` citing L34-2 from `[item.due_date]`; no other period.
+- Schema: `limitationAnchor` gains `item.issue_date`.
+
+### Engine
+
+- **A tape fact never interrupts or restarts a prescription (brief B8)**: `limitation.dates` counts only facts recorded
+  with their document (`source != 'tape'`), as every start already did.
+- **A credit note gets no limitation line** (`limitation.NOT_CLAIMS`: no claim of the creditor).
+- `replay._limitation` resolves `item.issue_date`.
+
+### The summary: « 0 with the reason »
+
+An interest-family stream blocked because its notice is missing (`notice_missing`), has no receipt date
+(`notice_without_receipt`) or was received on or before the invoice's due date (`notice_before_due_date`) bears
+nothing: that is the computation. `engine.summary` writes it as a **note** of the item and component and shows the
+figures (that invoice's interest 0); every other blocked status still blocks; the engine's statuses are unchanged
+(founder question 4).
+
+### The card and the fact form (brief B6, B8)
+
+- Each note worded from what the facts are: never « non enregistrée » when a notice is listed (the tape's is listed,
+  not retained: « aucune mise en demeure saisie avec sa pièce »); a charge's missing notice names the charge's day;
+  « condition du contrat absente ou non remplie » (`term_missing` covers a term recorded false: M3b-4 separates them).
+- `cardLines(summary, refs)`: the reasons after the chip's, then the notes, each sentence once whatever the number of
+  components, the items it concerns named together (« F-1, F-2 : … »); `calc-cards.tsx` renders only it.
+- **The wiring has a test a mutant cannot pass**: `worker/tests/test_card_wiring.py` derives every code the loader,
+  the replay and the summary can write and requires its French case in `card.ts`, compares `card.ts`'s interest
+  components with the engine's, and commits the summary's rows for twelve golden cases as
+  `apps/web/src/lib/calc/summary-rows.fixture.json`, which `card.test.ts` renders (no code, every item by its
+  reference, each sentence once).
+- `public.account_calc_card`'s `pack` gains `limitation` (`private.rule_pack_limitation_lines`: kind, period,
+  interrupted_by, scope_fr, the titles of its basis else its first reference, the OQs its references' notes name);
+  `limitationEffect` words an acknowledgement's and a court claim's effect from those lines (C. civ. 2240, 2231; 2241,
+  2242). The B2B texts come out word for word as before; the worker's DB test compares the card's lines of a B2C file
+  with the vitest's fixture (`pack-limitation.fixture.json`), pgTAP both packs'.
+- B2C effects: the notice « Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les
+  factures échues avant elle (question ouverte OQ-102). »; an acceleration has none on an invoice; a judge's delay
+  leaves legal interest at the base rate counted (OQ-59's default), said with OQ-59.
+- B3: the invoice packs read no pending money; the card's words on it come with M3b-3.
+
 ## Left open
+- M3b-2: L218-2's start is the performance of the services; the file holds no performance date, the pack starts the
+  two years at the invoice's issue date when earlier than its due date (OQ-104, « à vérifier » in the reference's note).
+  A performance date on the tape or the item would move it; none is mapped.
+- M3b-2 (brief B6): `term_missing` also covers a term recorded false; the card says « absente ou non remplie ». M3b-4
+  (the consumer pack that reads terms) gives each its own code. `acceleration_not_justified` names no cause yet (M3b-3).
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none
   (claiming less, never more). Default: per loan, each with its own acceleration and exclusive group, in the slice that

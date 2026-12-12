@@ -4,9 +4,15 @@ import { describe, expect, it } from "vitest";
 import { creditorTermsInWords, type CreditorTerms } from "./accessories";
 import {
   EVENT_KINDS,
+  INTEREST_COMPONENTS,
   NOTE_CODES,
   type ClaimPolicyVersion,
+  type FormPack,
+  type LimitationLine,
+  type Note,
+  type Reason,
   type Summary,
+  cardLines,
   claimPolicyInForce,
   contractTermsWords,
   eventDateLabel,
@@ -15,6 +21,7 @@ import {
   eventKindLabel,
   floorWords,
   headline,
+  limitationEffect,
   multipleFloorWords,
   noteText,
   packNotice,
@@ -22,6 +29,15 @@ import {
   statusChip,
   summaryRows,
 } from "./card";
+
+import packLimitation from "./pack-limitation.fixture.json";
+import summaryRows_ from "./summary-rows.fixture.json";
+
+/** The file's pack as public.account_calc_card gives it (the worker's DB test compares its `limitation` with this
+ * fixture, `test_engine_summary_integration`). */
+const LINES = packLimitation as Record<string, LimitationLine[]>;
+const b2b: FormPack = { code: "b2b_invoice.commercial_b2b", limitation: LINES["b2b_invoice.commercial_b2b"] };
+const b2c: FormPack = { code: "b2c_invoice.consumer_b2c", limitation: LINES["b2c_invoice.consumer_b2c"] };
 
 function summary(over: Partial<Summary>): Summary {
   return {
@@ -220,7 +236,6 @@ describe("« Faits de calcul »", () => {
   });
 
   it("states the effect before sending, as the engine computes it", () => {
-    const b2b = "b2b_invoice.commercial_b2b";
     expect(eventEffect("judgment", "2026-03-12", { court: "x", case_ref: "y" }, b2b)).toBe(
       "Le dossier passe hors calcul à partir du 12/03/2026 : plus rien n'est calculé après cette date. Recalcul automatique.",
     );
@@ -231,8 +246,8 @@ describe("« Faits de calcul »", () => {
     expect(eventEffect("formal_notice", "2026-03-20", {}, b2b)).toBe(
       "Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). Recalcul automatique.",
     );
-    expect(eventEffect("formal_notice", "2026-03-20", {}, "b2c_invoice.consumer_b2c")).toBe(
-      "Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. Recalcul automatique.",
+    expect(eventEffect("formal_notice", "2026-03-20", {}, b2c)).toBe(
+      "Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). Recalcul automatique.",
     );
     // M3b-1 review round 2: a B2B invoice has two prescriptions (the pack's lines); an acknowledgement interrupts
     // L110-4's five years only, if they run that day (C. civ. 2240, 2231), never L34-2's year (OQ-105); a court claim
@@ -248,10 +263,8 @@ describe("« Faits de calcul »", () => {
     for (const kind of ["acknowledgement", "court_claim_filed"]) {
       // never « repart », never the bare « CPCE » (the Code des procédures civiles d'exécution in this repository)
       expect(eventEffect(kind, "2026-11-02", {}, b2b)).not.toMatch(/repart|CPCE/);
-      // another pack names no B2B text: its own lines decide (M3b-2 words the effect from them)
-      expect(eventEffect(kind, "2026-11-02", {}, "b2c_invoice.consumer_b2c")).toBe(
-        "Dates indicatives de prescription et de forclusion : recalculées selon le barème du dossier. Recalcul automatique.",
-      );
+      // the B2C pack's own lines name its texts, never the B2B pack's (M3b-2, brief B8)
+      expect(eventEffect(kind, "2026-11-02", {}, b2c)).not.toMatch(/L110-4|2224/);
     }
     expect(eventEffect("acceleration", "2026-11-02", {}, b2b)).toBe(
       "Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). Recalcul automatique.",
@@ -262,7 +275,6 @@ describe("« Faits de calcul »", () => {
   });
 
   it("says a judge's delay with a reduced rate or payments on capital first makes the file hors calcul (LM-1)", () => {
-    const b2b = "b2b_invoice.commercial_b2b";
     const delay = { from: "2026-07-01", to: "2026-08-31" };
     expect(eventEffect("judicial_delay", "2026-07-01", { ...delay, reduced_rate: true, capital_first: false }, b2b)).toBe(
       "Le dossier passe hors calcul à partir du 01/07/2026 (délai de grâce avec taux réduit par le juge : non calculé) : plus rien n'est calculé après cette date. Recalcul automatique.",
@@ -378,5 +390,187 @@ describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)"
     const line = lineOf(file, marker);
     expect(quotes(line).length).toBeGreaterThan(0);
     for (const q of quotes(line)) expect(said.some((s) => s.includes(q)) || page.includes(`title="${q}"`), q).toBe(true);
+  });
+});
+
+describe("M3b-2: the B2C pack on the card and the fact form (brief B6, B8)", () => {
+  type Row = {
+    case: string;
+    items: { id: string; ref: string }[];
+    status: string;
+    computable: boolean;
+    interest_minor: number | null;
+    total_minor: number | null;
+    reasons: Reason[];
+    notes: Note[];
+  };
+  // the rows engine.summary writes for golden cases (worker/tests/test_card_wiring.py regenerates and checks them)
+  const rows = summaryRows_ as unknown as Row[];
+  const asSummary = (r: Row) =>
+    summary({
+      status: r.status,
+      computable: r.computable,
+      interest_minor: r.interest_minor === null ? null : String(r.interest_minor),
+      total_minor: r.total_minor === null ? null : String(r.total_minor),
+      reasons: r.reasons,
+      notes: r.notes,
+    });
+  const rendered = (name: string) => {
+    const r = rows.find((x) => x.case === name);
+    if (!r) throw new Error(name);
+    const refs = new Map(r.items.map((i) => [i.id, i.ref]));
+    const s = asSummary(r);
+    return { chip: statusChip(s, refs).label, ...cardLines(s, refs) };
+  };
+
+  it("renders every row the summary writes in French: no code, each item by its reference, each sentence once", () => {
+    expect(rows.length).toBeGreaterThanOrEqual(10);
+    for (const r of rows) {
+      const { chip, reasons, notes } = rendered(r.case);
+      for (const text of [chip, ...reasons, ...notes]) {
+        expect(text, r.case).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+        for (const i of r.items) expect(text, r.case).not.toMatch(new RegExp(`(?<!N° )${i.id}\\b`));
+      }
+      expect(new Set([chip, ...reasons, ...notes]).size, r.case).toBe(1 + reasons.length + notes.length);
+    }
+  });
+
+  it("says why a consumer's invoice bears no legal interest, from what the facts are (« 0 with the reason »)", () => {
+    expect(rendered("pack-no-notice")).toEqual({
+      chip: "Calcul à jour",
+      reasons: [],
+      notes: ["N° FAC-C : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6)."],
+    });
+    expect(rendered("pack-notice-without-receipt").notes).toEqual([
+      "N° FAC-D : intérêts au taux légal non comptés : la mise en demeure enregistrée n'a pas de date de réception (C. civ. 1231-6).",
+    ]);
+    expect(rendered("pack-notice-before-due-date").notes).toEqual([
+      "N° FAC-2026-481 : intérêts au taux légal non comptés : la mise en demeure enregistrée a été reçue au plus tard le jour de l'échéance de la facture (question ouverte OQ-102).",
+    ]);
+    // the tape's notice is listed in « Faits de calcul »: never said « non enregistrée »
+    const tape = rendered("pack-tape-notice");
+    expect(tape.notes).toEqual([
+      "N° FAC-T : fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.",
+      "N° FAC-T : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6).",
+    ]);
+    for (const r of rows) expect(JSON.stringify(rendered(r.case)), r.case).not.toMatch(/non enregistrée/);
+    expect(rendered("pack-l722-14").notes).toEqual(["N° FAC-E : intérêts arrêtés le 15/05/2026 (surendettement)."]);
+  });
+
+  it("names the items a sentence concerns together, and lists a reason once whatever its components", () => {
+    expect(rendered("pack-prescriptions").notes).toEqual(["N° FAC-P1, N° FAC-P2 : accessoire non réclamé selon le mandat."]);
+    expect(rendered("cgv-below-floor").notes).toHaveLength(2); // two semesters, two sentences
+    const refs = new Map([
+      ["i-1", "F-1"],
+      ["i-2", "F-2"],
+    ]);
+    const rate = (item: string, component: string): Reason => ({
+      state: "provisional",
+      reason: "rate_missing",
+      item_id: item,
+      component,
+      detail: "legal_rate_other 2027-H1",
+    });
+    const provisional = summary({ status: "provisional", reasons: [rate("i-1", "legal_interest"), rate("i-1", "late_penalty"), rate("i-2", "legal_interest")] });
+    expect(statusChip(provisional, refs).label).toBe("Provisoire : taux d'intérêt légal du 1ᵉʳ semestre 2027 non chargé");
+    expect(cardLines(provisional, refs).reasons).toEqual([]);
+    const blocked = summary({
+      status: "blocked",
+      reasons: [
+        { state: "blocked", reason: "legal_date_missing" },
+        { state: "blocked", reason: "input_missing", item_id: "i-1", component: "legal_interest", detail: "item.due_date" },
+        { state: "blocked", reason: "input_missing", item_id: "i-1", component: "late_penalty", detail: "item.due_date" },
+        rate("i-2", "legal_interest"),
+      ],
+    });
+    expect(cardLines(blocked, refs).reasons).toEqual([
+      "échéance de la facture F-1 inconnue",
+      "taux d'intérêt légal du 1ᵉʳ semestre 2027 non chargé",
+    ]);
+    const notes: Note[] = [
+      { code: "not_claimed", item_id: "i-1", component: "legal_interest" },
+      { code: "not_claimed", item_id: "i-1", component: "late_penalty" },
+      { code: "not_claimed", item_id: "i-2", component: "legal_interest" },
+    ];
+    expect(cardLines(summary({ notes }), refs).notes).toEqual(["F-1, F-2 : accessoire non réclamé selon le mandat."]);
+  });
+
+  it("words a charge's missing notice apart from legal interest's", () => {
+    const refs = new Map([["i-1", "F-1"]]);
+    expect(INTEREST_COMPONENTS).toContain("legal_interest");
+    expect(noteText({ code: "notice_missing", item_id: "i-1", component: "contractual_indemnity", date: "2026-05-02" }, refs)).toBe(
+      "F-1 : accessoire non compté : aucune mise en demeure saisie avec sa pièce au 02/05/2026.",
+    );
+    expect(noteText({ code: "notice_missing", item_id: "i-1", component: "legal_interest" }, refs)).toBe(
+      "F-1 : intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6).",
+    );
+  });
+
+  it("words every reason the engine can write, never its code (test_card_wiring lists them)", () => {
+    const refs = new Map([["i-1", "F-1"]]);
+    const said = (reason: string) => reasonText({ state: "blocked", reason, item_id: "i-1", since: "2026-07-01", detail: "x" }, refs);
+    expect(said("notice_missing")).toBe("aucune mise en demeure saisie avec sa pièce (F-1)");
+    expect(said("notice_without_receipt")).toBe("mise en demeure enregistrée sans date de réception (F-1)");
+    expect(said("notice_before_due_date")).toBe("mise en demeure reçue au plus tard le jour de l'échéance (F-1) (question ouverte OQ-102)");
+    expect(said("surendettement_measures")).toBe("mesures de surendettement du 01/07/2026");
+    for (const reason of [
+      "acceleration_missing",
+      "acceleration_not_justified",
+      "contract_date_missing",
+      "currency",
+      "interest_forfeiture",
+      "judicial_delay",
+      "pack_versions_differ",
+      "rate_type",
+    ]) {
+      expect(said(reason), reason).not.toContain(reason);
+      expect(said(reason), reason).not.toMatch(/\b[a-z]+_[a-z_]+\b/);
+    }
+  });
+
+  it("words the prescriptions of the file's pack from its lines, the B2B texts unchanged (brief B8)", () => {
+    expect(eventEffect("acknowledgement", "2026-11-02", {}, b2c)).toBe(
+      "Prescription de deux ans (C. conso L218-2) : interrompue par la reconnaissance du 02/11/2026 si son délai court ce jour-là ; un nouveau délai de deux ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). Recalcul automatique.",
+    );
+    expect(eventEffect("court_claim_filed", "2026-11-02", {}, b2c)).toBe(
+      "Prescriptions de deux ans (C. conso L218-2) et d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du 02/11/2026 si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). Recalcul automatique.",
+    );
+    // a forclusion is never interrupted by an acknowledgement (C. civ. 2220); one line interrupted alone is singular
+    const forclusion: LimitationLine = {
+      kind: "forclusion",
+      period: "P2Y",
+      interrupted_by: ["court_claim_filed"],
+      scope_fr: null,
+      basis: ["C. conso art. R312-35"],
+      open_questions: [],
+    };
+    expect(limitationEffect("acknowledgement", "2026-11-02", [forclusion])).toBe(
+      "Forclusion de deux ans (C. conso R312-35) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai.",
+    );
+    expect(limitationEffect("court_claim_filed", "2026-11-02", [forclusion])).toBe(
+      "Forclusion de deux ans (C. conso R312-35) : interrompue par la demande en justice du 02/11/2026 si son délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242).",
+    );
+    expect(limitationEffect("court_claim_filed", "2026-11-02", [])).toBe(
+      "Le barème du dossier ne calcule aucune date de prescription ou de forclusion.",
+    );
+  });
+
+  it("states a consumer invoice's other effects", () => {
+    expect(eventEffect("acceleration", "2026-11-02", {}, b2c)).toBe(
+      "Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). Recalcul automatique.",
+    );
+    expect(eventEffect("judicial_delay", "2026-04-01", { from: "2026-04-01", to: "2026-09-30", reduced_rate: false, capital_first: false }, b2c)).toBe(
+      "Intérêts au taux légal : comptés pendant le délai du 01/04/2026 au 30/09/2026, qui ne suspend que les majorations d'intérêts et les pénalités (C. civ. 1343-5 al. 4 ; question ouverte OQ-59). Recalcul automatique.",
+    );
+    expect(eventEffect("judgment", "2026-03-12", {}, b2c)).toBe(
+      "Le dossier passe hors calcul à partir du 12/03/2026 : plus rien n'est calculé après cette date. Recalcul automatique.",
+    );
+  });
+
+  it("the page lists only cardLines' lines, never a raw reason or note", () => {
+    const page = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf8");
+    expect(page).toContain("cardLines(s, refs)");
+    expect(page).not.toMatch(/\b(?:reasonText|noteText)\(/);
+    expect(page).not.toMatch(/\bs\.(?:reasons|notes)\.(?:map|slice)/);
   });
 });

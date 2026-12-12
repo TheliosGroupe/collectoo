@@ -13,7 +13,12 @@ non régularisé intervenu après le premier aménagement ou rééchelonnement �
 
 A period is added as CPC 641 adds months (indicative, design §3.5). An interruption on or before the
 end of the running period starts a new period from its date (2231); a later one changes nothing.
-Alerts read the uninterrupted date (OQ-67 default), so both are returned."""
+Alerts read the uninterrupted date (OQ-67 default), so both are returned.
+
+Only a fact recorded with its document interrupts or restarts a period, as only such a fact starts
+one (M3b-2, brief B8): the seller's tape says an acknowledgement or a claim happened, it proves
+neither, so a tape event never extends a prescription. A credit note is no claim of the creditor:
+it gets no line (M3b-2; ADR-0015 « M3b-1 review round 2 »)."""
 
 from __future__ import annotations
 
@@ -43,6 +48,10 @@ def add_period(day: date, period: str) -> date:
     return add_years(day, int(period[1:-1]))
 
 
+#: Item kinds that are no claim of the creditor: no limitation line runs for them.
+NOT_CLAIMS = frozenset({"credit_note"})
+
+
 def _concerns(event: Event, item: Item) -> bool:
     return event.item_id is None or event.item_id == item.id
 
@@ -61,11 +70,14 @@ def dates(
 ) -> list[LimitationDate]:
     """The limitation dates of every rule and item (live events only, up to the replay's date)."""
     out: list[LimitationDate] = []
+    recorded = [e for e in events if e.source != "tape"]
     for rule in rules:
         froms = rule["from"] if isinstance(rule["from"], list) else [rule["from"]]
-        restarts = [e for e in events if e.kind in rule.get("restart_after", ())]
+        restarts = [e for e in recorded if e.kind in rule.get("restart_after", ())]
         interrupts = rule.get("interrupted_by", ())
         for item in items:
+            if item.kind in NOT_CLAIMS:
+                continue
             after = max((e.date for e in restarts if _concerns(e, item)), default=None)
             starts = [d for d in (anchor(a, item, after) for a in froms) if d is not None]
             if not starts:
@@ -73,7 +85,7 @@ def dates(
             start = min(starts)
             uninterrupted = add_period(start, rule["period"])
             end = uninterrupted
-            for e in sorted(events, key=lambda e: (e.date, e.id)):
+            for e in sorted(recorded, key=lambda e: (e.date, e.id)):
                 if e.kind in interrupts and _concerns(e, item) and start <= e.date <= end:
                     end = add_period(e.date, rule["period"])
             out.append(

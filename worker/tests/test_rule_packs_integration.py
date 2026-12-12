@@ -34,19 +34,22 @@ def _fixtures() -> list[packs.Pack]:
     return [rule_packs.load_file(path, root=VALID) for path in sorted(VALID.glob("*/*.yaml"))]
 
 
+#: The committed packs whose versions the fixtures are named as: M3b-1's b2b_invoice.commercial_b2b
+#: 2019-04-26 r1 (migration 20261208090100) and M3b-2's b2c_invoice.consumer_b2c 2016-10-01 r1
+#: (migration 20261209090100).
+COMMITTED = ["b2b_invoice.commercial_b2b", "b2c_invoice.consumer_b2c"]
+
+
 def _set_aside_committed(conn: psycopg.Connection[Any]) -> None:
-    """M3b-1 commits b2b_invoice.commercial_b2b 2019-04-26 r1 (migration 20261208090100), the
-    version the B2B fixture is named as: set aside inside the case's rolled-back transaction, so the
-    fixture's rendering applies as it would on a database without it (the table owner switches the
-    append-only triggers off and back on, ALWAYS)."""
+    """The committed versions the fixtures are named as (COMMITTED) are set aside inside the case's
+    rolled-back transaction, so the fixtures' renderings apply as they would on a database without
+    them (the table owner switches the append-only triggers off and back on, ALWAYS)."""
     conn.execute(
         "alter table private.rule_pack_version disable trigger rule_pack_version_append_only"
     )
     conn.execute("alter table private.rule_pack disable trigger rule_pack_append_only")
-    conn.execute(
-        "delete from private.rule_pack_version where pack_code = 'b2b_invoice.commercial_b2b'"
-    )
-    conn.execute("delete from private.rule_pack where code = 'b2b_invoice.commercial_b2b'")
+    conn.execute("delete from private.rule_pack_version where pack_code = any(%s)", (COMMITTED,))
+    conn.execute("delete from private.rule_pack where code = any(%s)", (COMMITTED,))
     conn.execute(
         "alter table private.rule_pack_version enable always trigger rule_pack_version_append_only"
     )

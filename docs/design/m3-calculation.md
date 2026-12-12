@@ -584,6 +584,15 @@ capitalisation: false                        # judgment only; judgments hors cal
 limitation: [{kind: prescription, period: P2Y, from: item.due_date, ref: l218_2}]
 ```
 
+*As built (M3b-2, plan `docs/design/m3b-2-plan.md`; TO VALIDATE):* the committed pack
+`worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml` follows this sketch, with `coverage.first_late_day_from:
+2016-10-01`, `transitional_ref: ord_2016_131_art_9` (the old 1153 al. 3 and 1139 start at the same act), `pre_cutoff`
+as B2B, and two limitation lines: L218-2's two years from `[item.issue_date, item.due_date]` (the earlier: the law's
+start is the performance of the services, Cass. 1re civ. 19 mai 2021; OQ-104), interrupted by an acknowledgement or a
+court claim, and L34-2's one year from `[item.due_date]` for an operator's electronic communications services, a court
+claim only (OQ-105). No notice, none with its receipt date, or one received on or before the due date: that invoice's
+interest is 0 and the summary says why in a note (« 0 with the reason »), the file not blocked.
+
 ### 7.4 Professional loan (differences)
 
 ```yaml
@@ -1224,7 +1233,7 @@ After each step:
 | **M3a-3** Facts and ledger vocabulary (M3-04 data, M3-05 ledger) | `account_event`, `contract_terms`, `creditor_terms`, `claim_policy`, `enforceable_title`, `schedule_line`, `party.public_body`, `engine_state`, commands with evidence, hold ↔ event, legacy-hold migration; components, `component_regime`, entry types `accrual`/`charge`/`capitalisation`, `LG009` guards, `ledger_post` refusal, `ledger_post_set` with reversal rows, shared `check_allocation_lines()`; boarding targets; mandate « Accessoires réclamés » section | pgTAP `calc_facts`, `engine_ledger`; §3.3 guards refuse what they must; change log on fact tables; mapping eval ≥ threshold; M2b suites and the 50k allocation green with the extracted check |
 | **M3a-4** Engine core + golden harness (M3-03, M3-04 engine, M3-06, M3-12) | `numbers`, `daycount`, `rates`, `timeline`, segments and merging, rounding, starts/stops/suspend/hors calcul, charges, capitalisation, limitation, L313-3 primitive, replay and plan (pure, no writes), harness with `conventions:` and SIGNOFF | examples 1–4 to the cent under both conventions; §14.2 properties 1–19, 23–24 green; static tests; readable diff; a new case needs no code |
 | **M3b-1** B2B pack (M3-08) + live calculation | `b2b_invoice` pack; `engine.summary` (nightly + on change, no lock); file-page cards « Solde et calcul », « Faits de calcul », « Conditions »; statuses | example 3 per D1 ✓; `no_clause` blocked until ECB; €40 rules; an event changes the page within seconds (E2E); 50k nightly ≤ 5 min; screenshots |
-| **M3b-2** B2C pack (M3-09) | `b2c_invoice` pack | example 4; no notice or no receipt proof → 0 with the reason; no €40; L722-14 stop |
+| **M3b-2** B2C pack (M3-09) | `b2c_invoice` pack | example 4; no notice or no receipt proof → 0 with the reason; no €40; L722-14 stop — *built (TO VALIDATE): example 4 486,80 € / 486,84 € pure and through the database; plan `docs/design/m3b-2-plan.md`* |
 | **M3b-3** Schedules + professional loan (M3-07, M3-10) | schedule import and rebuild, instalment items, `not_yet_due_capital` held, `professional_loan` pack | rebuilt schedule = example 2 extract to the cent; example 2; capitalisation only with a clause at the anniversary; L622-28 (contract rate kept, margin and capitalisation stopped; liquidation hors calcul) |
 | **M3b-4** Consumer instalment loan (M3-11) | `consumer_instalment_loan` pre_ccd2 + ccd2 packs | example 1; regime by contract date (2026-11-19 vs 2026-11-20); no acceleration notice → nothing added; no indemnity when accelerated before the cut-off; whitelist guard; capitalisation property; forclusion date |
 | **M3c-1** Posting (M3-13) | posting dates, `engine_post_begin`/`engine_post_plan`, stored plans and keys, `engine.close` gated on statements, dirty triggers, `engine.recompute` (accrual corrections), drift check and « Contrôles » rows | every seeded account: I-E1 at every posting date; close idempotent; re-run with no change → empty plan; A→B→A posts correctly; 50k close ≤ 2 min; a planted drift is found |

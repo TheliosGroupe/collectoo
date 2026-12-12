@@ -55,6 +55,17 @@ from collectoo_worker.synth.reconciliation import credit_entries
 pytestmark = pytest.mark.integration
 EXAMPLE_3 = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.d1.yaml"
 AS_WRITTEN = Path(__file__).parent / "golden" / "b2b_invoice" / "example-3.as-written.yaml"
+EXAMPLE_4 = Path(__file__).parent / "golden" / "b2c_invoice" / "pack-example-4.d1.yaml"
+#: The pack lines public.account_calc_card gives (the card's fixture, worded by card.test.ts)
+PACK_LINES = (
+    Path(__file__).resolve().parents[2]
+    / "apps"
+    / "web"
+    / "src"
+    / "lib"
+    / "calc"
+    / "pack-limitation.fixture.json"
+)
 
 
 @pytest.fixture(autouse=True)
@@ -190,6 +201,7 @@ def _policy(  # noqa: PLR0913 - a policy version and its scope
     *,
     account: str | None = None,
     item: str | None = None,
+    claimed: tuple[str, ...] = ("late_penalty", "b2b_flat_indemnity"),
 ) -> None:
     """A claim policy in force from `start` — written directly (a fixture: the command makes it prospective, from
     tomorrow at the earliest)."""
@@ -197,9 +209,8 @@ def _policy(  # noqa: PLR0913 - a policy version and its scope
         conn.execute(
             """insert into public.claim_policy (mandate_id, portfolio_id, account_id, claim_item_id, version, effective_from,
                  claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
-               values (%s, %s, %s, %s, 1, %s, array['late_penalty', 'b2b_flat_indemnity'], 'from_legal_start',
-                       'art. 4.2', %s, 'accessoires (test)')""",
-            (mandate, tenant["portfolio"], account, item, start, doc),
+               values (%s, %s, %s, %s, 1, %s, %s, 'from_legal_start', 'art. 4.2', %s, 'accessoires (test)')""",
+            (mandate, tenant["portfolio"], account, item, start, list(claimed), doc),
         )
 
 
@@ -252,6 +263,90 @@ def test_example_3_through_the_database_equals_its_golden_case() -> None:
     assert harness.compare(written, other) == []
     assert other.totals()["total"] == 745_820
     assert golden.run_case(AS_WRITTEN).diffs == []
+
+
+def _example_4(*, notice: bool) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Example 4 boarded as a consumer's file (M3b-2): the invoice of 480,00 €, our servicing start 2026-03-01, a claim
+    policy claiming legal interest and, with `notice`, the mise en demeure received 2026-03-20 recorded through its
+    command with a document of the file."""
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-2026-480", 48_000, date(2026, 1, 10), date(2026, 2, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    _policy(tenant, mandate, doc, date(2026, 3, 1), claimed=("legal_interest",))
+    if notice:
+        ops(
+            tenant,
+            "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+            str(uuid.uuid4()),
+            f["id"],
+            date(2026, 3, 20),
+            json.dumps({"sent_on": "2026-03-17", "received_on": "2026-03-20", "method": "lrar"}),
+            evidence(tenant, f["id"]),
+        )
+    return tenant, f
+
+
+def test_example_4_through_the_database_equals_its_golden_case() -> None:
+    """M3b-2 (design §17 row M3b-2; plan §8): the consumer's file through the database — the committed B2C pack read
+    from private.rule_pack_version, the notice from its command — equals `pack-example-4.d1` to the cent (486,80 €),
+    its two indicative prescriptions included."""
+    _tenant, f = _example_4(notice=True)
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == ()
+    assert loaded.facts is not None
+    assert [p.code for p in loaded.packs] == ["b2c_invoice.consumer_b2c"]
+    (notice,) = loaded.facts.events
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    text = EXAMPLE_4.read_text(encoding="utf-8").replace("FAC-2026-480", f["items"]["FAC-2026-480"])
+    doc = yaml.safe_load(text.replace("id: MED-4", f"id: {notice.id}"))
+    case = harness.parse_case(doc, name="pack-example-4.d1", claim_type="b2c_invoice")
+    assert harness.compare(case, result) == []
+    assert result.totals()["total"] == 48_680
+    assert golden.run_case(EXAMPLE_4).diffs == []
+
+
+def test_a_consumer_s_file_without_its_notice_is_interest_zero_with_the_reason() -> None:
+    """« No notice → 0 with the reason » (design §17 row M3b-2; plan §5): the summary is « ok », the invoice's legal
+    interest 0, the reason a note of the item; with the notice recorded the interest runs. The card gives the
+    pack's two prescriptions (the fact form words their effects from them, brief B8)."""
+    tenant, bare = _example_4(notice=False)
+    _tenant2, noticed = _example_4(notice=True)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute(
+            "select private.engine_summary_mark(array[%s, %s]::uuid[])", (bare["id"], noticed["id"])
+        )
+    _run(tenant)
+    _run(_tenant2)
+    s = _summary(bare["id"])
+    assert (s["status"], s["computable"], s["reasons"]) == ("ok", True, [])
+    assert (s["interest_minor"], s["principal_minor"], s["total_minor"]) == (0, 48_000, 48_000)
+    assert s["notes"] == [
+        {
+            "code": "notice_missing",
+            "item_id": bare["items"]["FAC-2026-480"],
+            "component": "legal_interest",
+        }
+    ]
+    assert (s["pack_state"], s["final"]) == ("to_validate", False)
+    t = _summary(noticed["id"])
+    assert (t["status"], t["notes"]) == ("ok", [])
+    assert t["interest_minor"] > 680  # through today, from 2026-03-21
+    lines = json.loads(PACK_LINES.read_text(encoding="utf-8"))
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, tenant["staff"], "aal2")
+        card = one(conn, "select public.account_calc_card(%s)", (bare["id"],))
+    assert card["pack"]["code"] == "b2c_invoice.consumer_b2c"
+    assert card["pack"]["limitation"] == lines["b2c_invoice.consumer_b2c"]
 
 
 def _summary(account: str) -> dict[str, Any]:
@@ -466,8 +561,9 @@ def test_the_loader_blocks_what_it_cannot_map() -> None:
         "NO-PACK",
         start,
         [("D", 100_000, date(2026, 2, 1), date(2026, 3, 1))],
-        claim_type="b2c_invoice",
-        regime="consumer_b2c",
+        claim_type="rent",  # M3b-2: the B2C claim type has its pack now; rents have none yet
+        regime="civil",
+        kinds={"D": "rent_period"},
     )
     held = _file(tenant, "HELD", start, [("E", 100_000, date(2026, 2, 1), date(2026, 3, 1))])
     ops(

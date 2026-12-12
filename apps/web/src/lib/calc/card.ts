@@ -63,6 +63,19 @@ const percentWords = (text: string) => text.trim().replace(".", ",");
 
 const itemRef = (id: string | null | undefined, refs: Map<string, string>) => (id ? (refs.get(id) ?? id) : "");
 
+/** The interest-family components (collectoo_worker.engine.packs.COMPONENTS, family « interest »; the worker's
+ * test_card_wiring compares both lists). */
+export const INTEREST_COMPONENTS = [
+  "accrued_interest",
+  "capitalised_interest",
+  "contractual_interest",
+  "late_interest",
+  "late_penalty",
+  "legal_interest",
+] as const;
+const isInterest = (component: string | null | undefined) =>
+  (INTEREST_COMPONENTS as readonly string[]).includes(component ?? "");
+
 // -- « Solde et calcul » -----------------------------------------------------------------------------------------------
 
 export function headline(s: Summary): string {
@@ -175,9 +188,38 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
       return "calcul impossible";
     case "facts_refused":
       return "faits du dossier incohérents (à corriger)";
+    case "notice_missing":
+      return `aucune mise en demeure saisie avec sa pièce${of(ref)}`;
+    case "notice_without_receipt":
+      return `mise en demeure enregistrée sans date de réception${of(ref)}`;
+    case "notice_before_due_date":
+      return `mise en demeure reçue au plus tard le jour de l'échéance${of(ref)} (question ouverte OQ-102)`;
+    case "acceleration_missing":
+      return `déchéance du terme connue du seul fichier du cédant${of(ref)} : à enregistrer avec sa pièce`;
+    case "acceleration_not_justified":
+      return `déchéance du terme enregistrée${of(ref)}, non retenue : ses conditions préalables ne sont pas toutes établies dans les faits de calcul`;
+    case "contract_date_missing":
+      return "date du contrat inconnue (le barème s'applique selon cette date)";
+    case "pack_versions_differ":
+      return "deux versions différentes du barème s'appliquent au dossier : non pris en charge";
+    case "currency":
+      return `devise du dossier différente de celle du montant fixé par le barème${of(ref)}`;
+    case "surendettement_measures":
+      return `mesures de surendettement du ${frDate(r.since ?? "")}`;
+    case "interest_forfeiture":
+      return `déchéance du droit aux intérêts du ${frDate(r.since ?? "")}`;
+    case "judicial_delay":
+      return `délai de grâce du ${frDate(r.since ?? "")} avec taux réduit par le juge ou paiements imputés d'abord sur le capital`;
+    case "rate_type":
+      return `taux du contrat variable ou actuariel (non calculé) depuis le ${frDate(r.since ?? "")}`;
     default:
       return r.reason;
   }
+}
+
+/** « (F-1) » after a reason about one item; nothing for the file's. */
+function of(ref: string): string {
+  return ref ? ` (${ref})` : "";
 }
 
 export type Chip = { label: string; tone: "ok" | "warn" | "error" | "neutral" };
@@ -228,54 +270,90 @@ export const NOTE_CODES = [
   "allocation_outside_engine",
   "tape_event_ignored",
   "notice_missing",
+  "notice_without_receipt",
+  "notice_before_due_date",
   "term_missing",
   "acceleration_before_servicing_start",
   "payment_value_date",
 ] as const;
 
-/** A note the page shows without blocking. */
+/** A note the page shows without blocking, led by its item's reference. */
 export function noteText(n: Note, refs: Map<string, string>): string {
   const ref = itemRef(n.item_id, refs);
-  const lead = ref ? `${ref} : ` : "";
+  return `${ref ? `${ref} : ` : ""}${noteSentence(n)}`;
+}
+
+/** The note's sentence, without its item (cardLines names the items a sentence concerns together). */
+function noteSentence(n: Note): string {
   const detail = n.detail ?? "";
   switch (n.code) {
     case "below_floor": {
       const [rate, floor] = detail.split("<");
-      return `${lead}taux des CGV ${percentWords(rate ?? "")} inférieur au plancher légal du ${semesterWords(n.date ?? "")} (${percentWords(floor ?? "")}) : appliqué tel quel, à vérifier.`;
+      return `taux des CGV ${percentWords(rate ?? "")} inférieur au plancher légal du ${semesterWords(n.date ?? "")} (${percentWords(floor ?? "")}) : appliqué tel quel, à vérifier.`;
     }
     case "stopped": {
       const causes = detail.split(",").map((c) => STOP_CAUSE[c] ?? c);
-      return `${lead}intérêts arrêtés le ${frDate(n.date ?? "")} (${causes.join(", ")}).`;
+      return `intérêts arrêtés le ${frDate(n.date ?? "")} (${causes.join(", ")}).`;
     }
     case "seller_included":
-      return `${lead}indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.`;
+      return "indemnité forfaitaire déjà facturée par le cédant : non réclamée une seconde fois.";
     case "charge_held":
-      return `${lead}indemnité forfaitaire suspendue tant que la facture est contestée.`;
+      return "indemnité forfaitaire suspendue tant que la facture est contestée.";
     case "not_claimed":
-      return `${lead}accessoire non réclamé selon le mandat.`;
+      return "accessoire non réclamé selon le mandat.";
     case "before_cutoff":
-      return `${lead}avant la date de reprise : montants du cédant seulement.`;
+      return "avant la date de reprise : montants du cédant seulement.";
     case "barred":
-      return `${lead}indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).`;
+      return "indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).";
     case "charge_in_stop":
-      return `${lead}indemnité non comptée : procédure collective, surendettement ou délai de grâce en cours à sa date.`;
+      return "indemnité non comptée : procédure collective, surendettement ou délai de grâce en cours à sa date.";
     case "allocation_outside_engine":
-      return `${lead}paiement du ${frDate(n.date ?? "")} postérieur à la date hors calcul : non imputé par le calcul.`;
+      return `paiement du ${frDate(n.date ?? "")} postérieur à la date hors calcul : non imputé par le calcul.`;
     case "tape_event_ignored":
-      return `${lead}fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.`;
+      return "fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.";
     case "notice_missing":
-      return `${lead}mise en demeure requise non enregistrée : accessoire non compté.`;
+      // M3b-2 (B6): what the facts are — no notice recorded with its document (a tape's is listed, not retained)
+      return isInterest(n.component)
+        ? "intérêts au taux légal non comptés : aucune mise en demeure saisie avec sa pièce (C. civ. 1231-6)."
+        : `accessoire non compté : aucune mise en demeure saisie avec sa pièce au ${frDate(n.date ?? "")}.`;
+    case "notice_without_receipt":
+      return "intérêts au taux légal non comptés : la mise en demeure enregistrée n'a pas de date de réception (C. civ. 1231-6).";
+    case "notice_before_due_date":
+      return "intérêts au taux légal non comptés : la mise en demeure enregistrée a été reçue au plus tard le jour de l'échéance de la facture (question ouverte OQ-102).";
     case "term_missing":
-      return `${lead}condition du contrat non enregistrée (${detail}) : accessoire non compté.`;
+      return `condition du contrat absente ou non remplie (${detail}) : accessoire non compté.`;
     case "acceleration_before_servicing_start":
-      return `${lead}déchéance du terme antérieure à la reprise : accessoire non compté.`;
+      return "déchéance du terme antérieure à la reprise : accessoire non compté.";
     case "payment_value_date":
       // M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment read at the earlier of its booking and
       // value dates (never before our start); the date is the day the calculation counts it from, the detail its booking
-      return `${lead}paiement comptabilisé le ${frDate(detail)}, retenu au ${frDate(n.date ?? "")}, sa date de valeur étant antérieure : à vérifier (question ouverte OQ-62).`;
+      return `paiement comptabilisé le ${frDate(detail)}, retenu au ${frDate(n.date ?? "")}, sa date de valeur étant antérieure : à vérifier (question ouverte OQ-62).`;
     default:
-      return `${lead}${n.code}${detail ? ` (${detail})` : ""}`;
+      return `${n.code}${detail ? ` (${detail})` : ""}`;
   }
+}
+
+export type CardLines = { reasons: string[]; notes: string[] };
+
+/** What « Solde et calcul » lists under its chip (M3b-2, B6): the reasons after the chip's own, then the notes, each
+ * sentence once whatever the number of components it concerns, the items it concerns named together
+ * (« F-1, F-2 : … »). */
+export function cardLines(s: Summary, refs: Map<string, string>): CardLines {
+  const chip = s.reasons[0] ? reasonText(s.reasons[0], refs) : null;
+  const reasons = [...new Set(s.reasons.slice(1).map((r) => reasonText(r, refs)))].filter((t) => t !== chip);
+  const items = new Map<string, string[]>();
+  for (const n of s.notes) {
+    const sentence = noteSentence(n);
+    const ref = itemRef(n.item_id, refs);
+    const list = items.get(sentence) ?? [];
+    if (!list.includes(ref)) list.push(ref);
+    items.set(sentence, list);
+  }
+  const notes = [...items].map(([sentence, list]) => {
+    const named = list.filter((r) => r !== "");
+    return named.length > 0 ? `${named.join(", ")} : ${sentence}` : sentence;
+  });
+  return { reasons, notes };
 }
 
 // -- « Faits de calcul » -----------------------------------------------------------------------------------------------
@@ -369,21 +447,97 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
   }
 }
 
-const LIMITATION_RECOMPUTED = "Dates indicatives de prescription et de forclusion : recalculées selon le barème du dossier.";
+/** A prescription or forclusion of the file's pack (public.account_calc_card `pack.limitation`): its kind, period
+ * (« P2Y »), the facts that interrupt it, the claims it covers when not all (`scope_fr`, quoted from its text), the
+ * titles of the texts that state it (its `basis`, else its first reference) and the open questions its references'
+ * notes name. */
+export type LimitationLine = {
+  kind: string;
+  period: string;
+  interrupted_by: string[];
+  scope_fr: string | null;
+  basis: string[];
+  open_questions: string[];
+};
 
-/** What the fact does to the calculation of the file's pack (`pack`: the file's rule-pack code, null without one), said
- * before it is sent, as the engine computes it: a judgment, surendettement measures, an interest forfeiture and a
- * judge's delay with a reduced rate or payments on capital first make every file hors calcul from their date
- * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL). An acknowledgement and a court claim name the B2B pack's two
- * prescriptions (M3b-1 review round 2): the acknowledgement interrupts C. com. L110-4's five years only, if they run
- * that day (C. civ. 2240, 2231), never C. postes et comm. électr. L34-2's year (OQ-105); a court claim interrupts both
- * until the proceedings end (C. civ. 2241, 2242), so no new period is said to run from its date (the engine's
- * indicative date, the claim's date plus the period, is a lower bound of the law's unless C. civ. 2243 voids the
- * interruption: COMPLIANCE INT-14). */
-export function eventEffect(kind: string, day: string, details: Record<string, unknown>, pack: string | null): string {
+/** The file's pack as the fact form reads it (null without one). */
+export type FormPack = { code: string; limitation: LimitationLine[] };
+
+const NUMBER_WORDS: Record<number, string> = { 1: "un", 2: "deux", 3: "trois", 4: "quatre", 5: "cinq", 10: "dix", 30: "trente" };
+
+/** « P5Y » → « de cinq ans »; « P1Y » → « d'un an ». */
+function periodWords(period: string): string {
+  const n = Number(/^P(\d+)Y$/.exec(period)?.[1] ?? Number.NaN);
+  const words = NUMBER_WORDS[n] ?? String(n);
+  return n === 1 ? "d'un an" : `de ${words} ans`;
+}
+
+/** « C. com. art. L110-4 I » → « C. com. L110-4 »: a title without « art. » and its paragraph. */
+const shortTitle = (title: string) => title.replace(" art. ", " ").replace(/ (?:al\. \d+|[IVX]+)$/, "");
+
+/** « de cinq ans (C. com. L110-4 ou C. civ. 2224) », « d'un an des prestations … (C. postes et comm. électr. L34-2) ». */
+const lineTail = (l: LimitationLine) =>
+  `${periodWords(l.period)}${l.scope_fr ? ` ${l.scope_fr}` : ""} (${l.basis.map(shortTitle).join(" ou ")})`;
+
+const KIND_WORD: Record<string, string> = { prescription: "Prescription", forclusion: "Forclusion" };
+const kindWord = (kind: string) => KIND_WORD[kind] ?? kind;
+
+/** Several lines named together: « Prescriptions de cinq ans (…) et d'un an … (…) ». */
+function linesName(lines: LimitationLine[]): string {
+  const join = (parts: string[]) => (parts.length > 1 ? `${parts.slice(0, -1).join(", ")} et ${parts[parts.length - 1]}` : parts[0]);
+  if (lines.every((l) => l.kind === lines[0].kind)) {
+    return `${kindWord(lines[0].kind)}${lines.length > 1 ? "s" : ""} ${join(lines.map(lineTail))}`;
+  }
+  return join(lines.map((l, i) => `${i === 0 ? kindWord(l.kind) : kindWord(l.kind).toLowerCase()} ${lineTail(l)}`));
+}
+
+const questions = (l: LimitationLine) =>
+  l.open_questions.length === 0
+    ? ""
+    : ` (${l.open_questions.length > 1 ? "questions ouvertes" : "question ouverte"} ${l.open_questions.join(", ")})`;
+
+/** What an acknowledgement or a court claim does to the indicative dates, from the pack's own lines (M3b-2, brief B8):
+ * an acknowledgement interrupts a line it is listed for, if the line's period runs that day, and a new period of the
+ * same length runs from it (C. civ. 2240, 2231); a court claim interrupts its lines until the proceedings end (C. civ.
+ * 2241, 2242), so no new period is said to run from its date (the engine's indicative date, the claim's date plus the
+ * period, is a lower bound of the law's unless C. civ. 2243 voids the interruption: COMPLIANCE INT-14); a line that
+ * does not count the fact keeps its date, with the open questions its references name. */
+export function limitationEffect(kind: "acknowledgement" | "court_claim_filed", day: string, lines: LimitationLine[]): string {
+  if (lines.length === 0) return "Le barème du dossier ne calcule aucune date de prescription ou de forclusion.";
+  const counted = lines.filter((l) => l.interrupted_by.includes(kind));
+  const fact = kind === "acknowledgement" ? "la reconnaissance" : "la demande en justice";
+  const kept = (l: LimitationLine) =>
+    `${linesName([l])} : date indicative inchangée, ${fact} n'est pas retenue pour ce délai${questions(l)}.`;
+  if (kind === "acknowledgement") {
+    return lines
+      .map((l) =>
+        counted.includes(l)
+          ? `${linesName([l])} : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai ${periodWords(l.period)} court alors de cette date (C. civ. 2240, 2231).`
+          : kept(l),
+      )
+      .join(" ");
+  }
+  const several = counted.length > 1;
+  return [
+    ...(counted.length > 0
+      ? [
+          `${linesName(counted)} : ${several ? "interrompues" : "interrompue"} par la demande en justice du ${frDate(day)} si ${several ? "leur" : "son"} délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242).`,
+        ]
+      : []),
+    ...lines.filter((l) => !counted.includes(l)).map(kept),
+  ].join(" ");
+}
+
+/** What the fact does to the calculation of the file's pack (`pack`: its code and limitation lines, null without
+ * one), said before it is sent, as the engine computes it: a judgment, surendettement measures, an interest forfeiture
+ * and a judge's delay with a reduced rate or payments on capital first make every file hors calcul from their date
+ * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL); an acknowledgement and a court claim are worded from the
+ * pack's prescriptions (limitationEffect). */
+export function eventEffect(kind: string, day: string, details: Record<string, unknown>, pack: FormPack | null): string {
   const again = "Recalcul automatique.";
   if (!pack) return "Aucun barème pour ce type de créance : le fait est enregistré, rien n'est calculé.";
-  const b2b = pack.startsWith("b2b_invoice.");
+  const b2b = pack.code.startsWith("b2b_invoice.");
+  const b2c = pack.code.startsWith("b2c_invoice.");
   const frozen = (why: string) => `Le dossier passe hors calcul à partir du ${frDate(day)} (${why}) : plus rien n'est calculé après cette date. ${again}`;
   switch (kind) {
     case "judgment":
@@ -398,23 +552,25 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
         details.capital_first === true ? "paiements imputés d'abord sur le capital" : null,
       ].filter((o): o is string => o !== null);
       if (orders.length > 0) return frozen(`délai de grâce avec ${orders.join(" et ")} : non calculé`);
-      return `Les pénalités et majorations ne courent pas du ${frDate(String(details.from ?? day))} au ${frDate(String(details.to ?? ""))} (C. civ. 1343-5 al. 4). ${again}`;
+      const from = frDate(String(details.from ?? day));
+      const to = frDate(String(details.to ?? ""));
+      // the engine suspends every stream but legal interest at the base rate (OQ-59): the B2C pack has only that one
+      return b2c
+        ? `Intérêts au taux légal : comptés pendant le délai du ${from} au ${to}, qui ne suspend que les majorations d'intérêts et les pénalités (C. civ. 1343-5 al. 4 ; question ouverte OQ-59). ${again}`
+        : `Les pénalités et majorations ne courent pas du ${from} au ${to} (C. civ. 1343-5 al. 4). ${again}`;
     }
     case "formal_notice":
-      return b2b
-        ? `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`
+      if (b2b) return `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`;
+      return b2c
+        ? `Intérêts au taux légal (C. civ. 1231-6) : à partir du lendemain de la réception, pour les factures échues avant elle (question ouverte OQ-102). ${again}`
         : `Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. ${again}`;
     case "acknowledgement":
-      return b2b
-        ? `Prescription de cinq ans (C. com. L110-4 ou C. civ. 2224) : interrompue par la reconnaissance du ${frDate(day)} si son délai court ce jour-là ; un nouveau délai de cinq ans court alors de cette date (C. civ. 2240, 2231). Prescription d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : date indicative inchangée, la reconnaissance n'est pas retenue pour ce délai (question ouverte OQ-105). ${again}`
-        : `${LIMITATION_RECOMPUTED} ${again}`;
     case "court_claim_filed":
-      return b2b
-        ? `Prescriptions de cinq ans (C. com. L110-4 ou C. civ. 2224) et d'un an des prestations de communications électroniques d'un opérateur (C. postes et comm. électr. L34-2) : interrompues par la demande en justice du ${frDate(day)} si leur délai court ce jour-là, jusqu'à l'extinction de l'instance (C. civ. 2241, 2242). ${again}`
-        : `${LIMITATION_RECOMPUTED} ${again}`;
+      return `${limitationEffect(kind, day, pack.limitation)} ${again}`;
     case "acceleration":
-      return b2b
-        ? `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`
+      if (b2b) return `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`;
+      return b2c
+        ? `Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). ${again}`
         : `Le capital restant devient exigible au ${frDate(day)}. ${again}`;
     default:
       return again;

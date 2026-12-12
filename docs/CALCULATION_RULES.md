@@ -84,6 +84,24 @@ The live calculation (« Solde et calcul » on the file page, `public.account_en
 today (the days before today), beside the ledger's figures; statuses « Calcul à jour », « Provisoire », « Bloqué », « Hors
 calcul ». It posts nothing (posting is M3c-1).
 
+### 3.4 B2C invoice pack (M3b-2 — TO VALIDATE)
+
+`worker/rule_packs/b2c_invoice.consumer_b2c/2016-10-01.r1.yaml`, applying by accrual day from the first late day
+2016-10-01 (contracts before it keep the old law, ord. 2016-131 art. 9, whose start is the same act: C. civ. 1153 al. 3,
+1139). Not validated: every figure it gives is « Calcul indicatif », never a balance owed. Texts read on 2026-12-12
+(plan `docs/design/m3b-2-plan.md` §1).
+
+| Rule | As built | Text |
+|---|---|---|
+| Legal interest | from the day after the receipt of a mise en demeure recorded with its document (never the seller's tape), received after the invoice's due date, on the principal, at the legal rate of the creditor's category per semester (« autres cas » for a professional creditor); never from the due date | C. civ. 1231-6 « … à compter de la mise en demeure. », 1344 (the contract's exigibility route not used for a consumer: OQ-3); OQ-102 |
+| No notice | that invoice's legal interest is 0, the file « Calcul à jour » with the reason as a note: no notice saved with its document, a notice without its receipt date, or one received on or before the due date (OQ-102) | design §17 row M3b-2 |
+| Stops | a surendettement admissibility stops it; a judgment makes the file hors calcul; a judge's delay leaves legal interest at the base rate counted (OQ-59's default) | C. conso L722-14; C. civ. 1231-7; C. civ. 1343-5 al. 4 |
+| Charges | none: no €40, no recovery fee | C. com. L441-10 II (« Tout professionnel … »); CPCE L111-8 |
+| Capitalisation | none | design §7.3 |
+| Before our servicing start | from a recorded notice, only when the claim policy claims it from its legal start (as B2B) | design §3.2 |
+| Allocation | interest first, then principal | C. civ. 1343-1; OQ-7 |
+| Prescription (indicative) | two years from the earlier of the invoice's issue and due dates, interrupted by an acknowledgement or a court claim; **and** one year from the due date for the sums due for an operator's electronic communications services, interrupted only by a court claim. A fact known only from the seller's tape never interrupts either | C. conso L218-2; Cass. 1re civ. 19 mai 2021 (OQ-104); C. postes et comm. électr. L34-2 al. 2 (OQ-105); C. civ. 2231, 2240-2242 |
+
 ## 4. Rate tables (M3a-1: loaded from the texts, one value per source)
 
 Source of truth: `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` — one entry per value with its source title, URL, verbatim quote, publication date where the Journal officiel notice was opened, and the day it was read (2026-11-29). `make rates` generates the rows of `public.rate_value` (migration `20261205090000_rates.sql`; CI fails on any difference). The tables below are rendered from those files. The engine reads them through `RateBook` (`collectoo_worker.engine.rates`) or its SQL twin `private.rate_at`, in integer micro-percent: a day's rate is the value of its semester; a semester with no row is `Missing`, never guessed nor derived (ADR-0015 « Rates »; design §6).
@@ -336,7 +354,7 @@ database (the file boarded, its CGV and claim policy recorded, the 5 000,00 € 
 ### Example 4 — B2C invoice (energy subscription)
 
 **Inputs**
-- Supplier (professional) → consumer. Invoice **480.00 € TTC**, due 2026-02-10. No contractual penalty clause.
+- Supplier (professional) → consumer. Invoice **480.00 € TTC**, issued 2026-01-10, due 2026-02-10. No contractual penalty clause.
 - Formal notice (*mise en demeure*) received **2026-03-20** (OQ-3: who sends it and how).
 - Legal rate "other cases" (creditor is a professional): 2.62 % (2026 H1), 2.75 % (2026 H2). Statement date **2026-09-30**. No payment.
 
@@ -344,7 +362,7 @@ database (the file boarded, its CGV and claim policy recorded, the 5 000,00 € 
 1. Legal interest from the formal notice ([1231-6](https://librejustice.fr/norm/fr/code-civil/1231-6)), 2026-03-20 → 2026-07-01 = 103 days: 480.00 × 2.62 % × 103/365 = **3.55 €**.
 2. 2026-07-01 → 2026-09-30 = 91 days: 480.00 × 2.75 % × 91/365 = **3.29 €**.
 3. No €40 (B2B only), no collection fees (L111-8), no capitalisation (< 1 year).
-4. Limitation: 2 years ([L218-2](https://librejustice.fr/norm/fr/code-de-la-consommation/l218-2)), from when the creditor knew or should have known (Code civil 2224 start rule, ⚖️) → indicative deadline **2028-02-10**; interrupting events (acknowledgement, payment) to be tracked.
+4. Limitation: 2 years ([L218-2](https://librejustice.fr/norm/fr/code-de-la-consommation/l218-2)), from when the creditor knew or should have known (Code civil 2224 start rule, ⚖️) → indicative deadline **2028-02-10** from the due date (*as built, M3b-2: **2028-01-10**, from the issue date, the earlier known bound of the performance of the services — Cass. 1re civ. 19 mai 2021, OQ-104 — and **2027-02-10** for L34-2's one year if the supplier is an electronic communications operator, OQ-105*); interrupting events (an acknowledgement, a court claim) to be tracked.
 
 **Statement at 2026-09-30: 480.00 + 3.55 + 3.29 = 486.84 € — TO VALIDATE** (*as built, M3a-4: reproduced; 486,80 € under D1*)
 
