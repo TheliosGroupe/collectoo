@@ -1,4 +1,7 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { money } from "@/lib/payments/statements";
 import { creditorTermsInWords, type CreditorTerms } from "./accessories";
 import {
   EVENT_KINDS,
@@ -165,6 +168,92 @@ describe("« Solde et calcul »: never a figure to validate shown as owed", () =
     );
   });
 
+  it("words a payment read at its value date, earlier than its booking (M3b-1 follow-up, B4; OQ-62)", () => {
+    const refs = new Map<string, string>();
+    expect(NOTE_CODES).toContain("payment_value_date");
+    expect(noteText({ code: "payment_value_date", date: "2026-06-05", detail: "2026-06-15:2026-06-05:value" }, refs)).toBe(
+      "paiement comptabilisé le 15/06/2026, de date de valeur antérieure (05/06/2026) : retenu à sa date de valeur, à vérifier (question ouverte OQ-62).",
+    );
+  });
+
+  it("names the value date and why another day was read (M3b-1 follow-up review round 2, new:card-note-retained-reason)", () => {
+    const refs = new Map<string, string>();
+    // our servicing start after the value date: the replay counts the payment from our start
+    expect(noteText({ code: "payment_value_date", date: "2026-06-10", detail: "2026-06-15:2026-06-05:start" }, refs)).toBe(
+      "paiement comptabilisé le 15/06/2026, de date de valeur antérieure (05/06/2026) : retenu au 10/06/2026, date de reprise du dossier, à vérifier (question ouverte OQ-62).",
+    );
+    // a cause the page does not know (review round 5 removed the rises and held causes): the day read, never called the
+    // value date
+    for (const cause of ["netting_returned", "payment_returned", "own_return", "other"]) {
+      expect(
+        noteText({ code: "payment_value_date", date: "2026-06-12", detail: `2026-06-15:2026-06-05:${cause}` }, refs),
+        cause,
+      ).toBe(
+        "paiement comptabilisé le 15/06/2026, de date de valeur antérieure (05/06/2026) : retenu au 12/06/2026, à vérifier (question ouverte OQ-62).",
+      );
+    }
+    for (const cause of ["start", "other"]) {
+      const text = noteText({ code: "payment_value_date", date: "2026-06-12", detail: `2026-06-15:2026-06-05:${cause}` }, refs);
+      expect(text).toContain("(05/06/2026)");
+      expect(text).not.toContain("sa date de valeur");
+    }
+  });
+
+  it("says once why a file's payments are counted at their booking dates (M3b-1 follow-up review rounds 5 and 6)", () => {
+    const refs = new Map<string, string>();
+    expect(NOTE_CODES).toContain("payment_booking_date");
+    // one payment: on the calculation date (the note's date) its value date would claim more, both claims that day
+    // (value_dates.choose); the last field counts the payments counted from our start, none here
+    expect(noteText({ code: "payment_booking_date", date: "2026-12-31", detail: "1:5052824:5052625:EUR:0" }, refs)).toBe(
+      "paiement compté à sa date de comptabilisation, pas à sa date de valeur antérieure : à sa date de valeur, le montant réclamé au 31/12/2026 serait plus élevé (50\u202f528,24\u00a0€ au lieu de 50\u202f526,25\u00a0€), à vérifier (question ouverte OQ-62).",
+    );
+    // several payments: one note for the file
+    expect(noteText({ code: "payment_booking_date", date: "2026-08-31", detail: "2:39555:5651:EUR:0" }, refs)).toBe(
+      "2 paiements comptés à leur date de comptabilisation, pas à leur date de valeur antérieure : à leur date de valeur, le montant réclamé au 31/08/2026 serait plus élevé (395,55\u00a0€ au lieu de 56,51\u00a0€), à vérifier (question ouverte OQ-62).",
+    );
+    // the file's currency
+    expect(noteText({ code: "payment_booking_date", date: "2026-07-31", detail: "1:2:1:CHF:0" }, refs)).toContain(
+      "(0,02\u00a0CHF au lieu de 0,01\u00a0CHF)",
+    );
+    // figures the page cannot read (an amount, or the currency): none shown, never « – »
+    for (const detail of ["1:x:1:EUR:0", "1:2:1", "1:2:1:eur:0"]) {
+      expect(noteText({ code: "payment_booking_date", date: "2026-07-31", detail }, refs), detail).not.toContain("au lieu de");
+    }
+    expect(noteText({ code: "payment_booking_date", date: "2026-07-31", detail: "1:x::EUR:0" }, refs)).toBe(
+      "paiement compté à sa date de comptabilisation, pas à sa date de valeur antérieure : à sa date de valeur, le montant réclamé au 31/07/2026 serait plus élevé, à vérifier (question ouverte OQ-62).",
+    );
+  });
+
+  it("names our start, not the value date, for a payment the earlier date counts from our start (review round 6)", () => {
+    // new:fallback-note-says-value-date-when-start-was-read: valued before our servicing start, the payment is counted
+    // from our start in the reading compared (value_dates.earlier, cause « start »); the detail's last field counts them
+    const refs = new Map<string, string>();
+    expect(noteText({ code: "payment_booking_date", date: "2026-06-30", detail: "1:16151:5384:EUR:1" }, refs)).toBe(
+      "paiement compté à sa date de comptabilisation, pas à sa date de valeur antérieure : à la date de reprise du dossier, postérieure à sa date de valeur, le montant réclamé au 30/06/2026 serait plus élevé (161,51\u00a0€ au lieu de 53,84\u00a0€), à vérifier (question ouverte OQ-62).",
+    );
+    expect(noteText({ code: "payment_booking_date", date: "2026-06-30", detail: "2:16151:5384:EUR:2" }, refs)).toBe(
+      "2 paiements comptés à leur date de comptabilisation, pas à leur date de valeur antérieure : à la date de reprise du dossier, postérieure à leur date de valeur, le montant réclamé au 30/06/2026 serait plus élevé (161,51\u00a0€ au lieu de 53,84\u00a0€), à vérifier (question ouverte OQ-62).",
+    );
+    // some from our start, some from their value date
+    expect(noteText({ code: "payment_booking_date", date: "2026-06-30", detail: "2:16151:5384:EUR:1" }, refs)).toBe(
+      "2 paiements comptés à leur date de comptabilisation, pas à leur date de valeur antérieure : à leur date de valeur ou, si elle est postérieure, à la date de reprise du dossier, le montant réclamé au 30/06/2026 serait plus élevé (161,51\u00a0€ au lieu de 53,84\u00a0€), à vérifier (question ouverte OQ-62).",
+    );
+    // a count the page cannot read (round 5's rows had none): both days named, never the value date alone
+    for (const detail of ["1:16151:5384:EUR", "1:16151:5384:EUR:x", "1:16151:5384:EUR:-1", "1:16151:5384:EUR:2", "1:16151:5384:EUR:"]) {
+      const text = noteText({ code: "payment_booking_date", date: "2026-06-30", detail }, refs);
+      expect(text, detail).toContain(
+        ": à sa date de valeur ou, si elle est postérieure, à la date de reprise du dossier, le montant réclamé au 30/06/2026",
+      );
+    }
+  });
+
+  it("shows the figures of a file in credit (review round 6, surviving mutant M-W4)", () => {
+    // a file whose claims are below zero (more paid than owed): the figures are shown with their sign, never dropped
+    const text = noteText({ code: "payment_booking_date", date: "2026-07-31", detail: "1:-1200:-1300:EUR:0" }, new Map());
+    expect(money("-1200", "EUR").startsWith("-") || money("-1200", "EUR").startsWith("\u2212")).toBe(true);
+    expect(text).toContain(`(${money("-1200", "EUR")} au lieu de ${money("-1300", "EUR")})`);
+  });
+
   it("words every note the replay writes in French, never its code (LM-2)", () => {
     const refs = new Map([["i-1", "F-1"]]);
     for (const code of NOTE_CODES) {
@@ -328,5 +417,50 @@ describe("« Conditions »", () => {
     expect(contractTermsWords({ terms: { instalment_minor: "123456", first_due_date: "2026-02-01" }, source: "tape" }, "EUR")).toBe(
       "échéance : 1\u202f234,56\u00a0€ ; première échéance : 01/02/2026 (source : fichier du cédant)",
     );
+  });
+});
+
+describe("the docs quote the card's own words (M3b-1 follow-up, brief C item 3)", () => {
+  const root = join(__dirname, "../../../../..");
+  const quotes = (line: string) => [...line.matchAll(/« ([^»]+) »/g)].map((m) => m[1]);
+  const lineOf = (file: string, marker: string) => {
+    const found = readFileSync(join(root, file), "utf8")
+      .split("\n")
+      .filter((l) => l.includes(marker));
+    expect(found, `${file}: ${marker}`).toHaveLength(1);
+    return found[0];
+  };
+  const refs = new Map([["i-1", "F-1"]]);
+  const said = [
+    noteText({ code: "below_floor", item_id: "i-1", date: "2026-07-01", detail: "5.00 % < 8.25 %" }, refs),
+    floorWords("5.000000", "8250000"),
+    floorWords("10.000000", "8250000"),
+    multipleFloorWords("2.5"),
+    creditorTermsInWords({
+      id: "t-1",
+      portfolio_id: null,
+      applies_to_invoices_issued_from: "2026-09-01",
+      penalty_clause: "cgv_rate",
+      cgv_rate_percent: "10.000000",
+      supersedes_id: null,
+      recorded_at: "2026-09-01T08:00:00Z",
+    }),
+    noteText({ code: "payment_value_date", date: "2026-06-05", detail: "2026-06-15:2026-06-05:value" }, new Map()),
+    noteText({ code: "payment_value_date", date: "2026-06-10", detail: "2026-06-15:2026-06-05:start" }, new Map()),
+    noteText({ code: "payment_booking_date", date: "2026-12-31", detail: "1:5052824:5052625:EUR:0" }, new Map()),
+    noteText({ code: "payment_booking_date", date: "2026-08-31", detail: "2:39555:5651:EUR:0" }, new Map()),
+    noteText({ code: "payment_booking_date", date: "2026-06-30", detail: "1:16151:5384:EUR:1" }, new Map()),
+    noteText({ code: "payment_booking_date", date: "2026-06-30", detail: "2:16151:5384:EUR:1" }, new Map()),
+  ];
+  // the page's own text (a card's title)
+  const page = readFileSync(join(__dirname, "../../app/backoffice/dossiers/[id]/calc-cards.tsx"), "utf8");
+  it.each([
+    ["docs/CALCULATION_RULES.md", "| CGV rate (`cgv_rate`) |"],
+    ["docs/CALCULATION_RULES.md", "| Payment date (every pack) |"],
+    ["docs/design/m3-calculation.md", "  - creditor terms (« Pénalités : taux des CGV"],
+  ])("%s %s", (file, marker) => {
+    const line = lineOf(file, marker);
+    expect(quotes(line).length).toBeGreaterThan(0);
+    for (const q of quotes(line)) expect(said.some((s) => s.includes(q)) || page.includes(`title="${q}"`), q).toBe(true);
   });
 });

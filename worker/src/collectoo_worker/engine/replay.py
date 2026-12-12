@@ -271,7 +271,7 @@ class _Run:
         self.cur: dict[Key, int] = {}
         self.moves: dict[Key, dict[date, int]] = {}
         self.touched: set[str] = set()  # items moved on the day being processed
-        self.future: dict[Key, list[tuple[date, int]]] = {}  # non-engine deltas, by date
+        self.future: dict[Key, list[tuple[date, int]]] = {}  # non-engine deltas, nettings, by date
         self.schedule_stops: dict[tuple[str, str], rules.Stops] = {}
         self.rater = Rater(
             book,
@@ -396,8 +396,9 @@ class _Run:
         self.touched.add(key[0])
 
     def _future_low(self, deltas: Sequence[tuple[date, int]], day: date) -> int:
-        """The lowest running sum (≤ 0) of the non-engine deltas dated after `day`: what a later
-        credit note takes back (M2b's availability, min over t ≥ D of the running balance)."""
+        """The lowest running sum (≤ 0) of the non-engine deltas and nettings dated after `day`:
+        what a later credit note takes back (M2b's availability, min over t ≥ D of the running
+        balance)."""
         running = low = 0
         for d, amount in deltas:
             if d > day:
@@ -1102,9 +1103,34 @@ class _Run:
         days.add(self.end)
         return sorted(d for d in days if first <= d <= self.through)
 
+    def _reserve_nettings(self) -> None:
+        """A netting's lines are facts (OQ-68), applied on its day whatever a payment took before
+        it: a payment dated earlier may take only what they leave (M3b-1 follow-up review round 1,
+        F1), as the ledger's availability does (min over t ≥ D of the running balance, every posted
+        entry, I6) — e.g. a payment booked before a netting's date but allocated after ops applied
+        it, or one read at its value date before a netting the ledger applied first (review round
+        2: this alone keeps it, whatever was posted first). So each netting's lines go to `future`
+        like a non-engine delta, at its date (one before our servicing start is never after a
+        payment's day, which the replay clamps to it), its return giving them back; one taken back
+        on its own day changes nothing. A netting dated on a payment's own day and applied after it
+        on that day is not reserved from it (`_future_low` counts later dates only): unreachable
+        while the ledger's allocations take principal only, a precondition of M3c-1 (review round
+        4's « not a finding »; docs/PROGRESS.md « M3c-1 »)."""
+        for c in self.facts.cash:
+            if c.kind != "netting" or (c.returned_on is not None and c.returned_on <= c.date):
+                continue
+            for item_id, component, amount in c.lines:
+                per = self.future.setdefault((item_id, component), [])
+                per.append((c.date, -amount))
+                if c.returned_on is not None:
+                    per.append((c.returned_on, amount))
+        for per in self.future.values():
+            per.sort()  # by date, then amount: the deltas' own order
+
     def run(self) -> None:  # noqa: PLR0912 - the day order of design §8.2, step by step
         for d in sorted(self.facts.deltas, key=lambda d: (d.date, d.amount_minor)):
             self.future.setdefault((d.item_id, d.component), []).append((d.date, d.amount_minor))
+        self._reserve_nettings()
         streams = self._streams()
         points = self._schedule_points()
         charges = self._charge_candidates()
