@@ -7,6 +7,7 @@
  * A figure of a pack TO VALIDATE is « Calcul indicatif », never « Solde dû »: only a validated version activated for the
  * servicer and a file « à jour » give a balance owed (design §7.7.5).
  */
+import type { ErrorCode } from "@/lib/boarding/forms";
 import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
 import { formatRateMicro } from "@/lib/rates";
@@ -117,7 +118,8 @@ export function packNotice(s: Summary): string | null {
 }
 
 /** The invoice packs (`b2b_invoice.*`, `b2c_invoice.*`) read no money linked to the file but not yet allocated: their
- * card says so (brief B3, founder question 21 b; review round 1, LAW-8); null for another pack or none. */
+ * card says so (brief B3, founder question 21 b; review round 1, LAW-8); null for another pack or none: a loan pack's
+ * notes count it (cardLines, M3b-3). */
 export function unallocatedWords(packCode: string | null): string | null {
   if (packCode === null || !/^b2[bc]_invoice\./.test(packCode)) return null;
   return "Paiements rattachés au dossier mais non encore imputés : ce barème ne les lit pas, ils ne figurent dans aucun montant.";
@@ -177,7 +179,7 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
     case "input_invalid":
       return `donnée invalide (${detail})`;
     case "input_not_allowed":
-      return `cas hors du champ du barème (${detail})`;
+      return NOT_ALLOWED_WORDS[detail] ?? `cas hors du champ du barème (${detail})`;
     case "legal_date_missing":
       return "date légale à saisir (procédure collective ou surendettement)";
     case "rate_missing": {
@@ -212,7 +214,21 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
     case "outside_coverage":
       return "période hors du champ du barème";
     case "schedule_missing":
-      return "tableau d'amortissement manquant";
+      // M3b-3 review round 1 (UI-6): why the loader rebuilt none, each worded as what ops should do
+      return `tableau d'amortissement manquant${of(ref)} : ${SCHEDULE_MISSING[detail] ?? SCHEDULE_MISSING[""]}`;
+    case "schedule_replaced":
+      // on the stack (new:professional-file-rescheduled-without-its-table-claimed-on-the-contract-s; M3b-4's words): the
+      // loan's recorded table replaced on `since` by a rescheduling whose own table is not recorded; the figures stop at
+      // that day, but a payment still takes what was due the day before, the capital not yet due then staying held. Fix
+      // round 3: « à importer », never « n'est pas importé » — one imported before the fact was recorded may be its own —,
+      // and the last one's table only: an imported table is read as that of the last rescheduling recorded before it
+      return `${RESCHEDULING} du ${frDate(r.since ?? "")}${of(ref)} : le tableau d'amortissement qu'il met en place (celui du dernier réaménagement, s'il y en a eu d'autres depuis) est à importer ; rien n'est plus calculé du prêt à partir de cette date, sinon l'imputation des paiements sur ce qui était échu la veille : importez ce tableau, dont la première échéance est postérieure à cette date, même s'il l'a été avant l'enregistrement de ce fait (« Importer le tableau d'amortissement », dans « Conditions »)`;
+    case "schedule_same_day_replacement":
+      // the recorded table's first instalment falls on the rescheduling's day: it may be the table it put in place or the
+      // one it replaced on its first day; the figures stop at that day (claims less), never « n'est pas importé ». A later
+      // rescheduling replaced whichever it is, and an imported table is read as the last one's: its own is asked for, not
+      // this one's (fix round 6, new:same-day-reason-asks-for-the-superseded-table)
+      return `${RESCHEDULING} du ${frDate(r.since ?? "")}${of(ref)}, jour de la première échéance du tableau d'amortissement enregistré : nos données ne disent pas si ce tableau est celui qu'il met en place ou celui qu'il remplace ; rien n'est plus calculé du prêt à partir de cette date, sinon l'imputation des paiements sur ce qui était échu la veille, à vérifier : s'il est celui qu'il remplace, importez celui qu'il met en place ; s'il y a eu d'autres réaménagements depuis, importez celui du dernier (« Importer le tableau d'amortissement », dans « Conditions »)`;
     case "not_computable":
       return "calcul impossible";
     case "facts_refused":
@@ -227,7 +243,15 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
     case "acceleration_missing":
       return `déchéance du terme connue du seul fichier du cédant${of(ref)} : à enregistrer avec sa pièce`;
     case "acceleration_not_justified":
-      return `déchéance du terme enregistrée${of(ref)}, non retenue : ses conditions préalables ne sont pas toutes établies dans les faits de calcul`;
+      // M3b-3 (brief B6): the rule's named cause, worded as what ops should do — the same words on every loan pack; the
+      // acceleration named by its date (review round 1, ENG-8: a later one after a regularised one)
+      return detail
+        ? `déchéance du terme${on(r.since)}${of(ref)} non retenue : ${accelerationCause(detail)}`
+        : `déchéance du terme enregistrée${of(ref)}, non retenue : ses conditions préalables ne sont pas toutes établies dans les faits de calcul`;
+    case "acceleration_undetermined":
+      return undeterminedText(detail, `${on(r.since)}${of(ref)}`, r.since ?? null);
+    case "schedule_mismatch":
+      return `échéance enregistrée dans les conditions du contrat différente de celle du tableau reconstitué${of(ref)} : importez le tableau d'amortissement du contrat`;
     case "contract_date_missing":
       return "date du contrat inconnue (le barème s'applique selon cette date)";
     case "pack_versions_differ":
@@ -236,6 +260,10 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
       return `devise du dossier différente de celle du montant fixé par le barème${of(ref)}`;
     case "surendettement_measures":
       return `mesures de surendettement du ${frDate(r.since ?? "")}`;
+    case "collective_proceeding_opened":
+      // the professional loan's hors calcul (M3b-3): a liquidation — the conservative default, not L641-3's rule, which
+      // applies L622-28's first sentence with its loan exception (Cass. com. 9 sept. 2026; review round 1, LAW-1; OQ-58)
+      return `liquidation judiciaire ouverte le ${frDate(r.since ?? "")} (C. com. L641-3) : les intérêts du prêt ne sont plus calculés : à vérifier (question ouverte OQ-58)`;
     case "interest_forfeiture":
       return `déchéance du droit aux intérêts du ${frDate(r.since ?? "")}`;
     case "judicial_delay":
@@ -247,9 +275,274 @@ export function reasonText(r: Reason, refs: Map<string, string>): string {
   }
 }
 
+/** A recorded fact that replaces a loan's table, as the card names it (its short label in « Faits de calcul »:
+ * « Rééchelonnement »). */
+const RESCHEDULING = "réaménagement ou rééchelonnement";
+
+/** What is not known of a notice received by the day the recorded table may have been put in place (on the stack,
+ * new:notice-before-a-rescheduling-read-on-its-table-said-nothing-due; replay `_before_table`): never « aucune échéance
+ * n'était impayée » nor « réglé », read on a table that was not in force. */
+function beforeTable(since: string | undefined): string {
+  return `au plus tard le jour du ${RESCHEDULING} du ${frDate(since ?? "")} : le tableau d'amortissement enregistré peut n'être en vigueur que depuis ce jour, et nos données ne disent pas quelles échéances étaient alors impayées`;
+}
+
 /** « (F-1) » after a reason about one item; nothing for the file's. */
 function of(ref: string): string {
   return ref ? ` (${ref})` : "";
+}
+
+/** « du 30/09/2025 » after « déchéance du terme » when the reason dates it. */
+function on(day: string | null | undefined): string {
+  return day ? ` du ${frDate(day)}` : "";
+}
+
+/** A value outside what the pack allows, by the input (M3b-3 review round 1, MONEY-1: never a raw path). */
+const NOT_ALLOWED_WORDS: Record<string, string> = {
+  "contract_terms.contractual_indemnity.base":
+    "assiette de la clause d'indemnité contractuelle hors de celle du barème (le principal et les intérêts du contrat échus) : indemnité non calculée, à vérifier",
+};
+
+/** Why no schedule was rebuilt (collectoo_worker.engine.schedule.MISSING_WHY; review round 1, UI-6). */
+export const SCHEDULE_MISSING: Record<string, string> = {
+  terms_incomplete:
+    "importez celui du contrat, ou enregistrez dans ses conditions le capital emprunté, le taux, la durée et la première échéance (il est alors reconstitué)",
+  not_monthly: "échéances non mensuelles, il n'est pas reconstitué : importez celui du contrat",
+  deferral: "prêt avec différé d'amortissement, il n'est pas reconstitué : importez celui du contrat",
+  several_loans: "plusieurs prêts au dossier, il n'est jamais reconstitué : importez celui de chaque prêt",
+  "": "importez celui du contrat",
+};
+
+/** The tokens of an undetermined acceleration that are readings of the delay (« selon la lecture »); the others say
+ * why no reading is made (review round 1, CARD-1, UI-5). */
+const READ_TOKENS = ["payment_date", "payment_pending", "payment_taken_back", "before_servicing_start", "imputation", "several_debts_imputation"];
+
+/** What the readings of a notice's delay find (`readings.combine`'s outcomes): « réglé ou non » when they find the arrears
+ * paid in some and unpaid in others; review round 7 (new:undetermined-nothing-due-reading-worded-paid-or-not): a
+ * reading finding no instalment unpaid at the receipt is said as such (`nothing_due:<receipt>:<read>:<the others>`;
+ * received before our start, what the opening showed at our start, as `acceleration_nothing_due`), the others' outcomes
+ * after it — never « réglé » for a reading where nothing was owed. `other`: another notice of the loan's, named before. */
+const OTHERS: Record<string, string> = { paid: "a été réglé", unpaid: "n'a pas été réglé", paid_or_unpaid: "a été réglé ou non" };
+function readingsWords(tokens: string[], other: boolean): string {
+  const nothing = tokens.find((x) => x.split(":")[0] === "nothing_due");
+  if (!nothing) return `l'arriéré a été réglé ou non dans ${other ? "ce délai" : "le délai de la mise en demeure"}`;
+  const [, received, read, others] = nothing.split(":");
+  const rest = OTHERS[others ?? ""] ?? "a été réglé ou non";
+  if (other) {
+    const none =
+      received === read
+        ? "aucune échéance n'était impayée à sa réception"
+        : `aucune échéance échue au plus tard à sa réception n'était impayée à la reprise, le ${frDate(read ?? "")}`;
+    return `${none}, ou l'arriéré qu'elle réclamait ${rest} dans ce délai`;
+  }
+  const none =
+    received === read
+      ? `aucune échéance n'était impayée à la réception de la mise en demeure, le ${frDate(received ?? "")}`
+      : `aucune échéance échue au plus tard à la réception de la mise en demeure, le ${frDate(received ?? "")}, n'était impayée à la reprise, le ${frDate(read ?? "")}`;
+  return `${none}, ou l'arriéré ${rest} dans son délai`;
+}
+
+/** `acceleration_undetermined` (M3b-3, brief B2, B3): the readings of the notice's delay differ, what decides named;
+ * a bound or a missing schedule is no reading — its own sentence, never « réglé ou non » (review round 1, CARD-1).
+ * Review round 5: the delay read may be another notice's, whose delay ran past the acceleration's notice's
+ * (`other_notice:<received>:<last day>`): said first, with the conservative default it reads (OQ-106). `since`: the
+ * acceleration's date. */
+function undeterminedText(detail: string, which: string, since: string | null): string {
+  const tokens = detail.split(",");
+  const [kind, a, b] = tokens[0].split(":");
+  const other = tokens.find((x) => x.split(":")[0] === "other_notice");
+  const [, got, end] = (other ?? "").split(":");
+  const lead = other
+    ? `la mise en demeure sur laquelle elle repose est restée sans effet, mais une autre mise en demeure de ce prêt, reçue le ${frDate(got ?? "")}, laissait jusqu'au ${frDate(end ?? "")} pour régulariser : si l'arriéré qu'elle réclamait a été réglé dans ce délai, la déchéance n'est pas retenue (choix par défaut, à vérifier : question ouverte OQ-106) ; `
+    : "";
+  const delay = other ? "ce délai" : "le délai de la mise en demeure";
+  switch (kind) {
+    case "several_loans_pending":
+      return `déchéance du terme${which} non comptée : ${lead}plusieurs prêts au dossier et un paiement non imputé daté dans ${delay} ; le prêt qu'il aurait payé n'est jamais deviné : imputez-le, la déchéance est alors relue (question fondateur 24)`;
+    case "several_loans_taken_back":
+      return `déchéance du terme${which} non comptée : ${lead}plusieurs prêts au dossier et un paiement désimputé dans ${delay} ; le prêt qu'il aurait payé n'est jamais deviné : imputez-le, la déchéance est alors relue (question fondateur 14)`;
+    case "several_loans_undetermined":
+      return `déchéance du terme${which} indéterminée : ${lead}la déchéance d'un autre prêt du dossier, antérieure, est elle-même indéterminée et peut changer ce que les paiements ont réglé ; tranchez-la d'abord`;
+    case "readings_beyond_budget":
+      // the budget is each acceleration's, never the file's (review round 2); its other notices' readings included
+      // (review round 5)
+      return `déchéance du terme${which} non comptée : ${lead}${a} lectures ${other ? "des délais de ces mises en demeure" : "du délai de la mise en demeure"} seraient nécessaires, au-delà des 9 qu'un calcul lit pour une déchéance du terme (question fondateur 29) ; à vérifier`;
+    case "schedule_missing":
+      return `déchéance du terme${which} indéterminée : tableau d'amortissement manquant, l'arriéré ne peut être lu ; importez-le`;
+    case "notice_before_table":
+      // another notice of the loan's, its delay past the acceleration's own notice's (OQ-106's default when complied with)
+      return `déchéance du terme${which} indéterminée : ${lead}cette autre mise en demeure a été reçue ${beforeTable(b)} ; à trancher, rien n'est compté de la déchéance d'ici là`;
+    case "other_notice_no_receipt": {
+      // review round 6 (new:other-notice-without-receipt-ignored): read both ways — received, it may defeat the
+      // acceleration; never received, it is no notice — no text read decides: the conservative default. Review round 7
+      // (new:no-receipt-lead-false-for-notice-sent-after-acceleration): worded from the dates — sent on or before the
+      // acceleration, its delay may have run on its date; sent after it, it was received after it at the earliest, a
+      // later notice whose delay runs past it (OQ-106's later-notice default, as `later_notice`)
+      const sent = a ?? "";
+      const after = since !== null && sent > since.slice(0, 10);
+      const why =
+        since === null
+          ? "reçue, elle peut empêcher de retenir la déchéance"
+          : after
+            ? "reçue, elle laisserait au débiteur un délai pour régulariser courant après la date de la déchéance, et celle-ci ne serait pas retenue"
+            : "reçue, son délai a pu courir encore à la date de la déchéance";
+      return `déchéance du terme${which} indéterminée : une autre mise en demeure de ce prêt, envoyée le ${frDate(sent)}${after ? ", après la déchéance," : ","} n'a pas de date de réception enregistrée : ${why} (choix par défaut, à vérifier : question ouverte OQ-106) ; enregistrez sa date de réception, la déchéance est alors relue`;
+    }
+    default: {
+      // review round 7: a reading finding nothing due at the receipt is OQ-106's default too (founder question 34)
+      const nothing = tokens.some((x) => x.split(":")[0] === "nothing_due");
+      return `déchéance du terme${which} indéterminée : ${lead}selon la lecture, ${readingsWords(tokens, !!other)} (${tokens
+        .filter((x) => READ_TOKENS.includes(x.split(":")[0]))
+        .map(readingToken)
+        .join(" ; ")}) ; à trancher, rien n'est compté d'elle d'ici là (${nothing ? "questions ouvertes OQ-106, OQ-108" : "question ouverte OQ-108"})`;
+    }
+  }
+}
+
+/** Why the notice an acceleration rests on does not justify it (collectoo_worker.engine.rules.acceleration_cause),
+ * worded as what ops should do (brief B6). */
+export const ACCELERATION_CAUSES = [
+  "no_notice",
+  "notice_not_found",
+  "notice_from_tape",
+  "other_loan",
+  "no_receipt",
+  "notice_without_delay",
+  "notice_delay_zero",
+  "delay_not_expired",
+  "later_notice",
+  "earlier_notice",
+  "notice_before_table",
+] as const;
+
+export function accelerationCause(detail: string): string {
+  const [cause, received, last] = detail.split(":");
+  switch (cause) {
+    case "no_notice":
+      return "aucune mise en demeure préalable n'y est rattachée ; corrigez la déchéance et rattachez la mise en demeure restée sans effet (Cass. 1re civ. 3 juin 2015).";
+    case "notice_not_found":
+      return "la mise en demeure rattachée a été annulée ; corrigez la déchéance et rattachez une mise en demeure en vigueur.";
+    case "notice_from_tape":
+      return "la mise en demeure rattachée n'est connue que du fichier du cédant ; enregistrez-la avec sa pièce, puis la déchéance qui la cite.";
+    case "other_loan":
+      return "la mise en demeure rattachée vise un autre prêt ; rattachez celle de ce prêt.";
+    case "no_receipt":
+      return "la mise en demeure rattachée n'a pas de date de réception, sans laquelle aucun délai ne court ; corrigez-la avec sa date de réception.";
+    case "notice_without_delay":
+      return "la mise en demeure rattachée n'indique pas de délai de régularisation ; corrigez-la avec le délai qu'elle laissait.";
+    case "notice_delay_zero":
+      return "la mise en demeure rattachée laisse un délai de 0 jour ; une déchéance n'est retenue qu'après un délai de régularisation resté sans effet.";
+    case "delay_not_expired":
+      // the notice's own delay (Cass. 1re civ. 3 juin 2015): a premature acceleration is not cured by a later date
+      // (review round 1, CARD-2, UI-4)
+      return `la mise en demeure reçue le ${frDate(received ?? "")} laissait jusqu'au ${frDate(last ?? "")} pour régulariser : une déchéance prononcée au plus tard ce jour-là n'est pas retenue (Cass. 1re civ. 3 juin 2015) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date.`;
+    case "later_notice":
+      // a later notice whose delay had not expired (CA Angers 16 juin 2026): the conservative default, OQ-106; review
+      // round 3: one received the same day as the acceleration's notice is read as later, so never « postérieure »
+      return `une autre mise en demeure, reçue le ${frDate(received ?? "")}, au plus tôt le jour de celle sur laquelle repose la déchéance, laisse jusqu'au ${frDate(last ?? "")} pour régulariser : déchéance non retenue, à vérifier (question ouverte OQ-106) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date, rattachée à cette mise en demeure.`;
+    case "earlier_notice":
+      // review round 5 (new:other-notice-delay-default-claims-more): one received before the acceleration's notice, its
+      // longer delay still running on the acceleration's date — no text read decides: the conservative default, OQ-106
+      return `une autre mise en demeure, reçue le ${frDate(received ?? "")}, avant celle sur laquelle repose la déchéance, laisse jusqu'au ${frDate(last ?? "")} pour régulariser : déchéance non retenue, à vérifier (question ouverte OQ-106) ; si une nouvelle déchéance a été notifiée après ce jour, enregistrez-la avec sa pièce et sa date.`;
+    case "notice_before_table":
+      return `la mise en demeure rattachée a été reçue le ${frDate(received ?? "")}, ${beforeTable(last)} : déchéance non retenue, à vérifier (question ouverte OQ-108) ; pour en prononcer une sur ce tableau, notifiez d'abord une mise en demeure reçue après ce jour.`;
+    default:
+      return `${cause}.`;
+  }
+}
+
+const PENDING_STATE: Record<string, string> = {
+  matched: "rapproché, non imputé",
+  partially_allocated: "partiellement imputé",
+  unmatched_candidate: "non rapproché, ce dossier parmi ses candidats",
+  held_other_file: "reste d'un paiement retenu sur un autre dossier du débiteur",
+  direct_requested: "paiement direct en cours de comptabilisation",
+  direct_refused: "paiement direct refusé à la comptabilisation, à classer",
+};
+
+/** What decides an undetermined acceleration (collectoo_worker.engine.readings tokens), one by one. */
+export const READING_TOKENS = [
+  "payment_date",
+  "payment_pending",
+  "payment_taken_back",
+  "before_servicing_start",
+  "several_loans_pending",
+  "several_loans_taken_back",
+  "several_loans_undetermined",
+  "readings_beyond_budget",
+  "schedule_missing",
+  "notice_before_table",
+  "other_notice",
+  "other_notice_no_receipt",
+  "nothing_due",
+  "imputation",
+  "several_debts_imputation",
+] as const;
+
+/** What else is not known of a payment (`payment_date:<booking>:<value>:<it>`): said after its dates. */
+const AMOUNT_WORDS: Record<string, string> = {
+  part: ", repris par la banque ou remboursé en partie",
+  // nothing left it for good: the days a refund was away before it came back are what is not known
+  sent_back: ", dont une partie, remboursée, est revenue impayée",
+  taken_back: ", désimputé",
+  pending: ", en partie non imputé",
+};
+
+export function readingToken(token: string): string {
+  const [kind, a, b, c] = token.split(":");
+  switch (kind) {
+    case "payment_date":
+      // one bank date (review round 12): what the file held of it is what is not known — part of it returned or refunded,
+      // or away from our account until its refund came back unpaid
+      if (a === b) return `paiement du ${frDate(a ?? "")}${AMOUNT_WORDS[c ?? "part"] ?? ""}`;
+      return `paiement comptabilisé le ${frDate(a ?? "")}, valeur le ${frDate(b ?? "")}${AMOUNT_WORDS[c ?? ""] ?? ""}`;
+    case "payment_pending":
+      return `paiement non imputé du ${frDate(a ?? "")} (${PENDING_STATE[b ?? ""] ?? b})`;
+    case "payment_taken_back":
+      return `paiement du ${frDate(a ?? "")} désimputé`;
+    case "before_servicing_start":
+      // the seller's figures: its undated payments, the instalments its interest is of — the interest échu it declares
+      // (EU 3.10) too since review round 9
+      return `paiements reçus et intérêts échus déclarés par le cédant avant la reprise, délai jusqu'au ${frDate(a ?? "")}`;
+    case "several_loans_pending":
+      return "plusieurs prêts au dossier et un paiement non imputé daté dans le délai";
+    case "several_loans_taken_back":
+      return "plusieurs prêts au dossier et un paiement désimputé dans le délai";
+    case "several_loans_undetermined":
+      return "la déchéance d'un autre prêt du dossier, antérieure, indéterminée";
+    case "readings_beyond_budget":
+      return `${a} lectures du délai nécessaires, au-delà des 9 qu'un calcul lit pour une déchéance du terme`;
+    case "schedule_missing":
+      return "tableau d'amortissement manquant";
+    case "notice_before_table":
+      return `mise en demeure reçue le ${frDate(a ?? "")}, ${beforeTable(b)}`;
+    case "other_notice":
+      // review round 5: the readings of another notice of the loan whose delay ran past the acceleration's notice's
+      return `délai d'une autre mise en demeure de ce prêt, reçue le ${frDate(a ?? "")}, jusqu'au ${frDate(b ?? "")}`;
+    case "other_notice_no_receipt":
+      // review round 6: another notice of the loan whose receipt is not recorded
+      return `autre mise en demeure de ce prêt envoyée le ${frDate(a ?? "")}, réception non enregistrée`;
+    case "nothing_due":
+      // review round 7: a reading finding no instalment unpaid at the receipt (received before our start: at our start)
+      return a === b
+        ? `aucune échéance impayée à la réception du ${frDate(a ?? "")}`
+        : `aucune échéance échue au plus tard à la réception du ${frDate(a ?? "")} impayée à la reprise du ${frDate(b ?? "")}`;
+    case "imputation":
+      // review round 8 (new:after-instalments-interest-taken-off-beyond-interest-unpaid): the interest of every
+      // instalment due first, as the pack books them (C. civ. 1343-1), or the oldest instalments first (C. civ. 1342-10)
+      // — no text read says which decides a notice's delay, nor whether a credit on the interest paid the capital (OQ-108,
+      // founder question 35). Review round 9: the pack pays the legal and late interest, and the indemnities and costs in
+      // their rank, before the capital too
+      return `paiements et crédits jusqu'au ${frDate(a ?? "")} imputés d'abord sur tous les intérêts échus et les autres sommes payées avant le capital, ou d'abord sur les échéances les plus anciennes`;
+    case "several_debts_imputation":
+      // review round 9 (new:several-loans-imputation-read-one-way): the debt a payment pays when the debtor did not say
+      // (C. civ. 1342-10 « […] les dettes que le débiteur avait le plus d'intérêt d'acquitter […] »; OQ-21, OQ-108).
+      // Review round 10 (new:third-debt-order-never-read): what a payment leaves of the debt it names too, and which of
+      // the other debts comes first. Review round 11 (new:pro-rata-order-between-the-ends-said-paid): or shared among them
+      // (« […] toutes choses égales, elle se fait proportionnellement. »)
+      return `paiements jusqu'au ${frDate(a ?? "")}, ou leur reste, sans indication de la dette payée ou de sa part, imputés d'abord sur ce prêt, ou d'abord sur les autres créances du dossier, dans un ordre ou un autre, ou partagés entre ces dettes`;
+    default:
+      return token;
+  }
 }
 
 export type Chip = { label: string; tone: "ok" | "warn" | "error" | "neutral" };
@@ -306,16 +599,29 @@ export const NOTE_CODES = [
   "acceleration_before_servicing_start",
   "payment_value_date",
   "payment_booking_date",
+  "acceleration_regularised",
+  "payment_pending",
+  "payment_moved",
+  "not_yet_due_capital",
+  "term_false",
+  "late_clause_absent",
+  "notice_delay_extended",
+  "margin_not_counted",
+  "tape_acceleration_superseded",
+  "other_notice_regularised",
+  "acceleration_nothing_due",
+  "other_notice_nothing_due",
+  "acceleration_before_table",
 ] as const;
 
 /** A note the page shows without blocking, led by its item's reference. */
-export function noteText(n: Note, refs: Map<string, string>): string {
+export function noteText(n: Note, refs: Map<string, string>, currency = "EUR"): string {
   const ref = itemRef(n.item_id, refs);
-  return `${ref ? `${ref} : ` : ""}${noteSentence(n)}`;
+  return `${ref ? `${ref} : ` : ""}${noteSentence(n, currency)}`;
 }
 
 /** The note's sentence, without its item (cardLines names the items a sentence concerns together). */
-function noteSentence(n: Note): string {
+function noteSentence(n: Note, currency = "EUR"): string {
   const detail = n.detail ?? "";
   switch (n.code) {
     case "below_floor": {
@@ -364,7 +670,80 @@ function noteSentence(n: Note): string {
       // every notice recorded was received on or before the item's due date (rules.first_day; OQ-102)
       return `${notCounted(n.component)} : aucune mise en demeure enregistrée n'a été reçue après le jour de son échéance (question ouverte OQ-102).`;
     case "term_missing":
-      return `condition du contrat absente ou non remplie (${detail}) : accessoire non compté.`;
+      // brief B6: absent — a term recorded « non » is `term_false`
+      return `${termLabel(detail)} non enregistrée dans les conditions du contrat : ${termConsequence(detail)}`;
+    case "term_false":
+      return `${termLabel(detail)} enregistrée « non » dans les conditions du contrat : ${termConsequence(detail)}`;
+    case "tape_acceleration_superseded":
+      // review round 3: a seller's acceleration known from the tape only, superseded by one of ours decided on its own
+      // notice; whether ours undoes it is the waiver question the engine never judges (OQ-106, founder question 30)
+      return `déchéance du terme du ${frDate(n.date ?? "")} connue du seul fichier du cédant, non lue : celle du ${frDate(detail)}, décidée sur sa propre mise en demeure, lui succède ; à vérifier (question ouverte OQ-106) : si le cédant l'a prononcée, enregistrez-la avec sa pièce et sa date, elle est alors lue.`;
+    case "acceleration_before_table":
+      // on the stack (new:notice-before-a-rescheduling-read-on-its-table-said-nothing-due): whichever way it goes, it ended
+      // the table the rescheduling of `detail` replaced (CA Versailles, 16 oct. 1998; founder question 40)
+      return `déchéance du terme du ${frDate(n.date ?? "")}, antérieure au ${RESCHEDULING} du ${frDate(detail)} : non comptée, elle portait sur le tableau d'amortissement en vigueur avant lui ; le tableau enregistré peut n'être en vigueur que depuis ce jour, et nos données ne disent pas quelles échéances étaient alors impayées ; à vérifier (question ouverte OQ-108).`;
+    case "acceleration_regularised":
+      // M3b-3 (brief B2): every reading pays the arrears within the notice's delay
+      return `déchéance du terme non retenue : l'arriéré réclamé par la mise en demeure reçue le ${frDate(detail)} a été réglé au plus tard le ${frDate(n.date ?? "")}, dernier jour de son délai ; le prêt continue selon son tableau. À vérifier (question ouverte OQ-108).`;
+    case "other_notice_regularised": {
+      // review round 5 (new:other-notice-delay-default-claims-more): the acceleration's notice left without effect, but
+      // another notice of the loan, whose delay ran past it and ended before the acceleration, complied with — no text
+      // read decides whether it undoes the acceleration: the conservative default, OQ-106 (founder question 32)
+      const [other, own] = detail.split(":");
+      return `déchéance du terme non retenue : la mise en demeure sur laquelle elle repose, reçue le ${frDate(own ?? "")}, est restée sans effet, mais l'arriéré réclamé par une autre mise en demeure de ce prêt, reçue le ${frDate(other ?? "")}, a été réglé au plus tard le ${frDate(n.date ?? "")}, dernier jour de son délai ; le prêt continue selon son tableau. Choix par défaut, à vérifier (question ouverte OQ-106).`;
+    }
+    case "acceleration_nothing_due": {
+      // review round 6 (new:nothing-due-notice-said-paid): no instalment unpaid at the notice's receipt — never « réglé »
+      // (nothing may have been paid); received before our start, what the opening showed then (OQ-106, founder
+      // question 34)
+      const [received, read] = detail.split(":");
+      return received === read
+        ? `déchéance du terme non retenue : selon le tableau d'amortissement et les paiements du dossier, aucune échéance n'était impayée à la réception, le ${frDate(received ?? "")}, de la mise en demeure sur laquelle elle repose ; le prêt continue selon son tableau. Choix par défaut, à vérifier (question ouverte OQ-106).`
+        : `déchéance du terme non retenue : selon le tableau d'amortissement, la reprise du dossier et ses paiements antérieurs à la réception, aucune échéance échue au plus tard à la réception, le ${frDate(received ?? "")}, de la mise en demeure sur laquelle elle repose n'était impayée à la reprise, le ${frDate(read ?? "")} ; le prêt continue selon son tableau. Choix par défaut, à vérifier (question ouverte OQ-106).`;
+    }
+    case "other_notice_nothing_due": {
+      // review round 6: another notice of the loan read for the acceleration (round 5), no instalment unpaid at its
+      // receipt — the conservative default, never « réglé » (OQ-106, founder question 34)
+      const [other, own, read] = detail.split(":");
+      const found =
+        other === read
+          ? "selon le tableau d'amortissement et les paiements du dossier, aucune échéance n'était impayée à sa réception"
+          : `selon le tableau d'amortissement, la reprise du dossier et ses paiements antérieurs à la réception, aucune échéance échue au plus tard à sa réception n'était impayée à la reprise, le ${frDate(read ?? "")}`;
+      return `déchéance du terme non retenue : la mise en demeure sur laquelle elle repose, reçue le ${frDate(own ?? "")}, est restée sans effet, mais une autre mise en demeure de ce prêt, reçue le ${frDate(other ?? "")}, laissait jusqu'au ${frDate(n.date ?? "")} pour régulariser, et ${found} ; le prêt continue selon son tableau. Choix par défaut, à vérifier (question ouverte OQ-106).`;
+    }
+    case "payment_pending":
+      // one sentence for every pending payment (cardLines), refused direct payments included (brief B6); the detail
+      // is « state:money id » (review round 1, ENG-7)
+      return `paiement non imputé du ${frDate(n.date ?? "")} (${pendingState(detail)}) : n'entre dans aucun montant ci-dessus.`;
+    case "payment_moved":
+      // the days it was taken back (« désimputé »); the day it was allocated again is not read (review round 1, UI-8)
+      return `paiement du ${frDate(n.date ?? "")} désimputé le ${detail
+        .split(",")
+        .filter((d) => d)
+        .map(frDate)
+        .join(", le ")} puis imputé de nouveau : lu tel qu'il est imputé aujourd'hui.`;
+    case "late_clause_absent":
+      // M3b-3 review round 1 (LAW-3): the pack's fallback, never a missing input
+      return "pas de clause de retard au contrat : à la place, intérêts au taux légal à compter de la réception de la mise en demeure (C. civ. 1231-6).";
+    case "notice_delay_extended": {
+      // review round 1 (LAW-4): C. proc. civ. 642 by analogy, the conservative default (OQ-109)
+      const [received, nominal] = detail.split(":");
+      return `délai de la mise en demeure reçue le ${frDate(received ?? "")} expirant le ${dayName(nominal ?? "")} ${frDate(nominal ?? "")}, prorogé au ${dayName(n.date ?? "")} ${frDate(n.date ?? "")}, premier jour ouvrable (C. proc. civ. 642 par analogie) : à vérifier (question ouverte OQ-109).`;
+    }
+    case "margin_not_counted":
+      // review round 1 (LAW-2): the conservative default, never L622-28's rule (Cass. com. 16 juin 2021; OQ-58)
+      return `majoration de retard non comptée après l'ouverture de la procédure collective le ${frDate(n.date ?? "")} : seul le taux du contrat court sur le capital ; à vérifier (question ouverte OQ-58).`;
+    case "not_yet_due_capital": {
+      // on the stack: `<amount>:<kind>` dated on a rescheduling whose table is not imported — the capital not yet due on its
+      // eve, held until that table is; `<amount>:<kind>:same_day` on one of the recorded table's first due date, held while
+      // our data cannot say which table it is
+      const [amount, kind, same] = detail.split(":");
+      if (!kind) return `dont capital non échu ${money(amount ?? "", currency)} : retenu jusqu'à la déchéance du terme, aucun paiement ne l'impute avant elle.`;
+      const until = same
+        ? "nos données ne disent pas si le tableau d'amortissement enregistré est celui qu'il met en place, à vérifier"
+        : "le nouveau tableau d'amortissement est à importer";
+      return `dont capital non échu la veille du ${RESCHEDULING} du ${frDate(n.date ?? "")}, ${money(amount ?? "", currency)} : retenu, aucun paiement ne l'impute tant que ${until}.`;
+    }
     case "acceleration_before_servicing_start":
       return "déchéance du terme antérieure à la reprise : accessoire non compté.";
     case "payment_value_date": {
@@ -428,17 +807,70 @@ function notCounted(component: string | null | undefined): string {
 /** C. civ. 1231-6 is legal interest's text: cited on that component only. */
 const civ1231_6 = (component: string | null | undefined) => (component === "legal_interest" ? " (C. civ. 1231-6)" : "");
 
+const DAY_NAMES = ["dimanche", "lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi"];
+
+/** « 2025-09-20 » → « samedi ». */
+export function dayName(iso: string): string {
+  const [y, m, d] = iso.slice(0, 10).split("-").map(Number);
+  return DAY_NAMES[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? "";
+}
+
+/** A pending money's state from its note's detail, « state:money id » (review round 1, ENG-7), in words. */
+function pendingState(detail: string): string {
+  const state = detail.split(":")[0];
+  return PENDING_STATE[state] ?? state;
+}
+
+/** A term of the contract named for the card (the `requires_term` paths the packs read). */
+const TERM_NAME: Record<string, string> = {
+  "contract_terms.capitalisation_clause": "clause de capitalisation des intérêts",
+  "contract_terms.contractual_indemnity": "clause d'indemnité contractuelle",
+  "contract_terms.statutory_indemnity_clause": "clause d'indemnité légale",
+};
+/** In lower case after the item's « : », as every other note (review round 1, UI-12). */
+const termLabel = (path: string) => TERM_NAME[path] ?? `condition ${path.replace("contract_terms.", "")}`;
+const termConsequence = (path: string) =>
+  path === "contract_terms.capitalisation_clause"
+    ? "pas de capitalisation des intérêts (C. civ. 1343-2 : « […] si le contrat l'a prévu […] »)."
+    : "accessoire non compté.";
+
 export type CardLines = { reasons: string[]; notes: string[] };
+
+/** Every payment not yet allocated in one sentence (brief B3, B6): one note per money, its detail « state:money id »
+ * (review round 1, ENG-7: two of the same day and state are two), counted by money; « peut changer la déchéance du
+ * terme » only for the money the engine read as deciding a loan's undetermined acceleration (the note led by that
+ * loan, UI-7), « n'entre dans aucun montant » for all. */
+export function pendingSentence(notes: Note[], refs: Map<string, string>): string | null {
+  const money = new Map<string, { date: string; state: string; loans: string[] }>();
+  for (const n of notes) {
+    if (n.code !== "payment_pending") continue;
+    const detail = n.detail ?? "";
+    const id = detail.includes(":") ? detail.slice(detail.indexOf(":") + 1) : `${n.date}:${detail}:${money.size}`;
+    const entry = money.get(id) ?? { date: n.date ?? "", state: pendingState(detail), loans: [] };
+    if (n.item_id) entry.loans.push(itemRef(n.item_id, refs));
+    money.set(id, entry);
+  }
+  if (money.size === 0) return null;
+  const several = money.size > 1;
+  const each = [...money.values()].map(
+    (m) => `du ${frDate(m.date)} (${m.state})${m.loans.length > 0 ? `, qui peut changer la déchéance du terme (${m.loans.join(", ")})` : ""}`,
+  );
+  return `${money.size} paiement${several ? "s" : ""} non imputé${several ? "s" : ""} au dossier : ${each.join(" ; ")}. ${several ? "Aucun n'entre dans un montant" : "Il n'entre dans aucun montant"} ci-dessus.`;
+}
 
 /** What « Solde et calcul » lists under its chip (M3b-2, B6): the reasons after the chip's own, then the notes, each
  * sentence once whatever the number of components it concerns, the items it concerns named together before it
- * (« F-1, F-2 : accessoire non réclamé selon le mandat. »). */
-export function cardLines(s: Summary, refs: Map<string, string>): CardLines {
+ * (« F-1, F-2 : accessoire non réclamé selon le mandat. »); the payments not yet allocated in one sentence that counts
+ * them all, refused direct payments included (M3b-3, brief B6). */
+export function cardLines(s: Summary, refs: Map<string, string>, currency = "EUR"): CardLines {
   const chip = s.reasons[0] ? reasonText(s.reasons[0], refs) : null;
   const reasons = [...new Set(s.reasons.slice(1).map((r) => reasonText(r, refs)))].filter((t) => t !== chip);
   const items = new Map<string, string[]>();
+  const pending = pendingSentence(s.notes, refs);
+  if (pending) items.set(pending, [""]);
   for (const n of s.notes) {
-    const sentence = noteSentence(n);
+    if (n.code === "payment_pending") continue;
+    const sentence = noteSentence(n, currency);
     const ref = itemRef(n.item_id, refs);
     const list = items.get(sentence) ?? [];
     if (!list.includes(ref)) list.push(ref);
@@ -450,6 +882,11 @@ export function cardLines(s: Summary, refs: Map<string, string>): CardLines {
   });
   return { reasons, notes };
 }
+
+/** The packs whose acceleration reads a notice, so money not yet allocated (collectoo_worker.engine_db.pending_reading,
+ * = private.pack_reads_pending): the loan packs. */
+export const isLoanPack = (code: string | null | undefined) =>
+  !!code && (code.startsWith("professional_loan.") || code.startsWith("consumer_instalment_loan."));
 
 // -- « Faits de calcul » -----------------------------------------------------------------------------------------------
 
@@ -502,6 +939,20 @@ const DATE_LABEL: Record<string, string> = {
 
 export const eventDateLabel = (kind: string) => DATE_LABEL[kind] ?? "Date du fait";
 
+/** A refusal of the event commands, by its message (public.record_account_event, public.void_account_event): the page's
+ * words for it (a pure function, so a test pins each mapping; review round 1, UI-13). */
+export function factErrorCode(message: string): ErrorCode {
+  if (message.includes("stale page") || message.includes("lock timeout")) return "fact_stale";
+  // public.account_event_guard (M3b-3, brief B2): its own French message
+  if (message.includes("postérieure à la déchéance")) return "fact_notice_after_acceleration";
+  if (message.includes("never dated in the future")) return "fact_future";
+  if (message.includes("is a document of the file") || message.includes("evidence is required")) return "fact_evidence";
+  if (message.includes("the details do not fit")) return "fact_details";
+  if (message.includes("a void needs a reason")) return "fact_void_reason";
+  if (message.includes("not allowed")) return "unknown";
+  return "fact_refused";
+}
+
 const text = (fd: FormData, name: string) => String(fd.get(name) ?? "").trim();
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -512,8 +963,19 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
     case "formal_notice": {
       const sent = text(fd, "sent_on");
       const method = text(fd, "method");
+      const delay = text(fd, "regularisation_days");
       if (!method || !DATE.test(day) || (sent && (!DATE.test(sent) || sent > day))) return null;
-      return { ...(sent ? { sent_on: sent } : {}), received_on: day, method };
+      // the delay it gave the debtor (M3b-3, B7): a whole number of days, 0 to 365 (public.account_event_details_ok)
+      if (delay && (!/^\d{1,3}$/.test(delay) || Number(delay) > 365)) return null;
+      return { ...(sent ? { sent_on: sent } : {}), received_on: day, method, ...(delay ? { regularisation_days: Number(delay) } : {}) };
+    }
+    case "acceleration": {
+      // B7: on a loan pack, the notice it rests on, chosen (required); « Aucune » records none (the déchéance will
+      // not be counted); an invoice pack's form asks for none
+      if (!fd.has("notice_event_id")) return {};
+      const notice = text(fd, "notice_event_id");
+      if (notice === "none") return {};
+      return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(notice) ? { notice_event_id: notice } : null;
     }
     case "judgment": {
       const court = text(fd, "court");
@@ -540,6 +1002,108 @@ export function eventDetailsFromForm(kind: string, fd: FormData): Record<string,
     default:
       return {};
   }
+}
+
+/** A notice of the file as the fact form offers it (B7): live, recorded with its document. */
+export type NoticeChoice = {
+  id: string;
+  event_date: string;
+  received_on: string | null;
+  sent_on: string | null;
+  regularisation_days: number | null;
+};
+
+/** The select's option, short and its date first so the year stays visible on a phone (review round 1, UI-3; the field
+ * is labelled « Mise en demeure préalable »): « 15/09/2025 — reçue, délai 8 j », « 12/09/2025 — envoyée, réception non
+ * enregistrée, sans délai ». */
+export function noticeLabel(n: NoticeChoice): string {
+  const when = n.received_on ? `${frDate(n.received_on)} — reçue` : `${frDate(n.sent_on ?? n.event_date)} — envoyée, réception non enregistrée`;
+  const delay = n.regularisation_days === null ? "sans délai" : `délai ${n.regularisation_days} j`;
+  return `${when}, ${delay}`;
+}
+
+/** A notice in words for the fact rows: « la mise en demeure reçue le 15/09/2025 (délai de 8 jours) ». */
+export function noticeWords(n: NoticeChoice): string {
+  const when = n.received_on
+    ? `reçue le ${frDate(n.received_on)}`
+    : `envoyée le ${frDate(n.sent_on ?? n.event_date)} (réception non enregistrée)`;
+  const delay =
+    n.regularisation_days === null ? "sans délai" : `délai de ${n.regularisation_days} jour${n.regularisation_days > 1 ? "s" : ""}`;
+  return `la mise en demeure ${when} (${delay})`;
+}
+
+/** A fact of the file as « Faits de calcul » lists it (public.account_calc_card `events`). */
+export type FactEvent = {
+  id: string;
+  kind: string;
+  event_date: string;
+  details: Record<string, unknown>;
+  source: string;
+  voided: unknown;
+};
+
+/** The day a loan's imported table stopped being in force, by the file's facts — the engine's window (replay `_window`),
+ * whatever else stopped the figures by then, which the reasons alone say (fix round 3,
+ * new:replaced-table-still-announced-when-the-file-was-hors-calcul-before): a live rescheduling, never the tape's, dated
+ * after the table's first due date, or recorded since it was imported, unless older than the one that put it in place. One
+ * of the first due date itself recorded before the import may be its own: read past, the next one replaces the table either
+ * way (fix round 5; table-replaced.fixture.json holds this rule and the engine's to each other). Null: none. A recorded one
+ * is the file's: it concerns each of its loans. Both times come from one answer of the database, in one form: compared as
+ * text. */
+export function tableReplacedOn(
+  events: (FactEvent & { recorded_at: string })[],
+  table: { recorded_at: string; lines: { due_date: string }[] },
+): string | null {
+  const first = table.lines[0]?.due_date ?? "";
+  const facts = events
+    .filter((e) => e.kind === "rescheduling" && e.source !== "tape" && !e.voided)
+    .map((e) => ({ day: e.event_date, since: e.recorded_at >= table.recorded_at }));
+  const put = facts.filter((e) => e.day < first && !e.since).reduce((last, e) => (e.day > last ? e.day : last), "");
+  return facts
+    .filter((e) => (e.day > first || e.since) && e.day >= put)
+    .reduce<string | null>((least, e) => (least === null || e.day < least ? e.day : least), null);
+}
+
+const asChoice = (e: FactEvent): NoticeChoice => ({
+  id: e.id,
+  event_date: e.event_date,
+  received_on: typeof e.details?.received_on === "string" ? e.details.received_on : null,
+  sent_on: typeof e.details?.sent_on === "string" ? e.details.sent_on : null,
+  regularisation_days: typeof e.details?.regularisation_days === "number" ? e.details.regularisation_days : null,
+});
+
+/** The notices an acceleration may rest on (B7): the file's live notices recorded with their document — never one
+ * voided, never the seller's tape's. */
+export function noticesOf(events: FactEvent[]): NoticeChoice[] {
+  return events.filter((e) => e.kind === "formal_notice" && !e.voided && e.source !== "tape").map(asChoice);
+}
+
+/** What a fact row adds on a loan pack (B7): a notice's delay; the notice an acceleration rests on, looked up among
+ * every notice of the file (review round 1, UI-2): voided, the seller's tape's (boarded with its acceleration), or
+ * recorded with its document. */
+export function factDetail(e: FactEvent, events: FactEvent[], loan: boolean): string | null {
+  if (!loan) return null;
+  if (e.kind === "formal_notice") {
+    const days = e.details?.regularisation_days;
+    return typeof days === "number" ? `délai de ${days} jour${days > 1 ? "s" : ""}` : "sans délai de régularisation";
+  }
+  if (e.kind === "acceleration") {
+    const id = e.details?.notice_event_id;
+    if (!id) return "sans mise en demeure rattachée";
+    const named = events.find((x) => x.id === id && x.kind === "formal_notice");
+    if (!named || named.voided) return "sur une mise en demeure annulée";
+    if (named.source === "tape") return `sur la mise en demeure du fichier du cédant du ${frDate(named.event_date)}`;
+    return `sur ${noticeWords(asChoice(named))}`;
+  }
+  return null;
+}
+
+/** The notices an acceleration dated `day` may rest on (B7): dated on or before it (public.account_event_guard refuses
+ * a later one), the latest first, those of one day in the order of the file's facts; every notice while no date is
+ * chosen is never offered — the list starts empty. */
+export function noticeChoices(notices: NoticeChoice[], day: string): NoticeChoice[] {
+  if (!DATE.test(day)) return [];
+  return notices.filter((n) => n.event_date <= day).sort((a, b) => Number(a.event_date < b.event_date) - Number(a.event_date > b.event_date));
 }
 
 /** A prescription or forclusion of the file's pack (public.account_calc_card `pack.limitation`): its kind, period
@@ -784,17 +1348,30 @@ export function limitationEffect(kind: "acknowledgement" | "court_claim_filed", 
  * and a judge's delay with a reduced rate or payments on capital first make every file hors calcul from their date
  * (collectoo_worker.engine.rules.UNIVERSAL_HORS_CALCUL); an acknowledgement and a court claim are worded from the
  * pack's prescriptions (limitationEffect). */
-export function eventEffect(kind: string, day: string, details: Record<string, unknown>, pack: FormPack | null): string {
+export function eventEffect(
+  kind: string,
+  day: string,
+  details: Record<string, unknown>,
+  pack: FormPack | null,
+  notice: NoticeChoice | null = null,
+): string {
   const again = "Recalcul automatique.";
   if (!pack) return "Aucun barème pour ce type de créance : le fait est enregistré, rien n'est calculé.";
   const b2b = pack.code.startsWith("b2b_invoice.");
   const b2c = pack.code.startsWith("b2c_invoice.");
+  const loan = isLoanPack(pack.code);
   const frozen = (why: string) => `Le dossier passe hors calcul à partir du ${frDate(day)} (${why}) : plus rien n'est calculé après cette date. ${again}`;
   switch (kind) {
     case "judgment":
       return `Le dossier passe hors calcul à partir du ${frDate(day)} : plus rien n'est calculé après cette date. ${again}`;
     case "surendettement_measures":
       return frozen("mesures de surendettement : non calculées");
+    case "rescheduling":
+      // on the stack: the figures stop at it until its table is imported (`schedule_replaced`), after the fact is recorded
+      // (fix round 3); an imported table due first on its day may be its own or the one it replaced
+      return loan
+        ? `Le tableau d'amortissement qu'il met en place remplace le précédent à partir de sa date : importez-le une fois ce fait enregistré, même s'il l'a été avant ; s'il y a eu d'autres réaménagements depuis, importez le tableau du dernier seulement (« Importer le tableau d'amortissement », dans « Conditions ») ; d'ici là, rien n'est plus calculé du prêt à partir du ${frDate(day)}, sinon l'imputation des paiements sur ce qui était échu la veille (calcul provisoire), sauf si le tableau enregistré est celui d'un rééchelonnement postérieur. Un tableau importé dont la première échéance tombe le jour même du réaménagement peut être le sien comme celui qu'il remplace, nos données ne le disent pas : le calcul reste provisoire à partir de ce jour, à vérifier. Une fois ce tableau importé, une déchéance du terme antérieure à ce jour, ou reposant sur une mise en demeure reçue au plus tard ce jour-là, n'est pas comptée, à vérifier. Si le calcul du dossier s'arrête avant ce jour, à un jugement par exemple, n'importez pas ce tableau : le calcul perdrait ce que le tableau précédent y compte. ${again}`
+        : again;
     case "interest_forfeiture":
       return frozen("déchéance du droit aux intérêts : non calculée");
     case "judicial_delay": {
@@ -816,6 +1393,13 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
     }
     case "formal_notice":
       if (b2b) return `Pénalités B2B : sans effet, elles sont dues sans rappel (C. com. L441-10 II). ${again}`;
+      if (loan) {
+        // M3b-3 (B7): the delay is what a déchéance du terme needs (Cass. 1re civ. 3 juin 2015)
+        const days = details.regularisation_days;
+        return typeof days === "number" && days > 0
+          ? `Délai de régularisation de ${days} jour${days > 1 ? "s" : ""} à partir de la réception : une déchéance du terme n'est retenue qu'après son dernier jour, si l'arriéré n'a pas été réglé dans ce délai. ${again}`
+          : `Sans délai de régularisation, aucune déchéance du terme ne pourra être retenue sur cette mise en demeure (Cass. 1re civ. 3 juin 2015). ${again}`;
+      }
       return b2c
         ? consumerNoticeEffect(day, pack, again)
         : `Intérêts au taux légal : à partir du lendemain de la réception, pour les sommes déjà échues. ${again}`;
@@ -824,12 +1408,42 @@ export function eventEffect(kind: string, day: string, details: Record<string, u
       return `${limitationEffect(kind, day, pack.limitation)} ${again}`;
     case "acceleration":
       if (b2b) return `Sans effet sur les pénalités d'une facture (la déchéance du terme vise un prêt). ${again}`;
-      return b2c
-        ? `Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). ${again}`
+      if (b2c) return `Sans effet sur les intérêts d'une facture (la déchéance du terme vise un prêt). ${again}`;
+      if (loan && !details.notice_event_id) {
+        return `Sans mise en demeure préalable, la déchéance du terme ne sera pas comptée (Cass. 1re civ. 3 juin 2015). ${again}`;
+      }
+      if (loan && notice) {
+        // review round 1 (UI-9): the chosen notice's own checks (collectoo_worker.engine.rules.acceleration_cause)
+        const not = noticeBlocks(notice, day);
+        if (not) return `La déchéance du terme ne sera pas comptée : ${not} ${again}`;
+      }
+      // review round 7 (new:acceleration-effect-text-ignores-other-notices): a necessary condition only — the engine also
+      // reads the loan's other notices (one without a recorded receipt, one whose delay runs on the date, one complied
+      // with) and the file's payments (money pending, nothing due at the receipt): it says counted, not or undetermined
+      return loan
+        ? `Le capital restant ne devient exigible au ${frDate(day)} que si une échéance était impayée à la réception de la mise en demeure choisie et que son délai a expiré avant cette date sans que l'arriéré soit réglé ; le calcul lit aussi les autres mises en demeure du prêt et les paiements du dossier, et dit si la déchéance est comptée, non comptée ou indéterminée. ${again}`
         : `Le capital restant devient exigible au ${frDate(day)}. ${again}`;
     default:
       return again;
   }
+}
+
+/** Why an acceleration dated `day` resting on `notice` will not be counted, before ops save it (review round 1, UI-9),
+ * as the engine reads the notice: no receipt, no delay, a delay of 0, or a delay whose last day is not before the date
+ * (its last day moved to the next working day when it is a Saturday, a Sunday or a public holiday, C. proc. civ. 642 by
+ * analogy: on a weekday the form knows it is not over; a public holiday only the engine reads). */
+export function noticeBlocks(notice: NoticeChoice, day: string): string | null {
+  if (!notice.received_on) return "la mise en demeure choisie n'a pas de date de réception, sans laquelle aucun délai ne court.";
+  if (notice.regularisation_days === null) return "la mise en demeure choisie n'indique pas de délai de régularisation.";
+  if (notice.regularisation_days === 0) return "la mise en demeure choisie laisse un délai de 0 jour.";
+  const [y, m, d] = notice.received_on.split("-").map(Number);
+  const last = new Date(Date.UTC(y, m - 1, d + notice.regularisation_days));
+  while (last.getUTCDay() === 0 || last.getUTCDay() === 6) last.setUTCDate(last.getUTCDate() + 1);
+  const iso = last.toISOString().slice(0, 10);
+  if (DATE.test(day) && iso >= day) {
+    return `le délai de la mise en demeure choisie court jusqu'au ${frDate(iso)} au moins (prorogé au premier jour ouvrable s'il tombe un samedi, un dimanche ou un jour férié) ; une déchéance n'est retenue qu'après ce jour.`;
+  }
+  return null;
 }
 
 // -- « Conditions » ----------------------------------------------------------------------------------------------------
@@ -925,6 +1539,7 @@ const TERM_LABEL: Record<string, string> = {
   deferred_payment_months: "différé (mois)",
   first_due_date: "première échéance",
   instalment_minor: "échéance",
+  principal_minor: "capital emprunté",
   late_rate_percent: "taux de retard",
   late_margin_pp: "majoration de retard (points)",
   contractual_indemnity: "indemnité contractuelle",
@@ -934,11 +1549,23 @@ const TERM_LABEL: Record<string, string> = {
   seller_included: "déjà facturé par le cédant",
 };
 
+/** The terms' coded values in words (terms-1's enumerations; M3b-3 shows a loan's). */
+const TERM_VALUE: Record<string, Record<string, string>> = {
+  rate_type: { fixed: "fixe", variable: "variable", actuarial: "actuariel" },
+  payment_frequency: { monthly: "mensuelle", quarterly: "trimestrielle", semiannual: "semestrielle", annual: "annuelle" },
+};
+
 /** Contract terms in words, each with its source (public.account_calc_card gives numbers as text). */
 export function contractTermsWords(t: { terms: Record<string, unknown>; source: string }, currency: string): string {
   const value = (k: string, v: unknown): string => {
     if (typeof v === "boolean") return v ? "oui" : "non";
     if (Array.isArray(v)) return v.map((c) => componentLabel(String(c)).toLowerCase()).join(", ");
+    if (k === "contractual_indemnity" && v !== null && typeof v === "object") {
+      // terms-1: {percent, base}, the clause's rate and the components it bears on
+      const clause = v as { percent?: unknown; base?: unknown };
+      return `${percentWords(String(clause.percent))} % (assiette : ${value("base", clause.base ?? [])})`;
+    }
+    if (TERM_VALUE[k]?.[String(v)]) return TERM_VALUE[k][String(v)];
     const text = String(v);
     if (k.endsWith("_minor") && /^-?\d+$/.test(text)) return money(text, currency);
     if (DATE.test(text)) return frDate(text);

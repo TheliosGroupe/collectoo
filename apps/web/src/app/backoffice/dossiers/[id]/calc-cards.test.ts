@@ -87,6 +87,8 @@ function card(over: Partial<Summary>, pack = "b2c_invoice.consumer_b2c"): CalcCa
     ],
     floor_micro: "8250000",
     claim_policy: [],
+    schedule: [],
+    refused_direct_payments: [],
   };
 }
 

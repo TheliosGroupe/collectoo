@@ -47,6 +47,17 @@
 -- of its account is neither relayed nor a top-up, and debit_queue says so to its servicer (S3).
 -- (The batch rule's linear plan: test_debit_bookings_batch_rules_integration.py.)
 -- Cancellation after download stays off (033 and 034 unchanged); some scenarios switch it on in their own subtransaction.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(145);
 

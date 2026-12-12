@@ -20,6 +20,17 @@
 -- Since review round 2 (D1, 030) a cancellation needs its days over: the downloaded files whose cancellation is asked
 -- are set back to a past business day (pg_temp.backdate: « time moves on »), the evidence statements dated then.
 -- No ledger entry is posted by any of it (client money leaves 5120 at the bank's debit, M2c-6b).
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(116);
 -- Review round 5 (fail-closed; ADR-0014 « M2c-6a review fixes », round 5): cancellation after download is off until

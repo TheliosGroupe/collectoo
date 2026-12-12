@@ -844,11 +844,11 @@ select is((select count(*)::int from public.payment_check_result r
   'its fees and losses are covered by its top-ups (4679 in credit): no shortfall');
 insert into t select 'run_cc', (private.run_payment_checks('00000000-0000-0000-0000-0000000000cc') ->> 'run_id')::uuid;
 insert into t select 'run_aa', (private.run_payment_checks('00000000-0000-0000-0000-0000000000aa') ->> 'run_id')::uuid;
-select is((select string_agg(r.code, ' ') from public.payment_check_result r
+select is((select string_agg(r.code, ' ' order by r.code) from public.payment_check_result r
            where r.run_id = (select v from t where k = 'run_cc') and r.severity = 'violation'),
   -- M2c-7a (ADR-0014 « M2c-7a », R3): + advance_ledger — the test's advance of cc is a raw client_advance entry (4112) with
   -- no advance row, which I18's advance half now flags
-  'bank_cash_identity advance_ledger', 'servicer cc''s fee posted without its bank line is caught (I19: no 5120 movement without its line)');
+  'advance_ledger bank_cash_identity', 'servicer cc''s fee posted without its bank line is caught (I19: no 5120 movement without its line)');
 select is((select array[r.amount_minor::text, r.currency::text, r.details ->> 'due_to_servicer_minor',
                         r.details ->> 'top_ups_ordered_minor']
            from public.payment_check_result r
@@ -929,17 +929,24 @@ returns table (seq_scan bigint, idx_scan bigint, idx_tup_fetch bigint) language 
   select x.seq_scan - m.seq_scan, x.idx_scan - m.idx_scan, x.idx_tup_fetch - m.idx_tup_fetch
   from pg_stat_xact_user_tables x join _mark m on m.relid = x.relid where x.relid = p_rel;
 $$;
--- the orders and bookings written once and rolled back, the tables analysed then, then written again
+-- the orders and bookings written twice and rolled back, the tables analysed then, then written again; their indexes built
+-- again first: in a database used before, they have many pages for a few rows, and the tables, once vacuumed, few — a
+-- probe of a key would rightly cost more than the whole table
 savepoint zero_density;
 select pg_temp.dd_orders();
 select pg_temp.dd_fees();
 rollback to savepoint zero_density;
+select pg_temp.dd_orders();
+select pg_temp.dd_fees();
+rollback to savepoint zero_density;
+reindex table public.bank_line_booking;
+reindex table public.bank_transfer;
 analyze public.bank_line_booking;
 analyze public.bank_transfer;
 select pg_temp.dd_orders();
 select is(pg_temp.dd_fees() - 'reviews', '{"fees": 300, "top_ups": 0, "losses": 0, "skipped": 0, "failed": 0}'::jsonb,
   'servicer dd: 300 charges booked by the job');
-select ok((select bool_and(c.reltuples < 50 and pg_relation_size(c.oid) / 8192 > c.relpages) from pg_class c
+select ok((select bool_and(c.reltuples < 50 and c.relpages > 0) from pg_class c
            where c.oid in ('public.bank_line_booking'::regclass, 'public.bank_transfer'::regclass))
           and (select count(*) from public.bank_line_booking) > 300 and (select count(*) from public.bank_transfer) > 300,
   'the statistics count (nearly) no booking and no order over their pages, while there are hundreds');

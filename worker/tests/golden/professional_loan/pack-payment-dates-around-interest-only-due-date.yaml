@@ -1,0 +1,54 @@
+# A loan whose instalment of 2025-09-10 is of interest alone (68,46 €: a deferral), an older one of 853,90 € of capital due
+# on 2025-08-10, unpaid at our start; the next, due on 2025-10-10, inside the notice's delay (received on 2025-09-15, 30
+# days: to 2025-10-15). 853,90 € valued on 2025-09-09 and booked on 2025-09-11, then 68,46 € on 2025-10-13. Read at its value
+# date the first pays the older capital, the second the interest: « réglé ». At its booking date the pack books it on the
+# 68,46 € of interest first (C. civ. 1343-1), 785,44 € of capital, and the second on the interest of 2025-10-10, 65,46 €, due
+# meanwhile and not claimed, then 3,00 € of capital: 65,46 € of the capital claimed stays unpaid. The two dates give two
+# outcomes: undetermined (OQ-62, OQ-108). Found by this round's own random files (one in 100,000): only the earlier date
+# was read, the payments having had nothing to spare on it.
+# 19 560,47 + 68,46 + 65,46 - 853,90 - 68,46 = 18 772,03 €, counted from the value date, which claims no more (65,46 € of
+# it interest). TO VALIDATE.
+schema: golden-case/1
+case: pack-payment-dates-around-interest-only-due-date
+status: TO_VALIDATE
+source: "M3b-3 on the stack, fix round 2 (its own random files); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule:
+    - {item: PRO-2022-7, seq: 1, due_date: 2025-08-10, capital: "853.90", interest: "71.45", crd_after: "18706.57"}
+    - {item: PRO-2022-7, seq: 2, due_date: 2025-09-10, capital: "0.00", interest: "68.46", crd_after: "18706.57"}
+    - {item: PRO-2022-7, seq: 3, due_date: 2025-10-10, capital: "859.89", interest: "65.46", crd_after: "17846.68"}
+    - {item: PRO-2022-7, seq: 4, due_date: 2025-11-10, capital: "17846.68", interest: "62.45", crd_after: "0.00"}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 30}}
+    - {id: DT-2, kind: acceleration, date: 2025-10-31, details: {notice_event_id: MED-2}}
+  cash:
+    - {id: PAY-1, kind: payment, date: 2025-09-11, value_date: 2025-09-09, amount: "853.90", order: 1}
+    - {id: PAY-2, kind: payment, date: 2025-10-13, amount: "68.46", order: 2}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 2, date: 2025-09-10, amount: "68.46"}
+    - {item: PRO-2022-7, seq: 3, date: 2025-10-10, amount: "65.46"}
+  charges: []
+  lines: []
+  totals: {principal: "18706.57", interest: "65.46", indemnity: "0.00", total: "18772.03"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-10-31, detail: "payment_date:2025-09-11:2025-09-09,imputation:2025-10-15"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-10-31, detail: "payment_date:2025-09-11:2025-09-09,imputation:2025-10-15"}

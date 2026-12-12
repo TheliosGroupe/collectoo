@@ -42,7 +42,7 @@ from collectoo_worker.engine import harness, packs, value_dates
 from collectoo_worker.engine.facts import Facts
 from collectoo_worker.engine.packs import Pack
 from collectoo_worker.engine.rates import RateBook
-from collectoo_worker.engine.replay import Replay, replay
+from collectoo_worker.engine.replay import NoticesRead, Replay, replay
 
 REPO = Path(__file__).resolve().parents[3]
 GOLDEN = REPO / "worker" / "tests" / "golden"
@@ -148,11 +148,18 @@ def replay_case(case: harness.Case) -> value_dates.Chosen:
     """The case replayed through its `as_of`: at its booking dates, or each bank payment at the
     earlier of its booking and value dates when that reading claims no more on the calculation date,
     the case's `as_of` (M3b-1 follow-up review rounds 5 and 6, `value_dates.choose`), with the
-    value-date notes."""
-    packs, book = [pack_for(case)], book_for(case)
+    value-date notes; its notices read once, as the job does (`NoticesRead`)."""
+    packs, book, notices = [pack_for(case)], book_for(case), NoticesRead()
 
     def run(facts: Facts) -> Replay:
-        return replay(facts, packs, book, through=case.as_of, conventions=case.conventions)
+        return replay(
+            facts,
+            packs,
+            book,
+            through=case.as_of,
+            conventions=case.conventions,
+            notices=notices,
+        )
 
     return value_dates.choose(case.facts, case.earlier, case.moved, run)
 

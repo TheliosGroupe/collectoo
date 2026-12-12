@@ -56,6 +56,7 @@ from debit_helpers import violations
 from explain_helpers import ADMIN, explained, statement, temp_blocks, work
 from integration_helpers import DB, SCHEDULE, TERMS, as_user, one, storage
 from psycopg.types.json import Jsonb
+from reads_helpers import TableReads, timed_then_read
 from reconciliation_helpers import pay
 from remittance_helpers import (
     paris_today,
@@ -65,7 +66,7 @@ from remittance_helpers import (
     run_row,
     staff,
 )
-from statement_helpers import upload
+from statement_helpers import drain_counted, upload
 from stats_helpers import forget_statistics, frozen_statistics
 from test_transfer_files_scale_integration import (
     assert_checks_bounded,
@@ -280,12 +281,12 @@ def _drain_remittances() -> None:
     consume()  # what a consumer left invisible a moment
 
 
-def _drain_payments(*, debits: bool = True) -> None:
-    """The payments queue; `debits=False`: the debit job's messages taken off unrun."""
+def _drain_payments() -> None:
+    """The payments queue, the debit job's messages taken off unrun."""
     handle = payments_handler(storage())
 
     def handler(payload: dict[str, Any], conn: psycopg.Connection[Any]) -> None:
-        if debits or payload.get("type") != "process_debits":
+        if payload.get("type") != "process_debits":
             handle(payload, conn)
 
     consumer = QueueConsumer(DB, "payments", handler, on_dead=payments_dead)
@@ -293,31 +294,13 @@ def _drain_payments(*, debits: bool = True) -> None:
         pass
 
 
-def _reads(seq: bool = False) -> dict[str, int]:
-    """Rows of each table the bookings read, since the statistics were last reset (every
-    backend's, flushed); `seq`: those read by sequential scans only."""
-    with psycopg.connect(DB) as conn:
-        conn.execute("select pg_stat_force_next_flush()")
-        rows = conn.execute(
-            """select relid::regclass::text,
-                      case when %s then coalesce(seq_tup_read, 0)
-                           else coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) end
-               from pg_stat_user_tables where relid = any(%s::regclass[])""",
-            (seq, list(SEEN)),
-        ).fetchall()
-    return {("public." + r[0]).replace("public.public.", "public."): int(r[1]) for r in rows}
-
-
-def _xact_reads(conn: psycopg.Connection[Any], seq: bool = False) -> dict[str, int]:
-    """The same, read by this transaction alone."""
-    rows = conn.execute(
-        """select relid::regclass::text,
-                  case when %s then coalesce(seq_tup_read, 0)
-                       else coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) end
-           from pg_stat_xact_user_tables where relid = any(%s::regclass[])""",
-        (seq, list(SEEN)),
-    ).fetchall()
-    return {("public." + r[0]).replace("public.public.", "public."): int(r[1]) for r in rows}
+def _seen(counts: list[dict[str, TableReads]]) -> tuple[dict[str, int], dict[str, int]]:
+    """The rows of each table the bookings read in these jobs, and those by sequential scans."""
+    of = {t: [c[t] for c in counts if t in c] for t in SEEN}
+    return (
+        {t: sum(r.rows for r in rs) for t, rs in of.items()},
+        {t: sum(r.seq_rows for r in rs) for t, rs in of.items()},
+    )
 
 
 def _runs(tenant: dict[str, Any], clients: list[str]) -> list[str]:
@@ -519,22 +502,21 @@ def _batch_pass(
     """Each PmtInf of the file debited as one batch line (no end-to-end id), the funds pass in one
     transaction with the statistics of the tables it reads forgotten (and kept so: autovacuum off
     on them meanwhile), then rolled back: its time, the payouts it booked, its reads (keyed and by
-    sequential scans) — this transaction's own —, and the temporary-file bytes the database wrote
-    meanwhile. `plans`: filled with the plans of the pass's statements longer than 1 ms
-    (auto_explain JSON, rows and buffers, no timing: the superuser's connection, the pass run as
-    postgres, the worker's role)."""
+    sequential scans; its plans', timed_then_read), and the temporary-file bytes the database wrote
+    meanwhile. `plans`: filled with the plans of the pass's statements longer than 1 ms, its reads
+    then not counted. The superuser's connection (auto_explain), the pass run as postgres, the
+    worker's role."""
     org, tenant, payouts = filed["org"], filed["tenant"], filed["payouts"]
     with (
         frozen_statistics(*FROZEN),
-        psycopg.connect(DB if plans is None else ADMIN) as conn,
+        psycopg.connect(ADMIN) as conn,
         explained(conn, 1, plans) if plans is not None else contextlib.nullcontext(),
     ):
         for t in FROZEN:
             forget_statistics(t)
         temp_before = _temp_bytes(conn)
         try:
-            if plans is not None:
-                conn.execute("set role postgres")  # (reverted by the rollback)
+            conn.execute("set role postgres")  # (reverted by the rollback)
             st = _statement(conn, filed, "batch.xml")
             for n, p in enumerate(payouts.payment_infos, start=1):
                 conn.execute(
@@ -552,11 +534,18 @@ def _batch_pass(
                      finished_at = now() where id = %s""",
                 (st,),
             )
-            before, seq_before = _xact_reads(conn), _xact_reads(conn, seq=True)
-            mark = time.monotonic()
-            summary = run_process_debits(conn, {"organization_id": org, "funds_after": None})
-            elapsed = time.monotonic() - mark
-            after, seq_after = _xact_reads(conn), _xact_reads(conn, seq=True)
+
+            def funds_pass() -> Any:
+                return run_process_debits(conn, {"organization_id": org, "funds_after": None})
+
+            counts: dict[str, TableReads] = {}
+            if plans is None:
+                conn.execute("reset role")
+                summary, elapsed, counts = timed_then_read(conn, funds_pass, "postgres")
+            else:
+                mark = time.monotonic()
+                summary = funds_pass()
+                elapsed = time.monotonic() - mark
             booked = one(
                 conn,
                 """select count(*) from public.bank_line_booking b
@@ -568,8 +557,7 @@ def _batch_pass(
             conn.rollback()
         temp = _temp_bytes(conn) - temp_before
     assert booked == filed["size"], summary
-    reads = {t: after.get(t, 0) - before.get(t, 0) for t in SEEN}
-    seq_reads = {t: seq_after.get(t, 0) - seq_before.get(t, 0) for t in SEEN}
+    reads, seq_reads = _seen([counts])
     return elapsed, int(booked), reads, seq_reads, temp
 
 
@@ -579,8 +567,8 @@ def _rmt_pass(
     """The statement of the file's debits, one line per RMT end-to-end id, imported; the debit
     job (the M2b pass, then the funds pass in chunks of 2,000 lines, each its own message), with
     the statistics of the tables the funds pass reads forgotten and kept so: the import's time,
-    the job's, the funds chunks (lines, bookings, s), the reads of every session meanwhile (keyed
-    and by sequential scans), the debit day."""
+    the job's, the funds chunks (lines, bookings, s), the reads of its messages (keyed and by
+    sequential scans), the debit day."""
     caplog.set_level(logging.INFO, logger="collectoo.payments")
     tenant, payouts = filed["tenant"], filed["payouts"]
     with psycopg.connect(DB) as conn:
@@ -597,7 +585,7 @@ def _rmt_pass(
                    opening_minor=int(opening), stmt_id=stmt)  # fmt: skip
     mark = time.monotonic()
     upload(tenant, storage(), render_camt053(doc, "08"), name=f"{stmt}.xml")
-    _drain_payments(debits=False)  # the import; its debit job's message taken off
+    _drain_payments()  # the import; its debit job's message taken off
     imported = time.monotonic() - mark
     with frozen_statistics(*FROZEN):
         for t in FROZEN:
@@ -608,21 +596,17 @@ def _rmt_pass(
                 (Jsonb({"type": "process_debits", "organization_id": filed["org"]}),),
             )
         caplog.clear()
-        time.sleep(1.5)  # the statistics of the import's sessions flushed first
-        reads_before, seq_before = _reads(), _reads(seq=True)
-        mark = time.monotonic()
-        _drain_payments()
-        book_s = time.monotonic() - mark
-        reads_after, seq_after = _reads(), _reads(seq=True)
+        book_s, counts = drain_counted(storage())
     for t in FROZEN:  # as the fixture left them (the analysis on leaving the block undone)
         forget_statistics(t)
-    reads = {t: reads_after.get(t, 0) - reads_before.get(t, 0) for t in SEEN}
-    seq_reads = {t: seq_after.get(t, 0) - seq_before.get(t, 0) for t in SEEN}
-    chunks = [
+    reads, seq_reads = _seen(counts)
+    passes = [
         (int(m.group(1)), int(m.group(2)), float(m.group(3)))
         for r in caplog.records
         if (m := FUNDS_LOG.search(r.getMessage()))
     ]
+    chunks = passes[::2]  # each pass logged twice: timed, then counted (drain_counted)
+    assert [c[:2] for c in chunks] == [c[:2] for c in passes[1::2]], passes
     return imported, book_s, chunks, reads, seq_reads, day
 
 

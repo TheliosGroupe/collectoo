@@ -146,6 +146,22 @@ describe("the mandate's accessories (R124-3 1°)", () => {
     ]);
   });
 
+  /** This page's lines for the rows of a case of before-start.fixture.json, « Non réclamés : » apart. */
+  const mandateLines = (name: string): string[] => {
+    const rows = beforeStartCases
+      .find((x) => x.case === name)
+      ?.rows.map((r) =>
+        policy({
+          ...r,
+          id: `${r.scope}-${r.version}`,
+          portfolio_id: r.scope === "mandate" ? null : "p",
+          account_id: r.scope === "account" ? "a" : null,
+        }),
+      );
+    const { current } = policyState(mandateVersions(rows ?? [], "m1"), "2026-05-04");
+    return policyInWords(current as NonNullable<typeof current>, all).filter((x) => !x.startsWith("Non réclamés :"));
+  };
+
   // the same on the consumers' component, on the rows of before-start.fixture.json's three consumer cases with two waivers
   // (their file's card: calc-cards-before-start.test.ts): this page reads the mandate's versions only, so a portfolio's
   // waiver, which lowers its own files, leaves the mandate's line as it is
@@ -175,19 +191,53 @@ describe("the mandate's accessories (R124-3 1°)", () => {
       ],
     },
   ])("cites every waiver from origin of the consumers' component: $case", (c) => {
-    const rows = beforeStartCases
-      .find((x) => x.case === c.case)
-      ?.rows.map((r) =>
-        policy({
-          ...r,
-          id: `${r.scope}-${r.version}`,
-          portfolio_id: r.scope === "mandate" ? null : "p",
-          account_id: r.scope === "account" ? "a" : null,
-        }),
-      );
-    const { current } = policyState(mandateVersions(rows ?? [], "m1"), "2026-05-04");
-    const lines = policyInWords(current as NonNullable<typeof current>, all);
-    expect(lines.filter((x) => !x.startsWith("Non réclamés :"))).toEqual(c.lines);
+    expect(mandateLines(c.case)).toEqual(c.lines);
+  });
+
+  // M3b-3: the same on the professional loan's components, on the rows of before-start.fixture.json's two loan cases with
+  // waivers: every waiver that removed one is cited; before the cut-off a loan has the seller's figures only (its pack
+  // counts nothing there: worker/tests/test_card_wiring.py), and the consumers' invoices the legal interest still claimed
+  it.each([
+    {
+      case: "a-professional-loan-two-waivers-remove-its-late-interest",
+      lines: [
+        "Accessoires réclamés selon le mandat, art. 4.2 : contractual_interest, contractual_indemnity.",
+        "Non réclamés depuis l'origine (renonciation, art. 8, art. 9) : late_interest, Intérêts au taux légal, capitalised_interest.",
+        sellerOnly,
+      ],
+    },
+    {
+      case: "a-professional-loan-the-portfolios-waiver-after-the-files-version",
+      lines: [
+        "Accessoires réclamés selon le mandat, art. 4.2 : contractual_interest, late_interest.",
+        "Non réclamés depuis l'origine (renonciation, art. 8) : Intérêts au taux légal, capitalised_interest, contractual_indemnity.",
+        sellerOnly,
+      ],
+    },
+  ])("cites every waiver from origin of a professional loan's components: $case", (c) => {
+    expect(mandateLines(c.case)).toEqual(c.lines);
+  });
+
+  it("cites every waiver from origin that removed a loan's days before the cut-off, and no other", () => {
+    const loan = ["contractual_interest", "late_interest"];
+    const rows = [
+      policy({ id: "a", version: 1, claimed_components: loan, pre_cutoff: "from_legal_start" }),
+      policy({ id: "b", version: 2, claimed_components: loan, waiver_scope: "from_origin", mandate_clause_ref: "art. 4.7" }),
+      policy({
+        id: "c",
+        version: 3,
+        claimed_components: ["contractual_interest"],
+        pre_cutoff: "from_legal_start",
+        waiver_scope: "from_origin",
+        mandate_clause_ref: "art. 4.8",
+      }),
+      policy({ id: "d", version: 4, claimed_components: loan, waiver_scope: "from_origin", mandate_clause_ref: "art. 4.9" }),
+    ];
+    const { current } = policyState(mandateVersions(rows, "m1"), "2026-12-20");
+    expect(policyInWords(current as NonNullable<typeof current>, all).slice(2)).toEqual([
+      "Non réclamés depuis l'origine (renonciation, art. 4.8) : late_interest.",
+      `${head}seuls les montants déclarés par le cédant (renonciation depuis l'origine, art. 4.7, art. 4.9).`,
+    ]);
   });
 
   // review round 13: what the page says of each kind of invoice is what the dossier's card counts before the start of a

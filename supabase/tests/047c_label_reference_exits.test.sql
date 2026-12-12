@@ -18,6 +18,17 @@
 -- it, and every other exit is refused. Each scenario runs in its own rolled-back subtransaction, again with the switch
 -- on (pg_temp.iso(…, true)), equal to its switch-off twin (no rule of 7e-3 reads it); a guard at the end checks it is
 -- off. 033 is unchanged.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(22);
 

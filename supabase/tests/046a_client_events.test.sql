@@ -43,6 +43,17 @@
 --         lock (CC-2); the commands' lock_timeout (CC-3); the end read executable by the worker's role (CC-4).
 -- Each scenario runs in its own rolled-back subtransaction; the switch-dependent ones (p, g, a, q) run with the switch off
 -- and on (pg_temp.iso(…, true)) — no 7d-1 rule reads it — and a guard at the end checks it is off.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(48);
 

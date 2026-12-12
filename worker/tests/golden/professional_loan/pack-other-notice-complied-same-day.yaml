@@ -1,0 +1,60 @@
+# Review round 5 (new:other-notice-delay-default-claims-more; the verifier's probe q1): pack-other-notice-complied
+# with DT-2 of the same day, 2025-09-30, resting on MED-2 (received 2025-09-15, 8 days: last day 2025-09-23). DT-2 is
+# regularised on its own notice (VIR-R paid #39 on 2025-09-20, inside MED-2's delay); DT-1, on MED-1 left without
+# effect, is not counted either, MED-2 — whose delay ran past MED-1's and ended before the acceleration — having been
+# complied with (the conservative default, OQ-106, founder question 32). Each is said: MED-2's regularised note and
+# DT-1's « à vérifier (question ouverte OQ-106) ». On 045af94 DT-1 counted and MED-2's note was suppressed: 19 974,50 €,
+# no status, no note. By hand, as pack-regularised: total 18 890,92 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-other-notice-complied-same-day
+status: TO_VALIDATE
+source: "M3b-3 review round 5 (new:other-notice-delay-default-claims-more); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: VIR-R, date: 2025-09-20, amount: "925.35"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-09-11, details: {received_on: "2025-09-11", method: lrar, regularisation_days: 8}}
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+    - {id: DT-1, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+    - {item: PRO-2022-7, seq: 40, date: 2025-10-10, amount: "65.46"}
+    - {item: PRO-2022-7, seq: 41, date: 2025-11-10, amount: "62.45"}
+    - {item: PRO-2022-7, seq: 42, date: 2025-12-10, amount: "59.43"}
+  charges: []
+  lines: []
+  allocations:
+    - cash: VIR-R
+      lines:
+        - {item: PRO-2022-7, component: contractual_interest, amount: "68.46"}
+        - {item: PRO-2022-7, component: principal, amount: "856.89"}
+  totals: {principal: "18703.58", interest: "187.34", indemnity: "0.00", total: "18890.92"}
+  statuses: []
+  notes:
+    - {code: acceleration_regularised, item: PRO-2022-7, date: 2025-09-23, detail: "2025-09-15"}
+    - {code: other_notice_regularised, item: PRO-2022-7, date: 2025-09-23, detail: "2025-09-15:2025-09-11"}
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}

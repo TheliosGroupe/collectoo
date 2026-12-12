@@ -56,7 +56,7 @@ from typing import Any
 import psycopg
 import pytest
 from debit_helpers import api
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one, storage
 from psycopg.types.json import Jsonb
 from remittance_helpers import paris_today
@@ -251,18 +251,6 @@ def _plant(conn: psycopg.Connection[Any], transfer: str, line: str) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 def _body(file: str, marker: str) -> str:
     text = (MIGRATIONS / file).read_text()
     start = text.index(marker)
@@ -345,20 +333,18 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, who: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            value: Any = None
-            try:
-                with conn.transaction():
-                    if who is None:
-                        _as_worker(conn)
-                    else:
-                        _as(conn, who)
-                    value = one(conn, sql, params)
-                    conn.execute("reset role")
-            except psycopg.errors.CheckViolation as exc:
-                value = str(exc.diag.message_primary)
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                value: Any = None
+                try:
+                    with conn.transaction():
+                        if who is None:
+                            _as_worker(conn)
+                        else:
+                            _as(conn, who)
+                        value = one(conn, sql, params)
+                        conn.execute("reset role")
+                except psycopg.errors.CheckViolation as exc:
+                    value = str(exc.diag.message_primary)
             return value
 
         # the import of another CSV (staged as the parser stages it): our sweep then the booked run's payout, both
@@ -420,13 +406,10 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
         cands = call("bank_booking_candidates", None,
                      "select count(*) from private.bank_booking_candidates(%s, null, null, 500)", org)  # fmt: skip
         assert cands == 4, cands  # the two lines read so, the released one, the new one
-        before = _rows(conn)
-        with conn.transaction():
+        with counted(conn, WATCHED) as funds, conn.transaction():
             _as_worker(conn)  # the worker's role (its temporary tables)
             summary = _process_funds_lines(conn, org, None)
             conn.execute("reset role")
-        after = _rows(conn)
-        funds = {k: after[k] - before[k] for k in after if after[k] - before[k]}
         # private.apply_bank_bookings (unchanged since M2b-6) replaces the pass's reviews by a join with its
         # temporary table, never analysed: a hash join over the whole review table — not this slice's read
         # (ADR-0014 « M2c-7e-2 », Left open)
@@ -471,10 +454,12 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
                     conn.execute(setup)
                 check = one(conn, "insert into public.payment_check_run (organization_id) values (%s) "
                                   "returning id", (org,))  # fmt: skip
-                b0 = _rows(conn)
-                conn.execute("select private.run_advance_checks(%s, %s, %s)", (check, org, later))
-                b1 = _rows(conn)
-                nightly[label] = {k: b1[k] - b0[k] for k in b1 if b1[k] - b0[k]}
+                with counted(conn, WATCHED) as nightly[label]:
+                    _as_worker(conn)  # (no time limit: `_as` left the API's)
+                    conn.execute(
+                        "select private.run_advance_checks(%s, %s, %s)", (check, org, later)
+                    )
+                    conn.execute("reset role")
                 waiting = one(conn, "select count(*) from public.payment_check_result where run_id = %s "
                                     "and code = 'label_reference_waiting'", (check,))  # fmt: skip
                 assert waiting == (0 if setup is not None else 5), (label, waiting)
@@ -648,10 +633,8 @@ def test_the_nightly_reads_the_label_lines_by_their_index_whatever_the_correlati
                 # that both arms are measured on the same caches and dead entries
                 with conn.transaction(force_rollback=True):
                     conn.execute("select private.run_payment_checks(%s)", (org,))
-                b0 = _rows(conn)
-                conn.execute("select private.run_payment_checks(%s)", (org,))
-                b1 = _rows(conn)
-                nightly[label] = {k: b1[k] - b0[k] for k in b1 if b1[k] - b0[k]}
+                with counted(conn, WATCHED) as nightly[label]:
+                    conn.execute("select private.run_payment_checks(%s)", (org,))
     lines_read = {label: rows.get("bank_transaction", 0) for label, rows in nightly.items()}
     print(
         f"\nnightly, bank_transaction rows read per line of the servicer ({own}):"

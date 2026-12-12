@@ -49,7 +49,7 @@ from collectoo_worker.engine import value_dates
 from collectoo_worker.engine.facts import Facts
 from collectoo_worker.engine.packs import COMPONENTS
 from collectoo_worker.engine.rates import RateBook
-from collectoo_worker.engine.replay import ENGINE_VERSION, Replay, Status, replay
+from collectoo_worker.engine.replay import ENGINE_VERSION, NoticesRead, Replay, Status, replay
 
 Conn = psycopg.Connection[Any]
 CHUNK = 2000
@@ -337,11 +337,13 @@ def summarize(  # noqa: PLR0913 - the job's inputs, the test hooks by keyword
 def _replay(loaded: engine_db.Loaded, book: RateBook, today: date) -> Replay:
     """The file through today: at its booking dates, or each bank payment counted before its
     booking date at its value date when that reading claims no more today, the calculation date
-    (M3b-1 follow-up review rounds 5 and 6, `value_dates.choose`: replayed twice only then)."""
+    (M3b-1 follow-up review rounds 5 and 6, `value_dates.choose`: replayed twice only then, its
+    notices read once)."""
     assert loaded.facts is not None  # noqa: S101 - the caller checked it
+    notices = NoticesRead()
 
     def run(facts: Facts) -> Replay:
-        return replay(facts, loaded.packs, book, through=today)
+        return replay(facts, loaded.packs, book, through=today, notices=notices)
 
     return value_dates.choose(loaded.facts, loaded.earlier, loaded.moved, run).result
 

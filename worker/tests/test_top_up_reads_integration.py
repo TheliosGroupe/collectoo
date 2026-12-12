@@ -39,7 +39,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one, storage
 from psycopg.types.json import Jsonb
 from remittance_helpers import drain, own_account, paris_today, remittance_tenant, staff
@@ -223,18 +223,6 @@ def _plant(conn: psycopg.Connection[Any], ids: dict[str, str]) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 def _written(conn: psycopg.Connection[Any], file_id: str) -> str:
     """The transfer_file job's record of a file it wrote (emulated, as 047a's pg_temp.write: no bytes, their
     hash standing for them): the hash the download checks."""
@@ -319,20 +307,18 @@ def test_the_top_up_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0915
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, who: str | None, sql: str, *params: Any, keep: bool = True) -> Any:
-            before = _rows(conn)
-            value: Any = None
-            try:
-                with conn.transaction(force_rollback=not keep):
-                    if who is None:
-                        _as_worker(conn)
-                    else:
-                        _as(conn, who)
-                    value = one(conn, sql, params)
-                    conn.execute("reset role")
-            except psycopg.errors.CheckViolation as exc:
-                value = str(exc.diag.message_primary)
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                value: Any = None
+                try:
+                    with conn.transaction(force_rollback=not keep):
+                        if who is None:
+                            _as_worker(conn)
+                        else:
+                            _as(conn, who)
+                        value = one(conn, sql, params)
+                        conn.execute("reset role")
+                except psycopg.errors.CheckViolation as exc:
+                    value = str(exc.diag.message_primary)
             return value
 
         assert call("top_up_needed", None, "select private.top_up_needed(%s, 'EUR')", org) == 0
@@ -372,13 +358,10 @@ def test_the_top_up_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0915
         again = call("transfer_file_download (again)", user,
                      "select public.transfer_file_download(%s, %s, true)", second["file_id"], sha)  # fmt: skip
         assert again["download"] == 2, again
-        before = _rows(conn)
-        with conn.transaction():
+        with counted(conn, WATCHED) as measured["funds pass"], conn.transaction():
             _as_worker(conn)  # the worker's role (its temporary tables)
             summary = _process_funds_lines(conn, org, None)
             conn.execute("reset role")
-        after = _rows(conn)
-        measured["funds pass"] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
         assert summary.get("top_ups") == 1, summary
         call("book_top_up_credit", user, "select public.book_top_up_credit(%s, %s, %s, 'test')",
              str(uuid.uuid4()), owing["line3"], owing["top3"])  # fmt: skip
@@ -409,12 +392,12 @@ def test_the_top_up_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0915
                     conn.execute(setup)
                 check = one(conn, "insert into public.payment_check_run (organization_id) values (%s) "
                                   "returning id", (org,))  # fmt: skip
-                b0 = _rows(conn)
-                conn.execute(
-                    "select private.run_advance_checks(%s, %s, %s)", (check, org, paris_today())
-                )
-                b1 = _rows(conn)
-                nightly[label] = {k: b1[k] - b0[k] for k in b1 if b1[k] - b0[k]}
+                with counted(conn, WATCHED) as nightly[label]:
+                    _as_worker(conn)  # (no time limit: `_as` left the API's)
+                    conn.execute(
+                        "select private.run_advance_checks(%s, %s, %s)", (check, org, paris_today())
+                    )
+                    conn.execute("reset role")
     # (review round 2) the overview lists the own account's latest LISTED top-ups by design: beside OWN_HISTORY booked
     # ones it reads those LISTED, never the account's past (5,075 bank_transfer rows before the round)
     by_design = {"top_up_overview": {"bank_transfer": LISTED}}
