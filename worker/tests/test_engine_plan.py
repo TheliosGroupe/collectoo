@@ -6,7 +6,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from engine_helpers import B2B, b2b, run, with_
+from engine_helpers import B2B, PRO, b2b, pro, run, with_
 
 from collectoo_worker.engine import facts as f
 from collectoo_worker.engine import plan as pl
@@ -132,3 +132,51 @@ def test_a_restatement_that_empties_an_allocation_is_not_automatic() -> None:
     assert ("allocation", date(2026, 6, 15)) in [(e.kind, e.date) for e in p.reversals]
     assert not [e for e in p.postings if e.kind == "allocation"]
     assert p.review == ("P1",) and not p.automatic
+
+
+def test_the_posting_dates_are_the_recorded_facts_from_our_start_to_the_day_computed() -> None:
+    """Design §9.1 (new:mutant-survivors-of-the-day-the-figures-stop): our start, the payments and
+    their returns, the charges not held, the closes, an owner's start, our servicing's end, the
+    capitalisations; none before our start nor after the day computed, a fact of either day read."""
+    start, through = date(2026, 3, 2), date(2026, 8, 15)
+    facts = with_(
+        b2b(
+            items=(
+                f.Item("F-1", "invoice", due_date=date(2026, 4, 1), issue_date=start),
+                f.Item("F-2", "invoice", due_date=date(2026, 5, 1), issue_date=start),
+            ),
+            holds=(f.Hold("H", "dispute", date(2026, 3, 10), None, "F-1"),),
+            cash=(
+                f.CashEvent("P1", date(2026, 6, 15), 500_000, returned_on=date(2026, 6, 20)),
+                f.CashEvent("P2", date(2026, 7, 20), 1_000, returned_on=date(2026, 8, 20)),
+            ),
+        ),
+        close_dates=(date(2026, 2, 1), date(2026, 7, 1), through, date(2026, 9, 1)),
+        owners=(
+            f.OwnerPeriod(date(2015, 1, 1), "other"),
+            f.OwnerPeriod(date(2026, 7, 10), "other"),
+        ),
+        servicing_end=date(2026, 8, 10),
+    )
+    r = run(facts, B2B, through)
+    assert [(c.date, c.held) for c in r.charges] == [
+        (date(2026, 4, 2), True),
+        (date(2026, 5, 2), False),
+    ]
+    assert r.posting_dates == (
+        start,
+        date(2026, 5, 2),  # F-2's €40; F-1's, held, posts nothing
+        date(2026, 6, 15),
+        date(2026, 6, 20),
+        date(2026, 7, 1),
+        date(2026, 7, 10),
+        date(2026, 7, 20),
+        date(2026, 8, 10),
+        through,
+    )
+    # the indemnity at the acceleration, the interest capitalised a year after its first day
+    assert run(pro(), PRO, date(2026, 10, 31)).posting_dates == (
+        date(2025, 8, 20),
+        date(2025, 9, 30),
+        date(2026, 10, 1),
+    )

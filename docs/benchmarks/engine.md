@@ -314,3 +314,398 @@ figures above (« The log's chunk read, keyed whatever its statistics »).
 The pure replay benchmark (`make bench-engine`), run while the pgTAP suite and another session's tests used the VM:
 200-invoice B2B file median 159.8 ms (p99 185.6 ms), mixed small files 0.80 ms per file — not comparable with the
 2026-11-30 figures above (an idle VM); the nightly's measure above is the one that bounds the summary.
+
+## M3b-3 schedules + professional loan (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed paths:
+
+- **The nightly** (`engine.summary`): for a loan file, the loader rebuilds its schedule from the terms (or reads the
+  imported one, `_Batch._schedules`) and reads its money pending (`_Batch._pending`, loan packs only); the replay reads
+  each acceleration's notice through probe replays (one per reading of the undated inputs, at most 3³).
+- **Statement import, matching, allocation, direct payments**: statement triggers on `payment` (insert; update of its
+  status, file, review reason, amount or dates), `payment_match_candidate` (insert, delete), `direct_payment` (insert,
+  update) and `direct_payment_settlement` mark the files that read money pending (`private.engine_mark_pending_files`:
+  one probe of `account_pending_reading_idx` per servicer, so an invoice servicer stops there).
+
+Every new read is keyed whatever the statistics (brief B5): each table through its key in a lateral subquery (`offset
+0`), pinned by `worker/tests/test_pending_reads_integration.py` (10,000 other files planted with their borrowers, two
+matched payments, an unmatched one proposed to them and a schedule each, every table analysed; a chunk of 500 loan
+files read: no plan node handles more than 4,000 rows of a planted table, eight a file). The first version of these reads — the
+pushed one, `= any(array)` joins — failed it: sequential scans of `payment` (20,501 and 30,500 rows), `account_party`
+and `payment_match_candidate`, a hash of each.
+
+| Run (2026-12-12) | Result | Budget |
+|---|---|---|
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 20:01) | **34.6 s** (marking 0.29 s, 27 messages), second 29.9 s; 50,000 « ok » | 300 s |
+| 50k professional loans' nightly, first reads (`test_professional_loan_scale_integration.py`, 20:45) | **113.9 s** (marking 0.35 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, keyed reads (22:04) | **135.8 s** (marking 0.32 s); the same checks | 300 s |
+| 50k statement import (`test_statement_scale_integration.py`) | import job 25.3 s (parse 4.6 s, ingest 8.1 s); again 7.9 s | 240 s |
+| 50k credits imported and matched (`test_matching_scale_integration.py`) | 43.1 s (apply 15.6 s) | — |
+| 50k allocation (`test_allocation_scale_integration.py`), see below | 74.2–92.3 s (five runs) | 240 s |
+
+The loans' nightly is about three times the B2B one per file: 60 schedule lines rebuilt per loan, and each file's
+acceleration read through a probe replay of its delay (two for the tenth of files with money pending). The world of
+the loan run posts one opening per file (`private.ledger_post`, about 13 ms each: 673 s for 50,000); CI's `scale` job
+runs it with `LOAN_FILES=10000` to stay within its 45 minutes, the 50k figures above being the benchmark.
+
+**The allocation and the payment triggers.** Posts ran 11–15 s a 10k chunk on this VM today, against 8–9 s on
+2026-11-30 (the same base load: the VM is shared). Three runs on fresh resets within fifteen minutes, the same test:
+
+| Run | Allocated in | Post per 10k chunk |
+|---|---|---|
+| A — the payment triggers, the first marking helper (20:51) | 87.5 s | 11.8–15.5 s |
+| B — the payment triggers switched off (20:55) | 80.0 s | 11.6–12.6 s |
+| A' — the payment triggers, the keyed marking helper (21:00) | **74.2 s** | 11.2–11.7 s |
+| A'' — the keyed helper again, after the 50k loans' run (22:09) | 84.3 s | 12.2–13.9 s |
+
+With the keyed helper the triggers cost nothing measurable: A' and A'' (74.2 s, 84.3 s) bracket B (80.0 s), within the
+VM's spread that hour; the first helper's hash of `account_party` may account for A's slower chunks.
+
+The two loans' nightlies differ by the VM's load, not by the reads: on the 50k loan world, one chunk of 2,000 files
+(`auto_explain`, analyze, rows handled per node; 50,250 `account_party` rows, 5,000 payments), the keyed reads take
+49 ms (money pending, 182 rows) and 17 ms (schedules) a chunk — under 2 s of the nightly's 25 chunks:
+
+- money pending: `account` by `account_ledger_key` (2,000 loops, one row each), `payment` by `payment_account_idx`,
+  `account_party` by its primary key and by `account_party_party_idx` (2,000 loops each), `payment_match_candidate`
+  by `payment_match_candidate_account_idx`, `direct_payment` by `direct_payment_account_idx`; no sequential scan;
+- schedules: `schedule_line` by its primary key's leading column (2,000 loops); no sequential scan;
+- the marking helper (181 ms for 2,000 files, not on the nightly's path): `account` and `account_party` by key (2,000
+  loops each). Its first question, « has this servicer a file of a pending-reading pack? », was a sequential scan
+  « limit 1 » of `account` there (251 rows: nearly every file is a loan); for an invoice servicer the same plan would
+  read every servicer's files. The helper now runs with sequential scans off, and the keyed-read test asks the
+  question for an invoice servicer beside 10,500 loans (one probe of `account_pending_reading_idx`; with sequential
+  scans back on, the same test fails on a sequential scan of 11,250 accounts).
+
+## M3b-3 review round 1 (2026-12-13, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed paths: the replay of every pack (`engine.replay`: coverage per loan, the late fallback, the
+indemnity's base, the delay's last day moved past a closed day by `engine.calendar`), and the loans' notice readings —
+decided in date order across a file's loans, stopped at the first disagreement and bounded: a file reads at most
+`readings.PROBE_BUDGET` = 9 probe replays a night (PERF-1); an acceleration needing more is not counted
+(`readings_beyond_budget:<n>`). The loader reads nothing new (`_Batch._schedules` only records why a schedule is
+missing). `public.import_schedule` reads two new rows a call, each keyed (EXPLAIN analyze on the 50k loan world below,
+50,250 accounts, 50,462 items, 50,000 terms): the file's loans by `claim_item_account_id_kind_ref_key` (index only, one
+row) and its latest terms by `contract_terms_account_idx` with the anti-join on `contract_terms_supersedes_uq` (one row,
+0.06 ms each).
+
+Pure replays of example 2's loan (`pack-example-2.d1`, median of 200, Python 3.12):
+
+| Readings of the notice | Per file |
+|---|---|
+| 1 (no money pending) | 1.31 ms |
+| 9 (two payments pending, each rejected or at both its dates: the budget) | 2.94 ms |
+| 27 (three such payments), refused by the budget | 0.84 ms |
+| 27 without the budget (`PROBE_BUDGET = 27`) | 6.75 ms |
+
+| Run (2026-12-13) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, a payment pending on every tenth file (`test_professional_loan_scale_integration.py`, 09:43) | **120.3 s** (marking 0.31 s, 27 messages); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, every file at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 09:57) | **206.4 s** (marking 0.44 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 10:15) | **33.3 s** (marking 0.45 s), second 32.4 s; 50,000 « ok » | 300 s |
+
+The nine readings add what the pure figures predict: 50,000 × (2.94 − 1.31) ms ≈ 82 s, measured 86 s (the first world already reads a tenth of its files twice). At 27 readings
+a file (three payments pending everywhere) the same estimate is 50,000 × (6.75 − 1.31) ms ≈ 272 s over the 120 s run,
+about 390 s, past the 300 s budget: the budget holds every file at nine (founder question 29; b, up to 27, would need
+the nightly re-budgeted).
+
+## M3b-3 review round 2 (2026-12-13, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay`). The probe budget is each acceleration's,
+no longer the file's: an acceleration is read through at most `readings.PROBE_BUDGET` = 9 probe replays a night, so a
+file's probe replays are at most nine per acceleration it decides (founder question 29, reworded); which accelerations
+end a loan's schedule is decided once per loan (superseded ones end nothing). The loader reads nothing new; no SQL,
+trigger or migration changed.
+
+Pure replays (median of 100, Python 3.12, load average about 2.7):
+
+| File | Probe replays | Per file |
+|---|---|---|
+| example 2's loan (`pack-example-2.d1`), no money pending | 1 | 1.25 ms |
+| the same, two payments pending at both their dates (the budget) | 9 | 3.19 ms |
+| ten loans, each accelerated on its own notice (`pack-ten-loans`) | 10 (one each) | 6.08 ms |
+| the same with three transfers straddling every delay's last day | 80 (eight each) | 75.6 ms |
+
+A file's cost grows with the accelerations it decides, each bounded; the round-1 budget held a file at nine replays
+whatever its loans, at the price of leaving a later loan's determinable acceleration uncounted.
+
+| Run (2026-12-13) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 17:52) | **214.2 s** (marking 0.45 s, 27 messages; the world built in 972 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 18:44; stack B's integration step running beside it) | **30.6 s** (marking 0.26 s, 27 messages), second 32.0 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 3 (2026-12-14, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._decide`). Each acceleration's cause
+(`rules.acceleration_cause`, a pure check of the file's notices) is computed once before any reading, so that which
+accelerations a later one supersedes is known from the facts in every reading; supersession is by date only; of several
+later notices the one whose delay ends last is named. The probe replays are unchanged (at most nine an acceleration). The
+loader reads nothing new; no SQL, trigger or migration changed. The VM was shared with other agents' runs (load average
+about 4 to 6 during these two runs).
+
+| Run (2026-12-14) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 14:09, load 4.2) | **166.2 s** (marking 0.28 s, 27 messages; the world built in 751 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 15:28, load 5.8) | **29.3 s** (marking 0.38 s, 27 messages), second 27.5 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 4 (2026-12-20, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._decide`, `_decide_day`,
+`_Loan.superseded_in_reading`). A loan's accelerations of one day are each read and decided together (a second one of
+the day, once left unread after a final one, is now read, within its own nine probe replays); another loan's
+superseded accelerations in a reading are known from the facts and the reading's day. The probe replays and the
+loader are unchanged; no SQL, trigger or migration changed. The VM was shared with other agents' runs.
+
+| Run (2026-12-20) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 12:02, load 3.4–3.8) | **210.4 s** (marking 0.46 s, 27 messages; the world built in 967 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 12:38, load 1.2) | **30.9 s** (marking 0.28 s, 27 messages), second 31.1 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 5 (2026-12-20, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay and its pure notice rules only (`engine.replay._readings`,
+`_read_delay`; `engine.rules.running_notice`, `expired_notices`). An acceleration counted on its own notice also reads
+each other notice of the loan whose delay ran past that notice's and ended before the acceleration, within the same
+nine probe replays (the budget is shared, never added to); the scale world's files hold one notice each, so its
+replays are unchanged. The loader is unchanged; no SQL, trigger or migration changed. The VM was shared with other
+agents' runs.
+
+| Run (2026-12-20) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 19:09, load 6.8–7.1) | **215.4 s** (marking 0.50 s, 27 messages; the world built in 1,253 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 20:05, load 4.9–5.4) | **25.5 s** (marking 0.22 s, 27 messages), second 26.8 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 6 (2026-12-21, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay and its pure notice rules only (`engine.replay._readings`,
+`_probe`, `_owed`, `run`'s watched arrears; `engine.rules.unreceived_notice`, `_loan_notices`). An acceleration whose
+loan holds another notice without a recorded receipt is undetermined before any probe replay; a probe replay records
+the loan's arrears on the notice's receipt day (or our start) before that day's payments, read from the replay it
+already makes. The loader is unchanged; no SQL, trigger or migration changed. The VM was shared with other agents'
+runs.
+
+| Run (2026-12-21) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 00:29–00:45, load 4.0–6.6) | **203.5 s** (marking 0.28 s, 27 messages; the world built in 749 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 00:46–00:48, load 6.0) | **29.8 s** (marking 0.57 s, 27 messages), second 24.8 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 7 (2026-12-21, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._read_delay`, `_probe`, `_owed`, `_booked`,
+`arrears_parts`; `engine.readings.combine`). A probe replay now records the loan's capital due and contract interest
+apart on the day read and at the delay's end (read from the replay it already makes) and evaluates at most five shares
+of the opening's interest in arithmetic; every planned reading of a delay is now read, where 2deaa2c stopped at the
+second outcome — so an undetermined acceleration costs at most what a counted one already did (its planned readings,
+never more than `readings.PROBE_BUDGET` = 9), the cost the 50k world below measures (every file's acceleration at the
+budget, all nine read). The loader is unchanged; no SQL, trigger or migration changed. The VM was shared with other
+agents' runs.
+
+| Run (2026-12-21) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 06:55–07:13, load 2.1–3.2) | **206.5 s** (marking 0.28 s, 27 messages; the world built in 845 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 07:13–07:16, load 2.1–2.2) | **29.6 s** (marking 0.31 s, 27 messages), second 32.0 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 8 (2026-12-27, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._read_delay`, `_probe`, `_owed`, `_still`,
+`arrears_parts`; `engine.readings.combine`). A reading of a notice's delay is now read by both imputations of the file's
+payments and credits, from the balances and the allocation lines of the replay it already makes: no more probe replay,
+no more reading, the budget unchanged (`readings.PROBE_BUDGET` = 9). The loader is unchanged; no SQL, trigger or
+migration changed. The VM was shared with other agents' runs, busier than in round 7 (the load averages below).
+
+| Run (2026-12-27) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 06:51–07:10, load 7.2–9.1) | **195.1 s** (marking 0.48 s, 27 messages; the world built in 918 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 07:10–07:13, load 7.2–11.2) | **31.2 s** (marking 0.36 s, 27 messages), second 32.0 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 9 (2026-12-27, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._read_delay`, `_probe`, `_debt_orders`,
+`_Arrears`; `engine.readings.combine`). A reading of a notice's delay in a file of one debt makes the same replay as
+before and reads more of its balances and allocation lines in arithmetic; in a file of several debts, a delay with a
+payment naming none makes at most twice as many, within the unchanged budget (`readings.PROBE_BUDGET` = 9), the cost
+the 50k world below measures (every file's acceleration at the budget, all nine read); every planned reading is now made
+for a delay that ended before our start too, where the first the seller's payments decide ended them. The loader is
+unchanged; no SQL, trigger or migration changed. The VM was shared with other agents' runs (the load averages below).
+
+| Run (2026-12-27) | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 13:41–14:01, load 10.0 before, 3.4 after) | **221.7 s** (marking 0.24 s, 27 messages; the world built in 1,026 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 13:10–13:17, load 8.7–7.8; run before `replay.Steps`, which only a loan's delay reaches) | **60.0 s** (marking 1.59 s, 27 messages), second 56.1 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 10 (2026-12-27/28, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._read_delay`, `_probes`, `_probe`, `_own_date`,
+`_booked_order`; `engine.readings.uncertain`, `in_time`, `combine`; `engine.debts`). A reading of a notice's delay reads
+each payment at its own dates — a payment whose two dates fall on either side of the receipt is one more input — and, in
+a file of several debts, one more replay per order of the debts that a payment left short turns on, within the unchanged
+budget (`readings.PROBE_BUDGET` = 9), the cost the 50k world below measures (every file's acceleration at the budget, all
+nine read); a file of one debt, or whose payments pay all they may, makes the replays it made. The loader is unchanged; no
+SQL, trigger or migration changed. The VM was shared with other agents' runs (the load averages below).
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 23:56–00:11 UTC, load 5.8 before, 3.3 after) | **187.1 s** (marking 0.29 s, 27 messages; the world built in 657 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 00:11–00:13 UTC, load 3.3–4.0) | **21.2 s** (marking 0.19 s, 27 messages), second 22.6 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 11 (2026-12-28, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay only (`engine.replay._read_delay`, `_apart`, `_probes`, `_probe`,
+`_payments`, `_in_order`; `engine.readings.twice_dated`; `engine.debts`, rewritten). In a file of several debts, one more
+replay per division of the payments at the ends, and a payment whose two bank dates fall around an instalment's due day or
+what else may change what it paid is read at the later too, both within the unchanged budget (`readings.PROBE_BUDGET` = 9),
+the cost the 50k world below measures (every file's acceleration at the budget, all nine read). The divisions are followed
+on amounts alone, before any replay, and given up past 20,000 tries: 0.2 s at most on 150 random files of ten to forty
+payments. A file of one debt whose payments have one bank date makes the replays it made. The loader is unchanged; no SQL,
+trigger or migration changed. The VM was shared with other agents' runs (the load averages below): the loans' 245.9 s
+against 187.1 s is that load, the world's building having taken 37 % longer too; the replay alone, timed on the golden
+cases with money pending, takes no more processor time than `a7d9588`'s.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=2`: two payments pending a file, nine readings; 10:18–10:37 UTC, load 6.4 before, 4.8 after) | **245.9 s** (marking 0.42 s, 27 messages; the world built in 903 s, 657 s at review round 10); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 10:51–10:53 UTC, load 2.9–3.9) | **23.1 s** (marking 0.23 s, 27 messages), second 23.9 s; 50,000 « ok » | 300 s |
+
+## M3b-3 review round 12 (2026-12-28, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the nightly's replay (`engine.readings`, rewritten: every payment at its two ends, two
+readings a delay in place of one per combination of the payments' ways; `engine.debts.Debts.hold`; `engine.replay.
+_at_ends`, `_apart`), and the loader: what the bank left of each payment waiting, taken back or returned
+(`engine_db._Batch._left`) and the last return of each payment waiting (`_pending`). The old world of two payments pending
+a file (`LOAN_PENDING=2`) now makes two readings an acceleration, not nine: the world at the budget is
+`LOAN_PENDING=3`, three payments pending a file, each valued on another day before it was booked, nine readings of one
+payment more — about 4.1 ms of processor time a file for its replays, 3.2 ms for the old world on `b753c14`. The budget is
+unchanged (`readings.PROBE_BUDGET` = 9). The VM was shared with other agents' runs (the load averages below).
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 15:02–15:23 UTC, load 7.9 before, 2.7 at the end) | **280.2 s** (marking 0.29 s, 27 messages; the world built in 982 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| The same, once the loader's reads were keyed alone (21:53–22:11 UTC, load 2.3 before, 8.4 at the end) | **274.7 s** (marking 0.23 s, 27 messages; the world built in 800 s); the same outcomes | 300 s |
+| The same, on the round's final code (2026-12-29 03:09–03:34 UTC, load 5.1 on average while the world was built, 7.2 and 9.2 at most during the nightly, on four cores) | **397.1 s, over the budget** (marking 0.30 s, 27 messages; the world built in 1,080 s); the same outcomes | 300 s |
+
+The first two runs were made before the round's last corrections (`_Money.crossed`, `Uncertain.may`, `readings.turned`),
+the third on the final code. The corrections are not what the third one lost: the loader and the SQL are the same, a file
+takes nine replays still and 27,377 function calls where the code of the second took 27,340. Other agents' runs shared the
+machine; that they cost the difference is likely, not measured. The margin is thin in any case (about 8 % at best), and
+this world is heavier than round 11's (22,019 calls a file). CI does not time it: the `scale` job runs the default world
+(one file in ten with one payment pending). To be timed again on a machine of its own before the merge (timed again,
+cheaper and quieter, in the next section).
+
+The reads, on 51,500 payments with their ledger, one in three returned in part (`test_pending_reads_integration.py`'s
+query plans, at 17,000 other files through a local plugin; the committed test keeps 10,000), for a batch of 500 files,
+without statistics and once analysed: no node reads more than 4,494 rows (`ledger_entry`, by its payment key: a bitmap
+heap scan before, `ledger_entry_payment_idx` after); what the bank left and the last return read 1,500 rows at most.
+With tables the statistics say empty (vacuumed after a rolled-back import), the first version read 20 million rows of
+`payment` for the 500 files, by an index of the servicer's payments; each table is now read by its key alone: the same
+4,494 rows, and the committed test plants that state too.
+
+The new trigger (`20261211090400`, a `cash_out` or its reversal marks the files of the payment): 17,500 refunds posted in
+one statement in 11.4 s, trigger included; for 500 refunds its helper reads 2,000 ledger rows and 500 payments.
+
+## M3b-3 on M3b-2's final head, verified (2026-12-29, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset`)
+
+What changed on the timed path: the readings of a notice's delay share what no payment changes (`replay._Run.reading`,
+`capital_after`, `capital_due`) and the inputs hash is taken on plain values first (`engine.hashing`); no output changed.
+On one file at nine readings: 13,725 function calls for 27,547, about 2.85 ms of processor time for 4.2. The code
+timed is the slice's final engine, loader and triggers (`c06d88f`; since, only tests, docs, screenshots and the
+closing check of a commission credit note). Round 12's code had taken 363.8 s that night, on a machine loaded at 7 on
+average, in its verifier's hands.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`), one world, the nightly run twice (06:34–06:42 UTC, load 3.1 then 2.9 on average, 5.1 and 3.7 at most) | **180.1 s and 176.4 s** (171.9 and 168.2 s of the worker's processor time; marking 0.34 and 0.21 s, 27 messages; the world built in 923 s); 50,000 « ok », every acceleration counted | 300 s |
+| The same 50k loans, a payment pending on every tenth file (the test's default; 07:11–07:21 UTC, load 3.2–3.6) | **86.4 s** (marking 0.30 s, 31 messages; the world built in 522 s); 50,000 accelerations counted, 5,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, a fresh reset, 07:41 UTC, load 2.1–2.9) | **23.8 s** (marking 0.24 s, 27 messages), second 24.2 s; 50,000 « ok ». Run after the loans' test, so on both worlds at once (100,000 files, 57 messages): 118.0 and 112.4 s | 300 s |
+| 50k-line statement import (`test_statement_scale_integration.py`, load 3.5) | **23.7 s**; the same lines again 7.3 s | 240 s |
+| 50k credits imported and matched, then allocated (`test_allocation_scale_integration.py`, load 3.9) | 28.8 s, **66.0 s** (chunks of 10,000 posted in 9.9–10.6 s); 1,000 returns imported and linked in 21.9 s | 240 s |
+
+Round 11's code (`b753c14`), run on the same loan world between the two nightlies, calculates none of its files: its
+loader blocks each on this base, and three payments pending, each of two dates, were past its nine readings, so that it
+made none. Compared on the replay alone, one after the other on the same machine, each at its own heaviest file of nine
+readings: 2.9 ms of processor time a file for this head (three payments pending), 3.3 to 4.6 ms for `b753c14` (two).
+
+## M3b-3 fix round 1 on the stack (2026-12-29, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before each)
+
+What changed on the timed path: the nightly's replay (`engine.readings._Money`: the days a refund was away; the bound on
+« nothing was due », `_Arrears.may_be_paid`, no replay more), the loader's read of what the bank left of each payment
+(`engine_db._Batch._left`: a refund and its return no longer summed in SQL), and the pending marks' first question
+(`20261211090700`: one entry of an index of its own), asked by the triggers at each payment written. The keyed-read test
+(`test_pending_reads_integration.py`) now plants five states of the statistics: at most 5,000 rows a node for 500 files.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 14:25–14:28 UTC, load 4.5 at its start, 2.3 at its end) | **201.1 s** (marking 0.35 s, 27 messages; the world built in 1,062 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 14:29–14:31 UTC, load 3.1–3.5) | **26.1 s** (marking 0.24 s, 27 messages), second 25.0 s; 50,000 « ok » | 300 s |
+| 50k credits imported and matched, then allocated (`test_allocation_scale_integration.py`, 14:31–14:35 UTC, load 4.6–5.3) | 33.9 s, **75.3 s** (chunks of 10,000 posted in 10.3–14.4 s); 1,000 returns imported and linked in 33.4 s | 240 s |
+
+The VM was shared with other runs, as before: the loans' 201.1 s stand against 180.1 and 176.4 s at a load of 3.
+
+## M3b-3 fix round 2 on the stack (2026-12-29, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before each)
+
+What changed on the timed path: the nightly's replay only (`engine.replay`: the bound on « nothing was due » reads each
+payment on one of its dates for the receipt and the delay's last day, `_Run._none_due`; a loan's figures stop at a
+rescheduling whose table is not imported). The loader, the triggers and the statement and allocation paths are the same,
+not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 23:14–23:17 UTC, load 5.1 on average, 6.2 at most) | **213.4 s** (marking 0.38 s, 27 messages; the world built in 794 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 23:18–23:20 UTC, load 4.6 on average) | **26.2 s** (marking 0.24 s, 27 messages), second 26.8 s; 50,000 « ok » | 300 s |
+
+The loans' 213.4 s stand against 201.1 s on fix round 1's code, on a machine shared both times.
+
+## M3b-3 fix round 3 on the stack (2026-12-30, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before each)
+
+What changed on the timed path: the loader reads one column more of two reads it already made (`recorded_at` of
+`schedule_line` and of `account_event`: which reschedulings were recorded since a table was imported), and the replay
+compares them (`_Run._window`). No read more, no trigger; the statement and allocation paths are the same, not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 05:01–05:06 UTC, load 4.1 on average, 5.7 at most) | **267.1 s** (marking 0.34 s, 27 messages; the world built in 874 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 05:08 UTC, load 4.0 on average) | **32.3 s** (marking 0.26 s, 27 messages), second 27.5 s; 50,000 « ok » | 300 s |
+
+The loans' 267.1 s stand against 213.4 s on fix round 2's code: the machine, not the code. The heaviest file's replay
+makes 15,067 function calls for 15,003; in four runs of 600 replays of it on each code, one after the other, the best
+took 2.91 ms on this one and 2.99 ms on that one, the medians going from 3.3 to 4.7 ms from one run to the next.
+
+## M3b-3 fix round 5 on the stack (2026-12-30, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before)
+
+What changed on the timed path: the replay reads the first unpaid instalment of a loan (the prescription's start) from the
+interest our opening owes too, and each payment from the day it was credited. No read, column or trigger changed; the
+statement, allocation and invoice paths are the same, not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 09:37–09:42 UTC, load 6.5 on average, 7.4 at most, a unit suite of ours running beside it) | **285.9 s** (marking 0.49 s, 27 messages; the world built in 1,123 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+| The same on another fresh reset (11:11–11:15 UTC, load 5.0 on average, 5.8 at most) | **279.7 s** (marking 0.36 s; the world built in 991 s); the same | 300 s |
+
+They stand against 267.1 s at a load of 4.1 on fix round 3's code. A file of three payments pending, accelerated, makes
+7,695 function calls a replay for 7,457 (3 % more); in six runs of 400 replays of it on each code, one after the other, the
+best took 1.49 ms on this one and 1.48 ms on that one, each code's best going from 1.5 to 2.2 ms from one run to the next.
+
+## M3b-3 fix round 6 on the stack (2026-12-30, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before)
+
+What changed on the timed path: the replay reads the first unpaid instalment of a loan (the prescription's start) with the
+same rule on any day the loan begins to owe more than its schedule says, and the day a correction adds a sum. No read,
+column or trigger changed; the statement, allocation and invoice paths are the same, not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 15:31–15:35 UTC, load 4.9 on average, 5.2 at most, our integration tests and a property run of ours beside it) | **227.3 s** (marking 0.38 s, 27 messages; the world built in 763 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+A run at 14:48–14:52 (load 4.4), before the last correction of the same reading, gave 241.2 s. A file of three payments
+pending, accelerated, makes 7,591 function calls a replay, for 7,680 on fix round 5's code: our start's own day is read
+once, no longer twice.
+
+## M3b-3 fix round 10 on the stack (2026-12-31, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before)
+
+What changed on the timed path: the replay of a file of several debts counts in each division what fell due of another debt
+since a payment made before our start. A file of one debt, as those timed here, divides nothing. No read, column or trigger
+changed; the statement, allocation and invoice paths are the same, not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 13:42–13:46 UTC, load 5.6 on average, 6.9 at most, our integration tests beside it) | **242.0 s** (marking 0.50 s, 27 messages; the world built in 938 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+The 242.0 s stand against 227.3 s at a load of 4.9 on fix round 6's code. This file's replay makes 14,779 function calls for
+14,805 on `3ef4f12`; on random files of several debts paid before our start, 0.6 to 1.1 % more.

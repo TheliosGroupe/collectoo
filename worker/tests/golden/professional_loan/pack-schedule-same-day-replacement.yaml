@@ -1,0 +1,50 @@
+# Example 2's loan, a rescheduling of 2025-10-20 and a table imported whose first instalment falls that very day: nothing
+# recorded says whether it is the table the agreement put in place, or the one it replaced on its first day. The reading
+# that claims less: nothing more is computed from that day (never its 68,46 € of interest), the capital not yet due on the
+# eve, all of it, 19 560,47 €, stays held, and the file is provisional with a reason naming the date conflict. The notice
+# of 2025-09-15 may have claimed another table's instalments: the acceleration of 2025-09-30 is not counted, with a note of
+# its own, never « aucune échéance n'était impayée ». 19 560,47 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-schedule-same-day-replacement
+status: TO_VALIDATE
+source: "M3b-3 on the stack, fix round 2 (new:professional-file-rescheduled-without-its-table-claimed-on-the-contract-s)"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule:
+    - {item: PRO-2022-7, seq: 1, due_date: 2025-10-20, capital: "9000.00", interest: "68.46", crd_after: "10560.47"}
+    - {item: PRO-2022-7, seq: 2, due_date: 2026-06-20, capital: "10560.47", interest: "100.00", crd_after: "0.00"}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+    - {id: RES, kind: rescheduling, date: 2025-10-20}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest: []
+  charges: []
+  lines: []
+  totals: {principal: "19560.47", interest: "0.00", indemnity: "0.00", total: "19560.47"}
+  statuses:
+    - {state: provisional, reason: schedule_same_day_replacement, item: PRO-2022-7, since: 2025-10-20, detail: rescheduling}
+  notes:
+    - {code: acceleration_before_table, item: PRO-2022-7, date: 2025-09-30, detail: "2025-10-20"}
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-10-20, detail: "1956047:rescheduling:same_day"}
+  limitation: []

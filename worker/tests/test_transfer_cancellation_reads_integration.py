@@ -17,8 +17,9 @@ before a cancelled one's; the statistics of the tables the arm reads are forgott
 key index is priced at 1,000 sequential pages, in the test's rolled-back transaction (the switch on
 there only, as in the scale file). Counted: private.transfer_chain's calls (track_functions:
 deterministic, whatever the plan or the stack) — before, one per waiting refund met per cancelled
-refund debited late (6,210 here); and the rows read from bank_transfer, a few per transfer the
-servicer owns plus one reading of the table (before, 21,410 here, two per waiting refund met)."""
+refund debited late (6,210 here); and the rows the executed plans read of bank_transfer, a few per
+transfer the servicer owns plus one reading of the table (before, 21,410 here, two per waiting
+refund met)."""
 
 import uuid
 from datetime import datetime, timedelta
@@ -26,6 +27,7 @@ from typing import Any
 
 import psycopg
 import pytest
+from explain_helpers import counted
 from integration_helpers import DB, one, storage
 from reconciliation_helpers import pay
 from remittance_helpers import add_admin, paris_today, recent_business_day, remittance_tenant
@@ -70,21 +72,13 @@ def _forget_in_transaction(conn: psycopg.Connection[Any]) -> None:
         )
 
 
-def _work(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    """This transaction's rows read from bank_transfer, and its calls of the chains' readers."""
-    reads = one(
-        conn,
-        """select coalesce(sum(idx_tup_fetch + seq_tup_read), 0) from pg_stat_xact_user_tables
-           where relid = 'public.bank_transfer'::regclass""",
-    )
-    calls = dict(
-        conn.execute(
-            """select funcname, calls from pg_stat_xact_user_functions
-               where schemaname = 'private'
-                 and funcname in ('transfer_chain', 'transfer_reissues')"""
-        ).fetchall()
-    )
-    return {"bank_transfer": int(reads), **{str(k): int(v) for k, v in calls.items()}}
+def _calls(conn: psycopg.Connection[Any]) -> dict[str, int]:
+    """This transaction's calls of the chains' readers."""
+    rows = conn.execute(
+        """select funcname, calls from pg_stat_xact_user_functions
+           where schemaname = 'private' and funcname in ('transfer_chain', 'transfer_reissues')"""
+    ).fetchall()
+    return {str(k): int(v) for k, v in rows}
 
 
 def test_a_cancelled_refunds_chain_is_read_by_key_whatever_the_statistics() -> None:
@@ -171,9 +165,10 @@ def test_a_cancelled_refunds_chain_is_read_by_key_whatever_the_statistics() -> N
         _forget_in_transaction(conn)
         conn.execute(f"set local random_page_cost = {PROBE_PAGES}")
         conn.execute("set local track_functions = 'all'")
-        before = _work(conn)
-        run = one(conn, "select private.run_payment_checks(%s)", (tenant["servicer"],))
-        after = _work(conn)
+        before = _calls(conn)
+        with counted(conn, ("public.bank_transfer",)) as reads:
+            run = one(conn, "select private.run_payment_checks(%s)", (tenant["servicer"],))
+        after = _calls(conn)
         already = {
             str(r[0])
             for r in conn.execute(
@@ -188,7 +183,7 @@ def test_a_cancelled_refunds_chain_is_read_by_key_whatever_the_statistics() -> N
                where run_id = %s and code = 'cancelled_transfer_debited'""",
             (run["run_id"],),
         )
-    work = {k: after.get(k, 0) - before.get(k, 0) for k in after}
+    work = {**reads, **{k: after[k] - before.get(k, 0) for k in after}}
     print(
         f"\n{SIZE} refunds in a downloaded file and {SIZE} ordered, {CANCELLED} cancelled out of"
         f" theirs and re-issued ({len(late)} debited late); the servicer's {owned} transfers of"

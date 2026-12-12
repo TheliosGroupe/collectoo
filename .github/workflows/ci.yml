@@ -235,6 +235,9 @@ jobs:
       - name: 50k scale runs (each must stay under its own time budget)
         env:
           RECEIPT_FILES: "5000"  # rendering ~10 ms a receipt: 50k is the benchmark (docs/benchmarks/payments.md)
+          # M3b-3: the loans' world posts one opening a file (~13 ms each: 50,000 take ~11 min); the 50k nightly is the
+          # benchmark (docs/benchmarks/engine.md), CI times 10,000 loans against the same budget
+          LOAN_FILES: "10000"
         run: |
           eval "$(./scripts/local-env.sh)"
           # (the 5,000 payouts' bookings run in their own job, scale-payouts: ~15 min on their own; so do the 2,000

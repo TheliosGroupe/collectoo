@@ -15,15 +15,19 @@ import {
   claimPolicyInForce,
   contractTermsWords,
   eventKindLabel,
+  factDetail,
   floorWords,
   frDate,
   headline,
+  isLoanPack,
   multipleFloorWords,
+  noticesOf,
   packLabel,
   packNotice,
   sellerIncluded,
   statusChip,
   summaryRows,
+  tableReplacedOn,
   unallocatedWords,
   waivedWords,
 } from "@/lib/calc/card";
@@ -31,6 +35,7 @@ import { chipWhileRecalculating, whileRecalculating } from "@/lib/calc/recalcula
 import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
 import { FactForm, VoidFact } from "./fact-form";
+import { ScheduleImport, SettleDirectPayment } from "./schedule-form";
 
 /** public.account_calc_card (amounts, rates and multiples as text). */
 export type CalcCard = {
@@ -54,8 +59,10 @@ export type CalcCard = {
     id: string;
     kind: string;
     event_date: string;
+    details: Record<string, unknown>;
     source: string;
     reason: string | null;
+    recorded_at: string;
     account_hold_id: string | null;
     evidence: { id: string; file_name: string } | null;
     voided: { reason: string; recorded_at: string } | null;
@@ -66,7 +73,26 @@ export type CalcCard = {
   creditor_terms: CreditorTerms[];
   floor_micro: string | null;
   claim_policy: ClaimPolicyVersion[];
+  /** M3b-3: each loan's latest schedule (amounts as text) and the refused direct payments ops may classify. */
+  schedule: {
+    item_id: string;
+    version: number;
+    source: string;
+    recorded_at: string;
+    lines: {
+      seq: number;
+      due_date: string;
+      capital_minor: string;
+      interest_minor: string;
+      insurance_minor: string;
+      crd_after_minor: string;
+    }[];
+  }[];
+  refused_direct_payments: { id: string; paid_on: string; amount_minor: string; refusal_code: string }[];
 };
+
+// an imported table is the contract's or a recorded rescheduling's: no row says which
+const SCHEDULE_SOURCE: Record<string, string> = { imported: "importé", rebuilt: "reconstitué" };
 
 const labels = (components: string[]) => components.map((c) => componentLabel(c).toLowerCase()).join(", ");
 
@@ -97,7 +123,10 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
   const cur = card.account.currency;
   const refs = new Map(card.items.map((i) => [i.id, i.ref]));
   const s = card.summary;
-  const lines = s ? cardLines(s, refs) : { reasons: [], notes: [] };
+  const lines = s ? cardLines(s, refs, cur) : { reasons: [], notes: [] };
+  const loan = isLoanPack(card.account.rule_pack_code);
+  const choices = noticesOf(card.events);
+  const loans = card.items.filter((i) => i.kind === "loan_principal");
   const chip = s ? statusChip(s, refs) : null;
   const notice = s ? packNotice(whileRecalculating(s, recalculating)) : null;
   const rows = s ? summaryRows(s, cur) : [];
@@ -174,7 +203,9 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
             </div>
             {s.pending_minor !== null ? (
               <p className="text-xs text-zinc-600 dark:text-zinc-400" data-testid="calc-pending">
-                Couru, non comptabilisé : {money(s.pending_minor, cur)}. Les jours avant le {frDate(s.as_of)} sont comptés.
+                {/* a reason stops some figures, or all, before that day (M3b-3, fix round 3): each says from when */}
+                Couru, non comptabilisé : {money(s.pending_minor, cur)}.
+                {s.reasons.length === 0 ? ` Les jours avant le ${frDate(s.as_of)} sont comptés.` : null}
               </p>
             ) : null}
             {unallocated ? (
@@ -210,6 +241,11 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
                 <span className={`flex flex-wrap items-center gap-2 ${e.voided ? "line-through opacity-70" : ""}`}>
                   <span className="font-medium">{eventKindLabel(e.kind)}</span>
                   <span>{frDate(e.event_date)}</span>
+                  {factDetail(e, card.events, loan) ? (
+                    <span className="text-xs text-zinc-700 dark:text-zinc-300" data-testid="fact-detail">
+                      {factDetail(e, card.events, loan)}
+                    </span>
+                  ) : null}
                   {e.evidence ? <span className="text-xs text-zinc-600 dark:text-zinc-400">{e.evidence.file_name}</span> : null}
                   {e.source === "tape" ? <Badge tone="neutral">fichier du cédant</Badge> : null}
                 </span>
@@ -237,6 +273,7 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
               today={card.today}
               idempotencyKey={randomUUID()}
               pack={formPack}
+              notices={choices}
             />
           </details>
         ) : null}
@@ -291,6 +328,79 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
             ))
           )}
         </ul>
+        {loan
+          ? loans.map((item) => {
+              const sched = card.schedule.find((x) => x.item_id === item.id);
+              const latest = card.schedule.reduce<number | null>((m, x) => (m === null || x.version > m ? x.version : m), null);
+              // on the stack: a table replaced by a rescheduling whose own is to be imported announces no instalment. Imported
+              // on a file whose figures stopped by the rescheduling's day, that table would take from them what the one it
+              // replaced gives: asked for only when the reasons do (fix round 5), be it for an earlier rescheduling of the
+              // table's first due date, `replaced` then being the later one's day (fix round 6). On a file whose figures stop
+              // on `stop`, only a rescheduling dated before it puts a table to import in place (fix round 7)
+              const replaced = sched ? tableReplacedOn(card.events, sched) : null;
+              const stop = s?.frozen_from;
+              const codes = ["schedule_replaced", "schedule_same_day_replacement"];
+              const asked = !(stop && replaced && replaced >= stop) && s?.reasons.some((r) => codes.includes(r.reason) && r.item_id === item.id);
+              const last = stop ? `daté avant le ${frDate(stop)}, jour où le calcul s'arrête,` : "enregistré";
+              const next = replaced ? [] : (sched?.lines.filter((l) => l.due_date >= card.today).slice(0, 3) ?? []);
+              const refused = s?.reasons.find((r) => r.reason === "schedule_mismatch" && r.item_id === item.id);
+              return (
+                <div key={item.id} className="mt-3 text-sm" data-testid="calc-schedule">
+                  <p>
+                    Tableau d&apos;amortissement ({item.ref}) :{" "}
+                    {sched
+                      ? `${SCHEDULE_SOURCE[sched.source] ?? sched.source}, version ${sched.version}, ${sched.lines.length} échéances${replaced ? `, lu comme remplacé le ${frDate(replaced)} par un rééchelonnement ; ${asked ? `le tableau du dernier rééchelonnement ${last} est à importer` : "ses prochaines échéances ne sont plus affichées"}` : ""}.`
+                      : refused
+                        ? "aucun importé ; reconstitution refusée : l'échéance enregistrée dans les conditions du contrat diffère de celle du tableau reconstitué, importez le tableau du contrat."
+                        : `aucun importé ; reconstitué à partir des conditions du contrat pour un seul prêt au dossier${loans.length > 1 ? " (ce dossier en a plusieurs : importez le tableau de chacun)" : ""}, à échéances mensuelles sans différé, quand elles donnent le capital emprunté, le taux, la durée et la première échéance.`}
+                  </p>
+                  {next.length > 0 ? <p className="text-xs">Échéances du tableau à partir du {frDate(card.today)} :</p> : null}
+                  {next.length > 0 ? (
+                    <ul className="list-disc pl-5 text-xs">
+                      {next.map((l) => (
+                        <li key={l.seq}>
+                          n° {l.seq} au {frDate(l.due_date)} : capital {money(l.capital_minor, cur)}, intérêts {money(l.interest_minor, cur)},
+                          capital restant dû {money(l.crd_after_minor, cur)}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : null}
+                  {card.can_act ? (
+                    <details className="mt-2 rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
+                      <summary className="cursor-pointer text-sm font-medium">Importer le tableau d&apos;amortissement</summary>
+                      <ScheduleImport
+                        accountId={card.account.id}
+                        itemId={item.id}
+                        version={latest}
+                        documents={docs}
+                        idempotencyKey={randomUUID()}
+                      />
+                    </details>
+                  ) : null}
+                </div>
+              );
+            })
+          : null}
+        {loan && card.refused_direct_payments.length > 0 ? (
+          <div className="mt-3 text-sm" data-testid="calc-refused-direct-payments">
+            <p>Paiements directs refusés à la comptabilisation, lus comme non imputés tant qu&apos;ils ne sont pas classés :</p>
+            <ul className="flex flex-col gap-1">
+              {card.refused_direct_payments.map((d) => (
+                <li key={d.id}>
+                  {money(d.amount_minor, cur)} payé le {frDate(d.paid_on)}
+                  {card.can_act ? (
+                    <SettleDirectPayment
+                      accountId={card.account.id}
+                      directPaymentId={d.id}
+                      idempotencyKey={randomUUID()}
+                      label={`paiement direct de ${money(d.amount_minor, cur)} du ${frDate(d.paid_on)}`}
+                    />
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
       </Section>
     </>
   );

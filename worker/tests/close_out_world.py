@@ -196,7 +196,7 @@ class World:
     shifted: bool  # one transaction: each statement's period ends one day later (module doc)
     bank: int = 0  # the bank's own closing balance of the dedicated account
     statements: int = 0
-    day: date = field(default_factory=date.today)  # the booking day of the last statement's lines
+    day: date = field(default_factory=paris_today)  # the booking day of the last statement's lines
     tmp: Path = field(default_factory=lambda: Path(tempfile.mkdtemp(prefix="close-out-")))
     files: dict[str, bytes] = field(default_factory=dict)  # transfer file id -> its bytes
 

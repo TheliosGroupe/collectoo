@@ -6,6 +6,17 @@
 -- cancellation before the transfer is in a file (a full credit note, the lines released, the items back), the frozen
 -- facts, the nightly checks I14–I18 and R124-6, the reads and the read policies (clients A/B, a restricted client
 -- viewer, a collector, another servicer). Design docs/design/m2c-remittances.md §6, §9, §14, §15, §18; ADR-0014 M2c-4.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(106);
 

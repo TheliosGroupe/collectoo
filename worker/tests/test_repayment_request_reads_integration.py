@@ -30,7 +30,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import one
 from remittance_helpers import TERMS, request_run, run_row
 from test_client_payment_reads_integration import _as, _as_worker
@@ -124,34 +124,6 @@ def _plant(conn: psycopg.Connection[Any], org: str) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
-def _pages(conn: psycopg.Connection[Any]) -> int:
-    """The pages this transaction read of the slice's own tables and of their indexes. An index read
-    whole for each advance (its condition on a column that does not lead it) returns a row or two:
-    only its pages show it, whatever the machine's load (M3b-1 follow-up)."""
-    row = conn.execute(
-        """select coalesce(sum(pg_stat_get_xact_blocks_fetched(x.relid)), 0)
-           from (select unnest(%(own)s::regclass[])::oid relid
-                 union all
-                 select i.indexrelid from pg_index i
-                 where i.indrelid = any (%(own)s::regclass[]::oid[])) x""",
-        {"own": list(OWN)},
-    ).fetchone()
-    assert row is not None
-    return int(row[0])
-
-
 @pytest.fixture(scope="module")
 def martin() -> dict[str, Any]:
     """§7.2's Martin with the claw-back clause: A1 open (200 000), RV-3's draft taking it back;
@@ -178,17 +150,18 @@ def test_the_repayment_request_reads_stay_keyed_whatever_the_statistics(  # noqa
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, advances: int, user: str | None, sql: str, *params: Any) -> Any:
-            before, pages_before = _rows(conn), _pages(conn)
-            if user is None:
-                _as_worker(conn)
-            else:
-                _as(conn, user)
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as reads:
+                if user is None:
+                    _as_worker(conn)
+                else:
+                    _as(conn, user)
+                value = one(conn, sql, params)
+                conn.execute("reset role")
+            measured[name] = reads
             bounds[name] = PER_ADVANCE * advances + SLACK
-            pages[name] = _pages(conn) - pages_before
+            # an index of the slice's own tables read whole for each advance (its condition on a
+            # column that does not lead it) returns a row or two: only its pages show it
+            pages[name] = sum(reads.pages.get(t.removeprefix("public."), 0) for t in OWN)
             return value
 
         preview = call(

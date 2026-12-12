@@ -15,7 +15,7 @@
 -- * the CGV clause « multiple du taux légal » (creditor_terms.cgv_legal_multiple);
 -- * public.account_calc_card: the file page's cards, for the file's staff only.
 begin;
-select plan(87);
+select plan(89);
 
 create function pg_temp.as_user(p_user text, p_aal text default 'aal2') returns void language sql as $$
   select set_config('request.jwt.claims',
@@ -134,9 +134,9 @@ select is((select count(*)::int from pg_trigger t join pg_class c on c.oid = t.t
            where t.tgname like '%engine_summary_dirty' and t.tgenabled = 'A'
              and c.relname in ('account_event', 'contract_terms', 'account_hold', 'ledger_entry', 'creditor_terms',
                                'claim_policy', 'party', 'billing_identity', 'claim_ownership_period', 'rate_value',
-                               'rule_pack_version', 'rule_pack_validation', 'rule_pack_activation')), 16,
+                               'rule_pack_version', 'rule_pack_validation', 'rule_pack_activation')), 17,
   'thirteen tables mark their files dirty, ALWAYS (a hold, a billing identity and an ownership period on insert and '
-  'on update)');
+  'on update; the ledger twice: the entry''s file, and the files of a payment money leaves, M3b-3 review round 12)');
 select is((select count(*)::int from pg_constraint where conrelid = 'public.account_engine_summary'::regclass
            and contype = 'f'), 0, 'the summary has no foreign key: its first write locks no file row (DBC-4)');
 select is((select array_agg(r order by r) from unnest(array['anon', 'authenticated', 'service_role']) r
@@ -447,6 +447,11 @@ select is(private.rule_pack_limitation_lines((select content from private.rule_p
                                                 and effective_from = '2016-10-01' and revision = 1)),
   '[{"basis": ["C. conso art. L218-2"], "interrupted_by": ["acknowledgement", "court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-104"], "period": "P2Y", "scope_fr": null}, {"basis": ["C. postes et comm. électr. art. L34-2 al. 2"], "interrupted_by": ["court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-105"], "period": "P1Y", "scope_fr": "des prestations de communications électroniques d''un opérateur"}]'::jsonb,
   'the B2C pack''s lines: two years (C. conso L218-2, OQ-104) and one year (L34-2, OQ-105)');
+select is(private.rule_pack_limitation_lines((select content from private.rule_pack_version
+                                              where pack_code = 'professional_loan.professional_credit'
+                                                and effective_from = '2016-10-01' and revision = 2)),
+  '[{"basis": ["C. com. art. L110-4 I"], "interrupted_by": ["acknowledgement", "court_claim_filed"], "kind": "prescription", "open_questions": ["OQ-107"], "period": "P5Y", "scope_fr": null}]'::jsonb,
+  'the professional loan''s line: five years (C. com. L110-4 I, OQ-107)');
 select is(private.rule_pack_limitation_lines('{"schema": "rule-pack/1"}'), '[]'::jsonb, 'a pack without lines: none');
 -- review round 11 (new:before-start-line-states-components-the-pack-never-computes): the components a pack computes, as
 -- the replay reads its content (each stream's and charge's component, capitalised interest when it capitalises); the card
@@ -459,6 +464,11 @@ select is(private.rule_pack_components((select content from private.rule_pack_ve
                                         where pack_code = 'b2c_invoice.consumer_b2c'
                                           and effective_from = '2016-10-01' and revision = 1)),
   '["legal_interest"]'::jsonb, 'the B2C pack computes legal interest only');
+select is(private.rule_pack_components((select content from private.rule_pack_version
+                                        where pack_code = 'professional_loan.professional_credit'
+                                          and effective_from = '2016-10-01' and revision = 2)),
+  '["capitalised_interest", "contractual_indemnity", "contractual_interest", "late_interest", "legal_interest"]'::jsonb,
+  'the professional loan''s pack computes the contract''s interest, the late one, the legal one without a late clause, the indemnity and the capitalised interest');
 select is(private.rule_pack_components('{"streams": [{"component": "late_interest"}, {"component": "contractual_interest"},
                                                     {"component": "late_interest"}],
                                         "charges": [{"component": "statutory_indemnity"}],

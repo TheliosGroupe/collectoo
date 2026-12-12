@@ -28,6 +28,17 @@
 --     counted for the transfer it names (an unflagged return carrying our id included), a transfer paid while its
 --     executions outnumber its returns — pinned by the verifiers' shapes and a seeded property against the rule
 --     written here independently (CPCE-08).
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(84);
 

@@ -22,6 +22,17 @@
 --   * the switch off at the end.
 -- The fixtures and helpers are 041's (themselves 040's: F1 downloaded on d(0) and cancelled whole on evidence, Martin's
 -- payout x re-issued as y, L = d(4)).
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(29);
 

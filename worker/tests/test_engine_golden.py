@@ -4,14 +4,14 @@ new case needs no code."""
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import pytest
 import yaml
 
-from collectoo_worker import golden
+from collectoo_worker import engine_db, golden
 from collectoo_worker.engine import harness, value_dates
 from collectoo_worker.engine.facts import Facts
 from collectoo_worker.engine.replay import CashResult, Replay, replay
@@ -799,3 +799,74 @@ def test_without_the_return_that_reorders_lines_the_earlier_date_is_used(
     assert chosen.result.totals() == (read if earlier_used else at_booking).totals()
     if earlier_used:
         assert read.totals()["total"] <= at_booking.totals()["total"]
+
+
+@pytest.mark.parametrize(
+    ("booking", "value", "returned", "earlier", "made"),
+    [
+        # our servicing start is 2025-08-20 (M3b-3 review round 11, survivors O21 and O22)
+        ("2025-08-19", None, "2025-08-19", "2025-08-20", "2025-08-19"),
+        ("2025-08-12", "2025-08-22", "2025-08-14", "2025-08-20", "2025-08-12"),
+        ("2025-08-12", "2025-08-10", "2025-08-25", "2025-08-20", "2025-08-10"),
+        ("2025-08-20", "2025-08-18", "2025-08-21", "2025-08-20", "2025-08-18"),
+        ("2025-08-22", "2025-08-19", "2025-08-22", "2025-08-19", "2025-08-19"),
+        ("2025-08-22", "2025-08-24", "2025-08-26", "2025-08-22", "2025-08-22"),
+    ],
+)
+def test_a_case_dates_a_payment_around_our_start_as_the_loader_does(
+    booking: str, value: str | None, returned: str, earlier: str, made: str
+) -> None:
+    """A payment booked before our servicing start is dated on it, one booked since on its booking
+    date, or at its value date in the earlier-date reading, be it before our start; its bank return
+    on its allocation's day at the earliest. A notice's delay reads it at the earlier of its own
+    dates (`made_on`), whichever the reading counts it from."""
+    (path,) = [p for p in CASES if p.stem == "pack-payment-dates-around-due-date"]
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    row = {"id": "P", "date": booking, "amount": "925.35", "returned_on": returned}
+    doc["inputs"]["cash"] = [row if value is None else {**row, "value_date": value}]
+    doc["expected"] = {}
+    case = harness.parse_case(doc, name=path.stem, claim_type="professional_loan")
+    (paid,) = case.facts.cash
+    start = case.facts.servicing_start
+    ledger = max(date.fromisoformat(booking), start)
+    entries = {
+        "A": engine_db.LedgerEntry(
+            "A", "allocation", ledger, datetime(2025, 9, 1, tzinfo=UTC), None, None, payment_id="P"
+        ),
+        "R": engine_db.LedgerEntry(
+            "R",
+            "reversal",
+            max(date.fromisoformat(returned), ledger),
+            datetime(2025, 9, 2, tzinfo=UTC),
+            None,
+            "A",
+            payment_id="P",
+            key="return:1",
+        ),
+    }
+    dates = engine_db.PaymentDates(
+        date.fromisoformat(booking),
+        None if value is None else date.fromisoformat(value),
+        datetime(2025, 9, 2, tzinfo=UTC),
+    )
+    dated = engine_db.cash_days(entries, {"P": dates}, start)
+    (read,) = (case.earlier or case.facts).cash
+    assert (paid.date, paid.returned_on) == (ledger, dated.returned["A"])
+    assert read.date == dated.earlier.get("A", ledger) == date.fromisoformat(earlier)
+    assert case.moved == tuple(dated.moved.values())
+    assert paid.made_on(start) == read.made_on(start) == date.fromisoformat(made)
+
+
+def test_a_case_keeps_the_day_of_money_not_booked_by_us() -> None:
+    """A payment made to the client before our start keeps its own day, as the ledger does (the
+    replay counts it from our start): it has no bank dates."""
+    (path,) = [p for p in CASES if p.stem == "pack-payment-dates-around-due-date"]
+    doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+    paid = {"id": "D", "kind": "direct_payment", "date": "2025-08-12", "amount": "925.35"}
+    doc["inputs"]["cash"] = [{**paid, "returned_on": "2025-08-14"}]
+    doc["expected"] = {}
+    case = harness.parse_case(doc, name=path.stem, claim_type="professional_loan")
+    (cash,) = case.facts.cash
+    assert (cash.date, cash.booking) == (date(2025, 8, 12), None)
+    assert cash.returned_on == date(2025, 8, 14)
+    assert (case.earlier, case.moved) == (None, ())

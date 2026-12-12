@@ -21,7 +21,9 @@ from typing import Any
 
 import psycopg
 import pytest
+from explain_helpers import ADMIN
 from integration_helpers import DB, one
+from reads_helpers import table_reads
 
 from collectoo_worker import rate_tables
 from collectoo_worker.engine.rates import (
@@ -196,21 +198,15 @@ def test_parity_with_a_correction_as_known_before_and_after() -> None:
 
 def test_the_lookups_read_rate_value_by_index_only() -> None:
     rng = random.Random(3)
-    with psycopg.connect(DB) as conn:
+    with psycopg.connect(ADMIN) as conn:
         draws = _draws(rng, N, [None])
-        seq0 = one(
-            conn,
-            "select coalesce(seq_scan, 0) from pg_stat_xact_user_tables where relid = 'public.rate_value'::regclass",
-        )
-        _sql(conn, draws)
-        seq1, idx1 = conn.execute(
-            """select coalesce(seq_scan, 0), coalesce(idx_scan, 0) from pg_stat_xact_user_tables
-               where relid = 'public.rate_value'::regclass"""
-        ).fetchone() or (None, None)
-        assert seq1 == seq0, "a sequential scan of rate_value"
-        # one probe for the row, one for its superseding row, per lookup at most
-        assert idx1 is not None and 0 < idx1 <= 2 * N
+        with table_reads(conn, role="postgres") as reads:
+            _sql(conn, draws)
         conn.rollback()
+    values = reads["public.rate_value"]
+    assert values.seq_scans == 0, "a sequential scan of rate_value"
+    # one probe for the row, one for its superseding row, per lookup at most
+    assert 0 < values.scans <= 2 * N, values
 
 
 EDGES = [

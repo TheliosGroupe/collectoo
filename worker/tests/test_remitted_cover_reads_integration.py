@@ -21,9 +21,9 @@ trigger, no foreign key — they belong to no run, entry or client of ours) and 
 analysed with run_id's n_distinct pinned at 2 — the statistics CI's scale order left. Then the lot
 short of one member booked as the API's session would book it; and (the second test) one member's
 collection reversed while its run is in flight, the same booking under generic plans (its cover
-posted at the booking), and the night's advance checks: the rows read from remittance_line
-(pg_stat_xact_user_tables), a few per member or per run booked, never the planted lines once per
-member. On 245296d's bodies: 111,761 rows for the booking (the bound 120), 243,779 under generic
+posted at the booking), and the night's advance checks: the rows the executed plans read from
+remittance_line (reads_helpers), a few per member or per run booked, never the planted lines once
+per member. On 245296d's bodies: 111,761 rows for the booking (the bound 120), 243,779 under generic
 plans, 111,717 for the advance checks (the bound 160).
 
 A second 7a read had the same exposure: the double payout's advance (private.transfer_line_post,
@@ -43,6 +43,7 @@ import pytest
 from explain_helpers import ADMIN
 from integration_helpers import one
 from psycopg.types.json import Jsonb
+from reads_helpers import TableReads, table_reads
 from test_debit_bookings_scale_integration import _file_payouts, _statement
 from test_transfer_line_scale_integration import REASON, _as_ops, _insert_short_line
 
@@ -92,26 +93,9 @@ def _plant(conn: psycopg.Connection[Any]) -> None:
     conn.execute("analyze public.remittance_line")
 
 
-def _lines_read(conn: psycopg.Connection[Any]) -> int:
-    """This transaction's rows of remittance_line so far, by index or by a sequential scan."""
-    return int(
-        one(
-            conn,
-            """select coalesce(sum(coalesce(idx_tup_fetch, 0) + seq_tup_read), 0)
-               from pg_stat_xact_user_tables where relid = 'public.remittance_line'::regclass""",
-        )
-    )
-
-
-def _seq_scans(conn: psycopg.Connection[Any]) -> int:
-    """This transaction's sequential scans of remittance_line so far."""
-    return int(
-        one(
-            conn,
-            """select coalesce(sum(seq_scan), 0)
-               from pg_stat_xact_user_tables where relid = 'public.remittance_line'::regclass""",
-        )
-    )
+def _lines(reads: dict[str, TableReads]) -> TableReads:
+    """The reads of remittance_line among them."""
+    return reads.get("public.remittance_line", TableReads(0, 0, 0, 0))
 
 
 def _book(
@@ -122,24 +106,25 @@ def _book(
     the command read. The session's role reset after."""
     _as_ops(conn, lot["tenant"])
     opts = one(conn, "select public.transfer_line_options(%s)", (line,))
+    conn.execute("reset role")
     assert (opts["class"], opts["member_count"], opts["refusal"]) == ("B", LOT, None), opts
     (proposal,) = opts["proposals"]
     assert {p["kind"] for p in proposal["request"]} == {kind}, proposal["request"]
-    before, scans = _lines_read(conn), _seq_scans(conn)
-    res = one(
-        conn,
-        "select public.book_transfer_line(%s, %s, %s, %s, %s)",
-        (
-            str(uuid.uuid4()),
-            line,
-            Jsonb(proposal["request"]),
-            proposal["preview"]["expected_text"],
-            REASON,
-        ),
-    )
-    read, scans = _lines_read(conn) - before, _seq_scans(conn) - scans
-    conn.execute("reset role")
-    return list(res["bookings"]), read, scans
+    with table_reads(conn) as reads:
+        _as_ops(conn, lot["tenant"])
+        res = one(
+            conn,
+            "select public.book_transfer_line(%s, %s, %s, %s, %s)",
+            (
+                str(uuid.uuid4()),
+                line,
+                Jsonb(proposal["request"]),
+                proposal["preview"]["expected_text"],
+                REASON,
+            ),
+        )
+        conn.execute("reset role")
+    return list(res["bookings"]), _lines(reads).read, _lines(reads).seq_scans
 
 
 def _reverse_one(conn: psycopg.Connection[Any], lot: dict[str, Any], left: str) -> list[str]:
@@ -221,14 +206,13 @@ def test_the_runs_booked_and_the_night_after_read_by_key_under_generic_plans(
                where cause_entry_id = any(%s::uuid[]) and cause = 'remitted_reversal'""",
             (reversals,),
         )
-        conn.execute("set role postgres")  # the worker's role, as the nightly job runs
-        before = _lines_read(conn)
-        run = one(conn, "select private.run_payment_checks(%s)", (lot["org"],))
-        night = _lines_read(conn) - before
-        before = _lines_read(conn)
-        conn.execute("select private.run_advance_checks(%s, %s)", (run["run_id"], lot["org"]))
-        advance = _lines_read(conn) - before
-        conn.execute("reset role")
+        # the worker's role, as the nightly job runs
+        with table_reads(conn, role="postgres") as reads:
+            run = one(conn, "select private.run_payment_checks(%s)", (lot["org"],))
+        night = _lines(reads).read
+        with table_reads(conn, role="postgres") as reads:
+            conn.execute("select private.run_advance_checks(%s, %s)", (run["run_id"], lot["org"]))
+        advance = _lines(reads).read
     print(
         f"\n{LOT}-member lot short of one, generic plans, {2 * PLANTED} lines planted: {booked}"
         f" bookings, {read} remittance_line rows read; the night's checks {night} rows, its"

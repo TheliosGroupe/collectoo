@@ -7,6 +7,17 @@
 -- for money staff and the client's members with access to the whole client only (clients A/B, a portfolio-restricted
 -- viewer, a collector, aal1); the client space's summary and the accountant's export. Design
 -- docs/design/m2c-remittances.md §10, §14, §17, §18; ADR-0014 M2c-5.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(42);
 
