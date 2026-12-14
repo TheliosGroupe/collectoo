@@ -1339,8 +1339,9 @@ open »). Plan « As built, review round 3 ».
   loan's schedule at its premature acceleration while the file ran it on its schedule (PRO-A « regularised » under
   « Calcul à jour », 19 700,93 €, although the file's own allocation left #39 a cent short). Supersession in a reading
   is now known from the facts: a loan's accelerations dated before its last acceleration justified by its notice
-  (`rules.acceleration_cause` None, computed for every one before any reading; `_Loan.superseded_in_reading`) — each is
-  superseded in the file too, the first justified one after it always being decided. Golden
+  (`rules.acceleration_cause` None, computed for every one before any reading; `_Loan.superseded_in_reading`) — ~~each is
+  superseded in the file too, the first justified one after it always being decided~~ (false past a justified one the
+  file counts or leaves undetermined, whose later ones it never reads: corrected at review round 4). Golden
   `pack-two-loans-other-superseded-after` (AB after AA: 20 779,45 €, AA counted) and `-between` (the last justified
   acceleration supersedes, not the first).
 - **new:same-day-supersession-by-id** (medium): an acceleration of the same day as the one decided was superseded or
@@ -1378,6 +1379,59 @@ open »). Plan « As built, review round 3 ».
   now checks that every note a golden case expects, and every note of the card's fixture, is listed there.
 - **new:adr-equivalence-claim-unproven** (low): round 2's line now says V4 and V11 « appear equivalent (not
   re-checked) ».
+
+### M3b-3 « schedules + professional loan » review round 4 (2026-12-14)
+
+Three findings on `7f61f42` (two medium — one a regression of round 3's first fix, one pre-existing since the build —
+and one low), each reproduced by a probe first, fixed at the root, tests first (each fix's test seen failing on
+`7f61f42`, a survivor's test failing under its mutant), each fix's mutant re-planted and killed: 19 engine mutants against the golden set and five
+pure test files (this round's 17, the verifier's Y05 and Y07), all killed — R4-M16, which no longer returned the delay's
+last day with an outcome beyond the probe budget, only once `test_each_acceleration_s_probe_replays_are_bounded` checked
+that the money pending names the loan. Y12 carried onto the new code (« only up to the loan's final one ») survives and
+is equivalent: when the reading runs, the other loan's final is dated on its day (the same anchor) or before it — then
+the first branch reads it when dated by the reading's end, and after that end both anchors fall past everything the
+reading reads. None left open. Plan « As built, review round 4 ».
+
+- **new:superseded-in-reading-past-a-final-one** (medium, a regression of round 3): in another loan's reading, round 3
+  superseded that loan's accelerations dated before its last acceleration justified by its notice; but the file stops
+  a loan at its first counted or undetermined acceleration and never reads its later ones, so one dated before them
+  is never superseded in the file. When the reading runs to our start (its delay having ended before it), a payment
+  dated by the delay's last day is allocated at our start, after the other loan's final acceleration: two loans
+  boarded on 2025-10-10, PRO-A's AA (2025-09-01) was counted (20 575,75 €; 19 559,37 × 7,2 % × 82 / 365 = 316,3795…
+  → 316,38 € of late interest) because its reading superseded PRO-B's ABF (2025-09-05, final in the file) by ABJ
+  (2025-11-05, never read), posted PRO-B's #3 interest (5,00 €, due on our start) and read P0 as paying PRO-A
+  850,00 € < 853,90 €, while the file's own allocation pays it 855,00 €. Now (`_Loan.superseded_in_reading(day)`):
+  those dated before the loan's first acceleration justified by its notice dated on or after the reading's day, else
+  before its last justified one — within what a reading reads, exactly those the file supersedes (a justified one
+  dated between the reading's day and our start has its delay ended before our start: counted or undetermined, never
+  regularised). Golden `pack-two-loans-before-start-other-final` and its same-day form
+  `pack-two-loans-same-day-before-start-payment` (20 259,37 € each, both accelerations undetermined, as `76f305a`);
+  `pack-two-loans-other-superseded-before` (every justified one dated before the reading's day: the last supersedes,
+  never the first — 20 779,45 €), `pack-two-loans-other-not-justified-after-regularised` (one not justified after the
+  last justified is never superseded — 19 690,92 €);
+  `test_another_loan_s_accelerations_superseded_in_a_reading_are_the_file_s`. The docstrings, CALCULATION_RULES,
+  COMPLIANCE and golden `pack-two-loans-same-day-before-start`'s comment now say so.
+- **new:same-day-decision-order-by-id** (medium, pre-existing): a loan's accelerations of one day resting on different
+  notices were decided in the order of their random ids, the first counted or undetermined one stopping the others:
+  MED-1's (its delay ending before a pending payment) counts, MED-2's (its delay holding it) is undetermined, so the
+  file was at 20 961,50 € or 19 628,93 € « bloqué » by the ids. A loan's accelerations of one day are now each read
+  and decided together (`_Run._decide_day`): counted when one counts — whichever way the others go, the loan is
+  accelerated that day (one regularised beside a counted one already gave « counted » in either order); else
+  undetermined when one is, each said with what decides it (`Outcome.also`) and the money pending by each delay noted
+  on the loan; else each regularised one is said. One regularised beside a counted or undetermined one is no longer
+  said (on `7f61f42`, by the ids): its note's « le prêt continue selon son tableau » would be false that day. Golden
+  `pack-same-day-two-notices` (20 961,50 €: indemnity 5 % × 19 628,93 = 981,4465 → 981,45 €; late interest
+  19 560,47 × 7,2 % × 91 / 365 = 351,1238… → 351,12 €); `test_one_day_s_accelerations_of_a_loan_are_decided_whatever_their_ids`,
+  `test_one_day_s_accelerations_all_regularised_are_each_said`, the property
+  `test_one_day_s_accelerations_never_depend_on_their_ids`. Whether a later notice complied with defeats an
+  acceleration on an earlier one left without effect is OQ-106's question, unchanged (only a later notice whose delay
+  runs on the acceleration's date defeats it; brief B2, not reopened).
+- **new:surviving-mutants-r4** (low): Y05 (every acceleration of ours read as justified) golden
+  `pack-two-loans-other-not-justified-later` (only one justified by its notice supersedes: AA regularised,
+  19 690,92 €; under Y05 counted, 20 769,44 €); Y07 (a tape acceleration matched only by one of ours naming a notice)
+  golden `pack-tape-same-day-as-ours-without-notice` (no `tape_acceleration_superseded`); Y12 is the first finding —
+  on the new code its rule's mutants (« strictly after the day », « the last of those on or after », round 3's « the
+  last justified ») are killed by its two goldens.
 
 ## Left open
 - M3b-2: L218-2's start is the performance of the services; the file holds no performance date, the pack starts the

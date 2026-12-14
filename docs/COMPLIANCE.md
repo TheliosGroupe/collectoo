@@ -115,13 +115,18 @@ loan (M3b-3) »; the pack `professional_loan.professional_credit` 2016-10-01 r1,
   en demeure choisie est postérieure à la déchéance ; une mise en demeure postérieure ne la justifie jamais »). An
   acceleration not justified ends the schedule's interest (claims less) and is said by its date, unless a later one
   decided on its own notice supersedes it (review round 2; review round 3: dated strictly before it, never by the
-  order of ids, and in another loan's reading as in the file). A tape acceleration dated the day of one of ours is that
-  one, recorded with its document; one superseded is said « à vérifier » (OQ-106, founder question 30). A later notice
+  order of ids, and in another loan's reading as in the file; review round 4: never past one the file counts or leaves
+  undetermined). A loan's accelerations of one day are each read, whatever their ids: counted when one is, else
+  undetermined when one is (each said), else each regularised one said (review round 4). A tape acceleration dated the
+  day of one of ours is that one, recorded with its document; one superseded is said « à vérifier » (OQ-106, founder
+  question 30). A later notice
   — received the same day as the acceleration's notice included (review round 3, founder question 31) — whose delay
   had not expired on its date defeats it, the one whose delay ends last named. Proving tests: golden `pack-notice-*`,
   `pack-later-notice*`, `pack-later-notices-latest-day`, `pack-regularised-*-not-justified`,
   `pack-regularised-same-day-*`, `pack-regularised-tape-earlier`, `pack-undetermined-earlier-not-justified`,
-  `pack-two-loans-other-superseded*`; `test_engine_readings`; pgTAP 051, 054.
+  `pack-two-loans-other-superseded*`, `pack-two-loans-before-start-other-final`,
+  `pack-two-loans-same-day-before-start-payment`, `pack-two-loans-other-not-justified-*`, `pack-same-day-two-notices`,
+  `pack-tape-same-day-as-ours-without-notice`; `test_engine_readings`; pgTAP 051, 054.
 - **OQ-108** — the notice « restée sans effet »: the arrears due at its receipt unpaid at its last day, every reading
   of an undated input (a payment's two bank dates, money pending, a payment taken back, the seller's payments before our
   start) giving it; otherwise « déchéance du terme indéterminée » (blocked) or, all paid, not counted with a note « à

@@ -79,8 +79,9 @@ unsigned): every figure reads « Calcul indicatif — barème à valider », nev
 > - §5.2, supersession: an acceleration is superseded by a later one the file decided on its own notice when dated
 >   strictly before it — never by the order of ids; a tape acceleration dated the day of one of ours is that one,
 >   recorded with its document (it adds nothing). In another loan's reading the superseded are known from the facts
->   (dated before the loan's last acceleration justified by its notice), whatever the order in which the readings
->   decide. Golden `pack-two-loans-other-superseded-after`, `-between`, `pack-regularised-same-day-*` (four).
+>   (dated before the loan's last acceleration justified by its notice — corrected at review round 4: not past one the
+>   file counts or leaves undetermined), whatever the order in which the readings decide. Golden
+>   `pack-two-loans-other-superseded-after`, `-between`, `pack-regularised-same-day-*` (four).
 > - §5.2 1, the later notice: one received the same day as the acceleration's notice is read as later (no text read
 >   decides; the conservative default, OQ-106, founder question 31); of several, the one whose delay ends last is
 >   named, then the one needing no extension, then the one received last. Golden `pack-later-notice-same-day`,
@@ -94,6 +95,30 @@ unsigned): every figure reads « Calcul indicatif — barème à valider », nev
 >   round 2's V4 and V11 « appear equivalent (not re-checked) ».
 > - §9: no SQL, trigger, migration or read changed; the probe replays are unchanged (every cause is now computed before
 >   the readings, a pure check of the notices).
+
+> **As built, review round 4 (2026-12-14; ADR-0015 « M3b-3 « schedules + professional loan » review round 4 », one
+> line per finding).** Three findings on `7f61f42` (two medium — one a regression of round 3's supersession, one
+> pre-existing — and one low), each reproduced by a probe first, all fixed, none left open; tests first (each fix's
+> seen failing on `7f61f42`, a survivor's failing under its mutant), each fix's mutant re-planted and killed. Against
+> the sections below:
+> - §5.2, supersession in another loan's reading: that loan's accelerations dated before its first one justified by
+>   its notice dated on or after the reading's day are superseded, else those before its last justified one — never
+>   past one the file counts or leaves undetermined (round 3's « last justified » superseded such a one when the
+>   reading ran to our start: AA counted at 20 575,75 € although the file's own allocation paid its notice's arrears).
+>   Golden `pack-two-loans-before-start-other-final`, `-same-day-before-start-payment` (20 259,37 € each),
+>   `pack-two-loans-other-superseded-before` (all justified before the reading's day: the last, 20 779,45 €),
+>   `pack-two-loans-other-not-justified-after-regularised` (none after the last justified: 19 690,92 €).
+> - §5.2, « in date order »: a loan's accelerations of one day are each read, whatever their ids, and decided
+>   together — counted when one is (whichever way the others go, the loan is accelerated that day), else undetermined
+>   when one is (each said with what decides it, the money pending by each delay noted on the loan), else each
+>   regularised one said; one regularised beside a counted or undetermined one is not said (« le prêt continue selon
+>   son tableau » would be false). Golden `pack-same-day-two-notices` (20 961,50 €; 19 628,93 € or 20 961,50 € by the
+>   ids on `7f61f42`); `test_one_day_s_accelerations_*` (a property among them).
+> - §8, the survivors: Y05 (only an acceleration justified by its notice supersedes: golden
+>   `pack-two-loans-other-not-justified-later`), Y07 (a tape acceleration of the day of one of ours resting on no
+>   notice is that one: golden `pack-tape-same-day-as-ours-without-notice`), Y12 (the first finding).
+> - §9: no SQL, trigger, migration or read changed; each acceleration still reads through nine probe replays at most —
+>   a loan's second acceleration of a day, once left unread after a final one, is now read within its own nine.
 
 ## 1. The texts (read on LibreJustice on 2026-12-12, in the versions each line encodes)
 
@@ -205,7 +230,9 @@ computed **per loan**, on each loan's own acceleration (ADR-0015 « Left open »
 
 ### 5.2 Notice readings (brief B2; `engine.readings`, pure)
 An acceleration of a pack whose acceleration `requires` a notice is decided once per loan, in date order of its
-recorded accelerations (the seller's tape never counts: `acceleration_missing`):
+recorded accelerations (the seller's tape never counts: `acceleration_missing`); a loan's accelerations of one day are
+each read, whatever their ids, and decided together — counted when one is, else undetermined when one is, else each
+regularised (review round 4):
 
 1. **The notice** (`rules.acceleration_cause`): the acceleration names it (`no_notice`); a live notice of the file
    (`notice_not_found`); recorded, not the tape's (`notice_from_tape`); of this loan (`other_loan`); received

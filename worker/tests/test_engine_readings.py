@@ -482,6 +482,11 @@ def test_each_acceleration_s_probe_replays_are_bounded(monkeypatch: pytest.Monke
         (ITEM, "late_interest", "readings_beyond_budget:27"),
     ]
     assert not three.charges
+    # each money pending by the delay may change it: its note names the loan (UI-7; review round
+    # 4, mutant R4-M16: the delay's last day returned with the bound's outcome)
+    assert sorted((n.item_id, n.detail) for n in three.notes if n.code == "payment_pending") == [
+        (ITEM, f"matched:P{k}") for k in range(3)
+    ]
     straddling = tuple(
         CashEvent(
             f"T{k}", date(2025, 9, 22), 1000, booking=date(2025, 9, 24), value=date(2025, 9, 22)
