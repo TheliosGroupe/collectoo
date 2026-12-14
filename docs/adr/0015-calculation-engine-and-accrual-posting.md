@@ -1280,6 +1280,22 @@ killed (23 planted, 23 killed); nothing left open. No migration, no new SQL read
   (`test_no_text_states_round_5_s_comparison_on_every_day`) refuses round 5's every-day wording and « charges the lower
   » in the texts that state today's rule.
 
+### M3b-1 follow-up review round 7 (2026-12-14)
+
+One medium and three lows (the round-6 verifier's verdicts), all fixed, tests first, each mutant re-planted and killed;
+nothing left open. No code change, no migration, no new SQL read. Plan §12, with the runs.
+
+- **new:q27-refund-direction-inverted (medium):** PROGRESS question 27 (a) got the refund's direction wrong (round 6
+  said the opposite): the booking dates leave less of the payment to refund (question 26's file: 7 989,87 € against
+  8 667,95 € at the value date). Text corrected; guard `test_no_text_says_the_booking_dates_leave_more_to_refund`.
+- **new:survivor-booking-note-currency (low):** the `payment_booking_date` note's currency is pinned for USD and CHF
+  files (a unit test, and the verifier's USD file: « 1:16151:5384:USD:1 », hand-checked in exact fractions); V6 killed.
+- **new:survivor-job-drops-moved-payments (low):** `jobs.engine._replay` tested with two payments counted earlier
+  (two value-date notes; a booking-date note counting 2, both files hand-checked) and a DB test through the job; V15
+  killed by both.
+- **new:survivor-card-booked-figure-guard (low):** vitest details with an unreadable booking-date claim show no
+  figures; C5 killed.
+
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is
   computed once, on the first loan (`replay._file_item`), with the file's exclusive groups: the other loans get none

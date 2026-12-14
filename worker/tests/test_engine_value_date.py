@@ -747,6 +747,19 @@ def test_the_booking_date_note_counts_the_payments_counted_from_our_start(
     )
 
 
+@pytest.mark.parametrize("currency", ["USD", "CHF", "EUR"])
+def test_the_booking_date_note_names_the_file_s_currency(currency: str, base: Replay) -> None:
+    """Review round 7 (surviving mutant V6, « EUR » for the file's currency): the note's claims are
+    in the file's currency (`accounts.currency`, any ISO 4217 code: the engine computes a non-EUR
+    file, only a fixed-EUR charge is blocked), so the card never words a USD file's claims in €."""
+    run, _calls = _runner(30, 31, base)
+    booked = replace(_facts(), account_id="B", currency=currency)
+    got = value_dates.choose(booked, replace(_facts(), currency=currency), _MOVED, run)
+    assert got.result.notes == (
+        Note("payment_booking_date", None, None, base.through, f"1:31:30:{currency}:0"),
+    )
+
+
 def test_a_blocked_file_is_read_at_its_booking_dates_without_a_note(base: Replay) -> None:
     calls: list[str] = []
 
@@ -808,6 +821,73 @@ def test_the_job_replays_a_file_twice_only_with_a_payment_counted_earlier() -> N
     assert [n.code for n in once.notes if n.code.startswith("payment_")] == []
     at_its_value_date = engine_job._replay(loaded, golden.book_for(case), date(2026, 5, 20))
     assert at_its_value_date.notes[-1].code == "payment_value_date"  # 05-20: a tie
+
+
+def _job(doc: dict[str, Any], name: str) -> tuple[harness.Case, Replay]:
+    """The case and engine.summary's replay of it (`jobs.engine._replay`) through its `as_of`."""
+    case = harness.parse_case(doc, name=name, claim_type="b2b_invoice")
+    loaded = engine_db.Loaded(
+        account_id=case.facts.account_id,
+        organization_id="O",
+        pack_code=None,
+        facts=case.facts,
+        packs=(golden.pack_for(case),),
+        blocked=(),
+        earlier=case.earlier,
+        moved=case.moved,
+    )
+    return case, engine_job._replay(loaded, golden.book_for(case), case.as_of)
+
+
+def _payment_notes(result: Replay) -> list[tuple[str, date | None, str | None]]:
+    return [(n.code, n.date, n.detail) for n in result.notes if n.code.startswith("payment_")]
+
+
+def test_the_job_notes_every_payment_counted_at_its_value_date() -> None:
+    """Review round 7 (surviving mutant V15: the job passing `loaded.moved[:1]`): two payments
+    counted earlier, two notes. Golden flat-indemnity-per-invoice (hand-checked in its header) with
+    P-C, 300,00 € on F-C, booked on F-C's due date (06-01) and valued 05-29: paid before its due
+    date either way, F-C owes no penalty and no €40, so the figures are the golden's — 596,24 € at
+    the earlier dates (P-A counted from 06-05) against 598,33 € at the booking dates (F-A 9,48 € of
+    penalty to 06-15, 69168/73 = 947,50…, and 49,48 € left: 4948 x 786/10000 x 16/365 =
+    3889128/228125 = 17,04… → 0,17 and 4948 x 825/10000 x 30/365 = 122463/3650 = 33,55… → 0,34;
+    49,48 + 0,51 + 500,00 + 8,34 + 40,00 = 598,33). The earlier dates are used, each payment named
+    by the day counted."""
+    doc = yaml.safe_load((B2B / "flat-indemnity-per-invoice.yaml").read_text(encoding="utf-8"))
+    doc["expected"] = {}
+    (pc,) = [r for r in doc["inputs"]["cash"] if r["id"] == "P-C"]
+    pc["value_date"] = "2026-05-29"
+    case, result = _job(doc, "flat-indemnity-per-invoice")
+    assert len(case.moved) == 2 and case.earlier is not None
+    booked = _replay_facts(case, case.facts, case.as_of).totals()["total"]
+    assert (result.totals()["total"], booked) == (59_624, 59_833)
+    assert _payment_notes(result) == [
+        ("payment_value_date", date(2026, 5, 29), "2026-06-01:2026-05-29:value"),
+        ("payment_value_date", VALUED, "2026-06-15:2026-06-05:value"),
+    ]
+
+
+def test_the_job_s_booking_date_note_counts_every_payment_counted_earlier() -> None:
+    """Review round 7 (surviving mutant V15): read at its booking dates, the note counts both
+    payments counted earlier. Golden payment-returned-between-value-and-booking (hand-checked in
+    its header: 248,32 € at the booking dates on 08-31) with Q, 300,00 € booked 05-20, valued 05-19.
+    At the earlier dates, in exact fractions (minor units, half-up per line): F-A 100000 x
+    786/10000 x 17/365 = 26724/73 = 366,08… → 3,66 (05-02 → 05-19); Q pays 3,66 + 40,00 + 256,34:
+    743,66 left; 74366 x 786/10000 x 17/365 = 248419623/912500 = 272,24… → 2,72 (05-19 → 06-05);
+    P (06-05) pays 2,72 + 743,66 and F-B's 500,00; Q's return on 06-10 gives back 3,66 + 40,00 +
+    256,34; 25634 x 786/10000 x 21/365 = 105778701/912500 = 115,92… → 1,16 (06-10 → 07-01) and
+    25634 x 825/10000 x 61/365 = 25800621/73000 = 353,43… → 3,53 (07-01 → 08-31): 256,34 + 40,00 +
+    3,66 + 1,16 + 3,53 = 304,69 € against 248,32 €. The note: « 2:30469:24832:EUR:0 »."""
+    doc = _payment_returned()
+    (q,) = [r for r in doc["inputs"]["cash"] if r["id"] == "Q"]
+    q["value_date"] = "2026-05-19"
+    case, result = _job(doc, "payment-returned-between-value-and-booking")
+    assert len(case.moved) == 2 and case.earlier is not None
+    earlier = _replay_facts(case, case.earlier, case.as_of).totals()["total"]
+    assert (result.totals()["total"], earlier) == (24_832, 30_469)
+    assert _payment_notes(result) == [
+        ("payment_booking_date", date(2026, 8, 31), "2:30469:24832:EUR:0")
+    ]
 
 
 # -- the goldens of rounds 1 to 6 through the choice -----------------------------------------------
@@ -1055,6 +1135,47 @@ def test_an_overpayment_is_read_at_its_booking_dates() -> None:
     assert chosen.over == Over(date(2026, 8, 31), 39_555, 5_651)
     assert chosen.result.totals()["total"] == 5_651
     assert chosen.result.cash[0].remainder_minor == 798_987
+
+
+def test_a_usd_file_s_booking_date_note_is_in_usd() -> None:
+    """Review round 7 (surviving mutant V6: « EUR » for the file's currency; the verifier's probe
+    startcause-usd). A USD file (`accounts.currency` accepts any ISO code; only a fixed-EUR charge
+    is blocked, so the file claims late penalties only): F-1 100 000,00 USD due 04-01, our start
+    04-20, lowered by 50 000,00 on 05-05; P, 60 000,00, booked 04-30 and valued 04-10, before our
+    start. Penalties at 3 x the legal rate (7,86 %), in exact fractions (minor units, half-up per
+    line), none before our start. At the booking date P pays 10000000 x 786/10000 x 10/365 =
+    1572000/73 = 21 534,24… → 215,34 (04-20 → 04-30) and 50 000,00 of principal (the rest held for
+    the correction), leaving 9 784,66 unallocated; F-1 then owes 50 000,00 five days, 5000000 x
+    786/10000 x 5/365 = 393000/73 = 5 383,56… → 53,84. The earlier date counts P from our start
+    (04-20, cause `start`): it pays 50 000,00 and leaves 10 000,00, and F-1 owes 50 000,00 fifteen
+    days, 1179000/73 = 16 150,68… → 161,51. On 06-30 the earlier dates claim more: the booking
+    dates, the note « 1:16151:5384:USD:1 » — the card shows « 161,51 $US au lieu de 53,84 $US »,
+    never « € »."""
+    doc = _payment_returned()
+    doc["as_of"] = "2026-06-30"
+    inputs = doc["inputs"]
+    inputs["account"]["currency"] = "USD"
+    inputs["items"] = [
+        {"id": "F-1", "kind": "invoice", "issue_date": "2026-03-01", "due_date": "2026-04-01"}
+    ]
+    inputs["openings"] = [
+        {"item": "F-1", "component": "principal", "date": "2026-04-20", "amount": "100000.00"},
+        {"item": "F-1", "component": "principal", "date": "2026-05-05", "amount": "-50000.00",
+         "kind": "adjustment"},
+    ]  # fmt: skip
+    inputs["claim_policy"] = [{"from": "2026-04-20", "claimed": ["late_penalty"]}]
+    inputs["cash"] = [
+        {"id": "P", "date": "2026-04-30", "value_date": "2026-04-10", "amount": "60000.00"}
+    ]
+    assert _parse(copy.deepcopy(doc)).facts.currency == "USD"
+    booked, earlier, chosen = _readings(doc, "payment-returned-between-value-and-booking")
+    assert [(c.date, c.remainder_minor) for c in booked.cash] == [(date(2026, 4, 30), 978_466)]
+    assert [(c.date, c.remainder_minor) for c in earlier.cash] == [(START, 1_000_000)]
+    assert (earlier.totals()["total"], booked.totals()["total"]) == (16_151, 5_384)
+    assert chosen.result.totals()["total"] == 5_384
+    assert chosen.result.notes[-1] == Note(
+        "payment_booking_date", None, None, date(2026, 6, 30), "1:16151:5384:USD:1"
+    )
 
 
 # -- properties: on any calculation date, the reading used claims the lower of the two -------------
@@ -1568,3 +1689,19 @@ def test_no_text_states_an_allowance_on_the_earlier_date_s_bound(path: str) -> N
     text = " ".join((_REPO / path).read_text(encoding="utf-8").split())
     assert _ONE_CENT.findall(text) == []
     assert _ROUNDING.findall(text) == []
+
+
+#: Review round 7 (new:q27-refund-direction-inverted): read at its booking date a payment pays more
+#: days of penalties, so LESS of it stays unallocated to refund (question 26's file: 7 989,87 € at
+#: the booking date against 8 667,95 € at the value date, `test_an_overpayment_is_read_at_its_
+#: booking_dates`). Round 6's question 27 (a) said the booking dates leave MORE to refund.
+_BOOKED_REFUNDS_MORE = re.compile(
+    r"booking dates?\b[^.;]{0,40}?\bmore\b(?: of (?:the|its|their) payments?)?[^.;]{0,20}?"
+    r"(?:to refund|unallocated|to be refunded)"
+)
+
+
+@pytest.mark.parametrize("path", _STATED)
+def test_no_text_says_the_booking_dates_leave_more_to_refund(path: str) -> None:
+    text = " ".join((_REPO / path).read_text(encoding="utf-8").split())
+    assert _BOOKED_REFUNDS_MORE.findall(text) == []

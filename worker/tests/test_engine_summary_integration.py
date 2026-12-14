@@ -1109,10 +1109,10 @@ def _valued(
     return {str(r[0]): str(r[1]) for r in rows}
 
 
-def _per_invoice_file() -> tuple[dict[str, Any], dict[str, Any], str]:
+def _per_invoice_file(c_valued: date | None = None) -> tuple[dict[str, Any], dict[str, Any], str]:
     """flat-indemnity-per-invoice boarded: F-A, F-B, F-C (F-2026-201..203), the CGV « 3 fois le taux légal », a claim
-    policy from our start; P-C (300,00 €) booked on F-C's due date, P-A (1 000,00 € on F-A) booked on 2026-06-15 and
-    valued on 2026-06-05."""
+    policy from our start; P-C (300,00 €) booked on F-C's due date (valued on `c_valued` when given), P-A (1 000,00 € on
+    F-A) booked on 2026-06-15 and valued on 2026-06-05."""
     tenant = bank_tenant()
     mandate, doc = _mandate(tenant)
     f = _file(
@@ -1127,13 +1127,11 @@ def _per_invoice_file() -> tuple[dict[str, Any], dict[str, Any], str]:
     )
     _cgv(tenant, doc, date(2026, 1, 1), "legal_rate_multiple", multiple="3")
     _policy(tenant, mandate, doc, date(2026, 4, 20))
-    statement(
-        tenant,
-        storage(),
-        [credit(30_000, "REGLEMENT F-2026-203", rf=f["rf"])],
-        "PIC",
-        date(2026, 6, 1),
-    )
+    c_paid = [credit(30_000, "REGLEMENT F-2026-203", rf=f["rf"])]
+    if c_valued is None:
+        statement(tenant, storage(), c_paid, "PIC", date(2026, 6, 1))
+    else:
+        _valued(tenant, c_paid, "PIC", date(2026, 6, 1), c_valued)
     (paid,) = _valued(
         tenant, [credit(100_000, "REGLEMENT F-2026-201", rf=f["rf"])], "PIA", BOOKED, VALUED
     ).values()
@@ -1206,6 +1204,23 @@ def test_the_summary_notes_a_payment_read_at_its_value_date() -> None:
         "date": "2026-06-05",
         "detail": "2026-06-15:2026-06-05:value",
     } in notes
+
+
+def test_the_summary_notes_each_payment_read_at_its_value_date() -> None:
+    """Review round 7 (surviving mutant V15: the job passing `loaded.moved[:1]`): with P-C valued on 2026-05-29 too,
+    the loader moves both payments and the job's summary notes both, by the day counted (the figures:
+    test_engine_value_date's test_the_job_notes_every_payment_counted_at_its_value_date)."""
+    tenant, f, _paid = _per_invoice_file(c_valued=date(2026, 5, 29))
+    assert [(x.day, x.booking) for x in _load_one(f["id"], date(2026, 12, 31)).moved] == [
+        (date(2026, 5, 29), date(2026, 6, 1)),
+        (VALUED, BOOKED),
+    ]
+    assert _run(tenant) >= 1
+    notes = [(n["code"], n["date"], n["detail"]) for n in _summary(f["id"])["notes"]]
+    assert [n for n in notes if n[0].startswith("payment_")] == [
+        ("payment_value_date", "2026-05-29", "2026-06-01:2026-05-29:value"),
+        ("payment_value_date", "2026-06-05", "2026-06-15:2026-06-05:value"),
+    ]
 
 
 def test_a_desimputed_payment_allocated_again_is_read_at_its_value_date_once() -> None:

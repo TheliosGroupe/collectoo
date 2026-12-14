@@ -596,3 +596,55 @@ killed.
   screenshots restored); the 50k nightly on two fresh resets, 31.1 s and 34.2 s (budget 300 s; second nightlies 29.2 s
   and 35.2 s; 242 and 237 valued payments noted, each allocated, all read at their value dates those days; no new SQL
   read, so no new EXPLAIN); scripts/check-migration-order.sh origin/main.
+
+## 12. As built: review round 7 (2026-12-14)
+
+One medium and three lows, the round-6 verifier's verdicts (ADR-0015 « M3b-1 follow-up review round 7 »), all fixed,
+nothing left open. No engine, card or SQL code changes: one PROGRESS sentence, and tests that kill three surviving
+mutants. Each finding checked first: the PROGRESS sentence against `test_an_overpayment_is_read_at_its_booking_dates`
+(remainders 798 987 at the booking date, 866 795 at the value date); V6, V15 and C5 planted on d861b98 and seen
+surviving the pure tests and the card's vitest.
+
+- **Question 27 (a)'s direction** (new:q27-refund-direction-inverted, medium). Round 6's sentence inverted it (the
+  booking dates said to leave the larger part to refund, beside « question 26: 678,08 € less »). Read at its booking
+  date, a payment pays more days of penalties, so less of it stays unallocated: in question 26's file 7 989,87 €
+  against 8 667,95 € at the value date. Now « less of the payment may stay to refund »; option (b) and ADR-0015 already
+  said so.
+  `test_no_text_says_the_booking_dates_leave_more_to_refund` refuses the old direction in the texts that state the
+  rule (it fails on d861b98's PROGRESS).
+- **The booking-date note's currency** (new:survivor-booking-note-currency, low). `accounts.currency` accepts any ISO
+  code and the engine computes a non-EUR file (only a fixed-EUR charge is blocked), so the note carries the file's
+  currency. `test_the_booking_date_note_names_the_file_s_currency` (USD, CHF, EUR through `value_dates.choose`) and
+  `test_a_usd_file_s_booking_date_note_is_in_usd` (the verifier's probe startcause-usd: F-1 100 000,00 USD due 04-01,
+  our start 04-20, lowered by 50 000,00 on 05-05; P, 60 000,00, booked 04-30, valued 04-10; late penalties only).
+  Hand-checked in exact fractions (minor units, half-up per line): at the booking date P pays 1572000/73 = 21 534,24… →
+  215,34 of penalty and 50 000,00 of principal, then 393000/73 = 5 383,56… → 53,84 (five days on 50 000,00 at 7,86 %);
+  from our start, 1179000/73 = 16 150,68… → 161,51 (fifteen days): « 1:16151:5384:USD:1 ». V6 (« EUR » for the file's
+  currency) fails both.
+- **Two payments counted earlier through the job** (new:survivor-job-drops-moved-payments, low).
+  `test_the_job_notes_every_payment_counted_at_its_value_date`: flat-indemnity-per-invoice with P-C valued 05-29, paid
+  before F-C's due date either way; 596,24 € at the earlier dates against 598,33 € at the booking dates (F-A 9,48 € of
+  penalty, 69168/73; 49,48 € left; 3889128/228125 → 0,17 and 122463/3650 → 0,34); two value-date notes.
+  `test_the_job_s_booking_date_note_counts_every_payment_counted_earlier`: payment-returned-between-value-and-booking
+  with Q valued 05-19: at the earlier dates 26724/73 → 3,66 (05-02 → 05-19), 248419623/912500 → 2,72 (05-19 → 06-05),
+  after Q's return 105778701/912500 → 1,16 and 25800621/73000 → 3,53: 256,34 + 40,00 + 3,66 + 1,16 + 3,53 = 304,69 €
+  against 248,32 €; the note « 2:30469:24832:EUR:0 ». A DB test,
+  `test_the_summary_notes_each_payment_read_at_its_value_date`, boards the first file with P-C valued 05-29 and checks
+  the loader moves both payments and the summary notes both. V15 (`loaded.moved[:1]`) and `loaded.moved[-1:]` fail
+  the pure tests; V15 fails the DB test.
+- **The card's booking-date figures guard** (new:survivor-card-booked-figure-guard, low). The vitest of unreadable
+  figures gains « 1:2:x:EUR:0 », « 1:2::EUR:0 » and « 1:2:1.5:EUR:0 »: no « au lieu de ». C5 (the booked amount not
+  checked) prints « (0,02 € au lieu de –) » and fails.
+- **Not changed:** COMPLIANCE (OQ-62 states no direction of the refund) and CALCULATION_RULES (§2 already says 678,08 €
+  more is left to refund at the value date); no engine, card or SQL code.
+- **Runs (review round 7):** the refund guard fails on d861b98's PROGRESS; each survivor's new tests fail under its
+  mutant (V6: 3 pure tests; V15 and `moved[-1:]`: 2 pure tests, and V15 the DB test, planted in a mirror of the
+  worktree on stack B; C5: card.test.ts) and pass on the code. Then RUNS_DB_R7; ruff, ruff format, mypy clean; pytest
+  unit with CI=true and an empty Hypothesis directory: 2 212 passed, 7 xfailed, 1 failed, `test_vat_pack_review_tripwire`
+  (by design: the VAT review is pending); the five value-date properties at 3 000 examples with random seeds
+  (1008188540, 2999713246, 892222933): all pass; golden run (41 cases, 0 gaps) and golden check --base origin/main;
+  rule_packs check; make rates and make rule-packs leave the migrations unchanged; make eval (182/182, reconciliation
+  96.00 %, 0 wrong); web eslint, tsc, vitest (813 passed); E2E file-calculation desktop and mobile on stack A (6 passed;
+  no page changed, the regenerated screenshots restored); the 50k nightly on a fresh reset 43.6 s (budget 300 s;
+  second nightly 49.8 s; 240 valued payments noted, all read at their value dates; the machine shared with the three
+  property runs; no new SQL read, so no new EXPLAIN); scripts/check-migration-order.sh origin/main.

@@ -215,8 +215,9 @@ describe("« Solde et calcul »: never a figure to validate shown as owed", () =
     expect(noteText({ code: "payment_booking_date", date: "2026-07-31", detail: "1:2:1:CHF:0" }, refs)).toContain(
       "(0,02\u00a0CHF au lieu de 0,01\u00a0CHF)",
     );
-    // figures the page cannot read (an amount, or the currency): none shown, never « – »
-    for (const detail of ["1:x:1:EUR:0", "1:2:1", "1:2:1:eur:0"]) {
+    // figures the page cannot read (an amount, or the currency): none shown, never « – »; the booking dates' claim
+    // checked as the earlier dates' is (review round 7, surviving mutant C5: « (0,02 € au lieu de –) »)
+    for (const detail of ["1:x:1:EUR:0", "1:2:x:EUR:0", "1:2::EUR:0", "1:2:1.5:EUR:0", "1:2:1", "1:2:1:eur:0"]) {
       expect(noteText({ code: "payment_booking_date", date: "2026-07-31", detail }, refs), detail).not.toContain("au lieu de");
     }
     expect(noteText({ code: "payment_booking_date", date: "2026-07-31", detail: "1:x::EUR:0" }, refs)).toBe(
