@@ -778,5 +778,224 @@
    "servicing_start": "2026-01-01"
   },
   "receipt": "2026-01-20"
+ },
+ {
+  "as_of": "2026-09-30",
+  "case": "pack-claim-policy-waiver-never-raises-before-start",
+  "counted": [
+   [
+    "2026-03-01",
+    "2026-09-30"
+   ]
+  ],
+  "pack": {
+   "claim_policy": [
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_legal_start",
+     "scope": "account",
+     "version": 2,
+     "waiver_scope": "from_origin"
+    },
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_servicing_start",
+     "scope": "account",
+     "version": 1,
+     "waiver_scope": null
+    }
+   ],
+   "code": "b2c_invoice.consumer_b2c",
+   "pre_cutoff": {
+    "base": "cutoff_principal",
+    "by_claim_policy": true,
+    "skip_if_seller_included": true
+   },
+   "seller_included": [],
+   "servicing_start": "2026-03-01"
+  },
+  "receipt": "2026-01-20"
+ },
+ {
+  "as_of": "2026-09-30",
+  "case": "pack-claim-policy-waiver-lowers-before-start",
+  "counted": [
+   [
+    "2026-03-01",
+    "2026-09-30"
+   ]
+  ],
+  "pack": {
+   "claim_policy": [
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-02-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_legal_start",
+     "scope": "account",
+     "version": 2,
+     "waiver_scope": null
+    },
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_servicing_start",
+     "scope": "account",
+     "version": 3,
+     "waiver_scope": "from_origin"
+    },
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_legal_start",
+     "scope": "account",
+     "version": 1,
+     "waiver_scope": null
+    }
+   ],
+   "code": "b2c_invoice.consumer_b2c",
+   "pre_cutoff": {
+    "base": "cutoff_principal",
+    "by_claim_policy": true,
+    "skip_if_seller_included": true
+   },
+   "seller_included": [],
+   "servicing_start": "2026-03-01"
+  },
+  "receipt": "2026-01-20"
+ },
+ {
+  "as_of": "2026-09-30",
+  "case": "pack-claim-policy-waiver-keeps-before-start",
+  "counted": [
+   [
+    "2026-01-21",
+    "2026-09-30"
+   ]
+  ],
+  "pack": {
+   "claim_policy": [
+    {
+     "claimed_components": [
+      "late_penalty",
+      "legal_interest"
+     ],
+     "effective_from": "2026-02-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_legal_start",
+     "scope": "account",
+     "version": 2,
+     "waiver_scope": null
+    },
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_legal_start",
+     "scope": "account",
+     "version": 3,
+     "waiver_scope": "from_origin"
+    },
+    {
+     "claimed_components": [
+      "late_penalty",
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_legal_start",
+     "scope": "account",
+     "version": 1,
+     "waiver_scope": null
+    }
+   ],
+   "code": "b2c_invoice.consumer_b2c",
+   "pre_cutoff": {
+    "base": "cutoff_principal",
+    "by_claim_policy": true,
+    "skip_if_seller_included": true
+   },
+   "seller_included": [],
+   "servicing_start": "2026-03-01"
+  },
+  "receipt": "2026-01-20"
+ },
+ {
+  "as_of": "2026-09-30",
+  "case": "pack-claim-policy-two-waivers",
+  "counted": [],
+  "pack": {
+   "claim_policy": [
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-02-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_servicing_start",
+     "scope": "account",
+     "version": 2,
+     "waiver_scope": null
+    },
+    {
+     "claimed_components": [],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_servicing_start",
+     "scope": "account",
+     "version": 4,
+     "waiver_scope": "from_origin"
+    },
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_servicing_start",
+     "scope": "account",
+     "version": 3,
+     "waiver_scope": "from_origin"
+    },
+    {
+     "claimed_components": [
+      "legal_interest"
+     ],
+     "effective_from": "2026-01-01",
+     "mandate_clause_ref": null,
+     "pre_cutoff": "from_servicing_start",
+     "scope": "account",
+     "version": 1,
+     "waiver_scope": null
+    }
+   ],
+   "code": "b2c_invoice.consumer_b2c",
+   "pre_cutoff": {
+    "base": "cutoff_principal",
+    "by_claim_policy": true,
+    "skip_if_seller_included": true
+   },
+   "seller_included": [],
+   "servicing_start": "2026-01-01"
+  },
+  "receipt": "2026-01-20"
  }
 ]

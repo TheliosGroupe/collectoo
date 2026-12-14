@@ -182,6 +182,14 @@ version row it already reads).
 4. **No notice → « ok » with interest 0 and a note**, not « bloqué » (§17 « 0 with the reason »). (b) Keep the file
    blocked until a notice is recorded. Default a.
 5. **The L722-14 validator covers consumer credit too** (its fixture complies). (b) B2C only until M3b-4. Default a.
+6. (Review round 7, PROGRESS) **A file's waiver from origin lowers the broader scopes' versions** the file reads before
+   its own first version, whenever they were recorded (review round 8). (b) Its own scope's versions only. Default a.
+7. (Review round 8) **Claim-policy versions are read by their days**, on every page as in the engine: a version recorded
+   after a scheduled one but dated before it does not cancel it; it is in force until the scheduled one's day (to
+   cancel a scheduled version, record one from its day). (b) By recording order: the latest recorded version whose day
+   has come is in force, a scheduled one recorded before it never. Neither always claims less (each claims more than
+   the other in one of the two orders). Default a: the engine, the loader, the dossier's card, the golden harness and
+   the docs already read by day; both pages now list every scheduled version, so the admin sees the one to come.
 
 ## 11. As built
 
@@ -373,3 +381,28 @@ version row it already reads).
 - **The loader's claim policies through the database.** A waiver recorded through its command, another portfolio's
   policy, versions inserted later-dated first.
 - **The rebase block's count.** 35 cases, `SIGNOFF.yaml` apart.
+
+### Review round 8 (2026-12-14; ADR-0015 « M3b-2 « B2C pack » review round 8 »)
+
+- **A waiver from origin is no version of its own (medium).** Stored from its scope's first day with a higher number,
+  it was the version in force at our start, so its own `from_legal_start` gave a version 1 `from_servicing_start` the
+  days before our start (488,84 € instead of 487,49 €); and a version dated after its day kept its own
+  `from_legal_start` though the waiver said `from_servicing_start`. `rules.claims` and the form's `claimPolicyApplied`
+  (now `apps/web/src/lib/calc/claim-policy.ts`, re-exported by `card.ts`) never put a waiver from origin in force: it
+  lowers every version it reaches, its components and, unless it says `from_legal_start` too, the days before our
+  start. `set_claim_policy` is unchanged (no migration). Goldens `pack-claim-policy-waiver-never-raises-before-start`,
+  `-lowers-before-start`, `-keeps-before-start`; unit tests; two Hypothesis properties (« never raises any day »); the
+  notice and chain fixtures; a seeded search on the form; a DB test through the command (three shapes).
+- **One rule for « in force », by day, on both pages (medium).** The client's « Accessoires réclamés » (`policyState`)
+  read the latest recorded version whose start had come, the engine and the dossier's card the version from the latest
+  day: `policyState` is now `claimPolicyInForce` on the mandate's rows. Both pages list every scheduled version in the
+  order they take over (each « À partir du … »). A vitest compares the two pages on the same rows; the chain fixture's
+  mandate cases (probes P-b, P-b2) go through the database to the loader and `rules.claims`.
+- **Two waivers reaching one version.** Golden `pack-claim-policy-two-waivers` (480,00 €); vitest P-e, P-f and a case
+  across scopes; a `rules.claims` test with the portfolio's and the file's waivers not nested; the chain fixture's
+  `two-waivers-across-scopes`.
+- **A waiver from a date through the loader.** The chain fixture's `waiver-from-a-date`; the integration test compares
+  each loaded version's scope, waiver and `pre_cutoff` with its row.
+- **A broader scope's version is lowered whenever it was recorded.** The docs (CALCULATION_RULES « Claimed days »,
+  design §5.2, `waived_by`, `waivedBy`) and founder question 6 say so; the chain fixture's
+  `broader-version-recorded-after-the-waiver` pins it.

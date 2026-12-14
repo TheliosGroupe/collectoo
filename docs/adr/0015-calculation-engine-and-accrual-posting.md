@@ -1695,6 +1695,84 @@ version claimed (a probe: 488,84 € against 487,49 €; `set_claim_policy` chec
 of one scope scheduled out of date order are read by date in the engine and the dossier's card but by version number on
 the client's page (`policyState`).
 
+### M3b-2 « B2C pack » review round 8 (2026-12-14)
+
+Five finding ids (two medium, three lows) on `4e8e780`, each checked against the code first, all fixed, none left open.
+Both mediums are pre-existing (`set_claim_policy` and the client's « Accessoires réclamés » since M3a-3, `rules.claims`
+since M3a-4); this slice's form and card inherited them, and round 7 had recorded both in PROGRESS « Next ». No
+migration. Hand-checked in exact fractions: 48000 × 262/10000 × 122/365 = 767 136/1 825 = 420,34… → 4,20 and 48000 ×
+275/10000 × 91/365 = 24 024/73 = 329,09… → 3,29 (487,49 €); 48000 × 262/10000 × 161/365 = 1 012 368/1 825 = 554,72… →
+5,55 (488,84 €, the days from the day after the receipt); 48000 × 262/10000 × 150/365 = 37 728/73 = 516,82… → 5,17
+(mutant M2's excess on the two-waiver case, with 3,29).
+
+- **new:waiver-from-origin-pre-cutoff-raises-days-before-start (medium, fixed at the root)**: a waiver from origin is
+  stored from its scope's first day with a higher number, so it was the version in force at our start and
+  `rules.claims` read its own `from_legal_start` for the days before it: 488,84 € instead of 487,49 € (the verifier's
+  probe, through the database too), the form's `claimRuns` the same; and a version dated after the waiver's day kept
+  its own `from_legal_start` though the waiver said `from_servicing_start` (the same figures). A waiver from origin is
+  now no version of its own: it is never in force, so it never raises a day, and it lowers every version it reaches
+  (`rules.waived_by`): a component stays only when every such waiver still claims it, the days before our start only
+  when every such waiver says `from_legal_start` too (`rules.claims`; the form's `claimPolicyApplied`, moved to
+  `apps/web/src/lib/calc/claim-policy.ts`, which `card.ts` re-exports and the client's page reads). `set_claim_policy`
+  is unchanged: it accepts any `pre_cutoff`, which the reader never reads as raising. « Conditions » names a version
+  whose days before our start a waiver removed (« avant la reprise, non réclamés depuis l'origine (renonciation, mandat,
+  art. 8) ») and never shows a waiver as the version in force (`4e8e780` showed « aucun (mandat, art. 8, renonciation
+  depuis l'origine) »; it now shows the version it lowers, with the waiver's clause). Tests seen failing on `4e8e780`:
+  goldens `pack-claim-policy-waiver-never-raises-before-start` and `-lowers-before-start` (488,84 € each;
+  `-keeps-before-start`, 488,84 €, passes on both trees), `rules.claims` unit tests (a waiver's `pre_cutoff` never
+  raising, lowering a later-dated version and a broader scope's, sparing a narrower one's; a waiver claiming more than
+  the version it reaches, dated before every version, or alone, claims nothing), two Hypothesis properties (a waiver as
+  the command stores it, then any waiver from origin, never makes the file claim a component on any day it did not,
+  through the loader's chain of scopes, whatever the seller skip; 300 examples each), the notice fixture's cases and
+  words, two chain-fixture cases (the card's `claimRuns`, and through the database the loader and `rules.claims`), the
+  vitest pre-cut-off test and a seeded search of 400 chains on the form, and the DB test recording the waiver through
+  `set_claim_policy` in three shapes (never raises, lowers, keeps: 487,49 €, 487,49 €, 488,84 €, each equal to its
+  golden case).
+- **new:claim-policy-out-of-order-versions-client-page-vs-engine (medium, fixed at the root)**: one rule, by day: the
+  version in force on a day is the one from the latest day on or before it (of two from one day, the higher number),
+  as the engine, the loader, the dossier's card, the golden harness and this ADR's « Left open » (« claim-policy
+  versions apply by day ») already read it. The client's page (`policyState`, « the latest recorded version whose start
+  has come ») read it by number; it is now `claimPolicyInForce` on the mandate's rows, the same function as the card's,
+  a waiver from origin lowering the versions it reaches there too. A version recorded after a scheduled one but dated
+  before it does not cancel it (probe P-b: version 1 from 2027-06-01 in force from that day on both pages and in the
+  engine; to cancel a scheduled version, record one from its day); founder question 7 (plan §10) asks whether the
+  founder prefers recording order (neither always claims less). Both pages now list every version scheduled after today
+  in the order they take over: `4e8e780` showed the first one only on the dossier's card and the highest-numbered one
+  only on the client's page, so « À partir du 01/03/2027 : aucun » left version 1's legal interest from 01/06/2027
+  unsaid. Tests: a vitest comparing the two pages on the same rows (the chain fixture's mandate cases, P-b and P-b2, on
+  24 days each and on 300 seeded mandates); the chain fixture's P-b and P-b2 go through the database to the loader and
+  `rules.claims`; the rendered « Conditions » with two scheduled versions; the client page's words of a lowered
+  version.
+- **new:claim-policy-two-waivers-mutants-survive (low)**: golden `pack-claim-policy-two-waivers` (two waivers from origin
+  reach version 2, one still claiming legal interest: 480,00 €, `not_claimed`) joins `NOTICE_CASES` and the notice
+  fixture; vitest cases P-e (version 2 claims nothing; only the clause of the waiver that removed something, « art.
+  9 »), P-f (two waivers under one clause: « art. 8 » once) and one across scopes (the mandate's version lowered by the
+  portfolio's and the file's waivers, both cited); a `rules.claims` test with the verifier's rows (the portfolio's
+  waiver keeps legal interest, the file's late-payment penalties: the mandate's version claims neither) and the chain
+  fixture's `two-waivers-across-scopes` through the database. Re-planted on the new code, M2 (`some` for `every`) fails
+  4 vitest tests, M3 (the clauses' filter removed) 2, M4 (no dedupe) 1, and P3 (the last waiver only, `p.claimed & reaching[-1].claimed`) 2 worker tests (the unit test across scopes and the property « any waiver never raises ») and, through the database, the chain fixture's `two-waivers-across-scopes`.
+- **new:loader-from-date-waiver-mutant-survives (low)**: the chain fixture's `waiver-from-a-date` (a waiver from a date
+  is prospective: counted until its day) goes through the database, and the integration test compares each loaded
+  version's scope, waiver and `pre_cutoff` with its row. LD3 (`"from_origin" if r[8] else None`) fails it, the only one of the selected claim-policy and example-4 integration tests to fail.
+- **new:waiver-docs-never-recorded-after-broader-scope (low)**: the code lowers every broader scope's version the file
+  reads, not knowing when it was recorded. CALCULATION_RULES « Claimed days », design §5.2, `rules.waived_by` and
+  `claim-policy.ts` `waivedBy` now say a broader scope's version is lowered whatever its number and whenever it was
+  recorded (which claims less), never a version of its own scope recorded after the waiver; founder question 6 says so;
+  the chain fixture's `broader-version-recorded-after-the-waiver` (probe P-d) pins it on the card and through the
+  database.
+
+Mutants re-planted and killed (each in the fixed tree, then restored): in the engine (a copy of the tree, the worker's
+pure suites and the golden run) the waiver's `pre_cutoff` not lowering (5 worker tests, the golden run 1 gap), the
+waiver in force again (8, 1 gap), `any` for `all` (a waiver's `from_legal_start` raising: 8, 2 gaps), the version's own
+`pre_cutoff` read at our start (5, 1 gap), a broader scope not reached (3), P3 above; through the database (stack A,
+the selected claim-policy and example-4 integration tests), `4e8e780`'s `rules.claims` fails 4 (the chain fixture's
+`waiver-never-raises-before-start` and `waiver-lowers-the-mandate-before-start`, the command test's `never-raises` and
+`lowers`), P3 1 and LD3 1; in the form and the pages (the three vitest files, 61 tests) the waiver's
+`pre_cutoff` not lowering (5 failures), the waiver in force again (9), a waiver's `from_legal_start` raising (5), the
+clauses without the pre-cut-off waiver (2), the scheduled versions cut to the first (4), the client's page by number
+(1), its waived line (1) and its pre-cut-off clause (1) dropped, the dossier's scheduled versions cut to the first (1),
+its « avant la reprise » waiver words dropped (1).
+
 ## Left open
 - M3b-2 (OQ-104, counsel): L218-2's start is « la date de la connaissance des faits qui permet au professionnel
   d'exercer son action », which the completion of the works or the performance of the services can characterise (Cass.

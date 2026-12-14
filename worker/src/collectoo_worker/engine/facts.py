@@ -112,11 +112,12 @@ CLAIM_POLICY_SCOPES = ("mandate", "portfolio", "account")
 @dataclass(frozen=True, slots=True)
 class ClaimPolicy:
     """A claim-policy version (design §5.2): the components the mandate claims from `effective_from`
-    (prospective); a waiver from origin removes components from every earlier version of its scope
-    and from a broader scope's (rules.waived_by). Of two versions from one day, the higher `version`
-    (public.claim_policy.version) is in force; two with the same day and version, or two of one
-    scope with one version, are an input error (their order would decide). `scope` is the level the
-    row was recorded at (`engine_db._policies`; version numbers are per scope,
+    (prospective); a waiver from origin is no version of its own: it removes components, and the
+    days before our start, from every earlier version of its scope and from a broader scope's
+    (rules.waived_by, rules.claims; M3b-2 review round 8). Of two versions from one day, the higher
+    `version` (public.claim_policy.version) is in force; two with the same day and version, or two
+    of one scope with one version, are an input error (their order would decide). `scope` is the
+    level the row was recorded at (`engine_db._policies`; version numbers are per scope,
     claim_policy_version_uq); a golden case's versions are all the file's own."""
 
     effective_from: date

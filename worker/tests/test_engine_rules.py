@@ -1463,6 +1463,118 @@ def test_a_waiver_from_origin_reaches_a_broader_scope_s_versions_never_a_narrowe
     assert [claimed("legal_interest", d) for d in days] == [False, True, True]
 
 
+def test_a_waiver_from_origin_never_raises_the_days_before_our_start() -> None:
+    """M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start): design
+    §5.2 — a waiver from origin « can only lower amounts », its `pre_cutoff` too. It is no version
+    of its own (rules.claims): a version it reaches claims a day before our start only when it and
+    every waiver reaching it say `from_legal_start`. 4e8e780 read the waiver's own
+    `from_legal_start` when the waiver was the version in force at our start (raising version 1),
+    and a version dated after the waiver's day kept its own (goldens
+    pack-claim-policy-waiver-never-raises-before-start, -lowers-before-start and
+    -keeps-before-start give the figures)."""
+    start, pre_cutoff = date(2026, 3, 1), {"by_claim_policy": True}
+    legal = frozenset({"legal_interest"})
+    day = date(2026, 1, 21)
+    v1 = f.ClaimPolicy(date(2026, 1, 1), legal, "from_servicing_start")
+    raising = f.ClaimPolicy(date(2026, 1, 1), legal, "from_legal_start", "from_origin", 2)
+    assert rules.claims((v1,), start, pre_cutoff, ())("legal_interest", day) is False
+    claimed = rules.claims((v1, raising), start, pre_cutoff, ())
+    assert [claimed("legal_interest", d) for d in (day, start)] == [False, True]
+    # lowering: version 2, dated after the waiver's day, is in force at our start
+    v1 = f.ClaimPolicy(date(2026, 1, 1), legal, "from_legal_start")
+    v2 = f.ClaimPolicy(date(2026, 2, 1), legal, "from_legal_start", version=2)
+    lowering = f.ClaimPolicy(date(2026, 1, 1), legal, "from_servicing_start", "from_origin", 3)
+    assert rules.claims((v1, v2), start, pre_cutoff, ())("legal_interest", day) is True
+    assert rules.claims((v1, v2, lowering), start, pre_cutoff, ())("legal_interest", day) is False
+    keeping = replace(lowering, pre_cutoff="from_legal_start")
+    assert rules.claims((v1, v2, keeping), start, pre_cutoff, ())("legal_interest", day) is True
+    # the file's waiver lowers the mandate's version in force at our start (a broader scope's)
+    mandate = f.ClaimPolicy(date(2026, 1, 1), legal, "from_legal_start", version=7, scope="mandate")
+    own = f.ClaimPolicy(date(2026, 4, 1), legal, "from_legal_start")
+    own_waiver = f.ClaimPolicy(date(2026, 4, 1), legal, "from_servicing_start", "from_origin", 2)
+    assert rules.claims((mandate, own), start, pre_cutoff, ())("legal_interest", day) is True
+    claimed = rules.claims((mandate, own, own_waiver), start, pre_cutoff, ())
+    assert claimed("legal_interest", day) is False
+    # a portfolio's waiver never lowers the file's own version (a narrower scope's)
+    portfolio = f.ClaimPolicy(date(2026, 1, 1), legal, "from_legal_start", scope="portfolio")
+    portfolio_waiver = replace(lowering, version=2, scope="portfolio")
+    file_own = f.ClaimPolicy(date(2026, 2, 1), legal, "from_legal_start")
+    claimed = rules.claims((portfolio, portfolio_waiver, file_own), start, pre_cutoff, ())
+    assert claimed("legal_interest", day) is True
+
+
+def test_a_waiver_from_origin_is_no_version_of_its_own() -> None:
+    """M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start, at the
+    root): a waiver from origin only lowers the versions it reaches (design §5.2); it is never in
+    force itself, so one claiming more than they do, or dated before every one of them, or alone,
+    claims nothing on its own (public.set_claim_policy refuses the first and never records the
+    others; a golden case or a row written by hand could hold them). 4e8e780 put the waiver in
+    force from its own day."""
+    start, pre_cutoff = date(2026, 1, 1), {"by_claim_policy": True}
+    legal = frozenset({"legal_interest"})
+    v1 = f.ClaimPolicy(date(2026, 3, 1), frozenset())
+    more = f.ClaimPolicy(date(2026, 3, 1), legal, waiver_scope="from_origin", version=2)
+    claimed = rules.claims((v1, more), start, pre_cutoff, ())
+    assert [claimed("legal_interest", d) for d in (date(2026, 3, 1), date(2026, 6, 1))] == [
+        False,
+        False,
+    ]
+    early = f.ClaimPolicy(date(2026, 1, 1), legal, waiver_scope="from_origin", version=2)
+    claimed = rules.claims((replace(v1, claimed=legal), early), start, pre_cutoff, ())
+    assert [claimed("legal_interest", d) for d in (date(2026, 1, 15), date(2026, 3, 1))] == [
+        False,
+        True,
+    ]
+    assert (
+        rules.claims((early,), start, pre_cutoff, ())("legal_interest", date(2026, 2, 1)) is False
+    )
+    # a waiver from a date is a version like any other: prospective, in force from its day
+    from_date = replace(early, effective_from=date(2026, 2, 1), waiver_scope="from_date")
+    claimed = rules.claims((from_date,), start, pre_cutoff, ())
+    assert [claimed("legal_interest", d) for d in (date(2026, 1, 15), date(2026, 2, 1))] == [
+        False,
+        True,
+    ]
+
+
+def test_two_waivers_from_origin_lower_one_version_together() -> None:
+    """M3b-2 review round 8 (new:claim-policy-two-waivers-mutants-survive, mutant P3): every waiver
+    from origin reaching a version lowers it. Within one scope the waivers are nested (each a subset
+    of every earlier version, the command's rule; golden pack-claim-policy-two-waivers); across
+    scopes they are not: the portfolio's waiver keeps legal interest, the file's keeps late-payment
+    penalties, and the mandate's version, which both reach, claims neither (P3, each waiver applied
+    to the version's own components, kept the last one's: late-payment penalties on 2026-01-15)."""
+    start, pre_cutoff = date(2026, 1, 1), {"by_claim_policy": True}
+    li, lp = "legal_interest", "late_penalty"
+    policies = (
+        f.ClaimPolicy(date(2026, 1, 1), frozenset({li, lp}), scope="mandate"),
+        f.ClaimPolicy(date(2026, 2, 1), frozenset({li, lp}), scope="portfolio"),
+        f.ClaimPolicy(
+            date(2026, 2, 1),
+            frozenset({li}),
+            waiver_scope="from_origin",
+            version=2,
+            scope="portfolio",
+        ),
+        f.ClaimPolicy(date(2026, 3, 1), frozenset({lp}), scope="account"),
+        f.ClaimPolicy(
+            date(2026, 3, 1),
+            frozenset({lp}),
+            waiver_scope="from_origin",
+            version=2,
+            scope="account",
+        ),
+    )
+    days = (date(2026, 1, 15), date(2026, 2, 15), date(2026, 3, 15))
+    for order in (policies, policies[::-1]):
+        claimed = rules.claims(order, start, pre_cutoff, ())
+        assert [(claimed(li, d), claimed(lp, d)) for d in days] == [
+            (False, False),
+            (False, False),
+            (False, True),
+        ]
+
+
 def test_two_claim_policy_versions_of_one_scope_and_number_are_refused() -> None:
     """M3b-2 review round 7: a waiver from origin reaches the versions with a lower number in its
     scope, so one scope's numbers must be distinct, as claim_policy_version_uq makes them; two

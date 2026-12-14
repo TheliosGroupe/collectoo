@@ -348,13 +348,19 @@ def waived_by(version: ClaimPolicy, waiver: ClaimPolicy) -> bool:
     from its scope's first version, so a version 2 dated after version 1 sorts after the waiver
     (M3b-2 review round 7) — and every version of a broader scope the file reads (the loader keeps
     those strictly before the file's scope's first day: the file's days they govern are « from
-    origin » too). Never a version recorded after it (a higher number, whatever its day), nor a
-    narrower scope's, which wins from its first day."""
+    origin » too), whatever its number and WHENEVER IT WAS RECORDED: nothing here knows when a
+    broader scope's version was recorded, so one recorded after the waiver is lowered too, which
+    claims less (M3b-2 review round 8; founder question 6). Never a version of its own scope
+    recorded after it (a higher number, whatever its day), nor a narrower scope's, which wins from
+    its first day."""
     if waiver.waiver_scope != "from_origin":
         return False
     if version.scope == waiver.scope:
         return version.version < waiver.version
     return CLAIM_POLICY_SCOPES.index(version.scope) < CLAIM_POLICY_SCOPES.index(waiver.scope)
+
+
+LEGAL_START = "from_legal_start"
 
 
 def claims(
@@ -363,12 +369,27 @@ def claims(
     pre_cutoff: Mapping[str, Any] | None,
     seller_included: Sequence[str],
 ) -> Callable[[str, date], bool]:
-    versions = sorted(policies, key=lambda p: (p.effective_from, p.version))
-    sets = [set(p.claimed) for p in versions]
-    for waiver in versions:
-        for i, p in enumerate(versions):
-            if waived_by(p, waiver):
-                sets[i] &= set(waiver.claimed)  # a waiver from origin only lowers
+    """Whether the claim policy claims `component` on `day` (design §5.2, §8.5). The version in
+    force on a day is the one from the latest day on or before it (of two from one day, the higher
+    number); a day before our servicing start reads the version in force AT that start, claimed
+    only when it says `from_legal_start` and the pack declares `pre_cutoff` (with its seller skip).
+
+    A waiver from origin is no version of its own (M3b-2 review round 8): it is never in force, so
+    it never raises a day, and it lowers every version it reaches (`waived_by`) — a component stays
+    only when every such waiver still claims it, and the days before our start stay only when
+    every such waiver says `from_legal_start` too. A waiver from a date is a version like any
+    other (prospective)."""
+    waivers = [p for p in policies if p.waiver_scope == "from_origin"]
+    versions = sorted(
+        (p for p in policies if p.waiver_scope != "from_origin"),
+        key=lambda p: (p.effective_from, p.version),
+    )
+    sets: list[frozenset[str]] = []
+    legal_start: list[bool] = []
+    for p in versions:
+        reaching = [w for w in waivers if waived_by(p, w)]
+        sets.append(p.claimed.intersection(*(w.claimed for w in reaching)))
+        legal_start.append(all(x.pre_cutoff == LEGAL_START for x in (p, *reaching)))
     starts = [p.effective_from for p in versions]
 
     def at(day: date) -> int | None:
@@ -381,7 +402,7 @@ def claims(
     def claimed(component: str, day: date) -> bool:
         if day < servicing_start:
             i = at(servicing_start)
-            if i is None or pre_cutoff is None or versions[i].pre_cutoff != "from_legal_start":
+            if i is None or pre_cutoff is None or not legal_start[i]:
                 return False
             if pre_cutoff.get("skip_if_seller_included") and component in seller_included:
                 return False

@@ -65,15 +65,17 @@ export type CalcCard = {
 const labels = (components: string[]) => components.map((c) => componentLabel(c).toLowerCase()).join(", ");
 
 /** « Accessoires réclamés … » of one claim-policy version, as it applies (claimPolicyInForce): what it claims once the
- * waivers from origin are applied, and what they removed from it (review round 7). */
+ * waivers from origin are applied, and what they removed from it (review round 7) — its days before our start included
+ * (review round 8). A waiver from origin is no version of its own, so it is never the one shown (review round 8). */
 function policyWords(p: AppliedClaimPolicy): string {
   const claimed = labels(p.claimed_components) || "aucun";
   const before = p.pre_cutoff === "from_legal_start" ? " ; avant la reprise, depuis leur point de départ légal" : "";
-  const waiver = p.waiver_scope === "from_origin" ? ", renonciation depuis l'origine" : "";
-  const clause = p.mandate_clause_ref ? ` (mandat, ${p.mandate_clause_ref}${waiver})` : "";
+  const clause = p.mandate_clause_ref ? ` (mandat, ${p.mandate_clause_ref})` : "";
   const refs = p.waiver_clause_refs.length > 0 ? `, mandat, ${p.waiver_clause_refs.join(", ")}` : "";
   const waived = p.waived.length > 0 ? ` ; non réclamés depuis l'origine (renonciation${refs}) : ${labels(p.waived)}` : "";
-  return `${claimed}${before}${clause}${waived}`;
+  const waivedBefore =
+    p.waived_before_start && p.claimed_components.length > 0 ? ` ; avant la reprise, non réclamés depuis l'origine (renonciation${refs})` : "";
+  return `${claimed}${before}${clause}${waived}${waivedBefore}`;
 }
 
 const STATE_LABEL: Record<string, string> = { to_validate: "à valider", validated: "validé, non activé", active: "activé" };
@@ -264,11 +266,11 @@ export function CalcCards({ card }: { card: CalcCard }) {
               Accessoires réclamés depuis le {frDate(policy.current.effective_from)} : {policyWords(policy.current)}.
             </li>
           )}
-          {policy.next !== null ? (
-            <li data-testid="calc-policy-next">
-              À partir du {frDate(policy.next.effective_from)} : {policyWords(policy.next)}.
+          {policy.upcoming.map((next) => (
+            <li data-testid="calc-policy-next" key={`${next.scope}-${next.version}`}>
+              À partir du {frDate(next.effective_from)} : {policyWords(next)}.
             </li>
-          ) : null}
+          ))}
           {card.contract_terms.length === 0 ? (
             <li>Conditions du contrat : aucune enregistrée.</li>
           ) : (

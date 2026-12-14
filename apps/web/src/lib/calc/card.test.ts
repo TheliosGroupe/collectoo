@@ -406,16 +406,22 @@ describe("« Conditions »", () => {
       scope,
     });
     // review round 7: a version as it applies, no waiver from origin reaching it (nothing removed)
-    const applied = (p: ClaimPolicyVersion) => ({ ...p, waived: [], waiver_clause_refs: [] });
+    const applied = (p: ClaimPolicyVersion) => ({ ...p, waived: [], waived_before_start: false, waiver_clause_refs: [] });
     const v1 = v(1, "2026-01-01", ["late_penalty", "b2b_flat_indemnity"]);
     const v2 = v(2, "2026-12-02", []);
-    expect(claimPolicyInForce([v2, v1], "2026-12-01")).toEqual({ current: applied(v1), next: applied(v2) });
-    expect(claimPolicyInForce([v2, v1], "2026-12-02")).toEqual({ current: applied(v2), next: null });
+    expect(claimPolicyInForce([v2, v1], "2026-12-01")).toEqual({ current: applied(v1), upcoming: [applied(v2)] });
+    expect(claimPolicyInForce([v2, v1], "2026-12-02")).toEqual({ current: applied(v2), upcoming: [] });
     // a file's own policy from its first version; the portfolio's before it
     const own = v(1, "2026-06-01", ["late_penalty"], "account");
-    expect(claimPolicyInForce([v1, own], "2026-05-31")).toEqual({ current: applied(v1), next: applied(own) });
+    expect(claimPolicyInForce([v1, own], "2026-05-31")).toEqual({ current: applied(v1), upcoming: [applied(own)] });
     expect(claimPolicyInForce([v1, own], "2026-12-01").current).toEqual(applied(own));
-    expect(claimPolicyInForce([], "2026-12-01")).toEqual({ current: null, next: null });
+    expect(claimPolicyInForce([], "2026-12-01")).toEqual({ current: null, upcoming: [] });
+    // review round 8: every scheduled version, in the order they take over (4e8e780 gave the first one only, so « À
+    // partir du 01/03/2027 : aucun » hid version 1's legal interest from 01/06/2027)
+    const later = v(1, "2027-06-01", ["legal_interest"], "mandate");
+    const sooner = v(2, "2027-03-01", [], "mandate");
+    expect(claimPolicyInForce([later, sooner], "2027-01-15")).toEqual({ current: null, upcoming: [applied(sooner), applied(later)] });
+    expect(claimPolicyInForce([later, sooner], "2027-07-01")).toEqual({ current: applied(later), upcoming: [] });
   });
 
   // review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions): public.set_claim_policy
@@ -439,13 +445,22 @@ describe("« Conditions »", () => {
     const waiver = v(3, "2026-01-01", ["late_penalty"], "art. 8", "from_origin");
     const again = v(4, "2027-06-01", both, "art. 4.4");
     const rows = [again, v2, waiver, v1]; // the card's order
+    const lowered = (p: ClaimPolicyVersion) => ({
+      ...p,
+      claimed_components: ["late_penalty"],
+      waived: ["legal_interest"],
+      waived_before_start: false,
+      waiver_clause_refs: ["art. 8"],
+    });
+    // review round 8: the waiver is no version of its own; before version 2 starts, version 1 is in force, lowered
+    // (65ae754 to 4e8e780: the waiver itself, « aucun (mandat, art. 8, renonciation depuis l'origine) »)
     expect(claimPolicyInForce(rows, "2026-03-01")).toEqual({
-      current: { ...waiver, waived: [], waiver_clause_refs: [] },
-      next: { ...v2, claimed_components: ["late_penalty"], waived: ["legal_interest"], waiver_clause_refs: ["art. 8"] },
+      current: lowered(v1),
+      upcoming: [lowered(v2), { ...again, waived: [], waived_before_start: false, waiver_clause_refs: [] }],
     });
     expect(claimPolicyInForce(rows, "2026-12-14")).toEqual({
-      current: { ...v2, claimed_components: ["late_penalty"], waived: ["legal_interest"], waiver_clause_refs: ["art. 8"] },
-      next: { ...again, waived: [], waiver_clause_refs: [] },
+      current: lowered(v2),
+      upcoming: [{ ...again, waived: [], waived_before_start: false, waiver_clause_refs: [] }],
     });
     // a later waiver keeping legal interest removes only what it no longer claims (mutant V3: everything)
     const keeps = v(3, "2026-01-01", ["legal_interest"], "art. 8", "from_origin");
@@ -453,8 +468,188 @@ describe("« Conditions »", () => {
       ...v2,
       claimed_components: ["legal_interest"],
       waived: ["late_penalty"],
+      waived_before_start: false,
       waiver_clause_refs: ["art. 8"],
     });
+  });
+
+  // review round 8 (new:claim-policy-two-waivers-mutants-survive): two waivers from origin reaching one version, as
+  // public.set_claim_policy records them (each a subset of every earlier version, waivers included). Version 2 claims
+  // what every waiver reaching it still claims (mutant M2, `some` for `every`: legal interest kept, which waiver 3 still
+  // claims); its clauses are those of the waivers that removed something (mutant M3: waiver 3's « art. 8 » too, which
+  // kept legal interest), each once (mutant M4: « art. 8, art. 8 »).
+  it("lowers a version by every waiver from origin reaching it, and cites those that removed something (review round 8)", () => {
+    const v = (version: number, effective_from: string, claimed: string[], clause: string, waiver: string | null = null) =>
+      ({
+        version,
+        effective_from,
+        claimed_components: claimed,
+        pre_cutoff: "from_servicing_start",
+        waiver_scope: waiver,
+        mandate_clause_ref: clause,
+        scope: "account",
+      }) as ClaimPolicyVersion;
+    // probe P-e: waiver art. 8 keeps legal interest, waiver art. 9 removes it
+    const pe = [
+      v(2, "2026-05-01", ["legal_interest"], "art. 4.3"),
+      v(4, "2026-01-01", [], "art. 9", "from_origin"),
+      v(3, "2026-01-01", ["legal_interest"], "art. 8", "from_origin"),
+      v(1, "2026-01-01", ["legal_interest"], "art. 4.2"),
+    ];
+    const current = claimPolicyInForce(pe, "2026-12-14").current;
+    expect(current?.version).toBe(2);
+    expect(current?.claimed_components).toEqual([]);
+    expect(current?.waived).toEqual(["legal_interest"]);
+    expect(current?.waiver_clause_refs).toEqual(["art. 9"]);
+    const pack: FormPack = {
+      code: "b2c_invoice.consumer_b2c",
+      limitation: [],
+      servicing_start: "2026-01-01",
+      claim_policy: pe,
+      pre_cutoff: { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true },
+      seller_included: [],
+    };
+    expect(claimRuns("legal_interest", "2026-01-21", pack)).toEqual([{ from: "2026-01-21", to: null, why: "mandate" }]);
+    // probe P-f: two waivers under one clause, each removing one component
+    const pf = [
+      v(2, "2026-05-01", ["legal_interest", "late_penalty"], "art. 4.3"),
+      v(4, "2026-01-01", [], "art. 8", "from_origin"),
+      v(3, "2026-01-01", ["legal_interest"], "art. 8", "from_origin"),
+      v(1, "2026-01-01", ["legal_interest", "late_penalty"], "art. 4.2"),
+    ];
+    expect(claimPolicyInForce(pf, "2026-12-14").current?.waiver_clause_refs).toEqual(["art. 8"]);
+    expect(claimPolicyInForce(pf, "2026-12-14").current?.waived).toEqual(["legal_interest", "late_penalty"]);
+    // across scopes the waivers are not nested: the portfolio's keeps legal interest, the file's late-payment
+    // penalties; the mandate's version, which both reach, claims neither, citing both
+    const scoped = (scope: string, version: number, day: string, claimed: string[], clause: string, waiver: string | null = null) =>
+      ({ ...v(version, day, claimed, clause, waiver), scope }) as ClaimPolicyVersion;
+    const across = [
+      scoped("account", 2, "2026-03-01", ["late_penalty"], "art. 12", "from_origin"),
+      scoped("account", 1, "2026-03-01", ["late_penalty"], "art. 11"),
+      scoped("portfolio", 2, "2026-02-01", ["legal_interest"], "art. 10", "from_origin"),
+      scoped("portfolio", 1, "2026-02-01", ["legal_interest", "late_penalty"], "art. 5"),
+      scoped("mandate", 1, "2026-01-01", ["legal_interest", "late_penalty"], "art. 4"),
+    ];
+    const mandate = claimPolicyInForce(across, "2026-01-15").current;
+    expect([mandate?.scope, mandate?.claimed_components, mandate?.waiver_clause_refs]).toEqual(["mandate", [], ["art. 10", "art. 12"]]);
+  });
+
+  // review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start): a waiver from origin only lowers, its
+  // `pre_cutoff` too: a version it reaches keeps its days before our start only when the waiver says
+  // `from_legal_start` as well; the waiver's own `from_legal_start` never gives a version days it did not claim.
+  it("reads a waiver's pre-cut-off only as lowering (review round 8)", () => {
+    const v = (version: number, effective_from: string, pre: string, clause: string, waiver: string | null = null) =>
+      ({
+        version,
+        effective_from,
+        claimed_components: ["legal_interest"],
+        pre_cutoff: pre,
+        waiver_scope: waiver,
+        mandate_clause_ref: clause,
+        scope: "account",
+      }) as ClaimPolicyVersion;
+    const pack = (rows: ClaimPolicyVersion[]): FormPack => ({
+      code: "b2c_invoice.consumer_b2c",
+      limitation: [],
+      servicing_start: "2026-03-01",
+      claim_policy: rows,
+      pre_cutoff: { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true },
+      seller_included: [],
+    });
+    // probe P-a: version 1 from our start only, the waiver « from_legal_start »: never raised (4e8e780:
+    // [{2026-01-21, claimed}])
+    const raising = [v(2, "2026-01-01", "from_legal_start", "art. 8", "from_origin"), v(1, "2026-01-01", "from_servicing_start", "art. 4.2")];
+    const fromStart = [
+      { from: "2026-01-21", to: "2026-03-01", why: "before_start" },
+      { from: "2026-03-01", to: null, why: "claimed" },
+    ];
+    expect(claimRuns("legal_interest", "2026-01-21", pack(raising))).toEqual(fromStart);
+    expect(claimPolicyInForce(raising, "2026-03-01").current).toEqual({
+      ...raising[1],
+      waived: [],
+      waived_before_start: false,
+      waiver_clause_refs: [],
+    });
+    // lowering: version 2, in force at our start, « from_legal_start », lowered by the waiver's « from_servicing_start »
+    const lowering = [
+      v(2, "2026-02-01", "from_legal_start", "art. 4.3"),
+      v(3, "2026-01-01", "from_servicing_start", "art. 8", "from_origin"),
+      v(1, "2026-01-01", "from_legal_start", "art. 4.2"),
+    ];
+    expect(claimRuns("legal_interest", "2026-01-21", pack(lowering))).toEqual(fromStart);
+    expect(claimPolicyInForce(lowering, "2026-03-01").current).toEqual({
+      ...lowering[0],
+      pre_cutoff: "from_servicing_start",
+      waived: [],
+      waived_before_start: true,
+      waiver_clause_refs: ["art. 8"],
+    });
+    // every one « from_legal_start »: the days before our start stay counted
+    const keeping = lowering.map((p) => ({ ...p, pre_cutoff: "from_legal_start" }));
+    expect(claimRuns("legal_interest", "2026-01-21", pack(keeping))).toEqual([{ from: "2026-01-21", to: null, why: "claimed" }]);
+    expect(claimPolicyInForce(keeping, "2026-03-01").current?.waiver_clause_refs).toEqual([]);
+  });
+
+  // review round 8: a waiver from origin never makes the form count a day the engine would not count without it — any
+  // chain of scopes, any days, components and pre-cut-off choices, the waiver as public.set_claim_policy records it or
+  // any other (a seeded search; the engine's own property is test_engine_properties' « never raises any day »)
+  it("never counts a day more once a waiver from origin is added (review round 8)", () => {
+    let seed = 20261214;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const day = (offset: number) => {
+      const d = new Date(Date.UTC(2026, 0, 1 + offset));
+      return d.toISOString().slice(0, 10);
+    };
+    const comps = ["legal_interest", "late_penalty"];
+    const pres = ["from_servicing_start", "from_legal_start"];
+    const pick = () => comps.filter(() => rand(2) === 0);
+    const counted = (rows: ClaimPolicyVersion[], start: string) =>
+      claimRuns("legal_interest", day(-20), {
+        code: "b2c_invoice.consumer_b2c",
+        limitation: [],
+        servicing_start: start,
+        claim_policy: rows,
+        pre_cutoff: { by_claim_policy: true, base: "cutoff_principal", skip_if_seller_included: true },
+        seller_included: [],
+      }).filter((r) => r.why === "claimed");
+    const covered = (runs: { from: string; to: string | null }[], d: string) => runs.some((r) => r.from <= d && (r.to === null || d < r.to));
+    for (let n = 0; n < 400; n += 1) {
+      const rows: ClaimPolicyVersion[] = [];
+      for (const scope of ["mandate", "portfolio", "account"]) {
+        const count = rand(4);
+        for (let k = 1; k <= count; k += 1) {
+          rows.push({
+            version: k,
+            effective_from: day(rand(200)),
+            claimed_components: pick(),
+            pre_cutoff: pres[rand(2)],
+            waiver_scope: rand(4) === 0 ? "from_date" : null,
+            mandate_clause_ref: `art. ${k}`,
+            scope,
+          });
+        }
+      }
+      const scope = ["mandate", "portfolio", "account"][rand(3)];
+      const mine = rows.filter((r) => r.scope === scope);
+      const waiver: ClaimPolicyVersion = {
+        version: Math.max(0, ...mine.map((r) => r.version)) + 1,
+        effective_from: mine.length > 0 && rand(2) === 0 ? mine.map((r) => r.effective_from).sort()[0] : day(rand(220) - 20),
+        claimed_components: pick(),
+        pre_cutoff: pres[rand(2)],
+        waiver_scope: "from_origin",
+        mandate_clause_ref: "art. 99",
+        scope,
+      };
+      const start = day(rand(230) - 10);
+      const without = counted(rows, start);
+      const withIt = counted([...rows, waiver], start);
+      for (let d = -20; d < 260; d += 1) {
+        if (covered(withIt, day(d))) expect(covered(without, day(d)), JSON.stringify({ rows, waiver, start, d })).toBe(true);
+      }
+    }
   });
 
   // review round 5 (new:claim-policy-chain-same-day-scope-mutant-survives, mutant A14): the version number is per scope
@@ -475,11 +670,12 @@ describe("« Conditions »", () => {
     const mandate1 = v(1, "2026-01-01", ["legal_interest"], "mandate");
     const mandate2 = v(2, "2026-03-01", [], "mandate");
     expect(claimPolicyChain([mandate2, own, mandate1])).toEqual([mandate1, own]);
-    const applied = (p: ClaimPolicyVersion) => ({ ...p, waived: [], waiver_clause_refs: [] }); // no waiver (review round 7)
-    expect(claimPolicyInForce([mandate2, own, mandate1], "2026-03-01")).toEqual({ current: applied(own), next: null });
+    // no waiver (review round 7); every scheduled version (review round 8)
+    const applied = (p: ClaimPolicyVersion) => ({ ...p, waived: [], waived_before_start: false, waiver_clause_refs: [] });
+    expect(claimPolicyInForce([mandate2, own, mandate1], "2026-03-01")).toEqual({ current: applied(own), upcoming: [] });
     expect(claimPolicyInForce([mandate2, own, mandate1], "2026-02-28")).toEqual({
       current: applied(mandate1),
-      next: applied(own),
+      upcoming: [applied(own)],
     });
     // the notice effect reads the same chain: the file's own version claims legal interest from our start on
     const pack: FormPack = {
@@ -918,6 +1114,12 @@ describe("M3b-2 review round 1: what the card and the form say on an invoice pac
       // new:claim-runs-waiver-keeping-the-component-mutant-survives)
       "pack-claim-policy-waiver-dated-as-the-command",
       "pack-claim-policy-waiver-keeps-legal-interest",
+      // review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start,
+      // new:claim-policy-two-waivers-mutants-survive)
+      "pack-claim-policy-waiver-never-raises-before-start",
+      "pack-claim-policy-waiver-lowers-before-start",
+      "pack-claim-policy-waiver-keeps-before-start",
+      "pack-claim-policy-two-waivers",
     ]);
     for (const c of NOTICE_CASES) {
       // the form's counted runs, through the case's as_of (the engine's `through`, exclusive)
@@ -973,6 +1175,16 @@ describe("M3b-2 review round 1: what the card and the form say on an invoice pac
       "pack-claim-policy-waiver-dated-as-the-command":
         "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
       "pack-claim-policy-waiver-keeps-legal-interest": fromNext,
+      // review round 8: a waiver from origin's « from_legal_start » never gives version 1 the days before our start
+      // (4e8e780: « à partir du lendemain de la réception »); its « from_servicing_start » takes them from version 2, in
+      // force at our start (4e8e780 the same); every one « from_legal_start » keeps them
+      "pack-claim-policy-waiver-never-raises-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "pack-claim-policy-waiver-lowers-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "pack-claim-policy-waiver-keeps-before-start": fromNext,
+      // two waivers reaching version 2: it keeps only what both still claim (mutant M2: « non réclamés selon le mandat
+      // du 21/01/2026 au 31/01/2026 ; comptés à partir du 01/02/2026 »)
+      "pack-claim-policy-two-waivers":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
     };
     for (const c of NOTICE_CASES) expect(eventEffect("formal_notice", c.receipt, {}, formPack(c)), c.case).toBe(words[c.case]);
   });
@@ -993,7 +1205,14 @@ describe("M3b-2 review round 1: what the card and the form say on an invoice pac
     servicing_start: string;
     receipt: string;
     as_of: string;
-    rows: { scope: string; version: number; effective_from: string; claimed_components: string[]; waiver_scope?: string }[];
+    rows: {
+      scope: string;
+      version: number;
+      effective_from: string;
+      claimed_components: string[];
+      waiver_scope?: string;
+      pre_cutoff?: string;
+    }[];
     chain: [string, number][];
     in_force: [string, string, number, string[]][];
     counted: [string, string][];
@@ -1002,7 +1221,7 @@ describe("M3b-2 review round 1: what the card and the form say on an invoice pac
   const chainRows = (c: ChainCase): ClaimPolicyVersion[] =>
     c.rows.map((r) => ({
       ...r,
-      pre_cutoff: "from_servicing_start",
+      pre_cutoff: r.pre_cutoff ?? "from_servicing_start", // review round 8: a row may say « from_legal_start »
       waiver_scope: r.waiver_scope ?? null,
       mandate_clause_ref: "art. 4.2",
     }));
@@ -1024,6 +1243,14 @@ describe("M3b-2 review round 1: what the card and the form say on an invoice pac
       "waiver-reaches-the-mandate",
       "portfolio-waiver-spares-the-file",
       "versions-scheduled-out-of-order",
+      // review round 8
+      "mandate-versions-scheduled-out-of-order",
+      "mandate-waiver-then-an-earlier-dated-version",
+      "waiver-from-a-date",
+      "waiver-never-raises-before-start",
+      "waiver-lowers-the-mandate-before-start",
+      "two-waivers-across-scopes",
+      "broader-version-recorded-after-the-waiver",
     ]);
     const key = (v: ClaimPolicyVersion | null) => (v === null ? null : [v.scope, v.version]);
     const cardOrder = (a: { effective_from: string; version: number }, b: { effective_from: string; version: number }) =>
@@ -1064,6 +1291,19 @@ describe("M3b-2 review round 1: what the card and the form say on an invoice pac
       // mutant V1: « comptés du 21/01/2026 au 14/03/2026 ; non réclamés selon le mandat du 15/03/2026 au 31/03/2026 ;
       // comptés à partir du 01/04/2026 »
       "versions-scheduled-out-of-order": fromNext,
+      // review round 8: versions read by their days (the client's page too: accessories.test.ts)
+      "mandate-versions-scheduled-out-of-order": `${head} non réclamés selon le mandat du 21/01/2027 au 31/05/2027 ; comptés à partir du 01/06/2027. Recalcul automatique.`,
+      "mandate-waiver-then-an-earlier-dated-version": `${head} non réclamés selon le mandat du 11/12/2026 au 19/12/2026 ; comptés du 20/12/2026 au 31/12/2026 ; non réclamés selon le mandat à partir du 01/01/2027. Recalcul automatique.`,
+      // a waiver from a date is prospective (mutant LD3 in the loader: nothing counted)
+      "waiver-from-a-date": `${head} comptés du 21/03/2026 au 31/05/2026 ; non réclamés selon le mandat à partir du 01/06/2026. Recalcul automatique.`,
+      // a waiver's « from_legal_start » never raises; its « from_servicing_start » lowers the mandate's version at our start
+      "waiver-never-raises-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "waiver-lowers-the-mandate-before-start": `${head} non comptés du 21/01/2026 au 28/02/2026, avant la date de reprise (le mandat ne les réclame pas avant elle) ; comptés à partir du 01/03/2026. Recalcul automatique.`,
+      "two-waivers-across-scopes":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
+      // the file's waiver lowers the mandate's version whenever it was recorded (founder question 6)
+      "broader-version-recorded-after-the-waiver":
+        "Intérêts au taux légal non réclamés selon le mandat : la mise en demeure est enregistrée, rien n'est calculé.",
     };
     for (const c of CHAIN_CASES) expect(eventEffect("formal_notice", c.receipt, {}, chainPack(c)), c.case).toBe(words[c.case]);
   });

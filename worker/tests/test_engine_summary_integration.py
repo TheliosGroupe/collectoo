@@ -1167,13 +1167,14 @@ def test_the_loader_chooses_the_claim_policy_scopes_as_the_form_s_fixture_says(
             conn.execute(
                 """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
                      claimed_components, pre_cutoff, waiver_scope, mandate_clause_ref, evidence_document_id, reason)
-                   values (%s, %s, %s, %s, %s, %s, 'from_servicing_start', %s, 'art. 4.2', %s, 'portées (test)')""",
+                   values (%s, %s, %s, %s, %s, %s, %s, %s, 'art. 4.2', %s, 'portées (test)')""",
                 (
                     mandate,
                     *scope[r["scope"]],
                     r["version"],
                     r["effective_from"],
                     r["claimed_components"],
+                    r.get("pre_cutoff", "from_servicing_start"),
                     r.get("waiver_scope"),
                     doc,
                 ),
@@ -1184,6 +1185,10 @@ def test_the_loader_chooses_the_claim_policy_scopes_as_the_form_s_fixture_says(
     shape = ("scope", "version", "effective_from", "claimed_components", "waiver_scope")
     assert [tuple(p[k] for k in shape) for p in card["claim_policy"]] == [
         tuple(r.get(k) for k in shape) for r in case["rows"]
+    ]
+    # review round 8: a row may say `from_legal_start` (a waiver's never raises, rules.claims)
+    assert [p["pre_cutoff"] for p in card["claim_policy"]] == [
+        r.get("pre_cutoff", "from_servicing_start") for r in case["rows"]
     ]
     loaded = _load_one(f["id"])
     assert loaded.blocked == () and loaded.facts is not None
@@ -1215,9 +1220,11 @@ def test_the_loader_chooses_the_claim_policy_scopes_as_the_form_s_fixture_says(
                 counted.append([day.isoformat(), (day + timedelta(days=1)).isoformat()])
         day += timedelta(days=1)
     assert counted == case["counted"]
-    # each loaded version with its row's scope and waiver (review round 7)
-    assert [(p.scope, p.waiver_scope) for p in chain] == [
-        (r["scope"], r.get("waiver_scope")) for r, _ in got
+    # each loaded version with its row's scope and waiver (review round 7), a waiver from a date
+    # never loaded as one from origin (review round 8, mutant LD3), its `pre_cutoff` as recorded
+    assert [(p.scope, p.waiver_scope, p.pre_cutoff) for p in chain] == [
+        (r["scope"], r.get("waiver_scope"), r.get("pre_cutoff", "from_servicing_start"))
+        for r, _ in got
     ]
 
 
@@ -1314,6 +1321,109 @@ def test_a_waiver_from_origin_recorded_through_its_command_lowers_a_version_date
         (2, date(2026, 5, 1), ["legal_interest"], None, "account"),
         (3, date(2026, 1, 1), [], "from_origin", "account"),
     ]
+
+
+#: Review round 8: the golden cases of a waiver from origin's `pre_cutoff`, by (the file's versions'
+#: `pre_cutoff`, the waiver's): it never raises, it lowers, it keeps.
+WAIVER_PRE_CUTOFF = {
+    "never-raises": (("from_servicing_start",), "from_legal_start", 48_749),
+    "lowers": (("from_legal_start", "from_legal_start"), "from_servicing_start", 48_749),
+    "keeps": (("from_legal_start", "from_legal_start"), "from_legal_start", 48_884),
+}
+
+
+@pytest.mark.parametrize("shape", sorted(WAIVER_PRE_CUTOFF))
+def test_a_waiver_from_origin_recorded_through_its_command_never_raises_the_days_before_our_start(
+    shape: str,
+) -> None:
+    """M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start): the
+    verifier's file through the database — our start 2026-03-01, an invoice of 480,00 € due
+    2026-01-10, a notice received 2026-01-20 through its command; the file's versions (fixture rows:
+    the command makes a version prospective) from 2026-01-01 and, for two shapes, 2026-02-01, all
+    claiming legal interest; then a waiver from origin still claiming it, recorded through
+    public.set_claim_policy, which dates it from the file's first version and accepts any
+    `pre_cutoff`. A waiver only lowers (design §5.2):
+    - « never-raises »: version 1 from our start only, the waiver `from_legal_start`: 487,49 €, as
+      without the waiver (4e8e780: 488,84 €, the days from 2026-01-21 counted:
+      48000 x 262/10000 x 161/365 = 1 012 368/1 825 = 554,72… → 5,55 instead of 48000 x 262/10000 x
+      122/365 = 767 136/1 825 = 420,34… → 4,20);
+    - « lowers »: both versions `from_legal_start`, the waiver `from_servicing_start`: version 2, in
+      force at our start, loses its days before it, 487,49 € (4e8e780: 488,84 €);
+    - « keeps »: every one `from_legal_start`: 488,84 €.
+    Each equals its golden case (pack-claim-policy-waiver-<shape>-before-start) to the cent."""
+    versions, waiver_pre, total = WAIVER_PRE_CUTOFF[shape]
+    tenant = bank_tenant()
+    mandate, doc = _mandate(tenant)
+    f = _file(
+        tenant,
+        f"E-480-{uuid.uuid4().hex[:6]}",
+        date(2026, 3, 1),
+        [("FAC-R", 48_000, date(2026, 1, 5), date(2026, 1, 10))],
+        claim_type="b2c_invoice",
+        regime="consumer_b2c",
+    )
+    with psycopg.connect(DB) as conn, conn.transaction():
+        for version, pre in enumerate(versions, start=1):
+            conn.execute(
+                """insert into public.claim_policy (mandate_id, portfolio_id, account_id, version, effective_from,
+                     claimed_components, pre_cutoff, mandate_clause_ref, evidence_document_id, reason)
+                   values (%s, %s, %s, %s, %s, array['legal_interest'], %s, 'art. 4.2', %s, 'le dossier (test)')""",
+                (mandate, tenant["portfolio"], f["id"], version, date(2026, version, 1), pre, doc),
+            )
+    ops(
+        tenant,
+        "select public.record_account_event(%s, %s, 'formal_notice', %s, %s, %s, null, null)",
+        str(uuid.uuid4()),
+        f["id"],
+        date(2026, 1, 20),
+        json.dumps({"sent_on": "2026-01-17", "received_on": "2026-01-20", "method": "lrar"}),
+        evidence(tenant, f["id"]),
+    )
+    admin = _servicer_admin(tenant)
+    with psycopg.connect(DB) as conn, conn.transaction():
+        as_user(conn, admin, "aal2")
+        conn.execute(
+            "select public.set_claim_policy(%s, %s, %s, %s, null, %s, %s, 'from_origin', null, 'art. 8', %s,"
+            " %s, 'renonciation (test)')",
+            (
+                str(uuid.uuid4()),
+                mandate,
+                tenant["portfolio"],
+                f["id"],
+                ["legal_interest"],
+                waiver_pre,
+                doc,
+                len(versions),
+            ),
+        )
+    as_of = date(2026, 9, 30)
+    with psycopg.connect(DB) as conn:
+        loaded = engine_db.load(conn, [f["id"]], as_of=as_of)[f["id"]]
+        book = engine_db.book(conn)
+    assert loaded.blocked == () and loaded.facts is not None
+    waiver = max(loaded.facts.claim_policies, key=lambda p: p.version)
+    assert (waiver.waiver_scope, waiver.effective_from, waiver.pre_cutoff) == (
+        "from_origin",
+        date(2026, 1, 1),
+        waiver_pre,
+    )
+    result = replay(loaded.facts, loaded.packs, book, through=as_of)
+    assert result.totals()["total"] == total
+    (notice,) = loaded.facts.events
+    path = Path(__file__).parent / "golden" / "b2c_invoice"
+    path /= f"pack-claim-policy-waiver-{shape}-before-start.yaml"
+    text = path.read_text(encoding="utf-8")
+    item = yaml.safe_load(text)["inputs"]["items"][0]["id"]
+    text = text.replace(item, f["items"]["FAC-R"]).replace(
+        f"id: {_golden_notice_id(text)}", f"id: {notice.id}"
+    )
+    case = harness.parse_case(yaml.safe_load(text), name=path.stem, claim_type="b2c_invoice")
+    assert harness.compare(case, result) == []
+
+
+def _golden_notice_id(text: str) -> str:
+    """The golden case's notice id."""
+    return str(yaml.safe_load(text)["inputs"]["events"][0]["id"])
 
 
 def test_the_loader_reads_no_other_portfolio_s_claim_policy() -> None:

@@ -134,6 +134,11 @@ function item(html: string, testId: string): string | null {
   return m ? decode(m[1]) : null;
 }
 
+/** The texts of every `<li>` `testId`. */
+function allItems(html: string, testId: string): string[] {
+  return [...html.matchAll(new RegExp(`<li[^>]*data-testid="${testId}"[^>]*>(.*?)</li>`, "g"))].map((m) => decode(m[1]));
+}
+
 describe("« Conditions » rendered", () => {
   // review round 7 (new:waiver-from-origin-dated-at-first-version-misses-later-dated-versions): the rows as
   // public.account_calc_card gives them (`effective_from desc, version desc`): the file's version 2 from 2026-05-01, the
@@ -160,11 +165,58 @@ describe("« Conditions » rendered", () => {
       "Accessoires réclamés depuis le 01/05/2026 : aucun (mandat, art. 4.3) ; non réclamés depuis l'origine (renonciation, mandat, art. 8) : intérêts au taux légal.",
     );
     expect(item(html, "calc-policy-next")).toBeNull();
-    // before version 2 starts, the waiver itself is in force, and says what it is
+    // before version 2 starts, version 1 is in force, lowered by the waiver (review round 8: a waiver is no version of
+    // its own; 4e8e780 showed the waiver itself, « aucun (mandat, art. 8, renonciation depuis l'origine) »)
     const before = render({ ...card({}), today: "2026-04-01", claim_policy: rows });
-    expect(item(before, "calc-policy")).toBe("Accessoires réclamés depuis le 01/01/2026 : aucun (mandat, art. 8, renonciation depuis l'origine).");
-    expect(item(before, "calc-policy-next")).toBe(
+    expect(item(before, "calc-policy")).toBe(
+      "Accessoires réclamés depuis le 01/01/2026 : aucun (mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 8) : intérêts au taux légal.",
+    );
+    expect(allItems(before, "calc-policy-next")).toEqual([
       "À partir du 01/05/2026 : aucun (mandat, art. 4.3) ; non réclamés depuis l'origine (renonciation, mandat, art. 8) : intérêts au taux légal.",
+    ]);
+  });
+
+  // review round 8 (new:claim-policy-out-of-order-versions-client-page-vs-engine): every version scheduled after today,
+  // in the order they take over (4e8e780 showed the first one only: « À partir du 01/03/2027 : aucun », version 1's legal
+  // interest from 01/06/2027 unsaid); (new:waiver-from-origin-pre-cutoff-raises-days-before-start) a version whose days
+  // before our start a waiver from origin removed says so, with the waiver's clause.
+  it("lists every scheduled version and what a waiver removed before our start (review round 8)", () => {
+    const row = (version: number, effective_from: string, claimed: string[], clause: string, pre = "from_servicing_start", waiver: string | null = null) => ({
+      version,
+      effective_from,
+      claimed_components: claimed,
+      pre_cutoff: pre,
+      waiver_scope: waiver,
+      mandate_clause_ref: clause,
+      scope: "mandate",
+    });
+    const scheduled = render({ ...card({}), today: "2027-01-15", claim_policy: [row(1, "2027-06-01", ["legal_interest"], "art. 4.2"), row(2, "2027-03-01", [], "art. 4.3")] });
+    expect(item(scheduled, "calc-policy")).toBe(
+      "Accessoires réclamés : aucun mandat ne les liste aujourd'hui (principal et montants du cédant seulement).",
+    );
+    expect(allItems(scheduled, "calc-policy-next")).toEqual([
+      "À partir du 01/03/2027 : aucun (mandat, art. 4.3).",
+      "À partir du 01/06/2027 : intérêts au taux légal (mandat, art. 4.2).",
+    ]);
+    const lowered = render({
+      ...card({}),
+      claim_policy: [
+        row(2, "2026-01-01", ["legal_interest"], "art. 8", "from_servicing_start", "from_origin"),
+        row(1, "2026-01-01", ["legal_interest"], "art. 4.2", "from_legal_start"),
+      ],
+    });
+    expect(item(lowered, "calc-policy")).toBe(
+      "Accessoires réclamés depuis le 01/01/2026 : intérêts au taux légal (mandat, art. 4.2) ; avant la reprise, non réclamés depuis l'origine (renonciation, mandat, art. 8).",
+    );
+    const kept = render({
+      ...card({}),
+      claim_policy: [
+        row(2, "2026-01-01", ["legal_interest"], "art. 8", "from_legal_start", "from_origin"),
+        row(1, "2026-01-01", ["legal_interest"], "art. 4.2", "from_legal_start"),
+      ],
+    });
+    expect(item(kept, "calc-policy")).toBe(
+      "Accessoires réclamés depuis le 01/01/2026 : intérêts au taux légal ; avant la reprise, depuis leur point de départ légal (mandat, art. 4.2).",
     );
   });
 

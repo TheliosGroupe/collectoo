@@ -42,7 +42,7 @@ export function MandateAccessories({
   firstStart: string;
 }) {
   const versions = mandateVersions(policies, mandateId);
-  const { current, next } = policyState(versions, today);
+  const { current, upcoming } = policyState(versions, today);
   return (
     <section className="flex flex-col gap-2 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="mandate-accessories">
       <h3 className="font-medium">Accessoires réclamés</h3>
@@ -57,8 +57,8 @@ export function MandateAccessories({
           Aucun choix en vigueur : seuls le principal et les montants déclarés par le cédant sont réclamés.
         </p>
       )}
-      {next ? (
-        <div data-testid="accessories-next">
+      {upcoming.map((next) => (
+        <div data-testid="accessories-next" key={`${next.version}-${next.effective_from}`}>
           <p className="font-medium">À partir du {frenchDate(next.effective_from)} :</p>
           <ul className="list-disc pl-5">
             {policyInWords(next, labels).map((l) => (
@@ -66,7 +66,7 @@ export function MandateAccessories({
             ))}
           </ul>
         </div>
-      ) : null}
+      ))}
       {isAdmin ? (
         <details className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
           <summary className="cursor-pointer font-medium">Choisir les accessoires réclamés</summary>

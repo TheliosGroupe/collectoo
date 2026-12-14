@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { claimPolicyInForce, type ClaimPolicyVersion } from "./card";
+import chainCases from "./claim-policy-chain.fixture.json";
 import {
   ENGINE_COMPONENTS,
   type ClaimPolicy,
@@ -65,8 +67,118 @@ describe("the mandate's accessories (R124-3 1°)", () => {
     const other = policy({ id: "c", version: 3, portfolio_id: "p" });
     const versions = mandateVersions([v1, v2, other], "m1");
     expect(versions.map((v) => v.id)).toEqual(["b", "a"]);
-    expect(policyState(versions, "2026-11-30")).toEqual({ current: v1, next: v2 });
-    expect(policyState(versions, "2026-12-15")).toEqual({ current: v2, next: null });
+    // review round 8: as it applies (no waiver here: nothing removed), every scheduled version
+    const applied = (p: ClaimPolicy) => ({ ...p, scope: "mandate", waived: [], waived_before_start: false, waiver_clause_refs: [] });
+    expect(policyState(versions, "2026-11-30")).toEqual({ current: applied(v1), upcoming: [applied(v2)] });
+    expect(policyState(versions, "2026-12-15")).toEqual({ current: applied(v2), upcoming: [] });
+  });
+
+  // review round 8 (new:claim-policy-out-of-order-versions-client-page-vs-engine): the client's page read the version in
+  // force by its number (the latest recorded whose start has come), the engine and the dossier's card by its day. One
+  // rule now, by day (of two from one day, the higher number), a waiver from origin lowering the versions it reaches:
+  // policyState gives what claimPolicyInForce gives on the same rows, and so what rules.claims claims
+  // (claim-policy-chain.fixture.json, loaded through the database by test_engine_summary_integration).
+  it("states the policy the dossier's card and the engine state, on the same rows (review round 8)", () => {
+    const asRow = (r: ClaimPolicyVersion, i: number): ClaimPolicy =>
+      policy({
+        id: `r${i}`,
+        version: r.version,
+        effective_from: r.effective_from,
+        claimed_components: r.claimed_components,
+        pre_cutoff: r.pre_cutoff,
+        waiver_scope: r.waiver_scope,
+        mandate_clause_ref: r.mandate_clause_ref ?? "art. 4.2",
+      });
+    const key = (p: { version: number; claimed_components: string[]; pre_cutoff: string; waiver_clause_refs: string[] } | null) =>
+      p === null ? null : [p.version, p.claimed_components, p.pre_cutoff, p.waiver_clause_refs];
+    const same = (rows: ClaimPolicyVersion[], day: string, label: string) => {
+      const card = claimPolicyInForce(rows, day);
+      const page = policyState(mandateVersions(rows.map(asRow), "m1"), day);
+      expect(key(page.current), `${label} ${day}`).toEqual(key(card.current));
+      expect(page.upcoming.map(key), `${label} ${day}`).toEqual(card.upcoming.map(key));
+    };
+    // probe P-b: the mandate's version 1 scheduled from 2027-06-01, then version 2 from 2027-03-01 claiming nothing;
+    // on 2027-07-01 version 1 is in force (4e8e780's page: version 2, « Aucun accessoire réclamé »)
+    const v = (version: number, effective_from: string, claimed: string[], waiver: string | null = null): ClaimPolicyVersion => ({
+      version,
+      effective_from,
+      claimed_components: claimed,
+      pre_cutoff: "from_servicing_start",
+      waiver_scope: waiver,
+      mandate_clause_ref: "art. 4.2",
+      scope: "mandate",
+    });
+    const pb = [v(1, "2027-06-01", ["legal_interest"]), v(2, "2027-03-01", [])];
+    const july = policyState(mandateVersions(pb.map(asRow), "m1"), "2027-07-01");
+    expect([july.current?.version, july.current?.claimed_components]).toEqual([1, ["legal_interest"]]);
+    const january = policyState(mandateVersions(pb.map(asRow), "m1"), "2027-01-15");
+    expect([january.current, january.upcoming.map((p) => p.version)]).toEqual([null, [2, 1]]);
+    // probe P-b2: a waiver dated from version 1 (2027-01-01), then version 3 from 2026-12-20 recorded after it; on
+    // 2027-02-01 version 1 is in force, lowered by the waiver (4e8e780's page: version 3, claiming legal interest)
+    const pb2 = [v(1, "2027-01-01", ["legal_interest"]), v(2, "2027-01-01", [], "from_origin"), v(3, "2026-12-20", ["legal_interest"])];
+    const feb = policyState(mandateVersions(pb2.map(asRow), "m1"), "2027-02-01");
+    expect([feb.current?.version, feb.current?.claimed_components, feb.current?.waived]).toEqual([1, [], ["legal_interest"]]);
+    // every case of the chain fixture whose rows are the mandate's, on each of its days and every day of 2026-2027's
+    // first of the month
+    type Row = { scope: string; version: number; effective_from: string; claimed_components: string[]; waiver_scope?: string; pre_cutoff?: string };
+    const cases = (chainCases as unknown as { case: string; rows: Row[]; in_force: [string, string, number, string[]][] }[]).filter((c) =>
+      c.rows.every((r) => r.scope === "mandate"),
+    );
+    expect(cases.map((c) => c.case)).toEqual(["mandate-versions-scheduled-out-of-order", "mandate-waiver-then-an-earlier-dated-version"]);
+    const months = Array.from({ length: 24 }, (_, i) => `${2026 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}-01`);
+    for (const c of cases) {
+      const rows = c.rows.map((r) => ({ ...r, waiver_scope: r.waiver_scope ?? null, pre_cutoff: r.pre_cutoff ?? "from_servicing_start", mandate_clause_ref: "art. 4.2" }));
+      for (const [day, , version, claimed] of c.in_force) {
+        const page = policyState(mandateVersions(rows.map(asRow), "m1"), day);
+        expect([page.current?.version, page.current?.claimed_components], `${c.case} ${day}`).toEqual([version, claimed]);
+      }
+      for (const day of months) same(rows, day, c.case);
+    }
+    // and on rows drawn at random (a seeded search): versions in any order of days, waivers from origin as
+    // public.set_claim_policy records them (dated from the first version, a subset of every earlier one)
+    let seed = 8;
+    const rand = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return seed % n;
+    };
+    const day = (offset: number) => new Date(Date.UTC(2026, 0, 1 + offset)).toISOString().slice(0, 10);
+    const comps = ["legal_interest", "late_penalty"];
+    for (let n = 0; n < 300; n += 1) {
+      const rows: ClaimPolicyVersion[] = [];
+      const count = 1 + rand(5);
+      for (let k = 1; k <= count; k += 1) {
+        if (k > 1 && rand(3) === 0) {
+          const first = rows.map((r) => r.effective_from).sort()[0];
+          const allowed = comps.filter((c) => rows.every((r) => r.claimed_components.includes(c)));
+          rows.push({ ...v(k, first, allowed.filter(() => rand(2) === 0), "from_origin"), pre_cutoff: ["from_servicing_start", "from_legal_start"][rand(2)] });
+        } else {
+          rows.push({ ...v(k, day(rand(300)), comps.filter(() => rand(2) === 0)), pre_cutoff: ["from_servicing_start", "from_legal_start"][rand(2)] });
+        }
+      }
+      for (let d = 0; d < 330; d += 15) same(rows, day(d), JSON.stringify(rows));
+    }
+  });
+
+  it("says what a waiver from origin removed from the version in force (review round 8)", () => {
+    const lowered = {
+      ...policy({ claimed_components: ["b2b_flat_indemnity"], pre_cutoff: "from_servicing_start" }),
+      waived: ["late_penalty"],
+      waived_before_start: true,
+      waiver_clause_refs: ["art. 8"],
+    };
+    expect(policyInWords(lowered, labels)).toEqual([
+      "Accessoires réclamés selon le mandat, art. 4.2 : Indemnité forfaitaire pour frais de recouvrement.",
+      expect.stringMatching(/^Non réclamés : contractual_interest, late_interest/),
+      "Non réclamés depuis l'origine (renonciation, art. 8) : Pénalités de retard.",
+      "Avant la date de reprise : seuls les montants déclarés par le cédant (renonciation depuis l'origine, art. 8).",
+    ]);
+    // nothing left to claim: the days before our start are not worded apart
+    const none = { ...lowered, claimed_components: [], waived: ["late_penalty", "b2b_flat_indemnity"] };
+    expect(policyInWords(none, labels)).toEqual([
+      "Aucun accessoire réclamé selon le mandat, art. 4.2 : principal et montants déclarés par le cédant seulement.",
+      "Non réclamés depuis l'origine (renonciation, art. 8) : Pénalités de retard, Indemnité forfaitaire pour frais de recouvrement.",
+      "Avant la date de reprise : seuls les montants déclarés par le cédant.",
+    ]);
   });
 
   it("reads an explicit choice for every component, and refuses a form where one is missing", () => {

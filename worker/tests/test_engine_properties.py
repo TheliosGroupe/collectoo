@@ -876,3 +876,137 @@ def test_capitalisation_comes_a_whole_year_after_the_first_day_under_both_offset
     r = _run(PRO, facts, through, conventions=Conventions(first_day_offset=offset))
     first = trigger + timedelta(days=offset)
     assert [c.date for c in r.capitalisations] == _whole_years(first, through)
+
+
+# -- the claim policy: a waiver from origin only lowers (M3b-2 review round 8) ---------------------
+
+CLAIM_COMPONENTS = ("legal_interest", "late_penalty")
+PRE_CUTOFFS = ("from_servicing_start", "from_legal_start")
+POLICY_DAY0 = date(2026, 1, 1)
+
+
+#: A draw: a composite strategy's `draw` or `st.data().draw`.
+Draw = Callable[[st.SearchStrategy[Any]], Any]
+
+
+def _components(draw: Draw, among: frozenset[str] | tuple[str, ...]) -> frozenset[str]:
+    return frozenset(draw(st.sets(st.sampled_from(sorted(among))))) if among else frozenset()
+
+
+def _as_the_command_stores_a_waiver(
+    draw: Draw, rows: list[f.ClaimPolicy], scope: str
+) -> f.ClaimPolicy:
+    """public.set_claim_policy's waiver from origin: the scope's next number, dated from the scope's
+    first version, claiming a subset of every earlier version of its scope (waivers included); any
+    `pre_cutoff` (the command does not check it)."""
+    mine = [p for p in rows if p.scope == scope]
+    return f.ClaimPolicy(
+        min(p.effective_from for p in mine),
+        _components(draw, frozenset.intersection(*(p.claimed for p in mine))),
+        draw(st.sampled_from(PRE_CUTOFFS)),
+        "from_origin",
+        max(p.version for p in mine) + 1,
+        scope,
+    )
+
+
+@st.composite
+def recorded_policies(draw: st.DrawFn) -> list[f.ClaimPolicy]:
+    """Each scope's versions as public.set_claim_policy records them: numbered in recording order,
+    each prospective when recorded (so its day is not ordered by its number), a waiver from a date
+    a version like the others, a waiver from origin as the command stores it."""
+    rows: list[f.ClaimPolicy] = []
+    for scope in f.CLAIM_POLICY_SCOPES:
+        for number in range(1, draw(st.integers(0, 3)) + 1):
+            if number > 1 and draw(st.integers(0, 2)) == 0:
+                rows.append(_as_the_command_stores_a_waiver(draw, rows, scope))
+                continue
+            rows.append(
+                f.ClaimPolicy(
+                    POLICY_DAY0 + timedelta(days=draw(st.integers(0, 200))),
+                    _components(draw, CLAIM_COMPONENTS),
+                    draw(st.sampled_from(PRE_CUTOFFS)),
+                    draw(st.sampled_from((None, "from_date"))),
+                    number,
+                    scope,
+                )
+            )
+    return rows
+
+
+def _chain(rows: list[f.ClaimPolicy]) -> list[f.ClaimPolicy]:
+    """engine_db._policies' choice: the most specific scope from its first version, each broader one
+    strictly before the first day kept so far."""
+    chosen: list[f.ClaimPolicy] = []
+    cutoff: date | None = None
+    for scope in reversed(f.CLAIM_POLICY_SCOPES):
+        take = [
+            p for p in rows if p.scope == scope and (cutoff is None or p.effective_from < cutoff)
+        ]
+        if take:
+            chosen += take
+            first = min(p.effective_from for p in take)
+            cutoff = first if cutoff is None else min(cutoff, first)
+    return chosen
+
+
+def _never_raises(
+    before: list[f.ClaimPolicy], after: list[f.ClaimPolicy], start: date, data: st.DataObject
+) -> None:
+    pre_cutoff: dict[str, Any] = {"by_claim_policy": True}
+    skip = data.draw(st.sampled_from((True, False, None)))
+    if skip is not None:
+        pre_cutoff["skip_if_seller_included"] = skip
+    seller = data.draw(st.lists(st.sampled_from(CLAIM_COMPONENTS), max_size=2))
+    without = rules.claims(before, start, pre_cutoff, seller)
+    with_it = rules.claims(after, start, pre_cutoff, seller)
+    raised = [
+        (c, POLICY_DAY0 + timedelta(days=d))
+        for d in range(-30, 260)
+        for c in CLAIM_COMPONENTS
+        if with_it(c, POLICY_DAY0 + timedelta(days=d))
+        and not without(c, POLICY_DAY0 + timedelta(days=d))
+    ]
+    assert raised == [], (before, after, start)
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(recorded_policies(), st.integers(-10, 220), st.data())
+def test_a_waiver_from_origin_as_the_command_stores_it_never_raises_any_day(
+    rows: list[f.ClaimPolicy], start_offset: int, data: st.DataObject
+) -> None:
+    """M3b-2 review round 8 (new:waiver-from-origin-pre-cutoff-raises-days-before-start): design
+    §5.2 — a waiver from origin « can only lower amounts ». A waiver recorded as the command
+    records it, on any scope with a version, never makes the file claim a component on a day it
+    did not claim without it — before our start (its `pre_cutoff`) or after — through the loader's
+    chain of scopes, whatever the pack's seller skip and the seller's billing. On 4e8e780 a waiver
+    saying `from_legal_start` after a version saying `from_servicing_start` raised the days before
+    our start (the verifier's minimal example)."""
+    scopes = sorted({p.scope for p in rows})
+    assume(scopes)
+    waiver = _as_the_command_stores_a_waiver(data.draw, rows, data.draw(st.sampled_from(scopes)))
+    start = POLICY_DAY0 + timedelta(days=start_offset)
+    _never_raises(_chain(rows), _chain([*rows, waiver]), start, data)
+
+
+@settings(max_examples=300, deadline=None, suppress_health_check=[HealthCheck.too_slow])
+@given(recorded_policies(), st.integers(-10, 220), st.data())
+def test_any_waiver_from_origin_never_raises_any_day(
+    rows: list[f.ClaimPolicy], start_offset: int, data: st.DataObject
+) -> None:
+    """The same for any waiver from origin rules.claims may be given (a golden case, a row written
+    by hand): any scope, the scope's next number, any day, any components, any `pre_cutoff` — a
+    waiver is no version of its own, it only lowers the versions it reaches (M3b-2 review round
+    8). On 4e8e780 a waiver claiming more than the version before it, or dated before every
+    version, was in force from its own day."""
+    scope = data.draw(st.sampled_from(f.CLAIM_POLICY_SCOPES))
+    waiver = f.ClaimPolicy(
+        POLICY_DAY0 + timedelta(days=data.draw(st.integers(-20, 220))),
+        _components(data.draw, CLAIM_COMPONENTS),
+        data.draw(st.sampled_from(PRE_CUTOFFS)),
+        "from_origin",
+        max((p.version for p in rows if p.scope == scope), default=0) + 1,
+        scope,
+    )
+    start = POLICY_DAY0 + timedelta(days=start_offset)
+    _never_raises(rows, [*rows, waiver], start, data)

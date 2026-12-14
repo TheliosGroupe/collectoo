@@ -8,6 +8,8 @@
  * pre-selects nothing. Rates are text as written (« 10,5 » -> "10.5"), never a JS number.
  */
 
+import { type Applied, claimPolicyInForce } from "./claim-policy";
+
 /** The engine's components (public.ledger_component, design §5.3), in the order of the décompte. */
 export const ENGINE_COMPONENTS = [
   "contractual_interest",
@@ -66,34 +68,51 @@ export function mandateVersions(rows: ClaimPolicy[], mandateId: string): ClaimPo
     .sort((a, b) => b.version - a.version);
 }
 
+/** A mandate's version as it applies (claim-policy.ts `Applied`): what it claims once the waivers from origin that reach
+ * it are applied, and what they removed. */
+export type AppliedPolicy = Applied<ClaimPolicy & { scope: string }>;
+
 /**
- * The version in force on `today` and the one to come: the latest recorded version whose start has come is in force
- * (a waiver from origin starts with the first version); a later-dated one is to come.
+ * The version in force on `today` and every one to come, as the dossier's card and the engine read them (M3b-2 review
+ * round 8, new:claim-policy-out-of-order-versions-client-page-vs-engine; claim-policy.ts `claimPolicyInForce`):
+ * versions are read by their days — in force is the version from the latest day on or before today, of two from one day
+ * the higher number, so a version recorded after a scheduled one but dated before it does not cancel it — and a waiver
+ * from origin is no version of its own: it lowers the versions it reaches. Until round 8 this page took the latest
+ * recorded version whose start had come, and only the highest-numbered one to come.
  */
-export function policyState(versions: ClaimPolicy[], today: string): { current: ClaimPolicy | null; next: ClaimPolicy | null } {
-  const current = versions.find((v) => v.effective_from <= today) ?? null;
-  const next = versions.find((v) => v.effective_from > today && (!current || v.version > current.version)) ?? null;
-  return { current, next };
+export function policyState(versions: ClaimPolicy[], today: string): { current: AppliedPolicy | null; upcoming: AppliedPolicy[] } {
+  return claimPolicyInForce(
+    versions.map((v) => ({ ...v, scope: "mandate" })),
+    today,
+  );
 }
 
-/** One policy version in words (labels: component -> French label). */
-export function policyInWords(p: ClaimPolicy, labels: Map<string, string>): string[] {
-  const claimed = ENGINE_COMPONENTS.filter((c) => p.claimed_components.includes(c)).map((c) => labels.get(c) ?? c);
+/** What a waiver from origin removed (review round 8), when the version comes from policyState. */
+type Removed = { waived?: string[]; waived_before_start?: boolean; waiver_clause_refs?: string[] };
+
+/** One policy version in words (labels: component -> French label), as it applies (policyState). */
+export function policyInWords(p: ClaimPolicy & Removed, labels: Map<string, string>): string[] {
+  const words = (components: string[]) => ENGINE_COMPONENTS.filter((c) => components.includes(c)).map((c) => labels.get(c) ?? c);
+  const claimed = words(p.claimed_components);
   const not = ENGINE_COMPONENTS.filter((c) => !p.claimed_components.includes(c)).map((c) => labels.get(c) ?? c);
+  const waiver = `renonciation${p.waiver_clause_refs?.length ? `, ${p.waiver_clause_refs.join(", ")}` : ""}`;
   const lines = [
     claimed.length
       ? `Accessoires réclamés selon le mandat, ${p.mandate_clause_ref} : ${claimed.join(", ")}.`
       : `Aucun accessoire réclamé selon le mandat, ${p.mandate_clause_ref} : principal et montants déclarés par le cédant seulement.`,
   ];
   if (claimed.length && not.length) lines.push(`Non réclamés : ${not.join(", ")}.`);
+  const waived = words(p.waived ?? []);
+  if (waived.length) lines.push(`Non réclamés depuis l'origine (${waiver}) : ${waived.join(", ")}.`);
   lines.push(
     p.pre_cutoff === "from_legal_start"
       ? // design §8.5 (D6): the legal start for business invoices only; consumers' invoices from a proven notice; loans
         // from our cut-off (review round 1, LAW-7)
         "Avant la date de reprise : factures professionnelles, calculés depuis leur point de départ légal, sur le principal à la date de reprise, s'ils ne sont pas déjà dans les montants du cédant ; factures de particuliers, seulement depuis une mise en demeure prouvée ; prêts, seuls les montants déclarés par le cédant."
-      : "Avant la date de reprise : seuls les montants déclarés par le cédant.",
+      : p.waived_before_start && claimed.length
+        ? `Avant la date de reprise : seuls les montants déclarés par le cédant (${waiver.replace("renonciation", "renonciation depuis l'origine")}).`
+        : "Avant la date de reprise : seuls les montants déclarés par le cédant.",
   );
-  if (p.waiver_scope === "from_origin") lines.push("Renonciation depuis l'origine.");
   return lines;
 }
 

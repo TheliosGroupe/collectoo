@@ -332,7 +332,12 @@ public.claim_policy(id, client_organization_id, mandate_id, portfolio_id null, a
   openings only; a waiver « depuis l'origine » is the only retroactive instruction (it can only lower amounts):
   stored from its scope's first version (set_claim_policy), it lowers every version recorded before it in its scope
   (a lower version, whatever its day) and the broader scopes' versions the file reads before that scope's first day,
-  never a version recorded after it nor a narrower scope's (M3b-2 review round 7, rules.waived_by)
+  whatever their number and whenever they were recorded (no order of recording across scopes: claims less), never a
+  version of its own scope recorded after it nor a narrower scope's (M3b-2 review round 7, rules.waived_by). It is no
+  version of its own (never in force, so it never raises a day) and lowers what it does not claim and, unless it says
+  from_legal_start too, the days before the servicing start (M3b-2 review round 8). Versions are read by their days
+  (the one from the latest day on or before it; of two from one day, the higher version), in the engine, on the
+  file's card and on the client's page alike (M3b-2 review round 8)
 
 public.enforceable_title(id, account_id, kind judgment|injonction_de_payer|notarial_deed, decision_date,
                          enforceable_on, basis, evidence_document_id)     -- for the cost guard only
@@ -833,6 +838,8 @@ No I/O and no clock (`through` is a parameter). A static test bans `float`, floa
     only); without it, no day before our start. `by_claim_policy` has no other value
     (the schema's `const`, M3b-2 review round 4: no reader gave `false` a meaning). A waiver « depuis l'origine » is
     the only one that reaches back; one from a date is prospective, as a version without one (§5.2, `rules.claims`).
+    The version in force at our start claims its days before it only when every waiver from origin reaching it says
+    `from_legal_start` too; a waiver's own `from_legal_start` never gives them (M3b-2 review round 8).
 - **States:**
   - `provisional`: a rate is missing after X; lines stop at X.
   - `blocked`: an input needed now is missing (ECB value, due date, contract rate, notice), for that item and component only.

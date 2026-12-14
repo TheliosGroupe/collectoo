@@ -11,6 +11,17 @@ import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
 import { formatRateMicro } from "@/lib/rates";
 import { rateFromText } from "./accessories";
+import { type ClaimPolicyVersion, claimPolicyApplied } from "./claim-policy";
+
+// the claim policy as it applies lives in claim-policy.ts, shared with the client's page (M3b-2 review round 8)
+export {
+  type Applied,
+  type AppliedClaimPolicy,
+  type ClaimPolicyVersion,
+  claimPolicyApplied,
+  claimPolicyChain,
+  claimPolicyInForce,
+} from "./claim-policy";
 
 export type Reason = {
   state: string;
@@ -575,11 +586,13 @@ export type ClaimRun = {
 
 /** A component's days from `first` on, as the engine claims them (review round 2, new:notice-effect-claim-policy-versions;
  * collectoo_worker.engine.rules.claims, read by the replay day by day): the versions the loader chooses
- * (`claimPolicyChain`), in (effective_from, version) order, each lowered by the waivers from origin that reach it
- * (`claimPolicyApplied`, review round 7); a day before our servicing start reads the version in force AT that start,
- * claimed only with its `from_legal_start`, the pack's `pre_cutoff` (without it, no day before that start: the pack's
- * reason, review round 3) and, with `skip_if_seller_included`, not for a component the seller billed; a later day reads
- * the version in force that day. No servicing start known: every day reads its own version. */
+ * (`claimPolicyChain`), in (effective_from, version) order, each lowered by the waivers from origin that reach it, which
+ * are no versions of their own (`claimPolicyApplied`, review rounds 7 and 8); a day before our servicing start reads the
+ * version in force AT that start, claimed only with its `from_legal_start` as applied (a waiver's
+ * `from_servicing_start` lowers it, its `from_legal_start` never raises it: review round 8), the pack's `pre_cutoff`
+ * (without it, no day before that start: the pack's reason, review round 3) and, with `skip_if_seller_included`, not
+ * for a component the seller billed; a later day reads the version in force that day. No servicing start known: every
+ * day reads its own version. */
 export function claimRuns(component: string, first: string, pack: FormPack): ClaimRun[] {
   const versions = claimPolicyApplied(pack.claim_policy);
   const sets = versions.map((v) => new Set(v.claimed_components));
@@ -787,85 +800,6 @@ export function multipleFloorWords(multiple: string): string {
   const head = "plancher légal : 3 fois le taux d'intérêt légal";
   if (m === null) return head;
   return m >= BigInt(3_000_000) ? `${head} : conforme` : `${head} : inférieur au plancher, appliqué tel quel, à vérifier`;
-}
-
-/** A claim-policy version as public.account_calc_card gives it. */
-export type ClaimPolicyVersion = {
-  version: number;
-  effective_from: string;
-  claimed_components: string[];
-  pre_cutoff: string;
-  /** null | from_date | from_origin (a waiver from origin removes components from every earlier version, design §5.2) */
-  waiver_scope: string | null;
-  mandate_clause_ref: string | null;
-  scope: string;
-};
-
-const SCOPE_LEVEL: Record<string, number> = { account: 2, portfolio: 1, mandate: 0 };
-
-/** The versions the loader chooses (collectoo_worker.engine_db `_policies`): the most specific scope from its first
- * version, then each broader scope's versions strictly before the first day kept so far (the mandate's before the
- * portfolio's first day when that is earlier: review round 6, claim-policy-chain.fixture.json); in (effective_from,
- * version) order (the engine's). */
-export function claimPolicyChain(policies: ClaimPolicyVersion[]): ClaimPolicyVersion[] {
-  const chosen: ClaimPolicyVersion[] = [];
-  let cutoff = null as string | null;
-  for (const level of [2, 1, 0]) {
-    const before = cutoff;
-    const take = policies.filter((p) => SCOPE_LEVEL[p.scope] === level && (before === null || p.effective_from < before));
-    if (take.length === 0) continue;
-    chosen.push(...take);
-    const first = take.map((p) => p.effective_from).sort()[0];
-    cutoff = before === null || first < before ? first : before;
-  }
-  const order = (a: ClaimPolicyVersion, b: ClaimPolicyVersion) =>
-    a.effective_from === b.effective_from ? a.version - b.version : a.effective_from < b.effective_from ? -1 : 1;
-  return [...chosen].sort(order);
-}
-
-/** Whether `waiver`, a waiver from origin, lowers `version` (collectoo_worker.engine.rules `waived_by`, review round 7):
- * every version recorded before it in its scope (a lower version number, whatever its day: public.set_claim_policy
- * dates a waiver from its scope's first version, so a version dated after the first sorts after it) and every version of
- * a broader scope the chain keeps; never one recorded after it, nor a narrower scope's (the most specific scope wins). */
-function waivedBy(version: ClaimPolicyVersion, waiver: ClaimPolicyVersion): boolean {
-  if (waiver.waiver_scope !== "from_origin") return false;
-  if (version.scope === waiver.scope) return version.version < waiver.version;
-  return SCOPE_LEVEL[version.scope] < SCOPE_LEVEL[waiver.scope];
-}
-
-/** A claim-policy version as it applies (claimPolicyApplied): `claimed_components` once the waivers from origin that
- * reach it are applied, `waived` what they removed from what it lists, `waiver_clause_refs` those waivers' clauses. */
-export type AppliedClaimPolicy = ClaimPolicyVersion & { waived: string[]; waiver_clause_refs: string[] };
-
-/** The chain (claimPolicyChain), each version lowered by the waivers from origin that reach it (`waivedBy`): what the
- * engine claims on a day is what the version in force that day claims here (rules.claims; review round 7). */
-export function claimPolicyApplied(policies: ClaimPolicyVersion[]): AppliedClaimPolicy[] {
-  const chain = claimPolicyChain(policies);
-  return chain.map((p) => {
-    const waivers = chain.filter((w) => waivedBy(p, w));
-    const kept = p.claimed_components.filter((c) => waivers.every((w) => w.claimed_components.includes(c)));
-    const refs = waivers
-      .filter((w) => p.claimed_components.some((c) => !w.claimed_components.includes(c)))
-      .map((w) => w.mandate_clause_ref ?? "");
-    return {
-      ...p,
-      claimed_components: kept,
-      waived: p.claimed_components.filter((c) => !kept.includes(c)),
-      waiver_clause_refs: [...new Set(refs)].filter((r) => r !== ""),
-    };
-  });
-}
-
-/** The claim policy in force on `today` and the next one scheduled (claimPolicyApplied: what each claims once the
- * waivers from origin are applied, review round 7); in force = the latest version from on or before today. A policy is
- * prospective (from tomorrow at the earliest), so the newest version is often not yet the one the figures use. */
-export function claimPolicyInForce(
-  policies: ClaimPolicyVersion[],
-  today: string,
-): { current: AppliedClaimPolicy | null; next: AppliedClaimPolicy | null } {
-  const sorted = claimPolicyApplied(policies);
-  const past = sorted.filter((p) => p.effective_from <= today);
-  return { current: past.at(-1) ?? null, next: sorted.find((p) => p.effective_from > today) ?? null };
 }
 
 const TERMS_SOURCE: Record<string, string> = { tape: "fichier du cédant", ops: "saisie", client: "client" };

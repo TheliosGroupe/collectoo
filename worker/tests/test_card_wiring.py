@@ -239,6 +239,14 @@ NOTICE_CASES = (
     # (new:claim-runs-waiver-keeping-the-component-mutant-survives, mutant V3)
     "b2c_invoice/pack-claim-policy-waiver-dated-as-the-command",
     "b2c_invoice/pack-claim-policy-waiver-keeps-legal-interest",
+    # review round 8: a waiver from origin's `pre_cutoff` only lowers — never raising version 1's
+    # days before our start, lowering version 2's, keeping them when every one says
+    # `from_legal_start` (new:waiver-from-origin-pre-cutoff-raises-days-before-start); two waivers
+    # reaching one version (new:claim-policy-two-waivers-mutants-survive, mutant M2)
+    "b2c_invoice/pack-claim-policy-waiver-never-raises-before-start",
+    "b2c_invoice/pack-claim-policy-waiver-lowers-before-start",
+    "b2c_invoice/pack-claim-policy-waiver-keeps-before-start",
+    "b2c_invoice/pack-claim-policy-two-waivers",
 )
 
 
@@ -316,7 +324,8 @@ def test_the_notice_cases_cover_each_claim_rule() -> None:
     of other components, a waiver from a date; review round 5: the version at our start, not the
     day's own, before it; a pack whose `skip_if_seller_included` is false; review round 6: a waiver
     from origin lowering every earlier version, two of them; review round 7: a waiver dated as the
-    command dates it, before a version it lowers, and one keeping the component."""
+    command dates it, before a version it lowers, and one keeping the component; review round 8: a
+    waiver's `pre_cutoff` never raising, lowering, keeping, and two waivers reaching one version."""
     days = {c["case"]: c["counted"] for c in _notice_cases()}
     assert days["pack-claim-policy-stops"] == [["2026-03-21", "2026-06-01"]]
     assert days["pack-claim-policy-starts"] == [["2026-06-01", "2026-09-30"]]
@@ -351,3 +360,13 @@ def test_the_notice_cases_cover_each_claim_rule() -> None:
     # in every version it reaches
     assert days["pack-claim-policy-waiver-dated-as-the-command"] == []
     assert days["pack-claim-policy-waiver-keeps-legal-interest"] == [["2026-01-21", "2026-09-30"]]
+    # review round 8: a waiver from origin's `pre_cutoff` never raises (4e8e780 counted
+    # 2026-01-21 → 2026-09-30 in the first two) and lowers every version it reaches, the version in
+    # force at our start included; it keeps the days when every one says `from_legal_start`; two
+    # waivers both lower version 2 (one still claiming legal interest keeps nothing the other drops)
+    assert days["pack-claim-policy-waiver-never-raises-before-start"] == [
+        ["2026-03-01", "2026-09-30"]
+    ]
+    assert days["pack-claim-policy-waiver-lowers-before-start"] == [["2026-03-01", "2026-09-30"]]
+    assert days["pack-claim-policy-waiver-keeps-before-start"] == [["2026-01-21", "2026-09-30"]]
+    assert days["pack-claim-policy-two-waivers"] == []
