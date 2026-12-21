@@ -677,7 +677,9 @@ export function beforeStartWords(pack: FormPack): string | null {
     return only("non réclamés avant elle", v.waived_before_start ? waivers(v.before_start_clause_refs) : clause);
   }
   // review round 11: the version claims components from their legal start, none of which the pack computes
-  if (b.claimed.length === 0 && b.billed.length === 0) return only("ce barème ne calcule aucun des accessoires réclamés avant elle", clause);
+  if (b.claimed.length === 0 && b.billed.length === 0) {
+    return only("ce barème ne calcule aucun des accessoires réclamés avant elle", clause);
+  }
   if (b.claimed.length === 0) return only("déjà facturés par le cédant", lowerLabels(b.billed));
   const billed = b.billed.length > 0 ? ` ; déjà facturés par le cédant : ${lowerLabels(b.billed)}` : "";
   return `${head}${lowerLabels(b.claimed)}, depuis leur point de départ légal${clause ? ` (${clause})` : ""}${billed}.`;

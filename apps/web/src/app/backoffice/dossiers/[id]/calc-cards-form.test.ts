@@ -70,7 +70,10 @@ function card(): CalcCard {
     contract_terms: [{ id: "t-1", claim_item_id: null, terms: { seller_included: ["b2b_flat_indemnity"] }, source: "tape" }],
     creditor_terms: [],
     floor_micro: null,
-    claim_policy: [row(2, "2027-03-01", [], "art. 4.3", "from_servicing_start"), row(1, "2026-01-01", ["legal_interest"], "art. 4.2", "from_legal_start")],
+    claim_policy: [
+      row(2, "2027-03-01", [], "art. 4.3", "from_servicing_start"),
+      row(1, "2026-01-01", ["legal_interest"], "art. 4.2", "from_legal_start"),
+    ],
   };
 }
 
