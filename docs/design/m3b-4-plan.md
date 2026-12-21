@@ -579,5 +579,6 @@ What the build changed from this plan, each in ADR-0015 « Consumer instalment l
     (2025-09-30 → 2030-09-30 from the acceleration before), nor the forclusion's base reading
     (`forclusion_incident_unread`; golden `pack-forclusion-incident-unread`: 2025-12-10 → 2027-12-10 before).
   - **Tests** killing round 7's W2, W10 (a replacement before the table's first due date and one on it) and W14 (two
-    before it); the fixes' mutants M1-M28 and K1-K10 killed (two of them only by tests added for them: the first
-    replacement of a rebuilt table, a tape fact named with its own date).
+    before it); the fixes' mutants M1-M28 and K1-K10 killed (M2, M12, M13, M21, K9 and K10 by tests added for them:
+    the first replacement of a rebuilt table, the prescription ignoring the tape, a tape fact named with its own date, a
+    cut's bound capped at a later replacement, the card's note list, a tape fact's own kind).

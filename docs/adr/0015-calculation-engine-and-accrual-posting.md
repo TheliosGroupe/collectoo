@@ -1700,10 +1700,18 @@ M11-M16 of the engine, K1-K9 of the card; M1 and M10 equivalent, below):
 
 ### M3b-4 « consumer instalment loan » review round 8 (2026-12-21)
 
-Four findings (3 medium, 1 low) on `ca3c3e8`, each fixed at the root tests first (the new tests red on `ca3c3e8`'s
-engine and card: fourteen engine tests, a harness test, two wiring guards, four golden cases changed or new and the
-card's fixture, a DB-path test; the tests written only to kill a mutant green on both, red on their mutant), each fix's
-mutant re-planted and killed (M1-M28 of the engine, K1-K10 of the card; the round-7 reviewer's W2, W10 and W14):
+Four findings (3 medium, 1 low) on `ca3c3e8`, each fixed at the root tests first (red on `ca3c3e8`'s engine and card:
+thirteen new engine tests and five changed, a harness test, two wiring guards, three new golden cases and six made
+`from_terms` with the card's fixture, six vitests; the DB-path test asserts against the reason the reviewer's probe read
+on `ca3c3e8`; the three tests written only to kill a mutant green on both, red on their mutant), each fix's mutant
+re-planted and killed (M1-M28 of the engine, K1-K10 of the card; the round-7 reviewer's W2, W10 and W14). M2 (`max`
+replacement of a rebuilt table), M12 (the tape read for the prescription), M13 (a recorded replacement read as the
+tape's), M21 (a cut's bound past a later replacement), K9 (a note left out of the card's NOTE_CODES) and K10 (the tape
+fact worded by the restart's kind) were killed by tests added for them (`test_the_first_replacement_of_a_rebuilt_table_
+replaces_it`, the tape line of `test_a_professional_loan_s_prescription_is_not_dated_from_a_cut_reading`,
+`test_only_the_tape_s_facts_are_read_as_the_tape_s`, `test_a_cut_s_bound_never_passes_a_later_replacement`,
+`test_every_note_the_engine_writes_is_in_the_card_s_note_list`, a vitest); `"acceleration"` in the cut's binding set,
+equivalent to the acceleration's bound, was removed rather than left as dead code:
 
 - **A table rebuilt from the contract's terms was read both ways** (medium, new:rebuilt-contract-table-read-both-ways-
   card-says-data-cannot-tell): round 7 read any replacement dated on the table's first due date both ways, since

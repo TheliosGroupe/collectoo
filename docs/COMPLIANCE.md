@@ -202,7 +202,7 @@ loan (M3b-4) »; the packs `consumer_instalment_loan.consumer_credit_pre_ccd2` 2
   table's floor and by its first due date leaves the start unread — no date (`forclusion_start_unread` or
   `forclusion_restart_unread` `<kind>:tape…`; review round 8, founder question 21, OQ-120); a reading cut before
   through without an incident (the table replaced by one not imported, the file hors calcul, our servicing ended) gives
-  no date unless the acceleration comes before any instalment an unread incident could fall on
+  no date unless the acceleration comes on or before the earliest day an unread incident could fall on
   (`forclusion_incident_unread` for the start before any restart; review round 8, founder question 20, OQ-121);
   interrupted by a court claim only:
   **Validator** `forclusion_restart`, `forclusion_anchors`, `forclusion_acknowledgement`, `statutory_constant`,
