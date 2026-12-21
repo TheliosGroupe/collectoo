@@ -547,7 +547,7 @@ def _counting(monkeypatch: pytest.MonkeyPatch) -> list[int]:
     calls: list[int] = []
     real = replay_module._Run._probe
 
-    def counting(self: Any, *args: Any, **kwargs: Any) -> frozenset[str]:
+    def counting(self: Any, *args: Any, **kwargs: Any) -> tuple[frozenset[str], date | None]:
         calls.append(1)
         return real(self, *args, **kwargs)
 
@@ -1667,3 +1667,144 @@ def test_another_notice_complied_with_after_one_read_both_ways_is_read() -> None
     assert _decided(result) == [
         ("other_notice_regularised", date(2025, 10, 2), "2025-09-22:2025-09-15")
     ]
+
+
+# -- review round 8 ------------------------------------------------------------------------------
+
+MED_3 = _notice("MED-3", "2025-10-01", 15)  # last day 2025-10-16: #40 (2025-10-10) falls due in it
+DT_3 = _acc("MED-3", on=date(2025, 10, 20), aid="DT-3")
+
+
+@pytest.mark.parametrize(
+    ("amount", "paid", "counted"),
+    [
+        # the verifier's P1: 940,81 € on 2025-10-14, after #40 fell due — the pack imputes it on the
+        # interest first (C. civ. 1343-1): #39's and #40's (133,92), then 806,89 € of capital, so
+        # #39's capital is 50,00 € short on the last day (on 03cf332 #40's interest, paid, was
+        # taken off it: « réglé »)
+        (94081, date(2025, 10, 14), True),
+        # P1b: 20,00 € less, 70,00 € short (counted on 03cf332 too)
+        (92081, date(2025, 10, 14), True),
+        # P1c: #39 in full on 2025-10-05, before #40 fell due
+        (92535, date(2025, 10, 5), False),
+        # after #40 fell due, both interests and #39's capital: 133,92 + 856,89
+        (99081, date(2025, 10, 14), False),
+    ],
+)
+def test_an_instalment_due_in_the_delay_is_unpaid_first_in_each_component(
+    amount: int, paid: date, counted: bool
+) -> None:
+    """Review round 8 (new:after-instalments-interest-taken-off-beyond-interest-unpaid): the
+    instalments falling due inside the delay are not the notice's (OQ-108); what the file leaves
+    unpaid is theirs first in each component, as the pack's allocation books it — their capital
+    as far as capital is unpaid (round 7), their contract interest as far as contract interest is
+    unpaid on the day read, never more: a payment that paid their interest did not pay the
+    notice's capital."""
+    result = _nothing(MED_3, DT_3, cash=(CashEvent("VIR", paid, amount),))
+    if counted:
+        assert _decided(result) == []
+        assert [c.component for c in result.charges] == ["contractual_indemnity"]
+    else:
+        assert _decided(result) == [("acceleration_regularised", date(2025, 10, 16), "2025-10-01")]
+        assert not result.charges
+    assert not [s for s in result.statuses if s.state == "blocked"]
+
+
+#: A correction of the contract interest booked before #39 fell due, below what was unpaid then
+#: (none): a credit of 100,00 €, which #39's interest (68,46) brings to 31,54 € on 2025-09-10.
+CREDIT = Delta(ITEM, "contractual_interest", date(2025, 9, 1), -10000, "adjustment")
+
+
+@pytest.mark.parametrize(
+    ("amount", "outcome"),
+    [
+        # the verifier's z09: 830,00 € in MED-2's delay — #39's capital 26,89 € short, a 31,54 €
+        # credit on the interest: kept there (the pack's allocation), unpaid; imputed on the capital
+        # due as a payment would be (C. civ. 1343-1), paid — undetermined (counted on 03cf332)
+        (83000, "undetermined"),
+        # 700,00 €: unpaid either way (156,89 € kept, 125,35 € imputed) — counted
+        (70000, "counted"),
+        # 900,00 €: paid either way — not counted, « à vérifier »
+        (90000, "regularised"),
+    ],
+)
+def test_a_credit_on_the_contract_interest_is_read_both_ways(amount: int, outcome: str) -> None:
+    """Review round 8 (new:surviving-mutants-r7-verifier, Z09's probe): a loan's contract interest
+    below nothing — a correction, or the opening, booking less than what was paid — is a credit the
+    pack's allocation keeps on the interest (where the next interest absorbs it); whether it paid
+    the capital due no text read says (C. civ. 1343-1 imputes a payment; C. civ. 1347: compensation
+    « s'opère, sous réserve d'être invoquée »): each reading is read both ways, and the credit
+    named (`interest_credit:<the first credit booked>`) where the two differ (OQ-108, founder
+    question 35)."""
+    facts, _p, _b = _base()
+    result = _run(
+        dataclasses.replace(
+            facts,
+            deltas=(*facts.deltas, CREDIT),
+            cash=(CashEvent("VIR", date(2025, 9, 20), amount),),
+        )
+    )
+    states = _statuses(result, "acceleration_undetermined")
+    if outcome == "undetermined":
+        assert states == [
+            (ITEM, "contractual_indemnity", "interest_credit:2025-09-01"),
+            (ITEM, "late_interest", "interest_credit:2025-09-01"),
+        ]
+        assert not result.charges and _decided(result) == []
+    elif outcome == "counted":
+        assert states == [] and _decided(result) == []
+        assert [c.component for c in result.charges] == ["contractual_indemnity"]
+    else:
+        assert states == [] and not result.charges
+        assert _decided(result) == [("acceleration_regularised", date(2025, 9, 23), "2025-09-15")]
+
+
+def test_a_credit_absorbed_by_a_later_instalment_s_interest_is_read_both_ways() -> None:
+    """Review round 8: the credit of 31,54 € still stood when VIR (825,35 € on 2025-09-20, #39 less
+    the credit) was paid; #40's interest (2025-10-10) absorbed it in the pack's allocation, so on
+    MED-3's last day (received 2025-09-15 with 30 days: 2025-10-15) #39's capital is 31,54 € short
+    — imputed on the capital as it stood, the credit and VIR paid #39 before #40 fell due. Read both
+    ways: undetermined (on 03cf332 « réglé »: #40's interest was taken off #39's capital)."""
+    facts, _p, _b = _base()
+    kept = [e for e in facts.events if e.kind not in ("formal_notice", "acceleration")]
+    result = _run(
+        dataclasses.replace(
+            facts,
+            deltas=(*facts.deltas, CREDIT),
+            events=(*kept, _notice("MED-4", "2025-09-15", 30), _acc("MED-4", date(2025, 10, 20))),
+            cash=(CashEvent("VIR", date(2025, 9, 20), 82535),),
+        )
+    )
+    assert _statuses(result, "acceleration_undetermined") == [
+        (ITEM, "contractual_indemnity", "interest_credit:2025-09-01"),
+        (ITEM, "late_interest", "interest_credit:2025-09-01"),
+    ]
+
+
+def test_a_credit_doubles_the_readings_within_the_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review round 8: a file holding a credit on a loan's contract interest by the delay's end
+    reads each reading twice (the credit kept, the credit imputed), within the acceleration's nine
+    probe replays (founder question 29): one reading, two replays; two money pending at both their
+    dates (nine readings), eighteen — beyond the budget, not counted (claims less), none made."""
+    facts, _p, _b = _base()
+    calls = _counting(monkeypatch)
+    credited = dataclasses.replace(facts, deltas=(*facts.deltas, CREDIT))
+    one = _run(credited)
+    assert len(calls) == 2
+    assert [c.component for c in one.charges] == ["contractual_indemnity"]
+    calls.clear()
+    money = tuple(
+        PendingMoney(f"P{k}", "matched", 10000, date(2025, 9, 20 + k), date(2025, 9, 17 + k))
+        for k in range(2)
+    )
+    beyond = _run(dataclasses.replace(credited, pending=money))
+    assert calls == []
+    assert _statuses(beyond, "acceleration_undetermined") == [
+        (ITEM, "contractual_indemnity", "readings_beyond_budget:18"),
+        (ITEM, "late_interest", "readings_beyond_budget:18"),
+    ]
+    # a correction booked after the delay's end is never read by its readings: one replay
+    calls.clear()
+    later = Delta(ITEM, "contractual_interest", date(2025, 9, 24), -10000, "adjustment")
+    _run(dataclasses.replace(facts, deltas=(*facts.deltas, later)))
+    assert len(calls) == 1

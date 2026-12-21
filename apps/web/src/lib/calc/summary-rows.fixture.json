@@ -2352,6 +2352,101 @@
   "total_minor": null
  },
  {
+  "case": "pack-later-instalment-interest-paid",
+  "computable": true,
+  "interest_minor": 26265,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1995391
+ },
+ {
+  "case": "pack-interest-credit-read-both-ways",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "interest_credit:2025-09-01",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "interest_credit:2025-09-01",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-interest-credit-at-receipt",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "interest_credit:2025-09-01,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "interest_credit:2025-09-01,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
   "case": "example-3.d1+legal_date_missing",
   "computable": false,
   "interest_minor": null,

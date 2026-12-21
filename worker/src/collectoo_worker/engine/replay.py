@@ -342,6 +342,31 @@ def replay(  # noqa: PLR0913 - every input of a replay, all but the facts by key
 ARREARS_INTEREST = ("contractual_interest",)
 
 
+def _still(parts: tuple[int, int], share: int, early: int = 0) -> int:
+    """What a notice's arrears still hold of `parts` (`_Run._owed`: the capital it found unpaid
+    still unpaid, and the contract interest unpaid less what the instalments due after its receipt
+    posted), `share` more of their interest taken off — the interest only as far as it is unpaid
+    (review round 8), never the capital's, but for `early`: the interest of theirs that money paid
+    before it fell due settled at our start (`_Run._early`), which paid the notice's arrears."""
+    capital, interest = parts
+    return capital + max(interest - share, -early)
+
+
+def _threshold(owes: Callable[[int], int], top: int) -> int:
+    """The least share in [0, `top`] at which `owes` (non-increasing in the share) reaches
+    nothing, else `top`: where a reading's outcome may change."""
+    if owes(top) > 0:
+        return top
+    low, high = 0, top
+    while low < high:
+        mid = (low + high) // 2
+        if owes(mid) > 0:
+            low = mid + 1
+        else:
+            high = mid
+    return low
+
+
 class _Run:
     def __init__(  # noqa: PLR0913, PLR0915, PLR0917 - the replay's inputs, from replay() only
         self,
@@ -356,6 +381,7 @@ class _Run:
         probe: bool = False,
         decided: Mapping[str, readings.Outcome] | None = None,
         watch: tuple[str, date] | None = None,
+        imputed: bool = False,
     ) -> None:
         check_facts(facts)
         self.facts = facts
@@ -364,6 +390,9 @@ class _Run:
         # a reading's replay (readings): its accelerations are `decided`, as the file counts them so
         # far, the one being decided never counted (review round 1, ENG-1, ENG-2)
         self.probe = probe
+        # a reading's replay with a loan's credit on its contract interest imputed on its capital
+        # due (review round 8, `_impute_credit`); never the figures'
+        self.imputed = imputed
         self.decided: Mapping[str, readings.Outcome] = decided or {}
         # a reading's replay: a loan's arrears on a day, before that day's payments (review round
         # 6: what a notice received that day claimed, `_owed`)
@@ -771,7 +800,11 @@ class _Run:
         )
         if isinstance(found, readings.Outcome):
             return replace(found, notes=tuple(notes)), last, 0
-        n = readings.planned(self.facts.cash, found)
+        # review round 8: a file booking a credit on a loan's contract interest by the end read
+        # reads each reading twice — the credit kept on the interest, then imputed on the capital
+        # due (`_impute_credit`) —, within the same budget
+        ways = 2 if self._credit_booked(at) else 1
+        n = readings.planned(self.facts.cash, found) * ways
         if spent + n > readings.PROBE_BUDGET:
             # beyond this acceleration's probe budget (review round 1, PERF-1; round 2: each
             # acceleration's, never spent by another's readings; round 5: its other notices'
@@ -783,9 +816,19 @@ class _Run:
             )
             return out, last, 0
         results: list[frozenset[str]] = []
+        credit: date | None = None
         for cash in readings.readings(self.facts.cash, found):
-            results.append(self._probe(cash, item, receipt, last, decided))
-            if readings.UNKNOWN in results[-1]:
+            kept, below = self._probe(cash, item, receipt, last, decided)
+            results.append(kept)
+            if ways == 2:
+                imputed, _b = self._probe(cash, item, receipt, last, decided, imputed=True)
+                results.append(imputed)
+                if imputed != kept:
+                    # the credit decides this reading: named by the first day a loan's contract
+                    # interest stood below nothing in it (the two replays agree until then)
+                    assert below is not None  # noqa: S101
+                    credit = below if credit is None else min(credit, below)
+            if readings.UNKNOWN in results[-1] or readings.UNKNOWN in results[-ways]:
                 # every outcome is a reading (review round 1, PERF-1): no other reading adds one.
                 # Review round 7: the others are read, within the planned budget, so the card
                 # names each outcome they give (`readings.combine`)
@@ -793,7 +836,7 @@ class _Run:
         # the day a reading finding nothing due read the arrears: its receipt, or our start when
         # received before it — a delay ended before our start leaves the receipt (review round 7)
         seen = max(receipt, self.start) if last >= self.start else receipt
-        out = readings.combine(results, found, day, last, receipt, seen)
+        out = readings.combine(results, found, day, last, receipt, seen, credit=credit)
         if out.state == readings.REGULARISED:
             # nothing due: the day the arrears were read too, its receipt or our start (round 6)
             read = f":{max(receipt, self.start).isoformat()}" if out.nothing_due else ""
@@ -832,14 +875,16 @@ class _Run:
             )
         return out
 
-    def _probe(
+    def _probe(  # noqa: PLR0913 - a reading's cash, loan, notice's delay and the file's decisions
         self,
         cash: Sequence[CashEvent],
         item: Item,
         receipt: date,
         last: date,
         decided: Mapping[str, readings.Outcome],
-    ) -> frozenset[str]:
+        *,
+        imputed: bool = False,
+    ) -> tuple[frozenset[str], date | None]:
         """One reading: the file replayed through the delay's last day (or our start, when the
         delay ends before it) with `cash`, the acceleration being decided never counted; the
         outcomes it may give — `unpaid`, `paid` when the arrears due at the receipt were paid by
@@ -858,7 +903,16 @@ class _Run:
         outcome some share gives (new:undetermined-nothing-due-reading-worded-paid-or-not: on
         2deaa2c `unknown`, the card « réglé ou non » though no share left anything unpaid); their
         capital is taken off only as far as it is unpaid
-        (new:before-start-opening-capital-paid-read-as-nothing-due)."""
+        (new:before-start-opening-capital-paid-read-as-nothing-due).
+
+        Review round 8 (new:after-instalments-interest-taken-off-beyond-interest-unpaid): their
+        interest too — what the reading posted for them and the seller's share — only as far as
+        contract interest is unpaid on the day read (on 03cf332 beyond it, so a payment the pack
+        imputed on a later instalment's interest, C. civ. 1343-1, offset the notice's unpaid
+        capital: « réglé »). `imputed`: the reading with a loan's credit on its contract interest
+        imputed on its capital due (`_impute_credit`). Also returns the first day a loan's contract
+        interest stood below nothing in the reading (None when it never did: then the reading
+        imputed is this one)."""
         at = max(last, self.start)
         if last < self.start:
             cash = [c for c in cash if not last < c.date <= self.start]
@@ -874,9 +928,10 @@ class _Run:
             probe=True,
             decided=decided,
             watch=(item.id, read),
+            imputed=imputed,
         )
         if run.blocked:
-            return frozenset({readings.UNKNOWN})
+            return frozenset({readings.UNKNOWN}), None
         run.run()
         assert run.watched is not None  # noqa: S101 - the reading watched `read`
         # the interest of the instalments due after the receipt and before our start is the
@@ -888,20 +943,97 @@ class _Run:
         on_read, on_last = (min(before, self._booked(item, d)) for d in (read, at))
         found = self._owed(run, item, receipt, read, run.watched)
         left = self._owed(run, item, receipt, at, run.arrears_parts(item, at))
+        early = self._early(run, item, receipt, cash, run.watched[1])
+
+        def owes(x: int) -> int:
+            return _still(left, min(x, on_last), early(min(x, on_read)))
+
         out: set[str] = set()
         # the outcome changes only where what is owed at the receipt or left at the delay's end
-        # reaches nothing: none, all, and those shares of that interest
-        shares = {0, on_read, on_last, min(max(found, 0), on_read), min(max(left, 0), on_last)}
+        # reaches nothing: none, all, and those shares of that interest (each non-increasing in it)
+        top = max(on_read, on_last)
+        shares = {0, on_read, on_last, min(max(found[1], 0), on_read), _threshold(owes, top)}
         for x in shares:
-            if left - min(x, on_last) > 0:
+            if owes(x) > 0:
                 out.add(readings.UNPAID)
             elif last < self.start:
                 out.add(readings.UNKNOWN)
-            elif found - min(x, on_read) <= 0:
+            elif _still(found, min(x, on_read)) <= 0:
                 out.add(readings.NOTHING_DUE)
             else:
                 out.add(readings.PAID)
-        return frozenset(out)
+        return frozenset(out), run.first_credit(at)
+
+    def _early(
+        self, run: _Run, item: Item, receipt: date, cash: Sequence[CashEvent], opened: int
+    ) -> Callable[[int], int]:
+        """Review round 8: money dated before our start is allocated at it (CALCULATION_RULES
+        « Allocation date », founder #10), after the instalment due that day and on the opening's
+        contract interest — the interest of instalments that may have fallen due after both its
+        date and the receipt, which it could not pay when it was paid (C. civ. 1343-1 « Le
+        paiement partiel s'impute d'abord sur les intérêts. »: those then due; brief B2, plan
+        founder question 16: a payment before our start is read at its own date). What it paid of
+        theirs paid the notice's arrears: for a share `x` of the opening's interest that is the
+        instalments' due after the receipt (`_probe`), the interest it paid at our start beyond the
+        older interest (`opened`, the contract interest at our start before its payments, less
+        theirs — the interest our start posted and `x` of the opening's, the latest due: claims
+        less). None when the notice was received on or after our start: the instalments due by then
+        are its own."""
+        if receipt >= self.start:
+            return lambda _x: 0
+        dated = {c.id: c.date for c in cash if c.date < self.start}
+        paid = sum(
+            line.amount_minor
+            for r in run.cash
+            if r.cash_id in dated
+            for line in r.lines
+            if line.item_id == item.id and line.component in ARREARS_INTEREST
+        )
+        if not paid:
+            return lambda _x: 0
+        since = max(receipt, min(dated.values()))
+        posted = sum(
+            p.amount_minor
+            for p in run.points
+            if p.item_id == item.id and p.component in ARREARS_INTEREST and p.date == self.start
+        )
+        later = sum(
+            x.interest_minor for x in self.schedule_of[item.id] if since < x.due_date < self.start
+        )
+
+        def early(x: int) -> int:
+            # it pays the older interest first (and never more than there is: never beyond theirs)
+            return max(paid - max(opened - posted - min(x, later), 0), 0)
+
+        return early
+
+    def _credit_booked(self, day: date) -> bool:
+        """Whether a non-engine entry — the opening, a correction — books a loan's contract
+        interest down by `day` (review round 8): only such an entry may take it below nothing."""
+        return any(
+            d.amount_minor < 0
+            and d.component in ARREARS_INTEREST
+            and d.item_id in self.schedule_of
+            and d.date <= day
+            for d in self.facts.deltas
+        )
+
+    def first_credit(self, day: date) -> date | None:
+        """The first day by `day` a loan's contract interest stood below nothing at the end of the
+        day (review round 8; in a replay read with the credit imputed, only beyond its capital due).
+        """
+        found: list[date] = []
+        for item in self.items:
+            if item.id not in self.schedule_of:
+                continue
+            for component in ARREARS_INTEREST:
+                running = 0
+                for d, amount in sorted(self.moves.get((item.id, component), {}).items()):
+                    running += amount
+                    if d <= day and running < 0:
+                        found.append(d)
+                        break
+        return min(found, default=None)
 
     def _booked(self, item: Item, day: date) -> int:
         """The contract interest the non-engine entries book on `item` by `day` (the opening, a
@@ -915,14 +1047,22 @@ class _Run:
             0,
         )
 
-    def _owed(self, run: _Run, item: Item, receipt: date, day: date, parts: tuple[int, int]) -> int:
+    def _owed(
+        self, run: _Run, item: Item, receipt: date, day: date, parts: tuple[int, int]
+    ) -> tuple[int, int]:
         """What a notice received on `receipt` found unpaid that `parts` — the loan's capital due
-        and contract interest unpaid on `day`, the day read — still holds (review round 6): the
-        arrears less the instalments due after the receipt by `day`, their capital as far as it is
+        and contract interest unpaid on `day`, the day read — still holds (review round 6), apart:
+        the capital less that of the instalments due after the receipt by `day`, as far as it is
         unpaid (review round 7, new:before-start-opening-capital-paid-read-as-nothing-due: on
         2deaa2c the capital of every one, so an opening showing it paid read the interest left as
-        nothing due) and the contract interest the reading posted for them; the interest of those
-        due before our start, the seller's, is the caller's (`_probe`, both ways)."""
+        nothing due), never below nothing; and the contract interest less what the reading posted
+        for them — below nothing when the instalments' interest exceeds what is unpaid: the caller
+        (`_still`) takes it off only as far as it is unpaid (review round 8,
+        new:after-instalments-interest-taken-off-beyond-interest-unpaid: on 03cf332 beyond it,
+        off the capital), with the interest of those due before our start, the seller's (`_probe`,
+        both ways). What the file leaves unpaid in each component is theirs first, as the pack's
+        allocation books it (C. civ. 1343-1: a payment pays the interest first, then the capital).
+        """
         after = [x for x in self.schedule_of[item.id] if receipt < x.due_date <= day]
         posted = sum(
             p.amount_minor
@@ -930,7 +1070,7 @@ class _Run:
             if p.item_id == item.id and p.component in ARREARS_INTEREST and receipt < p.date <= day
         )
         capital, interest = parts
-        return capital - min(sum(x.capital_minor for x in after), capital) + interest - posted
+        return capital - min(sum(x.capital_minor for x in after), capital), interest - posted
 
     def arrears_parts(self, item: Item, day: date) -> tuple[int, int]:
         """The loan's arrears at the end of `day`, apart: its capital due by the schedule (never
@@ -1752,6 +1892,27 @@ class _Run:
             return 0
         return sched.capital_after_last_due(lines, day)
 
+    def _impute_credit(self, day: date) -> None:
+        """Review round 8 (new:surviving-mutants-r7-verifier, Z09's probe): in a reading's replay
+        read with the credit imputed, a loan's contract interest below nothing — a correction, or
+        the opening, booking less than what was paid: a credit the pack's allocation keeps on the
+        interest, where the next interest absorbs it — pays its capital due the day it stands, as a
+        payment would once the interest is paid (C. civ. 1343-1 « Le paiement partiel s'impute
+        d'abord sur les intérêts. »), the rest kept. Whether it did no text read says (C. civ. 1347:
+        compensation « s'opère, sous réserve d'être invoquée »): the caller reads both ways
+        (`_read_delay`). Each day after the schedule and before the payments (design §8.2), so the
+        arrears watched at a receipt read it."""
+        for item in self.items:
+            if item.id not in self.schedule_of or self._until(item, day):
+                continue
+            for component in ARREARS_INTEREST:
+                credit = -self.cur.get((item.id, component), 0)
+                due = self.cur.get((item.id, "principal"), 0) - self._not_yet_due(item, day)
+                moved = min(credit, due)
+                if moved > 0:
+                    self._move((item.id, "principal"), day, -moved)
+                    self._move((item.id, component), day, moved)
+
     def _allocate(self, streams: Sequence[_Stream], cash: CashEvent, day: date) -> None:
         self._crystallise(streams, day)
         policy = self._policy(cash)
@@ -1847,6 +2008,8 @@ class _Run:
                 self._charge(streams, day, rule, item, trigger, groups)
             for anchor in anniversaries.get(day, ()):
                 self._capitalise(streams, day, anchor)
+            if self.imputed:
+                self._impute_credit(day)
             if self.watch is not None and day == self.watch[1]:
                 self.watched = self.arrears_parts(self.item_by_id[self.watch[0]], day)
             for cash in cash_by_day.get(day, ()):

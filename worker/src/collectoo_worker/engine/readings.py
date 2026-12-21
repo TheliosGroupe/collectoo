@@ -267,6 +267,15 @@ def other_notice(received: date, last: date) -> str:
     return f"other_notice:{received.isoformat()}:{last.isoformat()}"
 
 
+def interest_credit(day: date) -> str:
+    """The token naming a credit on a loan's contract interest that decides a reading (review
+    round 8): kept on the interest — the pack's allocation, where the next interest absorbs it —
+    or imputed on the capital due, as a payment would be (C. civ. 1343-1); no text read says which
+    (C. civ. 1347: compensation « s'opère, sous réserve d'être invoquée »; OQ-108, founder question
+    35). `day`: the first day it stood below nothing."""
+    return f"interest_credit:{day.isoformat()}"
+
+
 #: What `unknown` may be: the seller's payments before our start decide each outcome.
 _ANY = frozenset({PAID, UNPAID, NOTHING_DUE})
 
@@ -278,6 +287,8 @@ def combine(  # noqa: PLR0913, PLR0917 - the readings, their inputs and the days
     last: date,
     receipt: date,
     read: date,
+    *,
+    credit: date | None = None,
 ) -> Outcome:
     """The outcome every reading gives, else undetermined with what decides — a reason too:
     readings finding the arrears paid in some and nothing due in others are undetermined (brief
@@ -288,7 +299,10 @@ def combine(  # noqa: PLR0913, PLR0917 - the readings, their inputs and the days
     outcomes (`paid`, `unpaid`, `paid_or_unpaid`) — `read`, the day the arrears were read (the
     receipt, or our start when it was received before it and the delay ended after it) — so the
     card never says « réglé » for a reading where nothing was owed; on 2deaa2c it said « réglé ou
-    non » for every undetermined reading."""
+    non » for every undetermined reading. Review round 8: `credit`, the first day a loan's contract
+    interest stood below nothing in a reading whose outcomes differ with the credit kept on the
+    interest or imputed on the capital due (`replay._Run._read_delay`) — `interest_credit:<day>`
+    names it."""
     seen = frozenset().union(*found) if found else frozenset()
     if seen == {UNPAID}:
         return Outcome(COUNTED, acceleration)
@@ -297,6 +311,8 @@ def combine(  # noqa: PLR0913, PLR0917 - the readings, their inputs and the days
     if seen == {NOTHING_DUE}:
         return Outcome(REGULARISED, last, nothing_due=True)
     tokens = [u.token for u in inputs]
+    if credit is not None:
+        tokens.append(interest_credit(credit))
     if UNKNOWN in seen or any(len(f) > 1 for f in found):
         tokens.append(f"before_servicing_start:{last.isoformat()}")
     outcomes = _ANY if UNKNOWN in seen else seen
@@ -322,6 +338,7 @@ __all__ = [
     "Outcome",
     "Uncertain",
     "combine",
+    "interest_credit",
     "moved",
     "moves",
     "other_notice",

@@ -1,0 +1,51 @@
+# Review round 8 (new:after-instalments-interest-taken-off-beyond-interest-unpaid, money dated before our start):
+# pack-before-start-early-payment-opening-interest with VIR-E dated 2025-08-12, after #38 fell due (2025-08-10): at its
+# date the 71,45 € of interest was due whoever's it was, and the pack imputes it there first (C. civ. 1343-1), then
+# 28,55 € of capital: the older capital is 71,45 € short on the last day (2025-08-20) in every reading — DT-0 counts. On
+# 03cf332 #38's share of the interest, paid, was taken off the older capital: undetermined. By hand at 2025-12-31:
+# principal 20 485,82; #39's interest 68,46 unpaid at the acceleration; indemnity 5 % × (20 485,82 + 68,46 = 20 554,28)
+# = 1 027,714 → 1 027,71 €; late interest 20 485,82 × 7,2 % × 91 / 365 = 367,7346… → 367,73 €. Total 20 485,82 + 68,46
+# + 367,73 + 1 027,71 = 21 949,72 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-before-start-early-payment-after-due-date
+status: TO_VALIDATE
+source: "M3b-3 review round 8 (new:after-instalments-interest-taken-off-beyond-interest-unpaid); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "20514.37"}
+    - {item: PRO-2022-7, component: contractual_interest, date: 2025-08-20, amount: "71.45"}
+  cash:
+    - {id: VIR-E, date: 2025-08-12, amount: "100.00"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-0, kind: formal_notice, date: 2025-08-05, details: {received_on: "2025-08-05", method: lrar, regularisation_days: 15}}
+    - {id: DT-0, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-0}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+  charges:
+    - {item: PRO-2022-7, component: contractual_indemnity, date: 2025-09-30, base: "20554.28", percent: "5", amount: "1027.71"}
+  lines:
+    - {item: PRO-2022-7, component: late_interest, from: 2025-10-01, to: 2025-12-31, days: 91, base: "20485.82", rate: "7.2", amount: "367.73"}
+  totals: {principal: "20485.82", interest: "436.19", indemnity: "1027.71", total: "21949.72"}
+  statuses: []
+  notes: []

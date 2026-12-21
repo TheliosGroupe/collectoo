@@ -848,6 +848,25 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
     );
   });
 
+  it("names a credit on the contract interest read both ways, and counts a payment imputed on a later instalment's interest (review round 8)", () => {
+    const head = "Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) indéterminée : selon la lecture, ";
+    const credit = "intérêts contractuels créditeurs depuis le 01/09/2025, crédit laissé sur les intérêts ou imputé sur le capital échu";
+    // the verifier's Z09: kept on the interest, #39's capital 26,89 € short; imputed on the capital, #39 paid
+    expect(rendered("pack-interest-credit-read-both-ways").chip).toBe(
+      `${head}l'arriéré a été réglé ou non dans le délai de la mise en demeure (${credit}) ; à trancher, rien n'est compté d'elle d'ici là (question ouverte OQ-108)`,
+    );
+    // imputed when it stood, the credit pays #39 before the receipt: nothing due then — or unpaid, kept
+    expect(rendered("pack-interest-credit-at-receipt").chip).toBe(
+      `${head}aucune échéance n'était impayée à la réception de la mise en demeure, le 15/09/2025, ou l'arriéré n'a pas été réglé dans son délai (${credit}) ; à trancher, rien n'est compté d'elle d'ici là (questions ouvertes OQ-106, OQ-108)`,
+    );
+    expect(readingToken("interest_credit:2025-09-01")).toBe(credit);
+    // the verifier's P1: VIR-1 paid #40's interest before #39's capital (C. civ. 1343-1), 50,00 € short — never « réglé »
+    const p1 = rendered("pack-later-instalment-interest-paid");
+    expect(p1.chip).toBe("Calcul à jour");
+    expect(JSON.stringify(p1)).not.toContain("réglé");
+    expect(JSON.stringify(p1)).not.toContain("non retenue");
+  });
+
   it("names what decides an undetermined acceleration, each reading token in full with its dates (UI-13)", () => {
     const pending = rendered("pack-pending-matched");
     expect(pending.chip).toBe(

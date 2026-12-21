@@ -259,7 +259,7 @@ export const SCHEDULE_MISSING: Record<string, string> = {
 
 /** The tokens of an undetermined acceleration that are readings of the delay (« selon la lecture »); the others say
  * why no reading is made (review round 1, CARD-1, UI-5). */
-const READ_TOKENS = ["payment_date", "payment_pending", "payment_taken_back", "before_servicing_start"];
+const READ_TOKENS = ["payment_date", "payment_pending", "payment_taken_back", "before_servicing_start", "interest_credit"];
 
 /** What the readings of a notice's delay find (`readings.combine`'s outcomes): « réglé ou non » when they find the arrears
  * paid in some and unpaid in others; review round 7 (new:undetermined-nothing-due-reading-worded-paid-or-not): a
@@ -418,6 +418,7 @@ export const READING_TOKENS = [
   "other_notice",
   "other_notice_no_receipt",
   "nothing_due",
+  "interest_credit",
 ] as const;
 
 export function readingToken(token: string): string {
@@ -456,6 +457,11 @@ export function readingToken(token: string): string {
       return a === b
         ? `aucune échéance impayée à la réception du ${frDate(a ?? "")}`
         : `aucune échéance échue au plus tard à la réception du ${frDate(a ?? "")} impayée à la reprise du ${frDate(b ?? "")}`;
+    case "interest_credit":
+      // review round 8: a credit on the loan's contract interest (a correction or the opening below what was unpaid), kept
+      // on the interest as the allocation keeps it, or imputed on the capital due as a payment would be — no text read
+      // says which (OQ-108, founder question 35)
+      return `intérêts contractuels créditeurs depuis le ${frDate(a ?? "")}, crédit laissé sur les intérêts ou imputé sur le capital échu`;
     default:
       return token;
   }

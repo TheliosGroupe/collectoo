@@ -7,7 +7,8 @@
 # delay (Cass. 1re civ. 8 janv. 2020, 18-23.252, held the resolutory clause regularly implemented where the court of
 # appeal had found, first, the borrower the addressee of the notice sent by a registered letter whose avis de réception
 # was signed and, then, the borrower regularly advised of the acceleration by a registered letter he did not claim: the
-# notice received, the acceleration's notification unclaimed; review round 7): the conservative default (claims less)
+# notice's avis de réception signed, the court of appeal unable to attribute the signature to the borrower with
+# certainty, the acceleration's notification unclaimed; review rounds 7 and 8): the conservative default (claims less)
 # does not count DT-1 — undetermined, `other_notice_no_receipt:<sent>`, « à vérifier » (OQ-106, founder question 33)
 # until MED-2's receipt is recorded. On db8e2b7 DT-1 counted: 20 961,50 € (indemnity 981,45 €, late interest 351,12 €),
 # no status. By hand at 2025-12-31: the schedule ends at the acceleration not counted (claims less): #39 68,46 € only;

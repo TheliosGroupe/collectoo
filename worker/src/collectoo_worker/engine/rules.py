@@ -249,10 +249,14 @@ def unreceived_notice(
     of the notice sent by registered letter « […] du 9 septembre 2015, dont l'avis de réception a
     été signé » and, then, « […] régulièrement avisé de la déchéance du terme, par lettre
     recommandée avec demande d'avis de réception du 1er septembre 2016, qu'il s'est abstenu de
-    réclamer aux services postaux […] »: the notice received, the acceleration's notification
-    unclaimed): the conservative default (claims less), « à vérifier » (OQ-106, founder question
-    33). The notice an acceleration rests on without a recorded receipt is its own cause
-    (`no_receipt`, brief B2: it claims less there). On db8e2b7 such a notice was never read."""
+    réclamer aux services postaux […] »: the notice's avis de réception signed — the court of
+    appeal, its reasons quoted in the moyen annexé, unable to attribute the signature to the
+    borrower with certainty (« […] trop de discordances […] pour qu'il puisse être considéré avec
+    certitude que la signature figurant sur l'avis de réception litigieux soit bien celle de M.
+    S... […] ») —, the acceleration's notification unclaimed; review round 8): the conservative
+    default (claims less), « à vérifier » (OQ-106, founder question 33). The notice an acceleration
+    rests on without a recorded receipt is its own cause (`no_receipt`, brief B2: it claims less
+    there). On db8e2b7 such a notice was never read."""
     found = [
         (sent_on(other), other.id, other)
         for other in _loan_notices(notice, events, requires, item_id)

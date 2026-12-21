@@ -217,6 +217,11 @@ CASES = (
     "professional_loan/pack-before-start-interest-capital-paid",
     "professional_loan/pack-before-start-interest-partly-paid",
     "professional_loan/pack-other-notice-before-start-interest-capital-paid",
+    # review round 8: a later instalment's interest paid before the notice's capital (counted); a
+    # credit on the contract interest read both ways (at the delay's end, at the receipt)
+    "professional_loan/pack-later-instalment-interest-paid",
+    "professional_loan/pack-interest-credit-read-both-ways",
+    "professional_loan/pack-interest-credit-at-receipt",
 )
 
 
@@ -295,6 +300,7 @@ def test_every_acceleration_cause_and_reading_token_is_worded_on_the_card() -> N
     assert "other_notice" in tokens  # review round 5: readings.other_notice's f-string
     assert "other_notice_no_receipt" in tokens  # review round 6: replay `_readings`
     assert "nothing_due" in tokens  # review round 7: readings.combine's f-string
+    assert "interest_credit" in tokens  # review round 8: readings.interest_credit's f-string
     tokens |= {"before_servicing_start"}  # readings.combine's f-string
     tokens -= {"pending"}  # `pending:<id>:<date>`: a reading's own cash id, never a token
     text = CARD.read_text(encoding="utf-8")

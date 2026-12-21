@@ -1,0 +1,53 @@
+# Review round 8 (new:surviving-mutants-r7-verifier, Z09's probe): the credit of pack-interest-credit-read-both-ways
+# (−100,00 € on 2025-09-01; 31,54 € once #39's interest is absorbed), MED-4 received 2025-09-15 with 30 days (last day
+# 2025-10-15) and VIR (825,35 € on 2025-09-20: #39 less the credit). Kept on the interest, the credit absorbs #40's
+# interest (2025-10-10) and VIR pays capital only: #39's capital is 31,54 € short on the last day (unpaid). Imputed on the
+# capital due when it stood, the credit and VIR pay #39 before #40 fell due (paid). Undetermined,
+# `interest_credit:2025-09-01` (OQ-108, founder question 35). On 03cf332 « réglé »: #40's interest, absorbed, was taken
+# off #39's capital. By hand at 2025-12-31: the schedule ends at the acceleration (2025-10-20) not counted: principal
+# 19 560,47 − 825,35 = 18 735,12; contract interest −100,00 + 68,46 + 65,46 = 33,92. Total 18 769,04 €. TO VALIDATE.
+schema: golden-case/1
+case: pack-interest-credit-absorbed-later
+status: TO_VALIDATE
+source: "M3b-3 review round 8 (new:surviving-mutants-r7-verifier); docs/design/m3b-3-plan.md §5.2; brief B2"
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+    - {item: PRO-2022-7, component: contractual_interest, date: 2025-09-01, amount: "-100.00", kind: adjustment}
+  cash:
+    - {id: VIR, date: 2025-09-20, amount: "825.35"}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-4, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 30}}
+    - {id: DT-4, kind: acceleration, date: 2025-10-20, details: {notice_event_id: MED-4}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  schedule_interest:
+    - {item: PRO-2022-7, seq: 39, date: 2025-09-10, amount: "68.46"}
+    - {item: PRO-2022-7, seq: 40, date: 2025-10-10, amount: "65.46"}
+  charges: []
+  lines: []
+  totals: {principal: "18735.12", interest: "33.92", indemnity: "0.00", total: "18769.04"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-10-20, detail: "interest_credit:2025-09-01"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-10-20, detail: "interest_credit:2025-09-01"}
+  notes:
+    - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}
