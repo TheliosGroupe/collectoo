@@ -84,6 +84,10 @@ select ('a0000000-0000-0000-0000-0000000000f' || n)::uuid, b.organization_id, b.
 from generate_series(1, 4) n join public.bank_account b on b.id = ('80000000-0000-0000-0000-0000000000f' || n)::uuid;
 update public.bank_statement set status = 'uploaded', uploaded_at = now()
 where organization_id in ('00000000-0000-0000-0000-0000000000fa', '00000000-0000-0000-0000-0000000000fb');
+-- The table is rewritten first (rolled back with the rest): the lines other test files rolled back may have left it
+-- empty pages that a vacuum marked all-visible and could not give back (it met another transaction holding the
+-- table). The inserts below fill some of them only, and the others would still count as all-visible.
+cluster public.bank_transaction using bank_transaction_pkey;
 -- Account 1: 6000 lines booked as 3 bank entries (batch bookings: an SDD collection run, a camt Ntry with TxDtls).
 -- Accounts 2 and 3 (same servicer) and 4 (another servicer): 2000, 1000 and 2000 lines keyed h:K<n>#1, 1 € + n cents,
 -- 10 March.
