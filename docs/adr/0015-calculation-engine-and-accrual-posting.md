@@ -26,7 +26,7 @@ first day of each month, never the day the ECB changed it.
   article, reference (JORF number, NOR, OJ reference), publication date, verbatim quote, a corrigendum when one corrected
   the source (title, URL, reference, date, quote: all or none), a note, and the day it was read.
 - **Legal rates** are semester rows (1 January or 1 July, six months), each from its arrêté read in full on LibreJustice
-  (article 1 quoted; 2024-H2, published as an extract, quoted whole). 2015-H1 → 2026-H2 are loaded; before 2015 (one
+  (article 1 quoted; 2024-H2, published as an extract, quoted whole). 2015-H1 → 2027-H1 are loaded; before 2015 (one
   single rate) nothing is. The engine never derives a legal rate from D313-1-A's formula.
 - **The ECB rate is held as observations** (deviation from the design's « stored per change date »): one row per Official
   Journal C notice, for the one day it gives the rate (« X % on 1 <month> »; `valid_to = valid_from + 1`). The notices
@@ -51,7 +51,8 @@ first day of each month, never the day the ECB changed it.
   (`collectoo_worker.rate_tables`) refuses a float scalar anywhere and an unquoted `rate_percent`, unknown keys,
   incomplete entries (every key required, `null` where nothing applies), and a value its quote does not print — the
   legal value after « 1° » or « 2° » for the semester the quote names, the ECB value « X % on 1 <month> <year> » for its
-  own day (the corrigendum's « read » value when one exists) — and reports every error of a file together.
+  own day (the corrigendum's « read » value when one exists). It works in three steps (the scalars, the entries' keys,
+  the values against their texts); a step that finds errors reports all of them for the whole file and stops there.
 - **`make rates`** renders the entries into each migration's generated block (`-- BEGIN make rates` … `-- END make
   rates`, one key comment per row); entries in no block go into the migration named by `INTO=`, which must be the
   latest migration. The `py` CI job runs it and fails on any diff: an entry deleted, an entry without a migration, a
@@ -93,7 +94,25 @@ first day of each month, never the day the ECB changed it.
 - « Taux »: the ECB note states L441-10 II in full (the default penalty rate is the ECB rate plus 10 points; the values
   shown are the ECB's); each history line names the reason of the row that corrected it; the banner names the missing
   indices. Tests now assert each loader rule's own message, a same-period correction of another index is refused by the
-  book and by the guard (pgTAP), and the source-consistency checks (DL-2) are deferred with a default (plan §5 item 4).
+  book and by the guard (pgTAP), and the source-consistency checks (DL-2) are deferred with a default (plan §5 item 4; built with 2027-H1, below).
+
+### 2027-H1 (2026-12-27)
+- Both legal rates are loaded from the arrêté du 17 décembre 2026 (JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A):
+  7,57 % (creditor a natural person not acting for professional needs) and 3,33 % (all other cases), in
+  `20261207100000_rates_2027_h1.sql`.
+- **The ECB rate of 1 January 2027 is not.** Only its Official Journal C notice is a source (never the press, nor the ECB's
+  December decision); it is expected in the first days of January and follows in its own migration. Consequence: a file
+  whose penalty rate is read from the ECB index (L441-10 II's default rate) is provisional from a calculation dated
+  2027-01-02, its penalties known to 31 December 2026; loading the notice restates it (design §6).
+- The loader now also refuses a source that is not one text (DL-2; plan §6): the title, URL and JORF reference of a legal
+  entry are one arrêté's, of the semester before; the URL and publication day of an ECB entry are those of the act its OJ
+  reference names. One page is accepted per text, the one its quote is read on: an arrêté's at
+  `https://librejustice.fr/norm/fr/<title>`, an act's at `https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=<CELEX
+  number>`. Another page of the same text is refused, and the refusal gives the expected one; a refused title, reference or
+  quote comes with the way it is written or the words it must print (review round 2).
+- A day the calendar does not have (« 2026-02-30 » in an OJ reference or in a date of the YAML) is an error like any
+  other, named with its file and entry; it used to end `make rates` in a traceback. Anything else YAML cannot build, and a
+  file that is not UTF-8, is refused by the file's name.
 
 ## Decision — Rule packs (M3a-2)
 
@@ -426,8 +445,8 @@ engine computes and plans; it never reads or writes the database (posting is M3c
   a deliberate author, for whom code review and the immutable version rows are the guard; « Left open »); once
   committed it never changes, and it computes nothing for a servicer until that servicer's admin activates it after a
   completed dry run and the founder's validation.
-- New semesters need a reviewed change twice a year (the five arrêtés whose JORF publication was opened, 2025-H1 to
-  2026-H2 and 2024-H2, were published between the 19th and the 30th of June or December — D313-1-A II sets no date —; the 1 January / 1 July OJ notices between the 2nd and the 6th); the alert makes the gap visible from 1 June / 1 December and P0 once the semester has begun. Until
+- New semesters need a reviewed change twice a year (the six arrêtés whose JORF publication was opened, 2025-H1 to
+  2027-H1 and 2024-H2, were published between the 19th and the 30th of June or December — D313-1-A II sets no date —; the 1 January / 1 July OJ notices between the 2nd and the 6th); the alert makes the gap visible from 1 June / 1 December and P0 once the semester has begun. Until
   the 1 January notice is published, the B2B `no_clause` and `unknown` paths of the new semester are `Missing`.
 - The ECB index cannot answer « the ECB rate on 15 July 2022 »: only the observed days. No M3 rule needs more.
 - The `public` schema gains two reference tables and one invoker function (`rate_semesters_missing`), all read-only
@@ -689,7 +708,9 @@ golden cases added, each failing on 0d04606 and computed by hand in exact fracti
   an estimate when the arrears predate our servicing start; the €40 on each instalment of an invoice schedule (C-370/21
   pt 25, OQ-56) needs instalment items (M3b-3).
 - Public buyers (R2192-31) and any rule needing the ECB rate on another day: hors calcul (design §1).
-- Pre-2015 legal rates and pre-2019 ECB rates: not loaded; a claim needing them is blocked.
+- Pre-2015 legal rates and pre-2019 ECB rates: not loaded. A claim needing a legal rate of before 2015 is `provisional`
+  (`rate_missing`), not blocked: it computes nothing from its first day without a rate on. No B2B penalty needs an ECB
+  rate of before 2019-H1: an invoice late before 2019-04-26 is hors calcul (`outside_coverage`).
 - M3a-2: ~~the DB side of the whitelist, the capitalisation refusal and the cost-title guard and the engine components~~
   built with M3a-3 (`LG010`, above). An index on `account.rule_pack_code` comes with the first read that needs it (the
   dry run). The fixtures' open questions are not re-checked against counsel's answers.

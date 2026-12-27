@@ -33,7 +33,7 @@ Nothing here is implemented. **Every amount and every legal reading is TO VALIDA
 - the **target ledger**: what should be posted at each posting date;
 - the target allocation of each live payment.
 
-The arithmetic is exact integers, rounded half-up once per economic segment, so the total does not depend on when we post. A missing input (rate, due date, contract rate, notice) **blocks** the stream concerned; the engine never guesses.
+The arithmetic is exact integers, rounded half-up once per economic segment, so the total does not depend on when we post. A missing input (due date, contract rate, notice) **blocks** the stream concerned; a published rate not loaded stops it at the last known day (`provisional`, §6). The engine never guesses.
 
 **Posting.** A `plan` compares the target with the ledger. Entries that differ are corrected **by reversal and re-posting at their own dates, in one set-based call**, so the ledger checks see only the final state. Interest is posted (`accrual`; one-off indemnities as `charge`; `capitalisation`) at reproducible posting dates only:
 - every allocation, direct-payment and netting date (1343-1 needs interest at the payment date);
@@ -207,7 +207,7 @@ No single base. The synthesis takes:
 5. The €40 outside `commercial_b2b`, outside EUR, when the opening judgment is on or before the due date, while a dispute hold is active, or when the seller included it.
 6. Any accrual or charge dated inside a stop interval: after admissibility (L722-14), after an opening (except the loan contract-rate exception), and suspended rules during a 1343-5 delay.
 7. Principal before interest (LG006). Measures or orders that impose it → hors calcul.
-8. Inferring a mise en demeure, an acceleration, an enforceable date, a contract rate, a due date or an ECB value. Each is an input with evidence, or the stream is blocked.
+8. Inferring a mise en demeure, an acceleration, an enforceable date, a contract rate, a due date or an ECB value. Each is an input with evidence, or the stream is blocked; an ECB value is read from its notice, or the stream stops there (`provisional`, §6 item 5).
 
 ### 3.4 What the law does not require (so M3 does not build it as law)
 
@@ -438,17 +438,17 @@ Engine entries carry `source_type = 'engine'`, so the triggers ignore them. Meas
 
 ## 6. Rate tables (M3-01)
 
-> **As built (M3a-1, 2026-11-30):** `docs/design/m3a-1-plan.md`, ADR-0015 « Rates ». Every legal-rate semester 2015-H1 → 2026-H2 was read on its arrêté and loaded. The ECB rate was loaded from the Official Journal C notices on EUR-Lex (D5's default; every 1 January / 1 July 2019 → 2026): the notices give the rate on the first day of a month, never the ECB's change date, so the `ecb_mro` index holds one-day **observations**, not change-date intervals (item 3 below), and the lookup reads the 1 January / 1 July observation.
+> **As built (M3a-1, 2026-11-30):** `docs/design/m3a-1-plan.md`, ADR-0015 « Rates ». Every legal-rate semester 2015-H1 → 2026-H2 was read on its arrêté and loaded. The ECB rate was loaded from the Official Journal C notices on EUR-Lex (D5's default; every 1 January / 1 July 2019 → 2026): the notices give the rate on the first day of a month, never the ECB's change date, so the `ecb_mro` index holds one-day **observations**, not change-date intervals (item 3 below), and the lookup reads the 1 January / 1 July observation. **2027-H1 (2026-12-27):** both legal rates loaded from the arrêté du 17 décembre 2026 (7,57 % and 3,33 %); the ECB rate of 1 January 2027 waits for its OJ notice.
 
 1. **Authoring.** `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` hold one entry per value: index, valid_from, `rate_percent` as a quoted string, the arrêté or notice title, URL, verbatim sentence, published_on, read_on. The loader refuses float scalars.
 2. **Seed.**
    - Legal rates: every semester from 2015-H1 to 2026-H2, each read in full on LibreJustice during M3a-1. 2024-H1, 2025-H2, 2026-H1 and 2026-H2 are already read (§3.1). Search snippets are never a source.
-   - Before 2015 the rate was a single one. Claims needing it are blocked (`rate_missing`).
+   - Before 2015 the rate was a single one, not loaded. Claims needing it are provisional from their first day without a rate (`rate_missing`), not blocked.
 3. **ECB MRO (D5).**
    - Stored as observations (as built in M3a-1): one row per day a notice gives the rate (« on 1 <month> »), with its source. The notices never give the ECB's own change date, so none is derived; only the 1 January and 1 July values feed L441-10.
    - Primary source: the Official Journal C notices of the rate applied by the ECB to its main refinancing operations, on EUR-Lex (`eur-lex.europa.eu`, already allowed). M3a-1 tries it.
    - If that does not cover every 1 January and 1 July since 2019, the founder allows `data-api.ecb.europa.eu` (ECB Data Portal) or sends the values with their ECB links. The host is never worked around.
-   - Until loaded, the B2B `no_clause` and `unknown` paths report `blocked: rate_missing`; the `cgv_rate` path works.
+   - Until loaded, the B2B `no_clause` and `unknown` paths are provisional from the missing semester (`rate_missing`), never guessed (as built, M3b-1: item 5 below); the `cgv_rate` path works.
 4. **Lookup.**
    - `RateBook.value(index, day, known_at)` returns a `Rate` (integer micro-percent + row id) or `Missing(index, semester)`, never a guess. A SQL twin is parity-tested on 10k dates.
    - Legal rate: the semester containing the day.
@@ -809,8 +809,8 @@ No I/O and no clock (`through` is a parameter). A static test bans `float`, floa
   - B2C: only from a notice in evidence.
   - Loans: the seller's 3.10 as declared; the engine starts at the servicing start.
 - **States:**
-  - `provisional`: a rate is missing after X; lines stop at X.
-  - `blocked`: an input needed now is missing (ECB value, due date, contract rate, notice), for that item and component only.
+  - `provisional`: a published rate (legal or ECB) is missing after X; lines stop at X.
+  - `blocked`: an input needed now is missing (due date, contract rate, CGV clause, notice), for that item and component only.
   - `hors_calcul`: frozen at the event date.
   - `review_pending`: a restatement waits.
 
@@ -953,7 +953,7 @@ Identical inputs give an empty plan (property). An inputs-hash change with ident
 **Totals** per R124-4 3° family: Principal / Intérêts / Autres accessoires. Creditor-borne fees cannot exist.
 
 **Staff only:**
-- blocked and provisional reasons (« pénalités non calculées : taux BCE non chargé »);
+- blocked and provisional reasons (« pénalités non calculées : échéance inconnue », « pénalités arrêtées au 31/12/2026 : taux BCE du 1ᵉʳ semestre 2027 non chargé »);
 - indicative limitation dates;
 - the seller's unclassified consumer amounts (« Autres sommes déclarées — non réclamées (à classer) », OQ-18).
 
@@ -1038,7 +1038,7 @@ année civile ; chaque ligne arrondie au centime.  Barème b2b_invoice 2019-04-2
 - **File page, « Solde et calcul »:**
   - « Solde dû au JJ/MM/AAAA » with Principal / Intérêts et pénalités / Indemnités / Autres sommes;
   - « dont comptabilisé au … » and « couru depuis »;
-  - status chip: « Calcul à jour », « Recalcul en cours… », « Recalcul à valider », « Provisoire : taux du 1ᵉʳ semestre 2027 non publié », « Bloqué : taux BCE non chargé », « Hors calcul : jugement du 12/03/2026 », « Intérêts arrêtés le 12/03/2026 (procédure collective) », « Déchéance du terme non justifiée »;
+  - status chip: « Calcul à jour », « Recalcul en cours… », « Recalcul à valider », « Provisoire : taux BCE du 1ᵉʳ semestre 2027 non chargé », « Bloqué : échéance de la facture F-12 inconnue », « Hors calcul : jugement du 12/03/2026 », « Intérêts arrêtés le 12/03/2026 (procédure collective) », « Déchéance du terme non justifiée »;
   - links « Voir le calcul », « Établir un décompte », « Décomptes établis ».
 - **« Faits de calcul »:** events with their legal date, source and evidence.
   - « Ajouter un fait »: kind, date with a per-kind label (« date de réception de la mise en demeure », « date du jugement d'ouverture »), document, note.
@@ -1080,7 +1080,7 @@ First cases (TO_VALIDATE):
 - examples 1–4 under both conventions;
 - semester crossing;
 - payment mid-segment;
-- B2B `no_clause` (blocked until the ECB values load), `unknown` (lowest of) and a CGV below the floor;
+- B2B `no_clause` (provisional from a semester whose ECB value is not loaded), `unknown` (lowest of) and a CGV below the floor;
 - opening before or after the due date (€40 or not);
 - €40 held under a dispute;
 - B2C without a notice → 0, with the reason;
@@ -1200,12 +1200,12 @@ After each step:
   - A result-changing `engine-2` is shadow-run against `engine-1` on all files, then activated like a pack revision.
 - **R7 Touching merged M2b code** (`post_allocations`, `ledger_post_set`, `place_account_hold`, `receipt_payload`, the notification guard). Mitigation: redefinitions only; the M2b and M2c suites and 50k runs in M3a-3 and M3c-2.
 - **R8 Hors calcul files get no R124-4 letter in M4** (block 3° comes only from a décompte). This is a product impact the founder should know.
-- **R9 ECB values unverified:** the B2B `no_clause` and `unknown` paths are blocked until D5. *(M3a-1: loaded for 2019-H1 → 2026-H2 from the OJ C notices; each later semester is `Missing` until its 1 January / 1 July notice is loaded.)*
+- **R9 ECB values unverified:** the B2B `no_clause` and `unknown` paths compute nothing past the last value loaded (`provisional`) until D5. *(M3a-1: loaded for 2019-H1 → 2026-H2 from the OJ C notices; each later semester is `Missing` until its 1 January / 1 July notice is loaded.)*
 - **R10 1342-10 « plus d'intérêt d'acquitter »** (OQ-21) becomes material once debts bear different interest. Counsel should answer before go-live; the M2b order is kept meanwhile.
 - **R11 Hold migration.** Existing surendettement and collective-proceeding holds have no legal date. The migration marks those files `blocked: date légale à saisir` until ops record the event.
 - **Dated:**
   - **2026-11-20:** CCD2 in force. The ccd2 pack is a copy, TO VALIDATE; L341-8 already moved (read). Re-read article by article (OQ-10).
-  - **Mid or late December 2026:** the 2027-H1 arrêté; alert from 1 December; provisional mode from 1 January.
+  - **Mid or late December 2026:** the 2027-H1 arrêté; alert from 1 December; provisional mode from 1 January. *(Arrêté du 17 décembre 2026, loaded 2026-12-27: the legal rates stay out of provisional mode. The ECB rate of 1 January 2027 is awaited: files reading it are provisional from a calculation dated 2027-01-02.)*
   - **2027-01-01:** L441-10 in a new version (II unchanged, read) and L441-9 in a new version (not read: re-read before relying on it).
   - **2028:** the first leap year under D2; a golden case covers it.
 
@@ -1219,7 +1219,7 @@ After each step:
 | **M3a-2** Pack format (M3-02, M3-05 validation) | schema `rule-pack/1`, float-refusing loader, validators §7.6 with failing fixtures, `make rule-packs` migration, `private.rule_pack*`, `rule_pack_validation`, `account.rule_pack_code` + back-fill, activation command + dry-run stub | each invalid fixture fails CI with its named error; a committed version cannot change (CI); DB rows immutable; activation refused without a dry run |
 | **M3a-3** Facts and ledger vocabulary (M3-04 data, M3-05 ledger) | `account_event`, `contract_terms`, `creditor_terms`, `claim_policy`, `enforceable_title`, `schedule_line`, `party.public_body`, `engine_state`, commands with evidence, hold ↔ event, legacy-hold migration; components, `component_regime`, entry types `accrual`/`charge`/`capitalisation`, `LG009` guards, `ledger_post` refusal, `ledger_post_set` with reversal rows, shared `check_allocation_lines()`; boarding targets; mandate « Accessoires réclamés » section | pgTAP `calc_facts`, `engine_ledger`; §3.3 guards refuse what they must; change log on fact tables; mapping eval ≥ threshold; M2b suites and the 50k allocation green with the extracted check |
 | **M3a-4** Engine core + golden harness (M3-03, M3-04 engine, M3-06, M3-12) | `numbers`, `daycount`, `rates`, `timeline`, segments and merging, rounding, starts/stops/suspend/hors calcul, charges, capitalisation, limitation, L313-3 primitive, replay and plan (pure, no writes), harness with `conventions:` and SIGNOFF | examples 1–4 to the cent under both conventions; §14.2 properties 1–19, 23–24 green; static tests; readable diff; a new case needs no code |
-| **M3b-1** B2B pack (M3-08) + live calculation | `b2b_invoice` pack; `engine.summary` (nightly + on change, no lock); file-page cards « Solde et calcul », « Faits de calcul », « Conditions »; statuses | example 3 per D1 ✓; `no_clause` blocked until ECB; €40 rules; an event changes the page within seconds (E2E); 50k nightly ≤ 5 min; screenshots |
+| **M3b-1** B2B pack (M3-08) + live calculation | `b2b_invoice` pack; `engine.summary` (nightly + on change, no lock); file-page cards « Solde et calcul », « Faits de calcul », « Conditions »; statuses | example 3 per D1 ✓; `no_clause` provisional from a semester without its ECB value; €40 rules; an event changes the page within seconds (E2E); 50k nightly ≤ 5 min; screenshots |
 | **M3b-2** B2C pack (M3-09) | `b2c_invoice` pack | example 4; no notice or no receipt proof → 0 with the reason; no €40; L722-14 stop |
 | **M3b-3** Schedules + professional loan (M3-07, M3-10) | schedule import and rebuild, instalment items, `not_yet_due_capital` held, `professional_loan` pack | rebuilt schedule = example 2 extract to the cent; example 2; capitalisation only with a clause at the anniversary; L622-28 (contract rate kept, margin and capitalisation stopped; liquidation hors calcul) |
 | **M3b-4** Consumer instalment loan (M3-11) | `consumer_instalment_loan` pre_ccd2 + ccd2 packs | example 1; regime by contract date (2026-11-19 vs 2026-11-20); no acceleration notice → nothing added; no indemnity when accelerated before the cut-off; whitelist guard; capitalisation property; forclusion date |

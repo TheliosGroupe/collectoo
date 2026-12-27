@@ -13,7 +13,8 @@ Base: `main` at 16c1ac1 (PR #54). One migration, `20261205090000_rates.sql`; no 
 
 - No semester was left without an arrêté read in full, so no legal-rate semester of the span is Missing. Before 2015 (one
   single legal rate) and from 2027-H1 every lookup is `Missing`; the ECB index is `Missing` before 2019-H1 and from
-  2027-H1.
+  2027-H1. *(2026-12-27: both legal rates of 2027-H1 are loaded, §6; from 2027-H2 they are `Missing`, the ECB index still
+  from 2027-H1.)*
 - Nothing is derived: no legal rate from D313-1-A's formula, no ECB value between two notices. The OJ notices give the
   rate « on 1 <month> » (footnote (1): « Rate applied to the most recent operation carried out before the indicated
   day »), never the ECB's own change date, so the ECB index holds **observations** (one day each, the notice's day),
@@ -115,14 +116,60 @@ home and from the alert on « Contrôles ».
 2. **ECB as observations.** The notices give the rate on the 1st of each month, never the ECB's change date: we store
    what they print, and only the 1 January / 1 July values feed L441-10. Default: yes.
 3. **2027-H1.** Loaded by a small PR once the arrêté (late December) and the 1 January OJ notice (early January) are
-   published; until then « Contrôles » alerts from 1 December and is P0 from 1 January. Default: yes.
+   published; until then « Contrôles » alerts from 1 December and is P0 from 1 January. Default: yes. *(Two PRs: the
+   arrêté on 2026-12-27, §6; the notice once published.)*
 4. **Source links checked against the text (review DL-2, low).** The loader checks each value against its quote and
    the semester the quote names, not yet that the entry's title, URL and reference belong to the quoted text (a legal
    entry could cite another arrêté's page while quoting the right article 1). The review re-opened the 24 arrêtés and
    checked the 30 ECB entries against the saved OJ pages: every value, URL, title and reference matches. Default: the 2027-H1 rate PR adds those checks to `collectoo_worker.rate_tables` with one refusal
    test each — legal: the URL is `https://librejustice.fr/norm/fr/<slug of the title>`, the title's date is before the
    semester, the JORF « du <date> » equals `published_on`; ECB: the CELEX number of each URL names the act of its OJ
-   reference, whose « of <date> » equals `published_on`.
+   reference, whose « of <date> » equals `published_on`. *(Built on 2026-12-27, §6: for the ECB too the whole URL is
+   compared, one page per act.)*
 5. **Heads-up, not this slice:** `worker/tests/test_vat.py::test_vat_pack_review_tripwire` fails CI from 2026-12-01 by
    design (the 2027 VAT recodification must be re-read and its review recorded). Default: a separate small PR records
    the review after the re-reading.
+
+## 6. 2027-H1 (2026-12-27)
+
+- **Data.** « Arrêté du 17 décembre 2026 relatif à la fixation du taux de l'intérêt légal », JORF n°0300 du 24 décembre
+  2026, NOR ECOT2635111A, in force on 1 January 2027 (article 2). Article 1, read on LibreJustice on the text's page and
+  on its JORF notice, word for word the same: « Pour le premier semestre 2027, le taux de l'intérêt légal est fixé : 1° Pour
+  les créances des personnes physiques n'agissant pas pour des besoins professionnels : à 7,57 % ; 2° Pour tous les autres
+  cas : à 3,33 %. » Two entries in `legal_rate.yaml`, rendered by `make rates` into `20261207100000_rates_2027_h1.sql`.
+- **Not loaded: the ECB rate of 1 January 2027.** Its only source is the Official Journal C notice « Interest rate applied
+  by the European Central Bank to its main refinancing operations: X % on 1 January 2027 » (EUR-Lex), expected in the
+  first days of January (the earlier 1 January and 1 July notices came out between the 2nd and the 6th). It follows in its
+  own small PR. Until then `rate_semesters_missing` names `ecb_mro` alone (P0 from 1 January), and a file whose penalty
+  rate is read from that index (no rate in the CGV, or CGV unknown) is provisional from a calculation dated 2027-01-02,
+  its penalties known to 31 December 2026 (`test_engine_rules.py`). Legal interest and a CGV rate run on.
+- **Loader checks (§5 item 4, review DL-2)**, one refusal test each. Legal: the title is « Arrêté du <day> relatif à la
+  fixation du taux de l'intérêt légal », of the semester before (stricter than « before the semester »: the arrêté of an
+  earlier year is refused too); the URL is the page of that title; the day of the JORF reference is `published_on`, and
+  neither comes without the other. ECB, notice and corrigendum: the URL is the page of the act its OJ reference names
+  (both forms, by issue and by act), whose day is `published_on`. The 80 committed entries pass. Each part of a
+  reference has its own refusal test too: the JORF issue's four digits, its day, the whole NOR (four letters, seven
+  digits, one letter) and nothing after it; the OJ issue, year, act and day, both forms.
+- **One page per text**, the one its quote is read on. An arrêté: `https://librejustice.fr/norm/fr/<its title, in lower
+  case, unaccented, hyphenated>`. An act of the Official Journal: its English HTML page by CELEX number,
+  `https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/03581` (the act on five digits; before October
+  2023 `CELEX:C2022/295/04`, the issue on three, the act on two). Any other page of the same text is refused too:
+  EUR-Lex's ordinary page (`/EN/TXT/?uri=…`), another language, an `OJ:` or ELI address, a longer URL.
+- **A refusal says what is wrong and what was expected** (review round 2; it used to call another page of the right act
+  « not the act »): for a page, its whole URL; for a title or a reference, one written as it must be, or the two numbers
+  that name two acts, or the day that is none; for a quote, the words it must print, with plain spaces (one pasted from a
+  page may hold no-break ones); for the two rates of one arrêté, the fields in which their sources differ; for
+  `make rates INTO=…`, the file that does not exist yet.
+- **An impossible day** (« 2026-02-30 », « 32 décembre »), wherever it is written, is reported with its file and entry,
+  never a traceback; any other value YAML cannot build is refused with its file. A test mistypes every digit of a file in turn (dropped, doubled,
+  0, 9, a hyphen) and accepts only a named refusal or a load.
+- **Tests that depended on the day they run**, moved off it: `docs/PROGRESS.md`, « Rates 2027-H1 ».
+- **What the next load changes** (tried on 2026-12-27 with made-up rows: the ECB rate of 1 January 2027, then the legal
+  rates of 2027-H2), besides its YAML entry, its migration, the docs that state the loaded span and the two « Taux »
+  screenshots:
+  - `rates.spec.ts`: one line, the index's `last` semester. The rows, their number, the sentence that states them and
+    the banner are worked out from it (review round 3: that sentence was written out, so the load would have failed the
+    test).
+  - The tests that state what is loaded and what is awaited, which must fail until they are updated: `test_rates.py`,
+    the « awaited » test of `test_engine_rules.py`, `049_rates`, the alert by name in `test_engines_integration.py` and
+    the number of rows in `test_rates_integration.py`. No other worker unit test changes its result.

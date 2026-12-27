@@ -14,7 +14,10 @@ rate tables and the RateBook.
 * static: the engine package has no float, clock, I/O or LLM import."""
 
 import ast
+import os
 import re
+import subprocess
+import sys
 import uuid
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
@@ -70,12 +73,46 @@ def book() -> RateBook:
 # -- the tables as read ---------------------------------------------------------------------------
 
 
-def test_every_semester_2015_h1_to_2026_h2_has_both_legal_rates() -> None:
+def test_every_semester_2015_h1_to_2027_h1_has_both_legal_rates() -> None:
     raw = _raw("legal_rate.yaml")
-    starts = [date(y, m, 1) for y in range(2015, 2027) for m in (1, 7)]
+    starts = [date(y, m, 1) for y in range(2015, 2027) for m in (1, 7)] + [date(2027, 1, 1)]
     for index in LEGAL:
         assert sorted(e["valid_from"] for e in raw if e["index"] == index) == starts, index
-    assert len(raw) == 48
+    assert len(raw) == 50
+
+
+def test_2027_h1_is_the_arrete_of_17_december_2026_word_for_word() -> None:
+    """Both rates of the first semester 2027, their source and article 1 as printed (JORF n°0300 of
+    24 December 2026; read on LibreJustice, the norm and the JORF notice alike)."""
+    entries = [e for e in _raw("legal_rate.yaml") if e["valid_from"] == date(2027, 1, 1)]
+    assert {e["index"]: e["rate_percent"] for e in entries} == {
+        "legal_rate_consumer_creditor": "7.57",
+        "legal_rate_other": "3.33",
+    }
+    for e in entries:
+        assert e["source"] == {
+            "title": "Arrêté du 17 décembre 2026 relatif à la fixation du taux de l'intérêt légal",
+            "url": "https://librejustice.fr/norm/fr/arrete-du-17-decembre-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal",
+            "article": "1",
+            "reference": "JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A",
+            "published_on": date(2026, 12, 24),
+            "quote": "Pour le premier semestre 2027, le taux de l'intérêt légal est fixé :\n"
+            "1° Pour les créances des personnes physiques n'agissant pas pour des besoins"
+            " professionnels : à 7,57 % ;\n"
+            "2° Pour tous les autres cas : à 3,33 %.",
+        }
+
+
+def test_the_ecb_rate_of_1_january_2027_waits_for_its_oj_notice(book: RateBook) -> None:
+    """The ECB rate comes only from the Official Journal C notice « … on 1 January 2027 », not yet
+    published: no entry from another source, so every day of 2027-H1 is Missing for this index
+    while both legal rates answer."""
+    assert max(e["valid_from"] for e in _raw("ecb_mro.yaml")) == date(2026, 10, 1)
+    for day in (date(2027, 1, 1), date(2027, 1, 2), date(2027, 6, 30)):
+        assert book.value("ecb_mro", day) == Missing(index="ecb_mro", semester="2027-H1")
+        for index, percent in zip(LEGAL, ("7.57", "3.33"), strict=True):
+            got = book.value(index, day)
+            assert isinstance(got, Rate) and got.micro == _micro(percent), (index, day)
 
 
 def test_ecb_has_every_1_january_and_1_july_2019_to_2026() -> None:
@@ -164,8 +201,8 @@ def test_ecb_value_at_1_january_and_1_july(book: RateBook, day: date, percent: s
     [
         ("legal_rate_consumer_creditor", date(2014, 12, 31), "2014-H2"),
         ("legal_rate_other", date(2014, 1, 1), "2014-H1"),
-        ("legal_rate_other", date(2027, 1, 1), "2027-H1"),
-        ("legal_rate_consumer_creditor", date(2027, 6, 30), "2027-H1"),
+        ("legal_rate_other", date(2027, 7, 1), "2027-H2"),
+        ("legal_rate_consumer_creditor", date(2027, 12, 31), "2027-H2"),
         ("ecb_mro", date(2018, 12, 31), "2018-H2"),
         ("ecb_mro", date(2027, 1, 1), "2027-H1"),
         ("ecb_mro", date(2031, 8, 1), "2031-H2"),
@@ -376,26 +413,46 @@ def test_the_book_refuses_inconsistent_rows(rows: Any, message: str) -> None:
 
 
 def test_missing_semesters_on_the_real_tables(book: RateBook) -> None:
+    """2027-H1: the arrêté is loaded, the ECB's 1 January notice is not — the ECB rate alone is
+    announced, from 1 December, P0 from 1 January; 2027-H2, for every index, from 1 June."""
     every = sorted(INDICES)
     assert missing_semesters(book, date(2026, 11, 30)) == []
     assert missing_semesters(book, date(2026, 6, 1)) == []  # 2026-H2 is loaded
     assert missing_semesters(book, date(2026, 5, 31)) == []
-    assert missing_semesters(book, date(2026, 12, 1)) == [
-        MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=False) for i in every
-    ]
-    assert missing_semesters(book, date(2026, 12, 31)) == [
-        MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=False) for i in every
-    ]
-    assert missing_semesters(book, date(2027, 1, 1)) == [
-        MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=True) for i in every
-    ]
+    ecb = MissingSemester("ecb_mro", "2027-H1", date(2027, 1, 1), p0=False)
+    assert missing_semesters(book, date(2026, 12, 1)) == [ecb]
+    assert missing_semesters(book, date(2026, 12, 31)) == [ecb]
+    ecb_p0 = replace(ecb, p0=True)
+    assert missing_semesters(book, date(2027, 1, 1)) == [ecb_p0]
+    assert missing_semesters(book, date(2027, 5, 31)) == [ecb_p0]
     assert missing_semesters(book, date(2027, 6, 1)) == [
-        MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=True) for i in every
-    ] + [MissingSemester(i, "2027-H2", date(2027, 7, 1), p0=False) for i in every]
+        ecb_p0,
+        *(MissingSemester(i, "2027-H2", date(2027, 7, 1), p0=False) for i in every),
+    ]
+    assert missing_semesters(book, date(2027, 7, 1)) == [
+        MissingSemester(i, "2027-H2", date(2027, 7, 1), p0=True) for i in every
+    ]
     # the ECB index starts in 2019: in 2018-H2 its own semester is missing, and from 1 December only
     assert missing_semesters(book, date(2018, 12, 1)) == [
         MissingSemester("ecb_mro", "2018-H2", date(2018, 7, 1), p0=True)
     ]
+
+
+def test_missing_semesters_while_no_index_has_the_next_semester(book: RateBook) -> None:
+    """The tables as they stood before the arrêté of 17 December 2026 was loaded: every index is
+    announced from 1 December, P0 from 1 January, and still from 1 June with the next one."""
+    before = RateBook(r for r in book.rows if r.valid_from < date(2027, 1, 1))
+    every = sorted(INDICES)
+    for day in (date(2026, 12, 1), date(2026, 12, 31)):
+        assert missing_semesters(before, day) == [
+            MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=False) for i in every
+        ]
+    assert missing_semesters(before, date(2027, 1, 1)) == [
+        MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=True) for i in every
+    ]
+    assert missing_semesters(before, date(2027, 6, 1)) == [
+        MissingSemester(i, "2027-H1", date(2027, 1, 1), p0=True) for i in every
+    ] + [MissingSemester(i, "2027-H2", date(2027, 7, 1), p0=False) for i in every]
 
 
 # -- the loader -----------------------------------------------------------------------------------
@@ -466,6 +523,13 @@ def _refused(text: str, name: str, *needles: str) -> None:
         assert n in str(err.value), (n, str(err.value))
 
 
+def _reasons(text: str, name: str) -> list[str]:
+    """Every reason of a refusal, whole, without the file and the entry it names."""
+    with pytest.raises(rate_tables.RateTableError) as err:
+        rate_tables.parse_text(text, name)
+    return [re.sub(r"^.*? r\d\)\.", "", line) for line in str(err.value).splitlines()]
+
+
 @pytest.mark.parametrize(
     ("old", "new", "needle"),
     [
@@ -516,12 +580,12 @@ def _refused(text: str, name: str, *needles: str) -> None:
         (
             '"https://librejustice.fr/norm/fr/arrete',
             '"https://example.org/norm/fr/arrete',
-            "a legal rate is read on LibreJustice (/norm/)",
+            "source.url: a legal rate is read on https://librejustice.fr/norm/, not https://example.org/norm/fr/arrete",
         ),
         (
             '"https://librejustice.fr/norm/fr/arrete',
             '"https://librejustice.fr/decision/fr/arrete',
-            "a legal rate is read on LibreJustice (/norm/)",
+            "source.url: a legal rate is read on https://librejustice.fr/norm/, not https://librejustice.fr/decision/fr/arrete",
         ),
         # 5: the source is read after its publication
         (
@@ -568,11 +632,180 @@ def test_a_legal_semester_needs_both_rates_from_one_arrete() -> None:
     )[0]
     two = GOOD_LEGAL.replace(
         "    source: *s\n",
-        "    source:\n" + other_source.replace("du 23 décembre 2014", "du 24 décembre 2014"),
+        "    source:\n"
+        + other_source.replace("du 23 décembre 2014", "du 24 décembre 2014").replace(
+            "du-23-decembre-2014", "du-24-decembre-2014"
+        ),
         1,
     )
     assert "*s" not in two
-    _refused(two, "legal_rate.yaml", "2015-H1: both rates come from one arrêté")
+    _refused(
+        two,
+        "legal_rate.yaml",
+        "2015-H1: both rates come from one arrêté, so from the same source (title, url differ)",
+    )
+    # one arrêté, cited in two ways
+    cited = GOOD_LEGAL.replace(
+        "    source: *s\n",
+        "    source:\n" + other_source.replace('article: "1"', "article: null"),
+        1,
+    )
+    _refused(cited, "legal_rate.yaml", "so from the same source (article differ)")
+
+
+#: How a title and a reference are written, as a refusal shows it.
+TITLE_FORM = "« Arrêté du 17 décembre 2026 relatif à la fixation du taux de l'intérêt légal »"
+JORF_FORM = "« JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A » (the NOR may be left out)"
+OJ_FORM = "« OJ C 295/4 of 2022-08-02 (2022/C 295/04) » or « OJ C, C/2026/3581 of 2026-07-02 (ELI http://data.europa.eu/eli/C/2026/3581/oj) »"
+#: A legal entry's source with a JORF issue (GOOD_LEGAL cites none); issue and NOR are synthetic.
+JORF = "      reference: null\n      published_on: null\n"
+JORF_READ = (
+    '      reference: "JORF n°0001 du 27 décembre 2014, NOR XXXX0000000X"\n'
+    "      published_on: 2014-12-27\n"
+)
+
+
+def _with(text: str, *edits: tuple[str, str]) -> str:
+    for old, new in edits:
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    return text
+
+
+@pytest.mark.parametrize(
+    ("edits", "needle"),
+    [
+        # the right article 1 quoted, but the page of another semester's arrêté
+        (
+            [("arrete-du-23-decembre-2014-", "arrete-du-24-juin-2015-")],
+            "source.url: not the page of its title's arrêté (https://librejustice.fr/norm/fr/"
+            "arrete-du-23-decembre-2014-relatif-a-la-fixation-du-taux-de-l-interet-legal)",
+        ),
+        # title and page of the next arrêté, then of the one a year too early
+        (
+            [
+                ("arrete-du-23-decembre-2014-", "arrete-du-24-juin-2015-"),
+                ("Arrêté du 23 décembre 2014", "Arrêté du 24 juin 2015"),
+            ],
+            "source.title: the arrêté of 2015-06-24 is not from the semester before 2015-H1",
+        ),
+        (
+            [
+                ("arrete-du-23-decembre-2014-", "arrete-du-23-decembre-2013-"),
+                ("Arrêté du 23 décembre 2014", "Arrêté du 23 décembre 2013"),
+            ],
+            "source.title: the arrêté of 2013-12-23 is not from the semester before 2015-H1",
+        ),
+        (
+            [("relatif à la fixation du taux de l'intérêt légal", "relatif au taux")],
+            "source.title: not written like " + TITLE_FORM,
+        ),
+        (
+            [
+                ("du-taux-de-l-interet-legal", "du-taux-de-l-interet-legal-extrait"),
+                ("du taux de l'intérêt légal", "du taux de l'intérêt légal (extrait)"),
+            ],
+            "source.title: not written like " + TITLE_FORM,
+        ),
+        (
+            [("Arrêté du 23 décembre 2014", "Arrêté du 31 novembre 2014")],
+            "source.title: « 31 novembre 2014 » is not a day",
+        ),
+        # the JORF issue's day is the publication's
+        (
+            [(JORF, JORF_READ.replace("2014-12-27", "2014-12-28"))],
+            "source.published_on: 2014-12-28 is not the day of its reference (2014-12-27)",
+        ),
+        (
+            [(JORF, JORF_READ.replace("published_on: 2014-12-27", "published_on: null"))],
+            "source.published_on: None is not the day of its reference (2014-12-27)",
+        ),
+        (
+            [("published_on: null", "published_on: 2014-12-27")],
+            "source.reference: a publication date comes with its JORF issue",
+        ),
+        (
+            [(JORF, JORF_READ.replace("JORF n°0001 du 27", "Journal officiel du 27"))],
+            "source.reference: not written like " + JORF_FORM,
+        ),
+    ],
+)
+def test_the_loader_refuses_a_source_that_is_not_the_quoted_arrete(
+    edits: list[tuple[str, str]], needle: str
+) -> None:
+    """DL-2 (plan §5 item 4): an entry's title, URL and JORF reference belong to one arrêté, the
+    one of the semester before."""
+    _refused(_with(GOOD_LEGAL, *edits), "legal_rate.yaml", needle)
+
+
+@pytest.mark.parametrize(
+    "reference",
+    [
+        "JORF n°0001 du 27 décembre 2014, NOR XXXX0000000",  # no final letter
+        "JORF n°0001 du 27 décembre 2014, NOR XXXX000000X",  # six digits
+        "JORF n°0001 du 27 décembre 2014, NOR XXXX00000000X",  # eight digits
+        "JORF n°0001 du 27 décembre 2014, NOR XXX0000000X",  # three letters
+        "JORF n°0001 du 27 décembre 2014, NOR xxxx0000000x",
+        "JORF n°0001 du 27 décembre 2014, NOR XXXX0000000X.",
+        "JORF n°0001 du 27 décembre 2014, XXXX0000000X",
+        "JORF n°0001 du 27 décembre 2014,",
+        "JORF n°0001 du 27 décembre 2014 texte n° 12",
+        "JORF n°1 du 27 décembre 2014, NOR XXXX0000000X",
+        "JORF n°0001 du 2014-12-27, NOR XXXX0000000X",
+    ],
+)
+def test_a_jorf_reference_is_an_issue_its_day_and_a_whole_nor(reference: str) -> None:
+    read = JORF_READ.replace("JORF n°0001 du 27 décembre 2014, NOR XXXX0000000X", reference)
+    _refused(
+        _with(GOOD_LEGAL, (JORF, read)),
+        "legal_rate.yaml",
+        "source.reference: not written like " + JORF_FORM,
+    )
+
+
+def test_a_legal_text_of_no_day_is_refused_for_its_day() -> None:
+    """The reason is the day, not the form, which is right."""
+    read = JORF_READ.replace("du 27 décembre 2014", "du 32 décembre 2014")
+    bad = _with(GOOD_LEGAL, (JORF, read), ("du 23 décembre 2014", "du 31 novembre 2014"))
+    assert _reasons(bad, "legal_rate.yaml") == 2 * [  # one source, read by both entries
+        "source.title: « 31 novembre 2014 » is not a day",
+        "source.reference: « 32 décembre 2014 » is not a day",
+    ]
+
+
+@pytest.mark.parametrize("written", ["23/12/2014", "23 decembre 2014"])
+def test_a_right_page_is_not_blamed_for_its_title(written: str) -> None:
+    """A title written another way gives no page to compare: the title is refused, not the URL."""
+    bad = _with(GOOD_LEGAL, ("Arrêté du 23 décembre 2014", f"Arrêté du {written}"))
+    assert _reasons(bad, "legal_rate.yaml") == 2 * [f"source.title: not written like {TITLE_FORM}"]
+
+
+def test_a_legal_page_of_another_form_or_site_is_told_the_expected_one() -> None:
+    page = (
+        "https://librejustice.fr/norm/fr/"
+        "arrete-du-23-decembre-2014-relatif-a-la-fixation-du-taux-de-l-interet-legal"
+    )
+    not_the_page = f"source.url: not the page of its title's arrêté ({page})"
+    for url in (page + "/", page + "?date=2015-01-01", page.replace("/fr/", "/en/")):
+        bad = _with(GOOD_LEGAL, (page, url))
+        assert _reasons(bad, "legal_rate.yaml") == 2 * [not_the_page]
+    for url in (
+        page.replace("://", "://www."),
+        "https://librejustice.fr/notice/fr/jorf:JORFCONT000000000000",
+    ):
+        site = f"source.url: a legal rate is read on https://librejustice.fr/norm/, not {url}"
+        bad = _with(GOOD_LEGAL, (page, url))
+        assert _reasons(bad, "legal_rate.yaml") == 2 * [site, not_the_page]
+
+
+def test_a_legal_source_with_its_jorf_issue_loads() -> None:
+    (entry, _) = rate_tables.parse_text(_with(GOOD_LEGAL, (JORF, JORF_READ)), "legal_rate.yaml")
+    assert entry.source.published_on == date(2014, 12, 27)
+    without_nor = _with(GOOD_LEGAL, (JORF, JORF_READ.replace(", NOR XXXX0000000X", "")))
+    assert len(rate_tables.parse_text(without_nor, "legal_rate.yaml")) == 2
+    first = _with(GOOD_LEGAL, (JORF, JORF_READ.replace("27 décembre", "1er décembre")))
+    first = first.replace("published_on: 2014-12-27", "published_on: 2014-12-01")
+    assert len(rate_tables.parse_text(first, "legal_rate.yaml")) == 2
 
 
 def test_a_revision_follows_the_previous_one() -> None:
@@ -596,6 +829,7 @@ def test_a_revision_follows_the_previous_one() -> None:
 def test_a_file_declares_its_own_table() -> None:
     """8: legal_rate.yaml read as ecb_mro.yaml."""
     _refused(GOOD_LEGAL, "ecb_mro.yaml", "ecb_mro.yaml: declares table legal_rate")
+    _refused("# nothing yet\n", "ecb_mro.yaml", "ecb_mro.yaml: empty")
 
 
 @pytest.mark.parametrize(
@@ -631,7 +865,7 @@ def test_a_file_declares_its_own_table() -> None:
         (
             '"https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/295/04"',
             '"https://example.org/x"',
-            "url",
+            "source.url: an ECB value is read on https://eur-lex.europa.eu/, not https://example.org/x",
         ),
     ],
 )
@@ -640,10 +874,252 @@ def test_the_loader_refuses_ecb(old: str, new: str, needle: str) -> None:
     _refused(GOOD_ECB.replace(old, new, 1), "ecb_mro.yaml", needle)
 
 
+#: The Official Journal's form since October 2023: one act per number, no issue.
+NEW_ECB = """schema: rate-table/1
+table: ecb_mro
+entries:
+  - index: ecb_mro
+    valid_from: 2026-07-01
+    rate_percent: "2.40"
+    source:
+      title: "Interest rate applied by the European Central Bank to its main refinancing operations: 2,40 % on 1 July 2026 — Euro exchange rates"
+      url: "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/03581"
+      article: null
+      reference: "OJ C, C/2026/3581 of 2026-07-02 (ELI http://data.europa.eu/eli/C/2026/3581/oj)"
+      published_on: 2026-07-02
+      quote: "Interest rate applied by the European Central Bank to its main refinancing operations (1): 2,40 % on 1 July 2026"
+    read_on: 2026-11-29
+"""
+
+
+@pytest.mark.parametrize(
+    ("text", "edits", "needle"),
+    [
+        (
+            GOOD_ECB,
+            [("CELEX:C2022/295/04", "CELEX:C2022/295/05")],
+            "source.url: not the page of the act its reference names (https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/295/04)",
+        ),
+        (
+            GOOD_ECB,
+            [('reference: "OJ C 295/4 of 2022-08-02', 'reference: "OJ C 295/4 of 2022-08-03')],
+            "source.published_on: 2022-08-02 is not the day of its reference (2022-08-03)",
+        ),
+        (
+            GOOD_ECB,
+            [("OJ C 295/4 of", "OJ C 296/4 of")],
+            "source.reference: « OJ C 296 of 2022-08-02 » and « 2022/C 295/04 » are not one act",
+        ),
+        (
+            GOOD_ECB,
+            [('(2022/C 295/04)"\n      published', '(2021/C 295/04)"\n      published')],
+            "source.reference: « OJ C 295 of 2022-08-02 » and « 2021/C 295/04 » are not one act",
+        ),
+        (
+            GOOD_ECB,
+            [('reference: "OJ C 295/4', 'reference: "Official Journal C 295/4')],
+            "source.reference: not written like " + OJ_FORM,
+        ),
+        (
+            GOOD_ECB,
+            [
+                (
+                    '      reference: "OJ C 295/4 of 2022-08-02 (2022/C 295/04)"\n',
+                    "      reference: null\n",
+                )
+            ],
+            "source.reference: not written like " + OJ_FORM,
+        ),
+        (
+            GOOD_ECB,
+            [("CELEX:C2022/325/05", "CELEX:C2022/325/06")],
+            "corrigendum.url: not the page of the act its reference names (https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/325/05)",
+        ),
+        (
+            GOOD_ECB,
+            [("published_on: 2022-08-29", "published_on: 2022-08-30")],
+            "corrigendum.published_on: 2022-08-30 is not the day of its reference (2022-08-29)",
+        ),
+        (
+            NEW_ECB,
+            [("CELEX:C/2026/03581", "CELEX:C/2026/03851")],
+            "source.url: not the page of the act its reference names (https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/03581)",
+        ),
+        (
+            NEW_ECB,
+            [("published_on: 2026-07-02", "published_on: 2026-07-03")],
+            "source.published_on: 2026-07-03 is not the day of its reference (2026-07-02)",
+        ),
+        (
+            NEW_ECB,
+            [("eli/C/2026/3581/oj", "eli/C/2026/3582/oj")],
+            "source.reference: « C/2026/3581 » and its ELI « C/2026/3582 » are not one act",
+        ),
+        (
+            NEW_ECB,
+            [("eli/C/2026/3581/oj", "eli/C/2025/3581/oj")],
+            "source.reference: « C/2026/3581 » and its ELI « C/2025/3581 » are not one act",
+        ),
+        # nothing after either form
+        (
+            NEW_ECB,
+            [('/3581/oj)"', '/3581/oj), p. 1"')],
+            "source.reference: not written like " + OJ_FORM,
+        ),
+        (
+            GOOD_ECB,
+            [('(2022/C 295/04)"\n      published', '(2022/C 295/04), p. 4"\n      published')],
+            "source.reference: not written like " + OJ_FORM,
+        ),
+    ],
+)
+def test_the_loader_refuses_an_ecb_source_that_is_not_the_act_it_names(
+    text: str, edits: list[tuple[str, str]], needle: str
+) -> None:
+    """DL-2 (plan §5 item 4): the CELEX number of each URL names the act of its OJ reference, whose
+    day is the publication's — the notice's and the corrigendum's, both forms of the Journal."""
+    _refused(_with(text, *edits), "ecb_mro.yaml", needle)
+
+
+@pytest.mark.parametrize(
+    ("text", "where", "celex"),
+    [
+        (GOOD_ECB, "source", "CELEX:C2022/295/04"),
+        (GOOD_ECB, "corrigendum", "CELEX:C2022/325/05"),
+        (NEW_ECB, "source", "CELEX:C/2026/03581"),
+    ],
+    ids=["issue", "corrigendum", "act"],
+)
+def test_another_page_of_the_right_act_is_refused_with_the_expected_one(
+    text: str, where: str, celex: str
+) -> None:
+    """One page per act: its English HTML page by CELEX number, the one the quote is read on. The
+    act's other pages (EUR-Lex's ordinary one, another language, the OJ or ELI address) are refused
+    with the page expected; the reason never says the URL names another act."""
+    page = f"https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri={celex}"
+    for url in (
+        page.replace("/TXT/HTML/", "/TXT/"),
+        page.replace("/EN/", "/FR/"),
+        page + "&from=EN",
+        page.replace(":C", "%3AC"),
+        "https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=OJ:C_202603581",
+        "https://eur-lex.europa.eu/eli/C/2026/3581/oj/eng",
+    ):
+        assert _reasons(_with(text, (page, url)), "ecb_mro.yaml") == [
+            f"{where}.url: not the page of the act its reference names ({page})"
+        ]
+
+
+OJ_BY_ISSUE = "OJ C 295/4 of 2022-08-02 (2022/C 295/04)"
+OJ_BY_ACT = "OJ C, C/2026/3581 of 2026-07-02 (ELI http://data.europa.eu/eli/C/2026/3581/oj)"
+
+
+@pytest.mark.parametrize(
+    ("text", "cited", "reference"),
+    [
+        (GOOD_ECB, OJ_BY_ISSUE, "OJ C 295 of 2022-08-02 (2022/C 295/04)"),
+        (GOOD_ECB, OJ_BY_ISSUE, "OJ C 295/4 of 2 August 2022 (2022/C 295/04)"),
+        (GOOD_ECB, OJ_BY_ISSUE, "OJ C 0295/4 of 2022-08-02 (2022/C 295/04)"),
+        (GOOD_ECB, OJ_BY_ISSUE, "OJ C 295/4 of 2022-08-02 (2022/C 0295/04)"),
+        (
+            NEW_ECB,
+            OJ_BY_ACT,
+            "OJ C, C/2026/3581, 2.7.2026, ELI: http://data.europa.eu/eli/C/2026/3581/oj",
+        ),
+        (NEW_ECB, OJ_BY_ACT, OJ_BY_ACT.replace("2026-07-02", "2 July 2026")),
+        (NEW_ECB, OJ_BY_ACT, OJ_BY_ACT.replace("ELI", "ELI:")),
+        (NEW_ECB, OJ_BY_ACT, OJ_BY_ACT.replace("C, C/2026/", "C, C/2026/0")),
+        (NEW_ECB, OJ_BY_ACT, OJ_BY_ACT.replace("eli/C/2026/", "eli/C/2026/0")),
+        (NEW_ECB, OJ_BY_ACT, "OJ C, C/2026/3581 of 2026-07-02"),
+    ],
+)
+def test_the_right_act_cited_another_way_is_told_the_form(
+    text: str, cited: str, reference: str
+) -> None:
+    assert _reasons(_with(text, (cited, reference)), "ecb_mro.yaml") == [
+        f"source.reference: not written like {OJ_FORM}"
+    ]
+
+
+def test_the_forms_a_refusal_shows_are_those_of_committed_entries() -> None:
+    entries = rate_tables.load_entries(TABLES)
+    assert TITLE_FORM.strip("« »") in {e.source.title for e in entries}
+    references = {e.source.reference for e in entries}
+    for form in (JORF_FORM.split(" (", maxsplit=1)[0], *OJ_FORM.split(" or ")):
+        assert form.strip("« »") in references, form
+
+
+@pytest.mark.parametrize(
+    ("text", "on", "where"),
+    [
+        (GOOD_ECB, "OJ C 295/4 of 2022-08-02", "source"),
+        (GOOD_ECB, "OJ C 325/6 of 2022-08-29", "corrigendum"),
+        (NEW_ECB, "OJ C, C/2026/3581 of 2026-07-02", "source"),
+    ],
+    ids=["issue", "corrigendum", "act"],
+)
+@pytest.mark.parametrize("day", ["02-30", "07-44", "13-01", "00-10"])
+def test_an_oj_reference_of_no_day_is_refused_with_the_entrys_other_errors(
+    text: str, on: str, where: str, day: str
+) -> None:
+    """A day the calendar does not have is reported on its field like any other mistake (its legal
+    twin: « du 32 décembre »), and hides none of the file's others."""
+    bad = _with(text, (on, on[:-5] + day), ("read_on: 2026-11-29", "read_on: 2022-08-01"))
+    index = "ecb_mro 2022-08-01 r1" if text == GOOD_ECB else "ecb_mro 2026-07-01 r1"
+    _refused(
+        bad,
+        "ecb_mro.yaml",
+        f"ecb_mro.yaml: entries[0] ({index}).{where}.reference: {on[-10:-5]}{day} is not a day",
+        "read_on: before the source's publication",
+    )
+
+
+def test_an_ecb_notice_in_the_journals_present_form_loads() -> None:
+    (entry,) = rate_tables.parse_text(NEW_ECB, "ecb_mro.yaml")
+    assert entry.micro == 2_400_000
+
+
 def test_an_ecb_value_without_corrigendum_is_the_printed_one() -> None:
     plain = GOOD_ECB.split("    corrigendum:", maxsplit=1)[0] + "    read_on: 2026-11-29\n"
     _refused(plain, "ecb_mro.yaml", "0,50")
     assert rate_tables.parse_text(plain.replace('"0.50"', '"0.00"'), "ecb_mro.yaml")[0].micro == 0
+
+
+def test_a_quote_is_refused_with_the_words_it_must_print() -> None:
+    """A quote pasted from a page may hold no-break spaces, which no eye sees: the reason gives the
+    words and says that their spaces are plain ones."""
+    wide = (" %", chr(0xA0) + "%")
+    head = "Pour le premier semestre 2015, le taux de l'intérêt légal est fixé :"
+    pasted = _with(GOOD_LEGAL, (head, head.replace(" :", chr(0xA0) + ":")))
+    assert _reasons(pasted, "legal_rate.yaml") == 2 * [
+        f"source.quote: it must print « {head} » once (the semester of 2015-01-01), with plain"
+        " spaces; the semesters it sets: none"
+    ]
+    other = "Pour le second semestre 2015, le taux de l'intérêt légal est fixé :"
+    assert _reasons(_with(GOOD_LEGAL, (head, other)), "legal_rate.yaml") == 2 * [
+        f"source.quote: it must print « {head} » once (the semester of 2015-01-01), with plain"
+        " spaces; the semesters it sets: second semestre 2015"
+    ]
+    pasted = _with(GOOD_LEGAL, ("4,06 %", "4,06" + wide[1]), ("0,93 %", "0,93" + wide[1]))
+    assert _reasons(pasted, "legal_rate.yaml") == [
+        "source.quote: no single « 1° Pour les créances des personnes physiques n'agissant pas pour"
+        " des besoins professionnels : à X,XX % ; » in it, with plain spaces",
+        "source.quote: no single « 2° Pour tous les autres cas : à X,XX %. » in it, with plain"
+        " spaces",
+    ]
+    notice = "operations (1): 2,40 % on 1 July 2026"
+    assert _reasons(_with(NEW_ECB, (notice, notice.replace(*wide))), "ecb_mro.yaml") == [
+        "source.quote: no single « X,XX % on 1 <month> <year> » in it, with plain spaces"
+    ]
+    title = "operations: 2,40 % on 1 July 2026"
+    assert _reasons(_with(NEW_ECB, (title, title.replace(*wide))), "ecb_mro.yaml") == [
+        "source.title: it must print « 2,40 % on 1 July 2026 », with plain spaces"
+    ]
+    read = f"read {rate_tables.LQ}0,50 % on"
+    words = f"{rate_tables.LQ}X,XX % on 1 <month> <year>{rate_tables.RQ}"
+    assert _reasons(_with(GOOD_ECB, (read, read.replace(*wide))), "ecb_mro.yaml") == [
+        f"corrigendum.quote: no single « for {words} » and « read {words} » in it, with plain spaces"
+    ]
 
 
 def test_errors_are_reported_together() -> None:
@@ -651,10 +1127,129 @@ def test_errors_are_reported_together() -> None:
     _refused(bad, "legal_rate.yaml", "4,07", "0,94")
 
 
+@pytest.mark.parametrize(
+    ("text", "name", "edits", "needles"),
+    [
+        # a date YAML reads as one and the calendar does not have, named where it is written
+        (
+            GOOD_LEGAL,
+            "legal_rate.yaml",
+            [("valid_from: 2015-01-01", "valid_from: 2015-02-30"), ('"4.06"', "4.06")],
+            ["entries[0].valid_from: '2015-02-30' is not a day (YYYY-MM-DD)", "a float ('4.06')"],
+        ),
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [
+                ("published_on: 2022-08-02", "published_on: 2022-08-32"),
+                ("published_on: 2022-08-29", "published_on: 2022-02-29"),
+                ("read_on: 2026-11-29", "read_on: 2026-13-01"),
+            ],
+            [
+                "entries[0].source.published_on: '2022-08-32' is not a day",
+                "entries[0].corrigendum.published_on: '2022-02-29' is not a day",
+                "entries[0].read_on: '2026-13-01' is not a day",
+            ],
+        ),
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [("read_on: 2026-11-29", "read_on: 2026-11-29T10:00:00")],
+            ["entries[0].read_on: '2026-11-29T10:00:00' is not a day"],
+        ),
+        # the last semester of the calendar has no next one
+        (
+            GOOD_LEGAL,
+            "legal_rate.yaml",
+            [("Arrêté du 23 décembre 2014", "Arrêté du 23 décembre 9999")],
+            ["source.title: the arrêté of 9999-12-23 is not from the semester before 2015-H1"],
+        ),
+        # what PyYAML composes and cannot construct
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [("article: null", "article: !page 3")],
+            ["ecb_mro.yaml: not readable as a rate table"],
+        ),
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [("article: null", "article: 0b_")],
+            ["ecb_mro.yaml: not readable as a rate table"],
+        ),
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [("article: null", "article: !!bool peut-être")],
+            ["ecb_mro.yaml: not readable as a rate table"],
+        ),
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [("article: null", "!!timestamp article: null")],
+            ["ecb_mro.yaml: not readable as a rate table"],
+        ),
+        (
+            GOOD_ECB,
+            "ecb_mro.yaml",
+            [("article: null", "article: &a [*a]")],
+            ["ecb_mro.yaml: not readable as a rate table"],
+        ),
+    ],
+)
+def test_a_file_yaml_cannot_build_is_refused_by_name(
+    text: str, name: str, edits: list[tuple[str, str]], needles: list[str]
+) -> None:
+    _refused(_with(text, *edits), name, *needles)
+
+
+def test_a_file_that_is_not_utf_8_is_refused_by_name(tmp_path: Path) -> None:
+    path = tmp_path / "legal_rate.yaml"
+    path.write_bytes(GOOD_LEGAL.encode("latin-1", "replace"))
+    with pytest.raises(rate_tables.RateTableError, match=r"^legal_rate\.yaml: not UTF-8"):
+        rate_tables.parse_file(path)
+
+
+@pytest.mark.parametrize(
+    ("text", "name"),
+    [(GOOD_LEGAL, "legal_rate.yaml"), (GOOD_ECB, "ecb_mro.yaml"), (NEW_ECB, "ecb_mro.yaml")],
+    ids=["legal", "issue", "act"],
+)
+def test_a_mistyped_digit_never_ends_in_a_traceback(text: str, name: str) -> None:
+    """Every digit of a file, dropped, doubled or mistyped: refused by name (RateTableError), or
+    loaded when it changes nothing the texts state; no other exception."""
+    refused = 0
+    for at in (m.start() for m in re.finditer(r"\d", text)):
+        for typed in ("", text[at] * 2, "0", "9", "-"):
+            try:
+                rate_tables.parse_text(text[:at] + typed + text[at + 1 :], name)
+            except rate_tables.RateTableError as err:
+                refused += name in str(err)
+    assert refused > 100
+
+
+def test_the_command_names_the_file_and_the_entry(tmp_path: Path) -> None:
+    """The command behind `make rates`: exit code 1 and the reasons, no traceback."""
+    (tmp_path / "legal_rate.yaml").write_text(GOOD_LEGAL, encoding="utf-8")
+    bad = _with(GOOD_ECB, ("of 2022-08-02", "of 2022-02-30"))
+    (tmp_path / "ecb_mro.yaml").write_text(bad, encoding="utf-8")
+    done = subprocess.run(
+        [sys.executable, "-m", "collectoo_worker.rate_tables", "check"],
+        env={**os.environ, "COLLECTOO_RATE_TABLES": str(tmp_path), "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        encoding="utf-8",
+        check=False,
+    )
+    assert (done.returncode, done.stdout) == (1, "")
+    assert done.stderr.splitlines() == [
+        "ecb_mro.yaml: entries[0] (ecb_mro 2022-08-01 r1).source.reference: 2022-02-30 is not a day"
+    ]
+
+
 def test_the_committed_tables_load_and_match_the_raw_yaml() -> None:
     entries = rate_tables.load_entries(TABLES)
     raw = _raw("legal_rate.yaml") + _raw("ecb_mro.yaml")
-    assert len(entries) == len(raw) == 78
+    assert len(entries) == len(raw) == 80
     assert sorted((e.index, e.valid_from, e.micro, e.row_id) for e in entries) == sorted(
         (
             r["index"],
@@ -693,6 +1288,17 @@ def test_the_generator_is_forward_only(tmp_path: Path) -> None:
     assert problems and "make rates INTO=" in problems[0]
     with pytest.raises(rate_tables.RateTableError, match="INTO"):
         rate_tables.write(migrations, tables, into=None)
+    # a migration named and not created yet, or created without its block
+    absent = migrations / "20300102000000_new.sql"
+    with pytest.raises(rate_tables.RateTableError) as err:
+        rate_tables.write(migrations, tables, into=absent)
+    block = "`-- BEGIN make rates` … `-- END make rates`"
+    assert str(err.value) == f"{absent}: no such file: create it with an empty {block} block"
+    _migration(migrations, absent.name, "begin;\nend;\n")
+    with pytest.raises(rate_tables.RateTableError) as err:
+        rate_tables.write(migrations, tables, into=absent)
+    assert str(err.value) == f"{absent}: no single {block} block to write into"
+    absent.unlink()
     rate_tables.write(migrations, tables, into=first)
     text = first.read_text(encoding="utf-8")
     assert text.startswith("begin;\n-- BEGIN make rates") and text.endswith(
@@ -706,7 +1312,7 @@ def test_the_generator_is_forward_only(tmp_path: Path) -> None:
     assert first.read_text(encoding="utf-8") == text
     # a committed entry edited: its block changes (CI's diff fails), never a silent no-op
     (tables / "legal_rate.yaml").write_text(
-        GOOD_LEGAL.replace("relatif à la fixation", "relatif à la  fixation"), encoding="utf-8"
+        GOOD_LEGAL.replace("read_on: 2026-11-29", "read_on: 2026-11-30"), encoding="utf-8"
     )
     assert rate_tables.check(migrations, tables) != []
     # an entry removed from the YAML: refused

@@ -127,6 +127,15 @@ create or replace function pg_temp.queued(p_n text) returns integer language sql
   where message ->> 'type' = 'receipts' and message ->> 'organization_id' = '00000000-0000-0000-0000-0000000000aa'
     and message -> 'payment_ids' ? pg_temp.pay(p_n)::text;
 $$;
+-- Receipt numbers are Q-AAAA-NNNNNN, AAAA the Paris year of the issue (one counter per servicer and year): here this
+-- transaction's, as private.receipt_prepare reads it; the PDF of a version is receipts/<servicer>/AAAA/<number>-vN.pdf
+create or replace function pg_temp.q(p_seq integer) returns text language sql as $$
+  select 'Q-' || extract(year from now() at time zone 'Europe/Paris')::integer || '-' || lpad(p_seq::text, 6, '0');
+$$;
+create or replace function pg_temp.q_path(p_seq integer, p_version integer) returns text language sql as $$
+  select 'receipts/00000000-0000-0000-0000-0000000000aa/' || extract(year from now() at time zone 'Europe/Paris')::integer
+         || '/' || pg_temp.q(p_seq) || '-v' || p_version || '.pdf';
+$$;
 grant execute on all functions in schema pg_temp to authenticated;
 
 select pg_temp.file('01', '20000000-0000-0000-0000-0000000000a1', 'Durand SA');
@@ -271,8 +280,8 @@ select is(pg_temp.receipts('01', '02', '03', '04', '05'), 3,
   'payments on a file get a receipt: allocated, overpaid, held — not one waiting for allocation, nor one without a file');
 select results_eq($$select p.n, r.number, r.version, r.kind from public.receipt r
                     join (values ('01'), ('02'), ('03')) p (n) on r.payment_id = pg_temp.pay(p.n) order by p.n$$,
-  $$values ('01', 'Q-2026-000001', 1, 'original'), ('02', 'Q-2026-000002', 1, 'original'),
-           ('03', 'Q-2026-000003', 1, 'original')$$,
+  $$values ('01', pg_temp.q(1), 1, 'original'), ('02', pg_temp.q(2), 1, 'original'),
+           ('03', pg_temp.q(3), 1, 'original')$$,
   'numbers Q-AAAA-NNNNNN drawn in processing order; first versions are originals');
 select is((select last_number from private.receipt_counter where organization_id = '00000000-0000-0000-0000-0000000000aa'
              and year = extract(year from now() at time zone 'Europe/Paris')::integer), 3::bigint,
@@ -281,7 +290,7 @@ select results_eq($$select d.storage_bucket, d.storage_path, d.kind, d.mime_type
                            d.account_id, d.party_id
                     from public.receipt r join public.document d on d.id = r.document_id
                     where r.payment_id = pg_temp.pay('01')$$,
-  $$values ('documents'::text, 'receipts/00000000-0000-0000-0000-0000000000aa/2026/Q-2026-000001-v1.pdf'::text,
+  $$values ('documents'::text, pg_temp.q_path(1, 1),
             'receipt'::text, 'application/pdf'::text, true, pg_temp.f('01'), 'b1000000-0000-0000-0000-000000000001'::uuid)$$,
   'each version is a document of the file, in the private bucket, with its SHA-256');
 select ok((select bool_and(r.payload_sha256 = encode(sha256(convert_to(r.payload::text, 'UTF8')), 'hex')
@@ -300,9 +309,9 @@ select is(pg_temp.queued('01'), 2, 'the reversal queues the receipt again');
 select is(pg_temp.receipts('01'), 1, 'a reversal issues a new version');
 select results_eq($$select number, version, kind, payload -> 'allocation', payload #>> '{totals,unallocated_minor}'
                     from public.receipt where payment_id = pg_temp.pay('01') order by version$$,
-  $$values ('Q-2026-000001'::text, 1, 'original'::text,
+  $$values (pg_temp.q(1), 1, 'original'::text,
             (select payload -> 'allocation' from _p where n = '01'), '0'::text),
-           ('Q-2026-000001', 2, 'update', '[]'::jsonb, '60000')$$,
+           (pg_temp.q(1), 2, 'update', '[]'::jsonb, '60000')$$,
   'same number, version 2 replaces version 1 (kept)');
 select lives_ok($$select public.unassign_payment('rcpt-unassign-01', pg_temp.pay('01'), 'ne concerne pas ce dossier')$$,
   'ops take the payment off the file');
@@ -335,13 +344,13 @@ values ('d1000000-0000-0000-0000-0000000000f2', '00000000-0000-0000-0000-0000000
 select throws_ok($$insert into public.receipt (organization_id, client_organization_id, portfolio_id, account_id,
   payment_id, number, version, kind, payload, payload_sha256, template_version, renderer_version, known_at, document_id,
   pdf_sha256) values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000a2',
-  '20000000-0000-0000-0000-0000000000a2', pg_temp.f('02'), pg_temp.pay('02'), 'Q-2026-000002', 3, 'update', '{}',
+  '20000000-0000-0000-0000-0000000000a2', pg_temp.f('02'), pg_temp.pay('02'), pg_temp.q(2), 3, 'update', '{}',
   encode(sha256(convert_to('{}'::jsonb::text, 'UTF8')), 'hex'), 'x', 'x', now(), 'd1000000-0000-0000-0000-0000000000f2',
   repeat('e', 64))$$, '23514', null, 'no gap between versions');
 select throws_ok($$insert into public.receipt (organization_id, client_organization_id, portfolio_id, account_id,
   payment_id, number, version, kind, payload, payload_sha256, template_version, renderer_version, known_at, document_id,
   pdf_sha256) values ('00000000-0000-0000-0000-0000000000aa', '00000000-0000-0000-0000-0000000000a2',
-  '20000000-0000-0000-0000-0000000000a2', pg_temp.f('02'), pg_temp.pay('02'), 'Q-2026-000009', 2, 'update', '{}',
+  '20000000-0000-0000-0000-0000000000a2', pg_temp.f('02'), pg_temp.pay('02'), pg_temp.q(9), 2, 'update', '{}',
   encode(sha256(convert_to('{}'::jsonb::text, 'UTF8')), 'hex'), 'x', 'x', now(), 'd1000000-0000-0000-0000-0000000000f2',
   repeat('e', 64))$$, '23514', null, 'a payment keeps its number');
 create or replace function pg_temp.stray_pdf() returns integer language plpgsql as $$
@@ -361,8 +370,8 @@ select is((select count(*)::int from public.receipt), 0, 'another servicer reads
 select pg_temp.as_user('03', 'aal1');
 select is((select array_agg(distinct client_organization_id) from public.receipt),
   array['00000000-0000-0000-0000-0000000000a1'::uuid], 'a client reads its own receipts only');
-select ok(private.can_read_receipt_object('receipts/00000000-0000-0000-0000-0000000000aa/2026/Q-2026-000001-v1.pdf')
-          and not private.can_read_receipt_object('receipts/00000000-0000-0000-0000-0000000000aa/2026/Q-2026-000002-v1.pdf'),
+select ok(private.can_read_receipt_object(pg_temp.q_path(1, 1))
+          and not private.can_read_receipt_object(pg_temp.q_path(2, 1)),
   'and their PDF only');
 select pg_temp.as_user('04', 'aal1');
 select is((select count(*)::int from public.receipt where client_organization_id = '00000000-0000-0000-0000-0000000000a1'),
@@ -374,7 +383,7 @@ select pg_temp.as_user('06', 'aal1');
 select is((select array_agg(distinct portfolio_id) from public.receipt),
   array['20000000-0000-0000-0000-0000000000a3'::uuid], 'a client user limited to a portfolio reads that portfolio''s');
 select pg_temp.as_user('05');
-select ok(not private.can_read_receipt_object('receipts/00000000-0000-0000-0000-0000000000aa/2026/Q-2026-000001-v1.pdf'),
+select ok(not private.can_read_receipt_object(pg_temp.q_path(1, 1)),
   'another servicer cannot read the PDF');
 
 -- The client payment feed (R124-5; founder #17) ---------------------------------------------------------
@@ -396,7 +405,7 @@ select is((select lines from _feed where kind = 'payment_allocated' and file_ref
 select is((select array_agg(distinct debtor_name order by debtor_name) from _feed), array['Autre SA', 'Bloqué SARL', 'Durand SA'],
   'and each file''s debtor');
 select is((select receipt_number || ' v' || receipt_version from _feed where kind = 'payment_allocated'
-             and file_reference = 'D-01'), 'Q-2026-000001 v3',
+             and file_reference = 'D-01'), pg_temp.q(1) || ' v3',
   'the receipt as this client last had it (version 4 is another client''s)');
 select ok((select bool_and(first_view and delivered_at is not null) from _feed), 'reading the feed delivers it');
 select ok((select bool_and(not first_view) from public.client_payment_feed('00000000-0000-0000-0000-0000000000a1')),

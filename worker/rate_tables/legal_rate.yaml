@@ -2,9 +2,11 @@
 # One entry per value. Each comes from its semester's arrêté, opened in full on LibreJustice: `quote` is the
 # article that sets the rates, verbatim (1° the creditor is a natural person not acting for professional needs,
 # 2° all other cases). The loader (collectoo_worker.rate_tables) refuses a float anywhere and an unquoted
-# rate_percent, and checks each value against its quote. Generated into supabase/migrations by `make rates`; CI
-# fails on any difference. Append-only: never edit or delete an entry; a correction is a new entry with
-# `revision: 2` and a `reason`, in a new migration (`make rates INTO=<new migration>`).
+# rate_percent, and checks each value against its quote and `url` against `title` (the arrêté's page,
+# https://librejustice.fr/norm/fr/<title in lower case, unaccented, hyphenated>). Generated into
+# supabase/migrations by `make rates`; CI fails on any difference. Append-only: never edit or delete an entry; a
+# correction is a new entry with `revision: 2` and a `reason`, in a new migration (`make rates INTO=<new
+# migration>`).
 # Before 2015-H1 the legal rate was a single one: not loaded, so every lookup before 2015 is Missing.
 schema: rate-table/1
 table: legal_rate
@@ -695,3 +697,31 @@ entries:
         1° Pour les créances des personnes physiques n'agissant pas pour des besoins professionnels : à 6,84 % ;
         2° Pour tous les autres cas : à 2,75 %.
     read_on: 2026-11-29
+  - index: legal_rate_consumer_creditor
+    valid_from: 2027-01-01
+    rate_percent: "7.57"
+    source:
+      title: "Arrêté du 17 décembre 2026 relatif à la fixation du taux de l'intérêt légal"
+      url: "https://librejustice.fr/norm/fr/arrete-du-17-decembre-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal"
+      article: "1"
+      reference: "JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A"
+      published_on: 2026-12-24
+      quote: |-
+        Pour le premier semestre 2027, le taux de l'intérêt légal est fixé :
+        1° Pour les créances des personnes physiques n'agissant pas pour des besoins professionnels : à 7,57 % ;
+        2° Pour tous les autres cas : à 3,33 %.
+    read_on: 2026-12-27
+  - index: legal_rate_other
+    valid_from: 2027-01-01
+    rate_percent: "3.33"
+    source:
+      title: "Arrêté du 17 décembre 2026 relatif à la fixation du taux de l'intérêt légal"
+      url: "https://librejustice.fr/norm/fr/arrete-du-17-decembre-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal"
+      article: "1"
+      reference: "JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A"
+      published_on: 2026-12-24
+      quote: |-
+        Pour le premier semestre 2027, le taux de l'intérêt légal est fixé :
+        1° Pour les créances des personnes physiques n'agissant pas pour des besoins professionnels : à 7,57 % ;
+        2° Pour tous les autres cas : à 3,33 %.
+    read_on: 2026-12-27

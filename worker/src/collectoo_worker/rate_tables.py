@@ -4,16 +4,29 @@
 value, each with the text it was read from: the arrêté (legal rates, LibreJustice) or the Official
 Journal C notice (ECB, EUR-Lex), its verbatim quote and the day it was read.
 
-The loader refuses, all errors of a file reported together:
-* a float scalar anywhere, and a `rate_percent` that is not a quoted string of at most six
-  decimals;
-* unknown keys and incomplete entries (every key is required; `null` where there is nothing);
+The loader refuses, step by step — a step that finds errors reports all of them, for the whole
+file, and stops there (the next one needs values that hold):
+1. in the scalars: a float anywhere, an unquoted `rate_percent`, a date the calendar does not have;
+2. in the entries: unknown keys, a missing key (every key is required; `null` where there is
+   nothing), a `rate_percent` that is not a string of at most six decimals;
+3. against the texts and between entries:
 * a value its quote does not print — a legal rate must be the one after « 1° » (creditor: natural
   person not acting for professional needs) or « 2° » (all other cases) for the semester the quote
   names; an ECB value « X % on 1 <month> <year> » for its own day, the corrigendum's « read »
   value when one corrected the notice;
+* a source that is not one text (review DL-2) — a legal entry's title names an arrêté of the
+  semester before, its URL is that arrêté's page, and its JORF reference, when read, is of the
+  publication's day; an ECB notice's and corrigendum's URL is the page of the act its OJ reference
+  names, of the publication's day;
+* another page of the right text: one page per text, the one its quote is read on —
+  https://librejustice.fr/norm/fr/<title in lower case, unaccented, hyphenated> for an arrêté,
+  https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=<CELEX number> for an act of the
+  Official Journal (its English HTML page; not /EN/TXT/, another language, an OJ or ELI address);
 * a key twice, a revision chain with a hole, a correction without a reason, a legal semester
   without both rates from one arrêté.
+Whatever the file holds, the refusal is a RateTableError naming it, never a traceback. A refused
+page, title, reference or quote comes with what was expected: the URL, the way it is written, the
+words.
 
 `make rates` (`python -m collectoo_worker.rate_tables write [--into MIGRATION]`) renders the rows
 into the migrations: each generated block (between the BEGIN and END markers below) holds the
@@ -31,6 +44,7 @@ import argparse
 import os
 import re
 import sys
+import unicodedata
 import uuid
 from collections.abc import Iterable, Sequence
 from datetime import date, timedelta
@@ -80,12 +94,29 @@ MONTHS = [
     "November",
     "December",
 ]
+MOIS = [
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+]
 LQ, RQ = chr(0x2018), chr(0x2019)  # the typographic quotes around a corrected title
 
 Text = Annotated[str, StringConstraints(strict=True, min_length=1)]
 Percent = Annotated[str, StringConstraints(strict=True, pattern=r"^(0|[1-9][0-9]?)\.[0-9]{2,6}$")]
 Https = Annotated[str, StringConstraints(strict=True, pattern=r"^https://[^\s]+$")]
 Key = tuple[str, date, int]
+#: What PyYAML raises on a text that is not YAML, or on a value it reads and cannot build (a foreign
+#: or misplaced tag, « 0b_ », an alias of itself).
+UNREADABLE = (yaml.YAMLError, ValueError, LookupError, AttributeError, TypeError, RecursionError)
 
 
 class RateTableError(ValueError):
@@ -184,11 +215,22 @@ def comma(percent: str) -> str:
 # -- reading --------------------------------------------------------------------------------------
 
 
+def _day(text: str) -> date | None:
+    """« 2026-12-24 » → the day (None: not one, « 2026-02-30 » included)."""
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
 def _scan(node: yaml.Node, where: str, errors: list[str]) -> None:
-    """Floats anywhere and an unquoted rate_percent are refused before any value is built."""
+    """Floats anywhere, an unquoted rate_percent and a date that is no day are refused before any
+    value is built."""
     if isinstance(node, yaml.ScalarNode):
         if node.tag == "tag:yaml.org,2002:float":
             errors.append(f"{where}: a float ({node.value!r}); write rates as quoted strings")
+        elif node.tag == "tag:yaml.org,2002:timestamp" and _day(node.value) is None:
+            errors.append(f"{where}: {node.value!r} is not a day (YYYY-MM-DD)")
     elif isinstance(node, yaml.MappingNode):
         for k, v in node.value:
             key = k.value if isinstance(k, yaml.ScalarNode) else "?"
@@ -219,15 +261,137 @@ ECB_VALUE = re.compile(r"([0-9]+,[0-9]{2}) % on 1 (" + "|".join(MONTHS) + r") ([
 _TITLE = r"(?:… )?([0-9]+,[0-9]{2}) % on 1 (\w+) ([0-9]{4})(?: …)?"
 ECB_FOR = re.compile(r"for:? " + LQ + _TITLE + RQ)
 ECB_READ = re.compile(r"read:? " + LQ + _TITLE + RQ)
+#: The words each quote prints, as a refusal shows them.
+LEGAL_WORDS = {
+    "legal_rate_consumer_creditor": "« 1° Pour les créances des personnes physiques n'agissant pas"
+    " pour des besoins professionnels : à X,XX % ; »",
+    "legal_rate_other": "« 2° Pour tous les autres cas : à X,XX %. »",
+}
+ECB_WORDS = "X,XX % on 1 <month> <year>"
+
+
+JOUR = r"(\d{1,2})(?:er)? (" + "|".join(MOIS) + r") (\d{4})"
+LEGAL_TITLE = re.compile(rf"Arrêté du {JOUR} relatif à la fixation du taux de l'intérêt légal")
+JORF = re.compile(rf"JORF n°\d{{4}} du {JOUR}(?:, NOR [A-Z]{{4}}\d{{7}}[A-Z])?")
+#: The two forms of an Official Journal C reference: by issue, then (since October 2023) by act.
+OJ_ISSUE = re.compile(r"OJ C ([1-9]\d*)/\d+ of (\d{4}-\d{2}-\d{2}) \((\d{4})/C ([1-9]\d*)/(\d+)\)")
+OJ_ACT = re.compile(
+    r"OJ C, C/(\d{4})/([1-9]\d*) of (\d{4}-\d{2}-\d{2})"
+    r" \(ELI http://data\.europa\.eu/eli/C/(\d{4})/([1-9]\d*)/oj\)"
+)
+#: How each is written, as a refusal shows it.
+TITLE_FORM = "« Arrêté du 17 décembre 2026 relatif à la fixation du taux de l'intérêt légal »"
+JORF_FORM = "« JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A » (the NOR may be left out)"
+OJ_FORM = (
+    "« OJ C 295/4 of 2022-08-02 (2022/C 295/04) » or « OJ C, C/2026/3581 of 2026-07-02"
+    " (ELI http://data.europa.eu/eli/C/2026/3581/oj) »"
+)
+#: The sites, and a text's one page there: an arrêté's by its title, an act's by its CELEX number.
+LIBREJUSTICE = "https://librejustice.fr/norm/"
+ARRETE_PAGE = LIBREJUSTICE + "fr/"
+EUR_LEX = "https://eur-lex.europa.eu/"
+ACT_PAGE = EUR_LEX + "legal-content/EN/TXT/HTML/?uri="
+
+
+def _jour(text: str, pattern: re.Pattern[str], form: str) -> date | str:
+    """The day a title or a JORF reference prints, or why there is none."""
+    m = pattern.fullmatch(text)
+    if m is None:
+        return f"not written like {form}"
+    day, month, year = m.groups()
+    try:
+        return date(int(year), MOIS.index(month) + 1, int(day))
+    except ValueError:
+        return f"« {day} {month} {year} » is not a day"
+
+
+def _slug(title: str) -> str:
+    """LibreJustice's address of a text: its title, unaccented, the words joined by hyphens."""
+    plain = unicodedata.normalize("NFKD", title).encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", plain.replace("'", " ")).strip("-")
+
+
+def _oj_act(reference: str) -> tuple[str, date] | str:
+    """An OJ C reference → the CELEX number of the act it names and the issue's day, or why it
+    names none."""
+    if m := OJ_ISSUE.fullmatch(reference):
+        issue, on, year, again, act = m.groups()
+        if issue != again or on[:4] != year:
+            return f"« OJ C {issue} of {on} » and « {year}/C {again}/{act} » are not one act"
+        celex = f"CELEX:C{year}/{int(issue):03d}/{int(act):02d}"
+    elif m := OJ_ACT.fullmatch(reference):
+        year, act, on, eli_year, eli_act = m.groups()
+        if (year, act) != (eli_year, eli_act):
+            return f"« C/{year}/{act} » and its ELI « C/{eli_year}/{eli_act} » are not one act"
+        celex = f"CELEX:C/{year}/{int(act):05d}"
+    else:
+        return f"not written like {OJ_FORM}"
+    issued = _day(on)
+    return f"{on} is not a day" if issued is None else (celex, issued)
+
+
+def _rank(day: date) -> int:
+    """The rank of the day's semester: consecutive semesters, consecutive ranks."""
+    return 2 * day.year + (day.month > 6)
 
 
 def _day_words(day: date) -> str:
     return f"1 {MONTHS[day.month - 1]} {day.year}"
 
 
+def _check_legal_source(e: Entry, where: str, errors: list[str]) -> None:
+    """The title, the URL and the JORF reference are one arrêté's, of the semester before the one
+    whose rates it sets (review DL-2). A title that is no arrêté's gives no page to compare."""
+    signed = _jour(e.source.title, LEGAL_TITLE, TITLE_FORM)
+    start = semester_start(e.valid_from)
+    if isinstance(signed, str):
+        errors.append(f"{where}.source.title: {signed}")
+    elif _rank(signed) + 1 != _rank(start):
+        errors.append(
+            f"{where}.source.title: the arrêté of {signed} is not from the semester before"
+            f" {semester_of(start)}"
+        )
+    page = ARRETE_PAGE + _slug(e.source.title)
+    if not e.source.url.startswith(LIBREJUSTICE):
+        errors.append(
+            f"{where}.source.url: a legal rate is read on {LIBREJUSTICE}, not {e.source.url}"
+        )
+    if isinstance(signed, date) and e.source.url != page:
+        errors.append(f"{where}.source.url: not the page of its title's arrêté ({page})")
+    if e.source.reference is None:
+        if e.source.published_on is not None:
+            errors.append(f"{where}.source.reference: a publication date comes with its JORF issue")
+        return
+    issued = _jour(e.source.reference, JORF, JORF_FORM)
+    if isinstance(issued, str):
+        errors.append(f"{where}.source.reference: {issued}")
+    elif e.source.published_on != issued:
+        errors.append(
+            f"{where}.source.published_on: {e.source.published_on} is not the day of its"
+            f" reference ({issued})"
+        )
+
+
+def _check_oj_source(s: Source | Corrigendum, where: str, errors: list[str]) -> None:
+    """The URL is the page of the act the OJ reference names, of the publication's day (review
+    DL-2): the English HTML page by CELEX number, the one the quote is read on. The act's other
+    pages are refused too, and the reason gives the page."""
+    act = _oj_act(s.reference or "")
+    if isinstance(act, str):
+        errors.append(f"{where}.reference: {act}")
+        return
+    celex, issued = act
+    page = ACT_PAGE + celex
+    if s.url != page:
+        errors.append(f"{where}.url: not the page of the act its reference names ({page})")
+    if s.published_on != issued:
+        errors.append(
+            f"{where}.published_on: {s.published_on} is not the day of its reference ({issued})"
+        )
+
+
 def _check_legal(e: Entry, where: str, errors: list[str]) -> None:
-    if not e.source.url.startswith("https://librejustice.fr/norm/"):
-        errors.append(f"{where}.source.url: a legal rate is read on LibreJustice (/norm/)")
+    _check_legal_source(e, where, errors)
     if e.valid_from != semester_start(e.valid_from):
         errors.append(
             f"{where}.valid_from: a legal rate starts a semester (1 January or 1 July),"
@@ -236,15 +400,17 @@ def _check_legal(e: Entry, where: str, errors: list[str]) -> None:
     heads = LEGAL_HEAD.findall(e.source.quote)
     want = ("premier" if e.valid_from.month <= 6 else "second", str(e.valid_from.year))
     if heads != [want]:
-        named = [" semestre ".join(h) for h in heads]
+        named = ", ".join(" semestre ".join(h) for h in heads) or "none"
         errors.append(
-            f"{where}.source.quote: it must name « {want[0]} semestre {want[1]} » once (the"
-            f" semester of {e.valid_from}), it names {named}"
+            f"{where}.source.quote: it must print « Pour le {want[0]} semestre {want[1]}, le taux"
+            f" de l'intérêt légal est fixé : » once (the semester of {e.valid_from}), with plain"
+            f" spaces; the semesters it sets: {named}"
         )
     printed = LEGAL_LINE[e.index].findall(e.source.quote)
     if len(printed) != 1:
-        item = "1°" if e.index == "legal_rate_consumer_creditor" else "2°"
-        errors.append(f"{where}.source.quote: no single « {item} » rate in it")
+        errors.append(
+            f"{where}.source.quote: no single {LEGAL_WORDS[e.index]} in it, with plain spaces"
+        )
     elif printed[0] != comma(e.rate_percent):
         errors.append(
             f"{where}.rate_percent: {comma(e.rate_percent)} % is not the value its quote prints"
@@ -261,7 +427,11 @@ def _check_ecb_corrigendum(
     words = _day_words(e.valid_from)
     reads, fors = ECB_READ.findall(c.quote), ECB_FOR.findall(c.quote)
     if len(reads) != 1 or len(fors) != 1:
-        errors.append(f"{where}.corrigendum.quote: no single « for ‘…’ » and « read ‘…’ » in it")  # noqa: RUF001
+        words = LQ + ECB_WORDS + RQ
+        errors.append(
+            f"{where}.corrigendum.quote: no single « for {words} » and « read {words} » in it,"
+            " with plain spaces"
+        )
         return
     if fors[0] != notice or f"1 {reads[0][1]} {reads[0][2]}" != words:
         errors.append(
@@ -282,8 +452,8 @@ def _check_ecb(e: Entry, where: str, errors: list[str]) -> None:
         [("corrigendum", e.corrigendum.url)] if e.corrigendum else []
     )
     for name, url in urls:
-        if not url.startswith("https://eur-lex.europa.eu/"):
-            errors.append(f"{where}.{name}.url: an ECB value is read on EUR-Lex, not {url}")
+        if not url.startswith(EUR_LEX):
+            errors.append(f"{where}.{name}.url: an ECB value is read on {EUR_LEX}, not {url}")
     if e.valid_from.day != 1:
         errors.append(
             f"{where}.valid_from: an OJ notice gives the rate on the first day of a month,"
@@ -291,16 +461,22 @@ def _check_ecb(e: Entry, where: str, errors: list[str]) -> None:
         )
     if e.source.published_on is None:
         errors.append(f"{where}.source.published_on: an OJ notice's publication date is known")
+    _check_oj_source(e.source, f"{where}.source", errors)
+    if e.corrigendum is not None:
+        _check_oj_source(e.corrigendum, f"{where}.corrigendum", errors)
     words = _day_words(e.valid_from)
     found = ECB_VALUE.findall(e.source.quote)
     if len(found) != 1:
-        errors.append(f"{where}.source.quote: no single « X % on 1 <month> <year> » in it")
+        errors.append(f"{where}.source.quote: no single « {ECB_WORDS} » in it, with plain spaces")
         return
     printed, month, year = found[0]
     if f"1 {month} {year}" != words:
         errors.append(f"{where}.source.quote: the notice is for 1 {month} {year}, not {words}")
     if f"{printed} % on 1 {month} {year}" not in e.source.title:
-        errors.append(f"{where}.source.title: it must print « {printed} % on 1 {month} {year} »")
+        errors.append(
+            f"{where}.source.title: it must print « {printed} % on 1 {month} {year} », with plain"
+            " spaces"
+        )
     if e.corrigendum is not None:
         _check_ecb_corrigendum(e, e.corrigendum, found[0], where, errors)
     elif comma(e.rate_percent) != printed:
@@ -336,7 +512,15 @@ def _check_legal_pairs(name: str, entries: list[Entry], errors: list[str]) -> No
             lacking = "legal_rate_consumer_creditor" if consumer is None else "legal_rate_other"
             errors.append(f"{name}: {semester_of(start)} has no {lacking} (one arrêté sets both)")
         elif consumer.source != other.source:
-            errors.append(f"{name}: {semester_of(start)}: both rates come from one arrêté")
+            differ = ", ".join(
+                k
+                for k in Source.model_fields
+                if getattr(consumer.source, k) != getattr(other.source, k)
+            )
+            errors.append(
+                f"{name}: {semester_of(start)}: both rates come from one arrêté, so from the same"
+                f" source ({differ} differ)"
+            )
 
 
 def parse_text(text: str, name: str) -> list[Entry]:
@@ -345,15 +529,17 @@ def parse_text(text: str, name: str) -> list[Entry]:
     errors: list[str] = []
     try:
         node = yaml.compose(text)
-    except yaml.YAMLError as exc:
-        raise RateTableError(f"{name}: not YAML ({exc})") from exc
+        if node is not None:
+            _scan(node, name, errors)
+        raw = None if errors else yaml.safe_load(text)
+    except UNREADABLE as exc:
+        raise RateTableError(f"{name}: not readable as a rate table ({exc})") from exc
     if node is None:
         raise RateTableError(f"{name}: empty")
-    _scan(node, name, errors)
     if errors:
         raise RateTableError("\n".join(errors))
     try:
-        parsed = RateTableFile.model_validate(yaml.safe_load(text))
+        parsed = RateTableFile.model_validate(raw)
     except ValidationError as exc:
         raise RateTableError(
             "\n".join(
@@ -379,7 +565,11 @@ def parse_text(text: str, name: str) -> list[Entry]:
 
 
 def parse_file(path: Path) -> list[Entry]:
-    return parse_text(path.read_text(encoding="utf-8"), path.name)
+    try:
+        text = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise RateTableError(f"{path.name}: not UTF-8 ({exc})") from exc
+    return parse_text(text, path.name)
 
 
 def load_entries(root: Path = RATE_TABLES) -> list[Entry]:
@@ -521,7 +711,9 @@ def _plan(migrations: Path, tables: Path, into: Path | None) -> tuple[dict[Path,
     target = next((p for p in blocks if into is not None and p.resolve() == into.resolve()), None)
     latest = max(migrations.glob("*.sql"), key=lambda p: p.name, default=None)
     late = latest is not None and into is not None and into.resolve() == latest.resolve()
-    if unplaced and into is not None and not late:
+    if unplaced and into is not None and not into.is_file():
+        problems.append(f"{into}: no such file: create it with an empty `{BEGIN}` … `{END}` block")
+    elif unplaced and into is not None and not late:
         # forward-only (review CDU-1): new entries never go into an earlier, applied migration
         problems.append(
             f"{into}: not the latest migration ({latest.name if latest else 'none'}): new"
@@ -536,7 +728,7 @@ def _plan(migrations: Path, tables: Path, into: Path | None) -> tuple[dict[Path,
             f" `{BEGIN}` … `{END}` block>",
         )
     elif unplaced and target is None:
-        problems.append(f"{into}: no `make rates` block to write into")
+        problems.append(f"{into}: no single `{BEGIN}` … `{END}` block to write into")
     elif unplaced and target is not None:
         blocks[target] = blocks[target] + unplaced
     out: dict[Path, str] = {}

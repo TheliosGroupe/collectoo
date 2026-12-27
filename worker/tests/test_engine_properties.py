@@ -22,6 +22,7 @@ from engine_helpers import (
     fixture_pack,
     loan_events,
     notice,
+    past_the_loaded_rates,
     pro,
     tables,
     with_,
@@ -42,6 +43,9 @@ from collectoo_worker.engine.replay import Replay, replay
 
 PROPS = settings(max_examples=60, deadline=None, suppress_health_check=[HealthCheck.too_slow])
 ONE = timedelta(days=1)
+#: Files are valued up to the end of the first semester whose rate is not loaded: past the last
+#: loaded day a stream stops (« provisional »), and the properties hold there too.
+PAST_LOADED = past_the_loaded_rates()
 INTEREST = {
     "late_penalty",
     "legal_interest",
@@ -114,7 +118,7 @@ def b2b_files(draw: st.DrawFn, *, with_cash: bool = True) -> f.Facts:
     holds: tuple[f.Hold, ...] = ()
     if draw(st.booleans()):
         placed = draw(days(start - timedelta(days=60), date(2026, 12, 31)))
-        lifted = draw(st.one_of(st.none(), days(placed, date(2027, 6, 30))))
+        lifted = draw(st.one_of(st.none(), days(placed, PAST_LOADED)))
         holds = (f.Hold("H", "dispute", placed, lifted),)
     cash = draw(_cash(start, date(2026, 12, 31), 3)) if with_cash else ()
     pre = draw(st.sampled_from(["from_servicing_start", "from_legal_start"]))
@@ -215,7 +219,7 @@ def pro_files(draw: st.DrawFn) -> f.Facts:
         anniversaries = [first, a_year_after(first)]
         opened = draw(
             st.one_of(
-                days(start, date(2027, 6, 30)),
+                days(start, PAST_LOADED),
                 st.sampled_from(anniversaries),
                 days(start, max(start, acc - ONE)),
             )
@@ -224,15 +228,13 @@ def pro_files(draw: st.DrawFn) -> f.Facts:
             f.Event("OPEN", "collective_proceeding_opened", opened, details={"kind": kind})
         )
     if draw(st.booleans()):
-        events.append(
-            f.Event("ADM", "surendettement_admissible", draw(days(start, date(2027, 6, 30))))
-        )
+        events.append(f.Event("ADM", "surendettement_admissible", draw(days(start, PAST_LOADED))))
     events += _delays(draw, start, near=acc)
     return pro(
         start=start,
         principal=draw(st.integers(1, 3_000_000)),
         events=tuple(events),
-        cash=draw(_cash(start, date(2027, 6, 30), 2)),
+        cash=draw(_cash(start, PAST_LOADED, 2)),
         terms={
             "capitalisation_clause": draw(st.booleans()),
             "term_months": draw(st.sampled_from([6, 60])),
@@ -252,7 +254,7 @@ GENERATORS: dict[str, Callable[[], st.SearchStrategy[f.Facts]]] = {
 def any_file(draw: st.DrawFn) -> tuple[str, f.Facts, date]:
     code = draw(st.sampled_from(sorted(GENERATORS)))
     facts = draw(GENERATORS[code]())
-    through = draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = draw(days(facts.servicing_start, PAST_LOADED))
     return code, facts, through
 
 
@@ -296,8 +298,8 @@ def test_property_2_interest_is_non_decreasing_in_through_rate_and_base(
     facts: f.Facts, data: st.DataObject
 ) -> None:
     code = B2B if facts.legal_regime == "commercial_b2b" else B2C
-    t1 = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
-    t2 = data.draw(days(t1, date(2027, 6, 30)))
+    t1 = data.draw(days(facts.servicing_start, PAST_LOADED))
+    t2 = data.draw(days(t1, PAST_LOADED))
     assert _interest(_run(code, facts, t1)) <= _interest(_run(code, facts, t2))
     bigger = replace(
         facts, deltas=tuple(replace(d, amount_minor=d.amount_minor * 2) for d in facts.deltas)
@@ -575,7 +577,7 @@ def test_property_13_the_flat_indemnity(facts: f.Facts, data: st.DataObject) -> 
     code = {"commercial_b2b": B2B, "consumer_b2c": B2C, "consumer_credit_pre_ccd2": CONSUMER}.get(
         facts.legal_regime, PRO
     )
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     lifted = [
         h.lifted_on for h in facts.holds if h.lifted_on and h.lifted_on >= facts.servicing_start
     ]
@@ -669,7 +671,7 @@ def test_property_15_the_majoration_never_reaches_another_stream(
 @PROPS
 @given(consumer_files(), st.data())
 def test_property_16_d312_16_and_d312_17_never_add_up(facts: f.Facts, data: st.DataObject) -> None:
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     r = _run(CONSUMER, facts, through)
     assert len([c for c in r.charges if c.component == "statutory_indemnity"]) <= 1
 
@@ -679,7 +681,7 @@ def test_property_16_d312_16_and_d312_17_never_add_up(facts: f.Facts, data: st.D
 def test_property_17_forclusion_ignores_acknowledgements(
     facts: f.Facts, acks: list[date], data: st.DataObject
 ) -> None:
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     plain = [e for e in facts.events if e.kind != "acknowledgement"]
     extra = tuple(f.Event(f"ACK{i}", "acknowledgement", d) for i, d in enumerate(acks))
     a = _run(CONSUMER, with_(facts, events=tuple(plain)), through)
@@ -738,7 +740,7 @@ def test_before_an_acceleration_no_payment_prepays_capital_not_yet_due(
     never takes principal beyond the capital already due (the schedule's capital after the last
     due instalment is held)."""
     code = CONSUMER if facts.legal_regime == "consumer_credit_pre_ccd2" else PRO
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     r = _run(code, facts, through)
     events = f.live_events(facts.events)
     acc = rules.acceleration(events, rules.acceleration_requires(fixture_pack(code).content))
@@ -759,7 +761,7 @@ def test_legal_interest_never_runs_on_an_invoice_before_it_is_late(
 ) -> None:
     """C. civ. 1231-6 « … retard dans le paiement … »: a notice received by the due date starts
     nothing for that invoice (default, OQ-102)."""
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     r = _run(B2C, facts, through)
     due = {i.id: i.due_date for i in facts.items}
     for x in r.lines:
@@ -776,7 +778,7 @@ def test_a_notice_on_a_loan_covers_only_the_capital_due_when_it_was_received(
     received = data.draw(days(facts.servicing_start - timedelta(days=30), date(2026, 12, 31)))
     med = notice(received, days=8, id="MED-X")
     facts = with_(facts, contract_terms=terms, events=(*facts.events, med))
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     r = _run(PRO, facts, through)
     events = f.live_events(facts.events)
     acc = rules.acceleration(events, None)
@@ -800,7 +802,7 @@ def test_property_13_a_dispute_hold_lifted_on_the_day_holds_nothing(
     facts: f.Facts, data: st.DataObject
 ) -> None:
     """Review round 1 (ENG-5): `Hold.active_at` on the day the hold is lifted."""
-    through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
+    through = data.draw(days(facts.servicing_start, PAST_LOADED))
     hold = f.Hold("H2", "dispute", facts.servicing_start - timedelta(days=90), through)
     r = _run(B2B, with_(facts, holds=(hold,)), through)
     assert not any(c.held for c in r.charges)

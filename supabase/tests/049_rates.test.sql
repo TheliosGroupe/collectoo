@@ -8,7 +8,7 @@
 -- The YAML equality, the 10,000-draw parity with the Python RateBook and the keyed reads:
 -- worker/tests/test_rates_integration.py.
 begin;
-select plan(71);
+select plan(77);
 
 create or replace function pg_temp.as_user(p_user uuid, p_aal text default 'aal1') returns void language sql as $$
   select set_config('request.jwt.claims',
@@ -38,24 +38,31 @@ select is((select array_agg(i.code || ' ' || i.kind || ' ' || coalesce(i.credito
   'three indices: the two legal rates (CMF L313-2) per semester, the ECB MRO rate as observations');
 select is((select array_agg(x order by x) from (select v.rate_index || ' ' || count(*) as x from public.rate_value v
                                                  group by v.rate_index) c),
-  array['ecb_mro 30', 'legal_rate_consumer_creditor 24', 'legal_rate_other 24'],
-  'every legal-rate semester 2015-H1 → 2026-H2, both indices; 30 ECB notices');
+  array['ecb_mro 30', 'legal_rate_consumer_creditor 25', 'legal_rate_other 25'],
+  'every legal-rate semester 2015-H1 → 2027-H1, both indices; 30 ECB notices');
 select is((select array_agg(v.valid_from order by v.valid_from) from public.rate_value v
            where v.rate_index = 'legal_rate_other'),
-  (select array_agg(d::date order by d) from generate_series('2015-01-01'::date, '2026-07-01', interval '6 months') d),
+  (select array_agg(d::date order by d) from generate_series('2015-01-01'::date, '2027-01-01', interval '6 months') d),
   'legal-rate rows start on 1 January and 1 July, one per semester, no gap');
 select is((select array_agg(v.rate_percent::text || ' ' || v.rate_micro order by v.rate_index)
            from public.rate_value v where v.valid_from = '2025-07-01' and v.rate_index like 'legal%'),
   array['6.650000 6650000', '2.760000 2760000'],
   '2025-H2: 6,65 % and 2,76 % (arrêté du 19 juin 2025), the integer micro-percent beside the published value');
+select is((select array_agg(v.rate_percent::text || ' ' || v.rate_micro || ' ' || v.valid_to || ' ' || v.source_reference
+                            || ' ' || v.source_published_on order by v.rate_index)
+           from public.rate_value v where v.valid_from = '2027-01-01'),
+  array['7.570000 7570000 2027-07-01 JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A 2026-12-24',
+        '3.330000 3330000 2027-07-01 JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A 2026-12-24'],
+  '2027-H1: 7,57 % and 3,33 % (arrêté du 17 décembre 2026), no ECB observation of 1 January 2027 yet');
 select is((select count(*)::int from public.rate_value v
            where v.rate_index = 'ecb_mro' and extract(month from v.valid_from) in (1, 7)
              and v.valid_from between '2019-01-01' and '2026-07-01'), 16,
   'an ECB observation on every 1 January and 1 July from 2019 to 2026 (C. com. L441-10 II)');
 select is((select count(*)::int from public.rate_value v
            where v.supersedes_id is null and v.revision = 1 and v.reason is null
-             and v.source_url ~ '^https://' and length(v.source_quote) > 0 and v.read_on = '2026-11-29'), 78,
-  'every row carries its source and verbatim quote, read on 2026-11-29; none superseded yet');
+             and v.source_url ~ '^https://' and length(v.source_quote) > 0
+             and v.read_on = case when v.valid_from = '2027-01-01' then '2026-12-27'::date else '2026-11-29' end), 80,
+  'every row carries its source and verbatim quote, read on 2026-11-29 (2027-H1: 2026-12-27); none superseded yet');
 select is((select count(*)::int from public.rate_value v where v.corrigendum_quote is not null
            and v.corrigendum_url ~ '^https://eur-lex\.europa\.eu/'), 4,
   'four ECB notices corrected by a corrigendum, both texts kept');
@@ -81,21 +88,21 @@ select is((select array_agg(r || ' ' || p order by r, p)
 set local role authenticated;
 select pg_temp.as_user('49000000-0000-0000-0000-000000000001');
 select is((select array[(select count(*) from public.rate_index), (select count(*) from public.rate_value)]::int[]),
-  array[3, 78], 'a collector reads every rate');
+  array[3, 80], 'a collector reads every rate');
 select pg_temp.as_user('49000000-0000-0000-0000-000000000002');
 select is((select array[(select count(*) from public.rate_index), (select count(*) from public.rate_value)]::int[]),
-  array[3, 78], 'so does a client user');
+  array[3, 80], 'so does a client user');
 select pg_temp.as_user('49000000-0000-0000-0000-000000000003');
-select is((select count(*)::int from public.rate_value), 78, 'and another servicer''s admin: nothing is per tenant');
+select is((select count(*)::int from public.rate_value), 80, 'and another servicer''s admin: nothing is per tenant');
 select throws_ok($$ insert into public.rate_value (id, rate_index, periodicity, valid_from, valid_to, revision,
                     rate_percent, source_title, source_url, source_quote, read_on)
-                    values (gen_random_uuid(), 'legal_rate_other', 'semester', '2027-01-01', '2027-07-01', 1, 1,
+                    values (gen_random_uuid(), 'legal_rate_other', 'semester', '2097-01-01', '2097-07-01', 1, 1,
                             'X', 'https://example.org', 'X', '2026-11-29') $$,
   '42501', null, 'no tenant inserts a rate');
 select throws_ok($$ update public.rate_value set rate_percent = 9 where valid_from = '2026-07-01' $$,
   '42501', null, 'nor changes one');
 select throws_ok($$ delete from public.rate_value $$, '42501', null, 'nor deletes one');
-select is((select count(*)::int from public.rate_semesters_missing('2026-12-01')), 3,
+select is((select count(*)::int from public.rate_semesters_missing('2026-12-01')), 1,
   'a signed-in user reads the missing semesters (the « Taux » banner)');
 select pg_temp.as_user(null);
 select is((select count(*)::int from public.rate_value), 0, 'a session with no user reads no rate (RLS)');
@@ -139,30 +146,30 @@ select is((select pg_get_constraintdef(c.oid) from pg_constraint c
            where c.conrelid = 'public.rate_value'::regclass and c.contype = 'x'),
   'EXCLUDE USING gist (rate_index WITH =, daterange(valid_from, valid_to, ''[)''::text) WITH &&) WHERE ((supersedes_id IS NULL))',
   'and behind the key, the originals of an index never overlap (exclusion)');
-select throws_ok($$ select pg_temp.ins('legal_rate_other', '2027-02-01', '2027-08-01') $$, '23514', null,
+select throws_ok($$ select pg_temp.ins('legal_rate_other', '2097-02-01', '2097-08-01') $$, '23514', null,
   'a legal-rate row starts on 1 January or 1 July');
-select throws_ok($$ select pg_temp.ins('legal_rate_other', '2027-01-01', '2027-12-31') $$, '23514', null,
+select throws_ok($$ select pg_temp.ins('legal_rate_other', '2097-01-01', '2097-12-31') $$, '23514', null,
   'and lasts six months');
-select throws_ok($$ select pg_temp.ins('ecb_mro', '2027-01-01', '2027-01-03') $$, '23514', null,
+select throws_ok($$ select pg_temp.ins('ecb_mro', '2097-01-01', '2097-01-03') $$, '23514', null,
   'an ECB observation lasts one day');
-select throws_ok($$ select pg_temp.ins('ecb_mro', '2027-01-01', '2027-07-01', 1, null, null, 1.23, 'semester') $$,
+select throws_ok($$ select pg_temp.ins('ecb_mro', '2097-01-01', '2097-07-01', 1, null, null, 1.23, 'semester') $$,
   '23503', null, 'the row''s periodicity is its index''s (composite foreign key)');
-select throws_ok($$ select pg_temp.ins('legal_rate_other', '2027-01-01', '2027-07-01', 1, null, null, -0.5) $$,
+select throws_ok($$ select pg_temp.ins('legal_rate_other', '2097-01-01', '2097-07-01', 1, null, null, -0.5) $$,
   '23514', null, 'no negative rate');
-select throws_ok($$ select pg_temp.ins('legal_rate_other', '2027-01-01', '2027-07-01', 1, null, null, 100) $$,
+select throws_ok($$ select pg_temp.ins('legal_rate_other', '2097-01-01', '2097-07-01', 1, null, null, 100) $$,
   '23514', null, 'a percentage below 100');
 select throws_ok($$ insert into public.rate_value (id, rate_index, periodicity, valid_from, valid_to, revision,
                     rate_percent, source_title, source_url, source_quote, read_on)
-                    values (gen_random_uuid(), 'legal_rate_other', 'semester', '2027-01-01', '2027-07-01', 1, 1.23,
+                    values (gen_random_uuid(), 'legal_rate_other', 'semester', '2097-01-01', '2097-07-01', 1, 1.23,
                             'X', 'http://example.org', 'X', '2026-11-29') $$,
   '23514', null, 'a source over https');
-select throws_ok($$ select pg_temp.ins('euribor_3m', '2027-01-01', '2027-07-01', 1, null, null, 1.23, 'semester') $$,
+select throws_ok($$ select pg_temp.ins('euribor_3m', '2097-01-01', '2097-07-01', 1, null, null, 1.23, 'semester') $$,
   '23503', null, 'an index that does not exist');
 savepoint recorded;
 select lives_ok($$ insert into public.rate_value (id, rate_index, periodicity, valid_from, valid_to, revision,
                    rate_percent, source_title, source_url, source_quote, read_on, recorded_at)
-                   values ('49000000-0000-0000-0000-0000000000f1', 'legal_rate_other', 'semester', '2030-01-01',
-                           '2030-07-01', 1, 1.23, 'X', 'https://example.org', 'X', '2026-11-29', '2000-01-01') $$,
+                   values ('49000000-0000-0000-0000-0000000000f1', 'legal_rate_other', 'semester', '2097-01-01',
+                           '2097-07-01', 1, 1.23, 'X', 'https://example.org', 'X', '2026-11-29', '2000-01-01') $$,
   'a future semester (synthetic) is accepted …');
 select is((select recorded_at from public.rate_value where id = '49000000-0000-0000-0000-0000000000f1'), now(),
   '… and is known from its transaction''s time, whatever recorded_at it was given');
@@ -218,8 +225,18 @@ select is((select r.rate_value_id from private.rate_at('legal_rate_consumer_cred
    and v.valid_from = '2026-07-01'), 'with its row id');
 select is((select row(r.semester, r.rate_value_id, r.rate_micro)::text from private.rate_at('legal_rate_other', '2014-12-31') r),
   row('2014-H2', null::uuid, null::bigint)::text, 'before 2015 (one single legal rate, not loaded): Missing');
-select is((select row(r.semester, r.rate_value_id)::text from private.rate_at('legal_rate_other', '2027-01-01') r),
-  row('2027-H1', null::uuid)::text, '2027-H1 not published yet: Missing');
+select is((select array_agg(r.rate_micro::text || ' ' || r.semester || ' ' || (r.rate_value_id = v.id) order by i, d)
+           from unnest(array['legal_rate_consumer_creditor', 'legal_rate_other']) i
+           cross join unnest(array['2027-01-01', '2027-06-30']::date[]) d
+           cross join lateral private.rate_at(i, d) r
+           join public.rate_value v on v.rate_index = i and v.valid_from = '2027-01-01'),
+  array['7570000 2027-H1 true', '7570000 2027-H1 true', '3330000 2027-H1 true', '3330000 2027-H1 true'],
+  'the first and last day of 2027-H1: 7,57 % and 3,33 % (arrêté du 17 décembre 2026), with their row ids');
+select is((select row(r.semester, r.rate_value_id, r.rate_micro)::text from private.rate_at('ecb_mro', '2027-01-01') r),
+  row('2027-H1', null::uuid, null::bigint)::text, 'ECB on 1 January 2027: its OJ notice is not loaded: Missing');
+select is((select array_agg(r.semester || ' ' || coalesce(r.rate_value_id::text, 'missing') order by i)
+           from public.rate_index x(i) cross join lateral private.rate_at(x.i, '2027-07-01') r),
+  array['2027-H2 missing', '2027-H2 missing', '2027-H2 missing'], '2027-H2 not published yet: Missing for every index');
 select is((select r.rate_micro from private.rate_at('ecb_mro', '2022-08-15') r), 0::bigint,
   'ECB in 2022-H2: the 1 July observation (0,00 %), never August''s corrected 0,50 %');
 select is((select v.valid_from from private.rate_at('ecb_mro', '2026-10-15') r join public.rate_value v
@@ -236,17 +253,27 @@ select is((select count(*)::int from public.rate_semesters_missing('2026-06-01')
   '2026-06-01: the next semester (2026-H2) is loaded');
 select is((select array_agg(m.rate_index || ' ' || m.semester || ' ' || m.first_day || ' ' || m.p0 order by m.rate_index)
            from public.rate_semesters_missing('2026-12-01') m),
-  array['ecb_mro 2027-H1 2027-01-01 false', 'legal_rate_consumer_creditor 2027-H1 2027-01-01 false',
-        'legal_rate_other 2027-H1 2027-01-01 false'],
-  'from 1 December, the next semester for each index');
+  array['ecb_mro 2027-H1 2027-01-01 false'],
+  'from 1 December, the next semester: the ECB rate alone, both legal rates being loaded');
 select is((select array_agg(m.rate_index || ' ' || m.semester || ' ' || m.p0 order by m.rate_index)
            from public.rate_semesters_missing('2027-01-01') m),
-  array['ecb_mro 2027-H1 true', 'legal_rate_consumer_creditor 2027-H1 true', 'legal_rate_other 2027-H1 true'],
-  'from the semester''s first day, P0');
+  array['ecb_mro 2027-H1 true'], 'from the semester''s first day, P0');
+select is((select array_agg(m.rate_index || ' ' || m.semester || ' ' || m.first_day || ' ' || m.p0
+                            order by m.first_day, m.rate_index)
+           from public.rate_semesters_missing('2027-06-01') m),
+  array['ecb_mro 2027-H1 2027-01-01 true', 'ecb_mro 2027-H2 2027-07-01 false',
+        'legal_rate_consumer_creditor 2027-H2 2027-07-01 false', 'legal_rate_other 2027-H2 2027-07-01 false'],
+  'from 1 June, the next semester for each index, beside the ECB rate still awaited');
+select is((select array_agg(m.rate_index || ' ' || m.semester || ' ' || m.p0 order by m.rate_index)
+           from public.rate_semesters_missing('2027-07-01') m),
+  array['ecb_mro 2027-H2 true', 'legal_rate_consumer_creditor 2027-H2 true', 'legal_rate_other 2027-H2 true'],
+  'each P0 from that semester''s first day');
 select is((select array_agg(a.details ->> 'index' order by a.details ->> 'index')
            from private.reference_data_alerts('2026-12-01') a where a.code = 'rate_next_semester_missing'),
-  array['ecb_mro', 'legal_rate_consumer_creditor', 'legal_rate_other'],
-  'the nightly checks'' reference-data alerts carry them (rate_next_semester_missing)');
+  array['ecb_mro'], 'the nightly checks'' reference-data alerts carry them (rate_next_semester_missing)');
+select is((select array_agg(a.details ->> 'index' order by a.details ->> 'index')
+           from private.reference_data_alerts('2027-07-01') a where a.code = 'rate_next_semester_missing'),
+  array['ecb_mro', 'legal_rate_consumer_creditor', 'legal_rate_other'], 'one alert per index missing');
 select is((select count(*)::int from private.reference_data_alerts('2026-11-30') a
            where a.code = 'rate_next_semester_missing'), 0, 'not before 1 December');
 
