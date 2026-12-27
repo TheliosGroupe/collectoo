@@ -6,7 +6,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from functools import cache
 from pathlib import Path
 from typing import Any
@@ -55,6 +55,15 @@ def edited_pack(code: str, *edits: tuple[str, str], revision: int | None = None)
 @cache
 def tables() -> RateBook:
     return rate_tables.book()
+
+
+def past_the_loaded_rates() -> date:
+    """The last day of the first semester without a legal rate in the committed tables (the ECB
+    rate, loaded after the arrêté, has none there either). A generated file drawn up to it crosses
+    the end of the loaded rates whichever semester was loaded last: loading one never takes the
+    missing-rate path out of a property."""
+    first_missing = max(r.valid_to for r in tables().rows if r.index == "legal_rate_other")
+    return semester_end(first_missing) - timedelta(days=1)
 
 
 def synthetic_book(values: Mapping[tuple[str, date], str]) -> RateBook:

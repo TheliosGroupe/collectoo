@@ -86,7 +86,7 @@ def test_rate_value_equals_the_yaml() -> None:
         )
         for e in entries
     ]
-    assert len(rows) == 78
+    assert len(rows) == 80
     assert rows == expected
     assert index_rows == sorted(INDICES.items())
 
@@ -135,11 +135,14 @@ def test_parity_with_the_sql_twin_on_10000_draws() -> None:
     with psycopg.connect(DB) as conn:
         rows = rate_tables.fetch_rows(conn)
         book = RateBook(rows)
-        first = min(r.recorded_at for r in rows if r.recorded_at is not None)
+        # each migration records its rows at its own time: before the first, after it, and after each
+        # later one (2027-H1 onwards), so a semester is drawn as known before and after its load
+        loads = sorted({r.recorded_at for r in rows if r.recorded_at is not None})
+        assert len(loads) >= 2
         known: list[datetime | None] = [
             None,
-            first - timedelta(microseconds=1),
-            first,
+            loads[0] - timedelta(microseconds=1),
+            *loads,
             datetime.now(UTC),
         ]
         draws = _draws(rng, N, known)
@@ -220,7 +223,11 @@ EDGES = [
     date(2026, 12, 1),
     date(2026, 12, 31),
     date(2027, 1, 1),
+    date(2027, 1, 2),
+    date(2027, 5, 31),
     date(2027, 6, 1),
+    date(2027, 7, 1),
+    date(2027, 12, 1),
     date(2014, 12, 1),
     date(2018, 12, 1),
     date(2019, 1, 1),

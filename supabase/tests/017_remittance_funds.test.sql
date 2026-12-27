@@ -12,6 +12,11 @@
 -- the funds candidates' reads at zero rows over the pages.
 begin;
 select plan(174);
+-- These two tables are rewritten first (rolled back with the rest): the rows other test files rolled back may have left
+-- them empty pages that a vacuum could not give back (it met another transaction holding the table). Servicer dd's
+-- rows below must add pages to the tables, as in a new database, not fill those.
+cluster public.bank_line_booking using bank_line_booking_pkey;
+cluster public.bank_transfer using bank_transfer_pkey;
 
 -- Fixtures --------------------------------------------------------------------------------------
 insert into public.organization (id, kind, legal_name) values

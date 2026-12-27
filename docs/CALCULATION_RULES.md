@@ -62,14 +62,15 @@ Legend: ✅ = text verified; ⚖️ = interpretation to validate; ❓ = not veri
 
 ## 4. Rate tables (M3a-1: loaded from the texts, one value per source)
 
-Source of truth: `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` — one entry per value with its source title, URL, verbatim quote, publication date where the Journal officiel notice was opened, and the day it was read (2026-11-29). `make rates` generates the rows of `public.rate_value` (migration `20261205090000_rates.sql`; CI fails on any difference). The tables below are rendered from those files. The engine reads them through `RateBook` (`collectoo_worker.engine.rates`) or its SQL twin `private.rate_at`, in integer micro-percent: a day's rate is the value of its semester; a semester with no row is `Missing`, never guessed nor derived (ADR-0015 « Rates »; design §6).
+Source of truth: `worker/rate_tables/legal_rate.yaml` and `ecb_mro.yaml` — one entry per value with its source title, URL, verbatim quote, publication date where the Journal officiel notice was opened, and the day it was read (2026-11-29; 2027-H1: 2026-12-27). `make rates` generates the rows of `public.rate_value` (migrations `20261205090000_rates.sql` and, for 2027-H1, `20261207100000_rates_2027_h1.sql`; CI fails on any difference). The tables below are rendered from those files. The engine reads them through `RateBook` (`collectoo_worker.engine.rates`) or its SQL twin `private.rate_at`, in integer micro-percent: a day's rate is the value of its semester; a semester with no row is `Missing`, never guessed nor derived (ADR-0015 « Rates »; design §6).
 
 ### 4.1 Legal interest rate ([CMF L313-2](https://librejustice.fr/norm/fr/code-monetaire-et-financier/l313-2))
 
-Two rates per semester, each read on its arrêté in full on LibreJustice (article 1 quoted verbatim; 2024-H2 was published as an extract with no numbered article, so its whole published text is quoted). The engine never computes a legal rate from [D313-1-A](https://librejustice.fr/norm/fr/code-monetaire-et-financier/d313-1-a)'s formula. Before 2015-H1 the legal rate was a single one: not loaded, so a claim needing it is blocked (`rate_missing`).
+Two rates per semester, each read on its arrêté in full on LibreJustice (article 1 quoted verbatim; 2024-H2 was published as an extract with no numbered article, so its whole published text is quoted). The engine never computes a legal rate from [D313-1-A](https://librejustice.fr/norm/fr/code-monetaire-et-financier/d313-1-a)'s formula. Before 2015-H1 the legal rate was a single one: not loaded, so a claim needing it is provisional (`rate_missing`), not blocked: its interest stops at the first day without a rate, and the semesters loaded since compute nothing.
 
 | Semester | Creditor = natural person not acting for professional needs | All other cases | Source (arrêté, art. 1 unless stated) |
 |---|---|---|---|
+| 2027-H1 | 7,57 % | 3,33 % | [Arrêté du 17 décembre 2026](https://librejustice.fr/norm/fr/arrete-du-17-decembre-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0300 du 24 décembre 2026, NOR ECOT2635111A |
 | 2026-H2 | 6,84 % | 2,75 % | [Arrêté du 26 juin 2026](https://librejustice.fr/norm/fr/arrete-du-26-juin-2026-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0151 du 30 juin 2026, NOR ECOT2616798A |
 | 2026-H1 | 6,67 % | 2,62 % | [Arrêté du 15 décembre 2025](https://librejustice.fr/norm/fr/arrete-du-15-decembre-2025-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0302 du 26 décembre 2025, NOR ECOT2535152A |
 | 2025-H2 | 6,65 % | 2,76 % | [Arrêté du 19 juin 2025](https://librejustice.fr/norm/fr/arrete-du-19-juin-2025-relatif-a-la-fixation-du-taux-de-l-interet-legal); JORF n°0145 du 24 juin 2025 |
@@ -120,7 +121,9 @@ L441-10 II (version 2026-09-01 → 2026-12-31, re-read on LibreJustice 2026-11-3
 | 2019-H2 | 0,00 % | [OJ C 221/1 of 2019-07-02 (2019/C 221/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2019/221/01) |
 | 2019-H1 | 0,00 % | [OJ C 2/1 of 2019-01-04 (2019/C 2/01)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2019/002/01) |
 
-Before 2019-H1: not loaded (`Missing`). No corrigendum concerns a 1 January or 1 July notice.
+Before 2019-H1: not loaded (`Missing`), and no B2B penalty needs it: an invoice late before 26 April 2019 is out of the pack's coverage, hors calcul (`outside_coverage`). No corrigendum concerns a 1 January or 1 July notice.
+
+2027-H1: not loaded yet. Its only source is the Official Journal C notice of the rate on 1 January 2027, expected in the first days of January; the value is never taken from the press or from an ECB decision. Until it is loaded, a file whose penalty rate is read from this index (no rate in the CGV, or CGV unknown) is provisional from a calculation dated 2027-01-02: its penalties stop at 31 December 2026. Legal interest and a rate set by the CGV run on.
 
 Other monthly notices loaded (not read for L441-10):
 - 1 August 2022: 0,50 % ([OJ C 295/4 of 2022-08-02 (2022/C 295/04)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/295/04), corrected by [OJ C 325/6 of 2022-08-29 (2022/C 325/05)](https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C2022/325/05))

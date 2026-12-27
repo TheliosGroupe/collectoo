@@ -553,7 +553,11 @@ def test_the_nightly_checks_find_a_planted_inconsistency() -> None:
         )
     run = checks(tenant)
     assert violations(run["run_id"]) == [("payment_position", unknown)]
-    assert run["by_code"] == {"payment_position": 1}
+    # the planted check's code: the date-triggered banners (the next semester's rates from 1 June
+    # and 1 December, the VAT pack's yearly review) are the night's too, whatever this test plants;
+    # their own tests pin them
+    dated = {"rate_next_semester_missing", "vat_pack_review"}
+    assert {k: v for k, v in run["by_code"].items() if k not in dated} == {"payment_position": 1}
     with psycopg.connect(DB) as conn:
         stored = one(
             conn, "select violations from public.payment_check_run where id = %s", (run["run_id"],)

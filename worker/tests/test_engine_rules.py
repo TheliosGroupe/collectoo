@@ -173,6 +173,71 @@ def test_a_missing_rate_makes_the_stream_provisional_from_its_semester() -> None
     assert next(s.since for s in r.statuses) == date(2026, 7, 1)
 
 
+def test_2027_h1_the_legal_rate_is_loaded_and_the_ecb_rate_is_awaited() -> None:
+    """On the committed tables. The arrêté of 17 December 2026 (3,33 % « tous les autres cas »,
+    7,57 % for a consumer creditor) carries legal interest to 30 June 2027. The B2B default rate
+    reads the ECB rate of 1 January 2027, not loaded: the penalty is known to 31 December 2026,
+    and the file is provisional from the first calculation that values 1 January — the one dated 2
+    January — while a rate the CGV set runs on. Not blocked: earlier days have their rate."""
+    categories = {"other": (2_750_000, 3_330_000), "consumer_creditor": (6_840_000, 7_570_000)}
+    for owner, (h2, h1) in categories.items():
+        r = run(b2c(owner=owner), B2C, date(2027, 7, 1))
+        assert [(x[0], x[1], x[3]) for x in spans(r, "legal_interest")][-2:] == [
+            (date(2026, 7, 1), date(2027, 1, 1), h2),
+            (date(2027, 1, 1), date(2027, 7, 1), h1),
+        ]
+        assert statuses(r) == set()
+        past = run(b2c(owner=owner), B2C, date(2027, 7, 2))
+        assert statuses(past) == {("provisional", "rate_missing", "FAC-1", "legal_interest")}
+        assert [s.since for s in past.statuses] == [date(2027, 7, 1)]
+
+    known = run(b2b(clause="no_clause"), B2B, date(2027, 1, 1))
+    assert "rate_missing" not in {s.reason for s in known.statuses}
+    assert spans(known, "late_penalty")[-1][1] == date(2027, 1, 1)
+    awaited = run(b2b(clause="no_clause"), B2B, date(2027, 1, 2))
+    assert spans(awaited, "late_penalty") == spans(known, "late_penalty")
+    assert [(s.state, s.since) for s in awaited.statuses if s.reason == "rate_missing"] == [
+        ("provisional", date(2027, 1, 1))
+    ]
+    cgv = run(b2b(clause="cgv_rate", cgv="10"), B2B, date(2027, 1, 2))
+    assert "rate_missing" not in {s.reason for s in cgv.statuses}
+    assert spans(cgv, "late_penalty")[-1][1] == date(2027, 1, 2)
+
+
+def test_before_the_first_loaded_semester_a_claim_is_provisional_never_blocked() -> None:
+    """Before 2015-H1 no legal rate is loaded: interest starting then stops on its first day
+    without a rate, and the semesters loaded since compute nothing (what comes before them is not
+    known). No B2B penalty needs an ECB rate before 2019-H1, the first loaded: an invoice late
+    before 26 April 2019 is out of the pack's coverage, hors calcul."""
+    pack = replace(fixture_pack(B2C), effective_from=date(2014, 1, 1))
+    old = replace(
+        b2c(due=date(2014, 2, 10), start=date(2014, 3, 1), events=(notice(date(2014, 3, 20)),)),
+        contract_date=date(2014, 1, 10),
+        owners=(f.OwnerPeriod(date(2014, 1, 1), "other"),),
+    )
+    r = run(old, B2C, date(2026, 6, 1), pack=pack)
+    assert r.lines == ()
+    assert [(s.state, s.reason, s.component, s.since, s.detail) for s in r.statuses] == [
+        (
+            "provisional",
+            "rate_missing",
+            "legal_interest",
+            date(2014, 3, 21),
+            "legal_rate_other 2014-H1",
+        )
+    ]
+    for clause in ("no_clause", "unknown"):
+        late = {
+            due: run(b2b(clause=clause, due=due, start=date(2019, 5, 2)), B2B, date(2019, 6, 1))
+            for due in (date(2019, 4, 24), date(2019, 4, 25))
+        }
+        assert statuses(late[date(2019, 4, 24)]) == {
+            ("hors_calcul", "outside_coverage", "F-1", None)
+        }
+        assert statuses(late[date(2019, 4, 25)]) == set()
+        assert spans(late[date(2019, 4, 25)], "late_penalty")
+
+
 def test_a_semester_change_splits_and_an_equal_rate_merges() -> None:
     r = run(b2c(), B2C, date(2026, 9, 30))
     assert [(x[0], x[1], x[3]) for x in spans(r, "legal_interest")] == [

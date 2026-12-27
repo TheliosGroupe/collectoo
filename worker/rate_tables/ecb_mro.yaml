@@ -7,7 +7,9 @@
 # an OBSERVATION of that one day (valid_from), not an interval, and nothing is derived between two notices. The
 # engine reads only the 1 January and 1 July observations; the other months are kept with their sources. Where a
 # corrigendum corrected the notice, both texts are quoted and the corrected value is loaded.
-# The loader refuses a float anywhere and an unquoted rate_percent, and checks each value against its quote.
+# The loader refuses a float anywhere and an unquoted rate_percent, and checks each value against its quote. `url` is
+# the English HTML page of the act `reference` names, by its CELEX number, and no other page of it:
+# https://eur-lex.europa.eu/legal-content/EN/TXT/HTML/?uri=CELEX:C/2026/03581 for C/2026/3581.
 # Generated into supabase/migrations by `make rates`; CI fails on any difference. Append-only (see legal_rate.yaml).
 schema: rate-table/1
 table: ecb_mro

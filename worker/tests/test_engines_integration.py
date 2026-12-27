@@ -220,10 +220,22 @@ def test_reference_data_alerts_are_the_tripwires(today: date) -> None:
 
 def test_reference_data_alerts_name_the_missing_rates() -> None:
     """M3a-1: the alert's details — the index, the semester, its first day and whether it is P0
-    (the semester has begun) — for the 2027-H1 rates on 1 December 2026 and 1 January 2027."""
+    (the semester has begun). 2027-H1: the arrêté is loaded and the ECB's 1 January notice is not,
+    so only the ECB rate is named, on 1 December 2026 and 1 January 2027; 2027-H2: every index."""
+    ecb = ("ecb_mro", "2027-H1", "2027-01-01")
+    h2 = [
+        (index, "2027-H2", "2027-07-01")
+        for index in ("ecb_mro", "legal_rate_consumer_creditor", "legal_rate_other")
+    ]
+    expected = {
+        date(2026, 12, 1): [(*ecb, False)],
+        date(2027, 1, 1): [(*ecb, True)],
+        date(2027, 6, 1): sorted([(*ecb, True), *((*m, False) for m in h2)]),
+        date(2027, 7, 1): [(*m, True) for m in h2],
+    }
     with psycopg.connect(DB) as conn:
         book = RateBook(rate_tables.fetch_rows(conn))
-        for today in (date(2026, 12, 1), date(2027, 1, 1)):
+        for today, named in expected.items():
             got = sorted(
                 (d["index"], d["semester"], d["first_day"], d["p0"])
                 for (d,) in conn.execute(
@@ -232,11 +244,11 @@ def test_reference_data_alerts_name_the_missing_rates() -> None:
                     (today,),
                 )
             )
-            assert got == [
+            assert got == named, today
+            assert got == sorted(
                 (m.index, m.semester, m.first_day.isoformat(), m.p0)
                 for m in missing_semesters(book, today)
-            ]
-            assert len(got) == 3
+            ), today
 
 
 def test_the_seeded_horizon_covers_the_next_12_months() -> None:
