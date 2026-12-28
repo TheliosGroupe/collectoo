@@ -4,8 +4,9 @@ Design: `docs/design/m3-calculation.md` §3.1–§3.3 (B2C column), §7.3 (the B
 row M3b-2, §19 (OQ-3, OQ-67, OQ-102, OQ-105), §20. ADR-0015 (« Left open » and « Not validated in M3a-2 »: the L722-14
 stop on every consumer stream, B2C legal interest from `formal_notice`, the calendar year for consumers, the statutory
 constants). Base: the M3b-1 follow-up `b0f1a49` (= PR #59's `56a9308` + the follow-up), rebased on 2026-12-13 onto its
-review round 5 head `0e11669` (§11 « Rebase ») and on 2026-12-28 onto its final head `76d82c6` (§11 « On the follow-up's
-final head »). The build brief's rules B3, B6 and B8 apply.
+review round 5 head `0e11669` (§11 « Rebase ») and on 2026-12-28 onto its final head, `76d82c6` then `7fd4cb9` once its
+verifier's three rounds were fixed (§11 « On the follow-up's final head », « Second step »). The build brief's rules B3,
+B6 and B8 apply.
 
 Acceptance (§17): example 4 per D1 (486,80 €) and as written (486,84 €) on the committed pack; no notice, or a notice
 without its receipt date → legal interest 0 **with the reason**; no €40; the L722-14 stop; the M3a-4 cases of
@@ -521,11 +522,11 @@ version row it already reads).
 - **What left the slice.** The M3b-1 follow-up `76d82c6` now holds the job's chunk read (`20261209090200`, pgTAP `053c`),
   `046c`'s clock, the client page's `beforeStartByKind` with its form, the days before our start said once on
   « Conditions », the file page that reloads itself until a matched payment is allocated, and the E2E waits. This slice
-  adds the consumers' row to the client page, three consumer cases to `before-start.fixture.json` and its tests. Its
+  adds the consumers' row to the client page, a consumer's cases to `before-start.fixture.json` and its tests. Its
   migrations: `20261210080000`, `20261210090000`.
 - **One reading of the days before our start.** Both sides had one on the card; this slice's stays (`beforeStart`,
   `beforeStartWords`, from `pack.components` and `claim-policy.ts`), the follow-up's list by kind of pack goes, its
-  sixteen cases hold the words that stay.
+  written cases hold the words that stay.
 - **Same behaviour.** `worker/src`, the pack, the scripts and the two migrations change the same lines as `fcedeb8`; its
   own tests on the new code fail only where they expect the follow-up's old words and days of a payment read at its
   booking date (B2B cases; its review rounds 6 to 13).
@@ -540,3 +541,22 @@ version row it already reads).
   a copy of the commit, passes); golden run (77 cases, 0 gaps); `make eval` (mapping 182 of 182, reconciliation 96.00
   %, no wrong match); vitest (950 passed); the E2E suite, desktop and mobile (88 passed); the 50,000-file nightly 48.8
   s and the 50,000-line statement import 60.6 s, load average 7.5 to 8.2 (`docs/benchmarks/engine.md`).
+
+### Second step: on `7fd4cb9`, once the follow-up's verifier was answered (2026-12-28; the same ADR block)
+
+- **What left the slice.** The follow-up now holds the claim policy as review rounds 7 to 12 settled it: `facts.py`,
+  `rules.py`'s waivers, `engine_db._policies`, `claim-policy.ts`, `claim-policy-chain.fixture.json`, the page's version
+  lines, and their tests. This slice keeps the pack, its validators, the card's migration and lines, the fact form, and
+  the B2C cases.
+- **One correction from it.** A portfolio's or a mandate's waiver from origin is read whatever its day; this slice's
+  loader, card and form dropped it from the file's own first day on. The form reads the corrected chain through
+  `claimRuns`; its sentence is held for a waiver at each scope, dated before, on and after the file's own version, and
+  for a version recorded after a scheduled one but dated before it. 20 000 random files against the loader and
+  `rules.claims`: none differs (293 before).
+- **Tests held in one place.** `card.test.ts`: the follow-up's cases on the claim policy read the form's `claimRuns`
+  instead of a reading written in the test, so this slice's copies of them are gone; what stays is the form's
+  sentences, the two new chain cases included.
+- **Two waivers on a consumer's file.** Three cases more in `before-start.fixture.json`, their words on the card and on
+  the client page, held to the loader and the engine by `test_card_wiring`.
+- **Same behaviour.** @@CMP2@@
+- **Runs.** @@RUNS@@

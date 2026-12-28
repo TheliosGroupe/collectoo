@@ -2397,7 +2397,7 @@ the consumers' row (legal interest « seulement depuis une mise en demeure prouv
   is kept, this slice's (`beforeStart`, `beforeStartWords`, on the versions `claim-policy.ts` applies): it reads the
   components the pack computes from the pack itself (`public.account_calc_card` `pack.components`) and says what a waiver
   removed, so the follow-up's list by kind of pack in `accessories.ts` (`beforeStartComponents`) goes. The follow-up's
-  sixteen hand-written cases (`before-start.fixture.json`) are kept, with three of a consumer's file, and hold this
+  hand-written cases (`before-start.fixture.json`) are kept, with this slice's of a consumer's file, and hold this
   slice's words to the loader and the engine; one of its expectations changed (below). `calc-cards.tsx`: the follow-up's
   « Recalcul en cours… » and this slice's lines, « CGV du client : sans effet […] » and pending-money sentence. The
   engine's files (`facts.py`, `replay.py`, `value_dates.py`, `engine_db.py`, `golden.py`, `jobs/engine.py`) merged by
@@ -2408,7 +2408,8 @@ the consumers' row (legal interest « seulement depuis une mise en demeure prouv
   and `053c` pass (293 tests); its two integration files 7 of 67 fail. Every one that fails expects the follow-up's
   old words or days for a payment read at its booking date (its review rounds 6 to 13: the note is dated on the
   calculation date, with both claims that day); all are B2B cases, no B2C figure, note or sentence changed.
-- **One expectation of the follow-up's changed.** « a-waiver-on-the-file-removes-one »: the line now ends with
+- **One expectation of the follow-up's changed** (it holds it itself since its verification: second step, below).
+  « a-waiver-on-the-file-removes-one »: the line now ends with
   « ; non réclamés depuis l'origine (renonciation, mandat, art. 8) : indemnité forfaitaire pour frais de recouvrement. »
   (this slice's review round 12: a component a waiver removed is named, with that waiver's clause).
 - **What was left open by round 13's verifier** (four mutants of the client's page no test caught; the page was
@@ -2427,6 +2428,43 @@ the consumers' row (legal interest « seulement depuis une mise en demeure prouv
   compared on the calculation date (follow-up's round 6); its figures stand (285,09 € against 285,22 €). The migration
   numbers, the chunk read's plans (`docs/benchmarks/engine.md`, once, in the follow-up's section) and PROGRESS « Next »
   (the page that did not reload itself is fixed).
+
+Second step, the same day: from `76d82c6` to `7fd4cb9`, the follow-up's head after its verifier's three rounds. The
+follow-up took the claim policy as this slice's review rounds 7 to 12 settled it, then corrected it once. What left this
+slice: the waiver rules (`facts.py`, `rules.py`, `engine_db._policies`), `claim-policy.ts` and
+`claim-policy-chain.fixture.json`, the page's lines on the versions to come and on what a waiver removed, and their
+tests. This slice adds the B2C pack's own rows, words and tests; no line of its product code is new.
+
+- **A broader scope's waiver from origin was dropped for a file with its own earlier version** (medium, found on the
+  follow-up; new:portfolio-waiver-from-origin-dropped-when-the-file-has-its-own-earlier-version). This slice's loader,
+  card and fact form had it too: they kept a portfolio's waiver only when dated before the file's own first day, so the
+  form said « comptés » of days the mandate's version governs and the portfolio had waived. The fix comes from the
+  follow-up (`engine_db._policies`, `claimPolicyChain`: a waiver from origin is kept whatever its day; `facts.check`
+  compares the day and number of versions only). The form reads the same function. Its sentence is now held for a waiver
+  of each scope dated before, on and after the file's own first version, and for a version recorded after a scheduled
+  one but dated before it (`card.test.ts`). The follow-up's design oracle (each day of any chain of scopes) now reads
+  the form's `claimRuns`. Outside the suite, 20 000 random files (seed 20261228): the form's days for each of the three
+  components and its days before our start against the loader's own `_policies` with `rules.claims`, none differs; 293
+  did with this slice's previous reading.
+- **Two waivers from origin on a consumer's file** (the follow-up's third round, on this slice's pack). Three cases more
+  of `before-start.fixture.json`: two waivers of legal interest; the portfolio's waiver dated after the file's own
+  version, beside the mandate's waiver of the €40; two waivers leaving nothing. The card cites each waiver that removed
+  legal interest, and not the one that removed only the €40, which this pack does not compute. The client page is held
+  on the same rows: it reads the mandate's versions only, so a portfolio's waiver, which concerns that portfolio's
+  files, leaves the mandate's line as it is.
+- **Same behaviour as reviewed, plus the follow-up's.** Every line this slice changes in `worker/src`,
+  `worker/rule_packs`, `scripts` and `supabase` is one it changed on `76d82c6` (834 of 940; the other 106 are the
+  follow-up's now), and it adds no line in `apps/web/src`, tests aside, that it did not add there. `fcedeb8`'s own
+  tests, golden cases and docs on the new code fail where they did on `76d82c6` and nowhere else: worker, the same 22
+  (all B2B, the note of a payment read at its booking date), beside the follow-up's own `test_engine_value_date.py` of
+  the time, which calls a parameter of `replay` its round 6 removed; vitest `src/lib/calc` and `src/app`, the same 2 of
+  110; @@CMPDB@@. No B2C figure, note or sentence changed.
+- **Mutants.** Twenty changes of the product planted, each on the whole of `src/lib/calc` and `src/app`: in the
+  clauses cited (the first or the last alone; those of the version for those of the pack's components, and the reverse),
+  the chain (a waiver dropped from the narrower scope's first day on, a waiver from a date kept like one from origin),
+  the form's days, the form's pack on the page, the client page's row and filter. Nineteen are killed. The one left cites
+  only the first waiver on a line « À partir du […] » of « Conditions »: that line and its test are the follow-up's,
+  whose verifier found it at the same time and which holds it next.
 
 Left open: none.
 
