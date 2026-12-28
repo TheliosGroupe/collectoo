@@ -509,7 +509,7 @@ def _moved(n: int) -> list[CashEvent]:
 
 def test_three_moves_are_read_four_are_not() -> None:
     """Review round 1 (UI-14, E10): the bound is « more than three » moves (founder question 15)."""
-    assert readings.moved(readings.moves(_moved(3))["PAY"]) == [
+    assert readings.moved(readings.moves(_moved(3))["PAY"], L) == [
         date(2025, 9, 21),
         date(2025, 9, 22),
         date(2025, 9, 23),

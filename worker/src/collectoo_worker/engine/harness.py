@@ -455,6 +455,7 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
             "allocated",
             "payment",
             "undone_on",
+            "ended",
         },
         ["id", "date", "amount"],
     )
@@ -479,7 +480,8 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
     if kind == "payment" and booking < start:
         day = start
     # M3b-3 (brief B2): a payment taken back (« désimputé ») on `undone_on` is live no day, as
-    # engine_db's loader reads it; `payment` groups the allocations of one bank payment (its moves)
+    # engine_db's loader reads it; `payment` groups the allocations of one bank payment (its moves),
+    # `ended` says when, in the `order` of the allocations, one was taken back or returned
     undone = r.opt_day(x.get("undone_on"), f"{w}.undone_on")
     returned = r.opt_day(x.get("returned_on"), f"{w}.returned_on")
     if returned is not None:  # the ledger dates a return on its allocation's day at the earliest
@@ -498,12 +500,15 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
         booking=booking if kind == "payment" else None,
         value=value,
         undone_on=undone,
+        ended=str(x.get("ended", "")),
     )
 
 
 def _pending(r: _Reader, x: Mapping[str, Any], w: str) -> f.PendingMoney:
-    """Money pending on the file (M3b-3, brief B3): its state, amount and dates."""
-    r.keys(x, w, {"id", "state", "amount", "date", "value_date"}, ["id", "state", "amount", "date"])
+    """Money pending on the file (M3b-3, brief B3): its state, amount and dates; `not_before`, the
+    day the bank last took back an allocation of it, on this file or another."""
+    keys = {"id", "state", "amount", "date", "value_date", "not_before"}
+    r.keys(x, w, keys, ["id", "state", "amount", "date"])
     if x.get("state") not in f.PENDING_STATES:
         r.fail(f"{w}.state", f"one of {sorted(f.PENDING_STATES)}")
     return f.PendingMoney(
@@ -512,6 +517,7 @@ def _pending(r: _Reader, x: Mapping[str, Any], w: str) -> f.PendingMoney:
         r.euros(x.get("amount"), f"{w}.amount"),
         r.day(x.get("date"), f"{w}.date"),
         r.opt_day(x.get("value_date"), f"{w}.value_date"),
+        r.opt_day(x.get("not_before"), f"{w}.not_before"),
     )
 
 

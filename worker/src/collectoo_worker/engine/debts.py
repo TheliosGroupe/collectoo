@@ -1,5 +1,5 @@
 """Which debt a payment pays when the debtor did not say, read for one loan's notice (M3b-3 review
-rounds 9 and 10; C. civ. 1342-10; OQ-21, OQ-108, founder question 36). Pure: no I/O, no amount.
+rounds 9 and 10; C. civ. 1342-10; OQ-21, OQ-108, founder question 36). Pure: no I/O, no rate.
 
 A payment pays the debt the debtor names (« Le débiteur de plusieurs dettes peut indiquer, lorsqu'il
 paie, celle qu'il entend acquitter. »); without his word, it goes « […] d'abord sur les dettes
@@ -23,7 +23,12 @@ gets in any other lies between:
   opening shows: what fell due of another loan since that payment is a debt of its own (`since`),
   paid like the rest by money naming that loan or not;
 * a payment the bank took back by the delay's last day (`Payment.returned`) paid nothing in the end,
-  but the others went elsewhere meanwhile: on the loan first and last, whichever way they are."""
+  but the others went elsewhere meanwhile: on the loan first and last, whichever way they are.
+
+What the file held of a payment at once, in one allocation or several, is read whole
+(`Payment.whole`): one order, asked of all it brings (`Debts.brings`), turned by the payments that
+came after it, never by its own other allocations. What the bank left of it, allocated again since,
+is read on the debts due then: an order of its own."""
 
 from __future__ import annotations
 
@@ -53,8 +58,9 @@ def debt(name: str) -> str:
 class Payment:
     """A payment made by the delay's last day: the debts the debtor names, the others due on its
     day, those named before they were due (the last due first), whether it was made before the last
-    instalment the notice claims fell due, and whether the bank took it back by the delay's last
-    day."""
+    instalment the notice claims fell due, whether the bank took it back by the delay's last day,
+    what names all it was held with (the first of its allocations then; "": itself), and its
+    amount."""
 
     id: str
     named: tuple[str, ...]
@@ -62,6 +68,12 @@ class Payment:
     ahead: tuple[str, ...] = ()
     before_claim: bool = False
     returned: bool = False
+    whole: str = ""
+    amount_minor: int = 0
+
+    @property
+    def held(self) -> str:
+        return self.whole or self.id
 
     def order(self, lead: tuple[str, ...], trail: tuple[str, ...]) -> Order:
         """`lead` one by one, the debts of neither, then `trail` one by one."""
@@ -108,6 +120,21 @@ class Debts:
                 seen.append(order)
         return seen[1:]
 
+    def brings(self) -> dict[str, int]:
+        """What each allocation's payment brings from it on: its amount, and those of the
+        allocations held with it and booked after it."""
+        out: dict[str, int] = {}
+        left: dict[str, int] = {}
+        for p in reversed(self.payments):
+            out[p.id] = left[p.held] = left.get(p.held, 0) + p.amount_minor
+        return out
+
+    def _after(self, n: int) -> list[Payment]:
+        """The payments booked after the `n`th's first allocation, its own others apart."""
+        held = self.payments[n].held
+        first = next(k for k, p in enumerate(self.payments) if p.held == held)
+        return [p for p in self.payments[first + 1 :] if p.held != held]
+
     def _orders(self, turns: _Turns) -> Iterator[dict[str, Order]]:
         none: tuple[str, ...] = ()
         ways = [(place, f, none) for f in permutations(turns.fills) for place in ("first", "after")]
@@ -118,9 +145,9 @@ class Debts:
                 out = {}
                 for n, p in enumerate(self.payments):
                     # a debt no later payment names is one of the others
-                    lead = tuple(d for d in fills if d in self._named(n + 1, loan=False))
-                    trail = tuple(d for d in shares if d in self._named(n + 1, loan=True))
-                    if (place == "last") is not (p.id in turned):
+                    lead = tuple(d for d in fills if d in self._named(n, loan=False))
+                    trail = tuple(d for d in shares if d in self._named(n, loan=True))
+                    if (place == "last") is not (p.held in turned):
                         lead = tuple(d for d in p.ahead if d not in trail)
                         trail = (*trail, self.loan)
                     elif place == "after" and p.before_claim:
@@ -130,11 +157,11 @@ class Debts:
                     out[p.id] = p.order(lead, trail)
                 yield out
 
-    def _named(self, since: int, *, loan: bool) -> tuple[str, ...]:
-        """The other debts named, with the loan or without it, by the payments from `since` on."""
+    def _named(self, n: int, *, loan: bool) -> tuple[str, ...]:
+        """The other debts named, with the loan or without it, by the payments after the `n`th."""
         named = [
             d
-            for p in self.payments[since:]
+            for p in self._after(n)
             if (self.loan in p.named) is loan
             for d in p.named
             if d != self.loan
@@ -144,9 +171,15 @@ class Debts:
     def _turns(self, contested: str) -> _Turns:
         n = next(k for k, p in enumerate(self.payments) if p.id == contested)
         return _Turns(
-            self._named(n + 1, loan=False),
-            self._named(n + 1, loan=True),
-            tuple(p.id for p in self.payments[n:] if p.returned and len(p.named) + len(p.due) > 1),
+            self._named(n, loan=False),
+            self._named(n, loan=True),
+            tuple(
+                dict.fromkeys(
+                    p.held
+                    for p in (self.payments[n], *self._after(n))
+                    if p.returned and len(p.named) + len(p.due) > 1
+                )
+            ),
         )
 
 

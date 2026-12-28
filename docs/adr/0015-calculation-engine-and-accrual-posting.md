@@ -1982,6 +1982,40 @@ Plan « As built, review round 10 ».
   the share read) `test_early_money_paid_the_interest_owed_that_day_whosesoever_the_opening_s_is`; V22 (the file's policy
   ignored) `test_early_money_pays_in_the_rank_the_file_s_policy_gives`. The verifier claimed no defect of V06, V07, V18
   and V19.
+- **After the round: a payment in several allocations** (2026-12-28; four findings of the review of M3b-4's round 11,
+  fixed here, both loan slices reading a notice's delay with this code). `readings.in_time` kept the first allocation of
+  a payment the bank took back after the day read and dropped the others, as if allocated again since: a notice received
+  on 2025-07-10 with 15 days, 91,22 € of 2025-07-15 returned on 2025-10-10, undetermined in one allocation, « counted »
+  in two (22 000,67 €). A désimputation and a bank return each take back all the file holds of a payment: what it held
+  at once is different money, what it held in turn the same money again. The posting order of the entry that took each
+  allocation back tells the two apart (`CashEvent.ended`, `readings.spells`), never a date: the ledger moves an
+  allocation and its return to our start. On each day read, a payment counts for no more than its amount and no less
+  than its allocations live that day, held against a day-by-day oracle (`test_payment_allocations.py`). It is one input
+  and one move, whatever its allocations: named once, counted once in « beyond three », and what waits of it is read
+  with it, never added to what stands. Among the file's debts it has one order per time the file held it
+  (`debts.Payment.whole`), not one per payment: what a bank return left of it goes on the debts due then. Another loan's
+  acceleration found regularised changed no reading here already (`_so_far`); a test pins it. Golden
+  `pack-delay-before-start-split-payment-returned`, `pack-taken-back-twice-pending`, `pack-bank-return-rest-pending`.
+- **Its review** (2026-12-28; six findings, each fixed with its test).
+  - What a payment taken back had paid is read beside its money pending, unless that money is no less and may come on
+    the same days: 1 000,00 € of 2025-09-20 taken back, 750,00 € put on another file since, the 250,00 € pending stood
+    for them: counted, 20 961,50 €, 981,45 € of indemnity; undetermined, 19 628,93 €, as once the 250,00 € are refunded.
+  - A rest pending is « of the money there » (`readings._same_money`) with what the file holds of the payment again,
+    never alone: 500,00 € allocated again and 490,00 € pending are not of the 600,00 € it held.
+  - Only the moves of what the file held by the delay's last day count (`readings.moved`): what a return after it left,
+    moved since, made two loans' accelerations `several_loans_taken_back`, or one loan's `payment_moves_beyond_three`.
+  - In a file of several debts, a payment's own second allocation is no later payment naming debts, and « short of the
+    debts it may pay » is asked of all it brings (`debts.Debts.brings`): in two allocations it was
+    `readings_beyond_budget`, counted in one. Allocations returned the day they were booked on are returned together, in
+    the replay too: each was booked on the debts the one before had paid.
+  - Money pending is read on the day the ledger would allocate it too, the payment's last return from any file
+    (`PendingMoney.not_before`, read by the loader): 1 850,00 € of 2025-08-25, 150,00 € returned on 2025-09-18 from
+    another file: counted, 21 873,42 €; allocated here, dated inside the delay, the notice was complied with.
+    Undetermined, 20 482,83 €. Its own dates are still read (brief B3). What a return inside the delay left, allocated
+    again or pending, is money of the delay: with several debts, the card never says « n'a pas été réglé » alone.
+  - Two surviving mutants of the review, each with a test: a payment made and taken back after both loans' delays; one
+    order per time held.
+  Golden `pack-taken-back-rest-elsewhere`, `pack-rest-pending-returned-elsewhere`.
 
 ## Left open
 - M3b-2: L218-2's start is the performance of the services; the file holds no performance date, the pack starts the

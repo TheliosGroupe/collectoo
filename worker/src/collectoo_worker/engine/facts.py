@@ -90,6 +90,9 @@ class CashEvent:
     booking: Day | None = None
     value: Day | None = None
     undone_on: Day | None = None
+    # once taken back or returned, the posting order (as `order`) of the entry that did it: it tells
+    # an allocation made beside this one from the same money allocated again (`readings.spells`)
+    ended: str = ""
 
     def days(self) -> tuple[Day, ...]:
         """Its own distinct dates, the earlier first: a bank payment's booking and value dates,
@@ -196,13 +199,18 @@ PENDING_STATES = frozenset(
 class PendingMoney:
     """Money pending on the file (`PENDING_STATES`): what may still pay it, read by the packs whose
     acceleration reads a notice — at both its dates (a direct payment's one date: the day the
-    client's statement gives), and as rejected. It is in no figure."""
+    client's statement gives), and as rejected. It is in no figure.
+
+    `not_before`: the last bank return of one of the payment's allocations, whatever the file it was
+    on, as the ledger dates it (`post_allocations`' own; None: none after its allocation's day). The
+    ledger would date a new allocation on it: the delay reads that day too."""
 
     id: str
     state: str
     amount_minor: int
     booking: date
     value: Day | None = None
+    not_before: Day | None = None
 
     def days(self) -> tuple[date, ...]:
         """Its distinct dates, the earlier first."""

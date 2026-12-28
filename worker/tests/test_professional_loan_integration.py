@@ -477,6 +477,21 @@ def _allocate(
         conn.execute("select * from private.ledger_post_set()")
 
 
+def _take_back(tenant: dict[str, Any], payment: str, day: date) -> None:
+    """The reversal, dated `day`, of the payment's one allocation: a bank return, or a désimputation when `day` is the
+    allocation's own."""
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute("select private.ledger_post_set_begin()")
+        conn.execute(
+            """insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                 reverses_entry_id, reason)
+               select 1, %s, 'reversal', %s, 'back:test:' || e.id, e.id, 'test'
+               from public.ledger_entry e where e.payment_id = %s and e.entry_type = 'allocation'""",
+            (tenant["servicer"], day, payment),
+        )
+        conn.execute("select * from private.ledger_post_set()")
+
+
 def _marked(account: str) -> int:
     with psycopg.connect(DB) as conn:
         return int(
@@ -574,6 +589,28 @@ def test_the_loader_reads_money_pending_in_every_state() -> None:
     same_loaded = _load(same["id"])
     assert same_loaded.facts is not None
     assert (matched, "held_other_file") in {(p.id, p.state) for p in same_loaded.facts.pending}
+
+
+def test_money_pending_carries_the_day_of_its_last_bank_return_from_any_file() -> None:
+    """The day the ledger would date a new allocation of it (post_allocations' own `not_before`), read wherever the
+    payment was allocated: here the debtor's other file. A désimputation, dated the allocation's day, gives none."""
+    tenant = bank_tenant()
+    f = _loan(tenant)
+    same = _loan(tenant, party=f["party"])
+    made = date(2025, 8, 25)
+    back, undone = (
+        _psp(tenant, 185000, made, account=f["id"], status="partially_allocated") for _ in range(2)
+    )
+    for payment, day in ((back, date(2025, 9, 18)), (undone, made)):
+        _allocate(tenant, same, payment, 15000, made)
+        _take_back(tenant, payment, day)
+    for file, read_as in ((f, "partially_allocated"), (same, "held_other_file")):
+        loaded = _load(file["id"])
+        assert loaded.facts is not None
+        assert {(p.id, p.state, p.amount_minor, p.not_before) for p in loaded.facts.pending} == {
+            (back, read_as, 185000, date(2025, 9, 18)),
+            (undone, read_as, 185000, None),
+        }
 
 
 def test_a_refused_direct_payment_classified_by_ops_is_no_longer_pending_and_marks_the_file() -> (
@@ -686,6 +723,7 @@ def test_a_payment_taken_back_is_read_once() -> None:
     assert [(p.id, p.state, p.amount_minor) for p in loaded.facts.pending] == [
         (payment, "matched", 50000)
     ]
+    assert loaded.facts.pending[0].not_before is None  # no bank return
     found = readings.uncertain(
         loaded.facts.cash, loaded.facts.pending, date(2025, 9, 23), several_loans=False
     )
