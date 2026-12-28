@@ -19,6 +19,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
+from itertools import zip_longest
 from typing import Any, NamedTuple
 
 from collectoo_worker.engine import calendar, debts, hashing, l313_3, limitation, readings, rules
@@ -408,7 +409,8 @@ class _Arrears:
         self.lines = run.schedule_of[item.id]
         self.own = {c.id: c.date for c in cash}
         # the money there when the notice was received: made before it at its own date, not returned
-        # by it — nor read twice when the bank took back a part of it since (`readings.in_time`)
+        # by it — whole, and never twice, when the bank took back a part of it since
+        # (`readings.in_time`)
         there = readings.in_time([c for c in cash if c.date < receipt], receipt)
         self.there = {c.id for c in there if c.returned_on is None}
         self.before = sum(x.interest_minor for x in self.lines if receipt < x.due_date < run.start)
@@ -603,6 +605,7 @@ class _Run:
         decided: Mapping[str, readings.Outcome] | None = None,
         watch: tuple[str, date] | None = None,
         orders: Mapping[str, debts.Order] | None = None,
+        brings: Mapping[str, int] | None = None,
     ) -> None:
         check_facts(facts)
         self.facts = facts
@@ -616,9 +619,11 @@ class _Run:
         # 6: what a notice received that day claimed, `_Arrears`)
         self.watch = watch
         self.watched: dict[str, int] | None = None
-        # a reading's replay: the debts each payment pays, one after the other (`debts`), and the
-        # first payment short of what it could pay, from which their order counts
+        # a reading's replay: the debts each payment pays, one after the other (`debts`), what it
+        # brings in all, and the first payment short of what it could pay, from which their order
+        # counts
         self.orders: Mapping[str, debts.Order] = orders or {}
+        self.brings: Mapping[str, int] = brings or {}
         self.contested: str | None = None
         self.given_conventions = conventions
         self.through = through
@@ -1015,8 +1020,8 @@ class _Run:
         cash = [self._own_date(c) for c in self.facts.cash]
         notes: list[tuple[str, date | None, str]] = []
         for entries in readings.moves(cash).values():
-            days = readings.moved(entries)
-            if days and min(c.date for c in entries) <= last:
+            days = readings.moved(entries, last)
+            if days:
                 shown = ",".join(d.isoformat() for d in days)
                 notes.append(("payment_moved", min(c.days()[0] for c in entries), shown))
         found = readings.uncertain(
@@ -1024,6 +1029,7 @@ class _Run:
             self.facts.pending,
             last,
             several_loans=len(self.loans) > 1,
+            start=self.start,
             receipt=receipt if last >= self.start else None,
         )
         if isinstance(found, readings.Outcome):
@@ -1058,8 +1064,8 @@ class _Run:
             seen,
             imputation=any(r.ways[0] != r.ways[1] for orders in results for r in orders),
             several_debts=any(r.ways != orders[0].ways for orders in results for r in orders),
-            in_delay=any(receipt <= d <= last for c in cash for d in c.days())
-            or any(receipt <= d <= last for p in self.facts.pending for d in p.days()),
+            in_delay=any(receipt <= d <= last for c in cash for d in (c.date, *c.days()))
+            or any(receipt <= d <= last for u in found for on in u.on for d in on),
         )
         if out.state == readings.REGULARISED:
             # nothing due: the day the arrears were read too, its receipt or our start (round 6)
@@ -1069,9 +1075,9 @@ class _Run:
 
     def _deciding(self, item: Item, last: date) -> None:
         """The money pending by `last` may change `item`'s undetermined acceleration (UI-7)."""
-        for p in self.facts.pending:
-            if p.days()[0] <= last:
-                self.pending_deciding.setdefault(p.id, set()).add(item.id)
+        cash = [self._own_date(c) for c in self.facts.cash]
+        for p, _on in readings.pending_by(cash, self.facts.pending, last, self.start):
+            self.pending_deciding.setdefault(p.id, set()).add(item.id)
 
     def _so_far(
         self, loans: Mapping[str, _Loan], item: Item, day: date, at: date
@@ -1126,7 +1132,7 @@ class _Run:
             return None, n, 0
         orders = [self._debts(cash, item, receipt, last) for cash in plan]
         out = [
-            [self._probe(cash, item, receipt, last, decided, o.first())]
+            [self._probe(cash, item, receipt, last, decided, o.first(), o.brings())]
             for cash, o in zip(plan, orders, strict=True)
         ]
         made = n
@@ -1145,17 +1151,24 @@ class _Run:
 
     def _booked_order(self, cash: Sequence[CashEvent], *, probe: bool = False) -> list[CashEvent]:
         """`cash` as the replay books it: by day, on our start what came before it, as posted — in a
-        reading, in the order of its own dates (review round 10)."""
+        reading, in the order of its own dates (review round 10). The allocations of a payment held
+        at once and returned that very day come side by side, where the last one does: they pay what
+        the payment would whole, whatever was posted between them."""
         read = probe or self.probe
-        return sorted(
-            cash,
-            key=lambda c: (
-                max(c.date, self.start),
-                c.date if read else self.start,
-                c.order,
-                c.id,
-            ),
-        )
+
+        def posted(c: CashEvent) -> tuple[date, date, str, str]:
+            return max(c.date, self.start), c.date if read else self.start, c.order, c.id
+
+        place = {c.id: posted(c) for c in cash}
+        back = [
+            c
+            for c in cash
+            if c.returned_on is not None and c.returned_on <= max(c.date, self.start)
+        ]
+        for entries in readings.moves(back).values():
+            for held in readings.spells(entries):
+                place.update(dict.fromkeys((c.id for c in held), posted(held[-1])))
+        return sorted(cash, key=lambda c: (place[c.id], posted(c)))
 
     def _debts(
         self, cash: Sequence[CashEvent], item: Item, receipt: date, last: date
@@ -1173,6 +1186,12 @@ class _Run:
         def early(c: CashEvent) -> bool:
             return c.date < self.start
 
+        whole = {
+            c.id: held[0].id
+            for entries in readings.moves(cash).values()
+            for held in readings.spells(entries)
+            for c in held
+        }
         payments = [
             debts.Payment(
                 c.id,
@@ -1200,6 +1219,8 @@ class _Run:
                 ),
                 before_claim=max(c.date, self.start) < claimed,
                 returned=c.returned_on is not None and c.returned_on <= last,
+                whole=whole.get(c.id, ""),
+                amount_minor=c.amount_minor,
             )
             for c in self._booked_order(cash, probe=True)
             if len(self.items) > 1
@@ -1217,6 +1238,7 @@ class _Run:
         last: date,
         decided: Mapping[str, readings.Outcome],
         orders: Mapping[str, debts.Order],
+        brings: Mapping[str, int] | None = None,
     ) -> _Reading:
         """One reading: the file replayed through the delay's last day (or our start, when the
         delay ends before it) with `cash`, the acceleration being decided never counted, each
@@ -1251,6 +1273,7 @@ class _Run:
             decided=decided,
             watch=(item.id, max(receipt, self.start)),
             orders=orders,
+            brings=brings,
         )
         if run.blocked:
             blocked = (((readings.UNKNOWN, 0),),)
@@ -2159,10 +2182,24 @@ class _Run:
         day: date,
         order: debts.Order,
     ) -> Allocation:
-        """The payment on the debts of `order`, one group after the other, then on the rest, in
-        each as the pack does; the first one short of the debts it could pay is `contested`."""
+        """The payment on the debts of `order`; the first one short of the debts it could pay, with
+        all it brings (`debts.Debts.brings`), is `contested`."""
+        result, short = self._shared(cash.amount_minor, slots, policy, day, order)
+        brings = self.brings.get(cash.id, cash.amount_minor)
+        if brings > cash.amount_minor:
+            short = self._shared(brings, slots, policy, day, order)[1]
+        if short and self.contested is None:
+            self.contested = cash.id
+        return result
+
+    @staticmethod
+    def _shared(
+        amount: int, slots: Sequence[Slot], policy: Policy, day: date, order: debts.Order
+    ) -> tuple[Allocation, bool]:
+        """`amount` on the debts of `order`, one group after the other, then on the rest, in each as
+        the pack does, and whether it is short of the debts it could pay."""
         lines: list[Line] = []
-        left = cash.amount_minor
+        left, short = amount, False
         read = {d for block in order for group in block for d in group}
         rest = tuple({s.item_id for s in slots} - read)
         for block in (*order, (rest,)):
@@ -2170,13 +2207,12 @@ class _Run:
             for s in slots:
                 if s.item_id in read and any(s.item_id in group for group in block):
                     owed[s.item_id] = owed.get(s.item_id, 0) + s.available_minor
-            if self.contested is None and len(owed) > 1 and 0 < left < sum(owed.values()):
-                self.contested = cash.id
+            short = short or (len(owed) > 1 and 0 < left < sum(owed.values()))
             for group in block:
                 now = allocate(left, [s for s in slots if s.item_id in group], policy, as_of=day)
                 lines += [replace(x, item_id=debts.debt(x.item_id)) for x in now.lines]
                 left = now.remainder_minor
-        return Allocation(tuple(lines), left)
+        return Allocation(tuple(lines), left), short
 
     def _return(self, result: CashResult, day: date) -> None:
         for x in result.lines:
@@ -2246,16 +2282,24 @@ class _Run:
                 self._capitalise(streams, day, anchor)
             if self.watch is not None and day == self.watch[1]:
                 self.watched = self.arrears_balances(self.watch[0], day)
-            for cash in cash_by_day.get(day, ()):
+            today = cash_by_day.get(day, [])
+            back: list[CashResult] = []  # booked and returned that day
+            for cash, after in zip_longest(today, today[1:]):
                 if self.frozen is not None and day >= self.frozen:
                     self._note("allocation_outside_engine", None, None, day, cash.id)
                     continue
                 self._allocate(streams, cash, day)
                 if cash.returned_on is not None and cash.returned_on <= self.through:
                     if cash.returned_on <= day:
-                        self._return(self.cash[-1], day)
+                        back.append(self.cash[-1])
                     else:
                         returns.setdefault(cash.returned_on, []).append(self.cash[-1])
+                if after is None or not readings.held_together(cash, after):
+                    # a payment's allocations held at once are returned at once, never each before
+                    # the next is booked: they pay what the payment would whole
+                    for r in back:
+                        self._return(r, day)
+                    back = []
             for s in streams:
                 if day in everyone or s.item.id in self.touched or day in own[id(s)]:
                     self._advance(s, day)

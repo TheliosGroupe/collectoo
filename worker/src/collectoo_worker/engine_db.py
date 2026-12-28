@@ -133,6 +133,11 @@ class LedgerEntry:
     payment_id: str | None = None
     key: str | None = None
 
+    @property
+    def order(self) -> str:
+        """Its rank in the order the ledger posted."""
+        return f"{self.posted_at.isoformat()} {self.id}"
+
 
 @dataclass(frozen=True, slots=True)
 class PaymentDates:
@@ -149,12 +154,14 @@ class CashDays:
     """`cash_days`: each allocation's day for the engine; each reversed allocation, netting or
     direct payment's return day; the reversals of an allocation the loader cannot date (the file is
     blocked); per payment read earlier than its booking for a day at least, (its day, its booking
-    date)."""
+    date); the posting order of the entry that reversed each reversed one
+    (`facts.CashEvent.ended`)."""
 
     days: dict[str, date]
     returned: dict[str, date]
     unread: tuple[str, ...]
     earlier: dict[str, tuple[date, date]]
+    ended: dict[str, str]
 
 
 def allocation_day(entry: LedgerEntry, payment: PaymentDates | None) -> date:
@@ -212,7 +219,8 @@ def cash_days(
         if day >= e.day or (back is not None and back <= day):
             continue  # not earlier, or live for no day (« désimputer »)
         earlier.setdefault(e.payment_id or "", (day, e.day))
-    return CashDays(days, returned, tuple(sorted(unread)), earlier)
+    ended = {x.reverses: x.order for x in entries.values() if x.reverses is not None}
+    return CashDays(days, returned, tuple(sorted(unread)), earlier, ended)
 
 
 def book(conn: Conn) -> RateBook:
@@ -455,6 +463,42 @@ class _Batch:
             ).fetchall()
         }
 
+    def _left(self, ids: Iterable[str]) -> dict[str, tuple[tuple[date, int], ...]]:
+        """What was left of each of the payments `ids`, taken back (« désimputés ») on a file, from
+        each day the bank took money of it back or a refund of it was paid (`CashEvent.left`): its
+        `cash_out` entries, which name no file when the money was allocated nowhere, never a refund
+        that came back unpaid (its entry reversed). Read only when there are such payments, each
+        table through its key in a lateral subquery (`offset 0` keeps it one; brief B5)."""
+        asked = sorted(set(ids))
+        out: dict[str, tuple[tuple[date, int], ...]] = {}
+        if not asked:
+            return out
+        for r in self.conn.execute(
+            """select p.id, o.day,
+                      (p.amount_minor - sum(o.gone) over (partition by p.id order by o.day))::bigint
+               from unnest(%s::uuid[]) v (id)
+               cross join lateral (select q.id, q.amount_minor from public.payment q
+                                   where q.id = v.id offset 0) p
+               cross join lateral (
+                 select e.effective_date as day, sum(l.amount_minor) as gone
+                 from (select y.id, y.effective_date, y.entry_type from public.ledger_entry y
+                       where y.payment_id = p.id offset 0) e
+                 cross join lateral (
+                   select x.amount_minor from public.ledger_posting x
+                   where x.entry_id = e.id
+                     and (select a.book from public.ledger_account a
+                          where a.id = x.ledger_account_id) = 'unallocated_payment'
+                   offset 0) l
+                 where e.entry_type = 'cash_out'
+                   and not exists (select 1 from public.ledger_entry z
+                                   where z.reverses_entry_id = e.id)
+                 group by e.effective_date offset 0) o
+               order by p.id, o.day""",
+            (asked,),
+        ).fetchall():
+            out[str(r[0])] = (*out.get(str(r[0]), ()), (r[1], int(r[2])))
+        return out
+
     def _dated(
         self,
         account: str,
@@ -485,6 +529,20 @@ class _Batch:
             ).fetchall()
         }
         payments = self._payments(entries)
+        # « désimputer »: the Paris day each allocation was taken back (brief B2), and what was left
+        # of its payment since
+        undone = {
+            x.reverses: _paris(x.posted_at)
+            for es in entries.values()
+            for x in es.values()
+            if x.type == "reversal" and x.reverses and (x.key or "").startswith(UNALLOCATED)
+        }
+        left = self._left(
+            x.payment_id
+            for es in entries.values()
+            for x in es.values()
+            if x.id in undone and x.payment_id is not None
+        )
         cash: dict[str, list[CashEvent]] = defaultdict(list)
         deltas: dict[str, list[Delta]] = defaultdict(list)
         ledger: dict[str, dict[str, int]] = {}
@@ -492,12 +550,6 @@ class _Batch:
             sums = dict.fromkeys(FAMILIES, 0)
             dated = self._dated(account, es, payments, starts.get(account))
             returned = dated.returned
-            # « désimputer »: the Paris day the allocation was taken back (brief B2)
-            undone = {
-                x.reverses: _paris(x.posted_at)
-                for x in es.values()
-                if x.type == "reversal" and x.reverses and (x.key or "").startswith(UNALLOCATED)
-            }
             for x in es.values():
                 for _item, component, amount in x.lines:
                     if x.day <= self.as_of:
@@ -521,7 +573,7 @@ class _Batch:
                     deltas[account].extend(Delta(i, c, x.day, a, "reversal") for i, c, a in x.lines)
                     continue
                 total = -sum(a for _i, _c, a in x.lines)
-                order = f"{x.posted_at.isoformat()} {x.id}"
+                order = x.order
                 if x.type == "allocation":
                     policy, designation = plans.get(x.id, (None, None))
                     paid = payments.get(x.payment_id or "")
@@ -541,6 +593,8 @@ class _Batch:
                             booking=None if paid is None else paid.booking,
                             value=None if paid is None else paid.value,
                             undone_on=undone.get(x.id),
+                            ended=dated.ended.get(x.id, ""),
+                            left=left.get(x.payment_id or "", ()) if x.id in undone else (),
                         )
                     )
                 elif x.type == "netting":
@@ -631,7 +685,9 @@ class _Batch:
         candidate for, the unallocated rest of a payment held on another file of the same debtor (a
         borrower or co-borrower of both, the same client and currency), its direct payments
         requested, and those refused at booking that ops have not classified since
-        (`public.direct_payment_settlement`: « non reçu », or recorded again and booked)."""
+        (`public.direct_payment_settlement`: « non reçu », or recorded again and booked). A
+        payment's `not_before` is the ledger's (`private.post_allocations`): its last reversal
+        dated after the entry it reverses, a bank return's, on any file."""
         out: dict[str, list[PendingMoney]] = defaultdict(list)
         if not files:
             return out
@@ -674,27 +730,40 @@ class _Batch:
                                             where q.account_id = co.other
                                               and q.status in ('matched', 'partially_allocated')
                                               and q.review_reason is distinct from 'overpayment'
+                                            offset 0) p),
+               paid as (select h.file, h.id, h.status, o.unallocated_minor as amount_minor,
+                               h.booking_date, h.value_date
+                        from held h
+                        join private.payment_positions(array(select distinct k.id from held k)) o
+                          on o.payment_id = h.id
+                        where o.unallocated_minor > 0
+                        union all
+                        select c.account_id, p.id, 'unmatched_candidate', p.amount_minor,
+                               p.booking_date, p.value_date
+                        from unnest(%s::uuid[]) v (id)
+                        cross join lateral (select m.account_id, m.payment_id
+                                            from public.payment_match_candidate m
+                                            where m.account_id = v.id offset 0) c
+                        cross join lateral (select q.id, q.amount_minor, q.booking_date,
+                                                   q.value_date
+                                            from public.payment q
+                                            where q.id = c.payment_id and q.status = 'unmatched'
                                             offset 0) p)
-               select h.file, h.id, h.status, pos.unallocated_minor, h.booking_date, h.value_date
-               from held h
-               join private.payment_positions(array(select distinct h2.id from held h2)) pos
-                 on pos.payment_id = h.id
-               where pos.unallocated_minor > 0
-               union all
-               select c.account_id, p.id, 'unmatched_candidate', p.amount_minor, p.booking_date,
-                      p.value_date
-               from unnest(%s::uuid[]) v (id)
-               cross join lateral (select m.account_id, m.payment_id
-                                   from public.payment_match_candidate m
-                                   where m.account_id = v.id offset 0) c
-               cross join lateral (select q.id, q.amount_minor, q.booking_date, q.value_date
-                                   from public.payment q
-                                   where q.id = c.payment_id and q.status = 'unmatched' offset 0) p
+               select x.file, x.id, x.status, x.amount_minor, x.booking_date, x.value_date, b.day
+               from paid x
+               left join lateral (select max(e.effective_date) as day
+                                  from (select y.effective_date, y.reverses_entry_id
+                                        from public.ledger_entry y
+                                        where y.payment_id = x.id offset 0) e
+                                  cross join lateral (select r.effective_date
+                                                      from public.ledger_entry r
+                                                      where r.id = e.reverses_entry_id offset 0) r
+                                  where e.effective_date > r.effective_date) b on true
                union all
                select d.account_id, d.id,
                       case d.status when 'requested' then 'direct_requested'
                                     else 'direct_refused' end,
-                      d.amount_minor, d.paid_on, null::date
+                      d.amount_minor, d.paid_on, null::date, null::date
                from unnest(%s::uuid[]) v (id)
                cross join lateral (select r.id, r.account_id, r.status, r.amount_minor, r.paid_on
                                    from public.direct_payment r
@@ -705,7 +774,7 @@ class _Batch:
                where d.status = 'requested' or s.settled is null""",
             (list(files), list(files), list(files)),
         ).fetchall():
-            out[str(r[0])].append(PendingMoney(str(r[1]), str(r[2]), int(r[3]), r[4], r[5]))
+            out[str(r[0])].append(PendingMoney(str(r[1]), str(r[2]), int(r[3]), *r[4:7]))
         return out
 
     def _events(self) -> dict[str, list[Event]]:

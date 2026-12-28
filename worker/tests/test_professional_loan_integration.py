@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import random
 import uuid
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -477,6 +478,40 @@ def _allocate(
         conn.execute("select * from private.ledger_post_set()")
 
 
+def _take_back(tenant: dict[str, Any], payment: str, day: date, key: str = "back:test:") -> None:
+    """The reversal, dated `day`, of the payment's one allocation: a bank return, or a désimputation when `day` is the
+    allocation's own (`key`: `unalloc:`, as `public.reverse_allocation` posts it, on the file read)."""
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute("select private.ledger_post_set_begin()")
+        conn.execute(
+            """insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                 reverses_entry_id, reason)
+               select 1, %s, 'reversal', %s, %s || e.id, e.id, 'test'
+               from public.ledger_entry e where e.payment_id = %s and e.entry_type = 'allocation'""",
+            (tenant["servicer"], day, key, payment),
+        )
+        conn.execute("select * from private.ledger_post_set()")
+
+
+def _cash_out(tenant: dict[str, Any], payment: str, amount: int, day: date) -> str:
+    """Money of the payment leaving our account, taken back by the bank or refunded, as
+    `private.debit_post_rows` posts it: on no file (4710 debit, 5120 credit). Returns the entry."""
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute("select private.ledger_post_set_begin()")
+        conn.execute(
+            """insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
+                 payment_id, source_type, source_id, reason)
+               values (1, %s, 'cash_out', %s, %s, %s, 'bank_transaction', %s, 'Paiement retourné par la banque')""",
+            (tenant["servicer"], day, f"cash_out:{uuid.uuid4()}", payment, str(uuid.uuid4())),
+        )
+        conn.execute(
+            """insert into pg_temp._lps_line (entry_no, line_no, book, amount_minor, currency, bank_account_id)
+               values (1, 1, 'unallocated_payment', %s, 'EUR', null), (1, 2, 'client_money_cash', %s, 'EUR', %s)""",
+            (amount, -amount, tenant["bank"]),
+        )
+        return str(one(conn, "select entry_id from private.ledger_post_set()", ()))
+
+
 def _marked(account: str) -> int:
     with psycopg.connect(DB) as conn:
         return int(
@@ -574,6 +609,72 @@ def test_the_loader_reads_money_pending_in_every_state() -> None:
     same_loaded = _load(same["id"])
     assert same_loaded.facts is not None
     assert (matched, "held_other_file") in {(p.id, p.state) for p in same_loaded.facts.pending}
+
+
+def test_money_pending_carries_the_day_of_its_last_bank_return_from_any_file() -> None:
+    """The day the ledger would date a new allocation of it (post_allocations' own `not_before`), read wherever the
+    payment was allocated: here the debtor's other file. A désimputation, dated the allocation's day, gives none."""
+    tenant = bank_tenant()
+    f = _loan(tenant)
+    same = _loan(tenant, party=f["party"])
+    made = date(2025, 8, 25)
+    back, undone = (
+        _psp(tenant, 185000, made, account=f["id"], status="partially_allocated") for _ in range(2)
+    )
+    for payment, day in ((back, date(2025, 9, 18)), (undone, made)):
+        _allocate(tenant, same, payment, 15000, made)
+        _take_back(tenant, payment, day)
+    for file, read_as in ((f, "partially_allocated"), (same, "held_other_file")):
+        loaded = _load(file["id"])
+        assert loaded.facts is not None
+        assert {(p.id, p.state, p.amount_minor, p.not_before) for p in loaded.facts.pending} == {
+            (back, read_as, 185000, date(2025, 9, 18)),
+            (undone, read_as, 185000, None),
+        }
+
+
+def test_a_payment_taken_back_carries_what_the_bank_left_of_it() -> None:
+    """`CashEvent.left`: 1 000,00 € of 2025-09-16 allocated, taken back (« désimputés »), then on no file: 250,00 € and
+    300,00 € returned by the bank on 2025-09-18, 50,00 € on 2025-09-26; 100,00 € refunded on 2025-09-19 and come back
+    unpaid. An allocation that stands carries nothing. Inside the notice's delay to 2025-09-23, 450,00 € were left,
+    never #39's 925,35 €: the acceleration counts."""
+    tenant = bank_tenant()
+    f = _loan(tenant)
+    _notice_and_acceleration(tenant, f)
+    made = date(2025, 9, 16)
+    payment, stands = (
+        _psp(tenant, 100000, made, account=f["id"], status="matched") for _ in range(2)
+    )
+    _allocate(tenant, f, payment, 100000, made)
+    _take_back(tenant, payment, made, "unalloc:")
+    _allocate(tenant, f, stands, 100, made)
+    _cash_out(tenant, stands, 200, date(2025, 9, 18))
+    for amount, day in ((25000, 18), (30000, 18), (5000, 26)):
+        _cash_out(tenant, payment, amount, date(2025, 9, day))
+    refund = _cash_out(tenant, payment, 10000, date(2025, 9, 19))
+    with psycopg.connect(DB) as conn, conn.transaction():
+        conn.execute(
+            "select * from private.ledger_reverse(%s, %s, 'Remboursement revenu impayé', %s)",
+            (refund, f"refund_bounce:{uuid.uuid4()}", date(2025, 9, 30)),
+        )
+    loaded = _load(f["id"], date(2025, 12, 31))
+    assert loaded.facts is not None, loaded.blocked
+    assert {(c.payment_id, c.left) for c in loaded.facts.cash} == {
+        (payment, ((date(2025, 9, 18), 45000), (date(2025, 9, 26), 40000))),
+        (stands, ()),
+    }
+    # the 1,00 € that stands apart
+    facts = replace(
+        loaded.facts,
+        cash=tuple(c for c in loaded.facts.cash if c.payment_id == payment),
+        pending=(),
+    )
+    book = golden.book_for(golden.read_case(EXAMPLE_2))
+    result = replay(facts, loaded.packs, book, through=date(2025, 12, 31))
+    assert [s for s in result.statuses if s.reason == "acceleration_undetermined"] == []
+    assert [(c.component, c.amount_minor) for c in result.charges] == [
+        ("contractual_indemnity", 98145)
+    ]
 
 
 def test_a_refused_direct_payment_classified_by_ops_is_no_longer_pending_and_marks_the_file() -> (
@@ -686,6 +787,7 @@ def test_a_payment_taken_back_is_read_once() -> None:
     assert [(p.id, p.state, p.amount_minor) for p in loaded.facts.pending] == [
         (payment, "matched", 50000)
     ]
+    assert loaded.facts.pending[0].not_before is None  # no bank return
     found = readings.uncertain(
         loaded.facts.cash, loaded.facts.pending, date(2025, 9, 23), several_loans=False
     )

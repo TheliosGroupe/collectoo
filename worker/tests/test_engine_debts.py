@@ -72,6 +72,24 @@ def test_a_debt_a_later_payment_names_alone_is_paid_first_in_turn() -> None:
         }
 
 
+def test_a_payment_s_allocations_held_at_once_have_the_order_of_the_first() -> None:
+    """P in two allocations, Q, which names X, booked between them: the second is read as the first,
+    X in turn too, whichever is short; P whole, booked first, has the same orders. Returned, it is
+    turned once."""
+    q = debts.Payment("Q", ("X",), ("L", "Y"))
+    for returned in (False, True):
+        whole = debts.Payment("P", (), ("L", "Y", "X"), before_claim=True, returned=returned)
+        p_1, p_2 = (dataclasses.replace(whole, id=x, whole="P1") for x in ("P1", "P2"))
+        _first, once = _orders([whole, q], "P")
+        assert once is not None
+        for contested in ("P1", "P2"):
+            _first, others = _orders([p_1, q, p_2], contested)
+            assert others is not None
+            assert [(o["P1"], o["P2"], o["Q"]) for o in others] == [
+                (o["P"], o["P"], o["Q"]) for o in once
+            ]
+
+
 def test_a_debt_no_later_payment_names_is_one_of_the_others() -> None:
     """R comes after Q, which names X: what R leaves of X matters to no later payment, so R is read
     on the loan first and last alone, no order more."""
@@ -277,6 +295,20 @@ def test_between_nothing_due_and_unpaid_the_arrears_may_have_been_paid_in_the_de
     assert _outcome(dataclasses.replace(facts, cash=between)) == PAID
 
 
+def test_what_a_return_in_the_delay_left_may_pay_the_arrears_in_it() -> None:
+    """V1 as above; V2, 935,35 € of 2025-09-14, 10,00 € returned by the bank on 2025-09-16, the
+    925,35 € left allocated again that day: money of the delay, though V2 came before it. Never
+    « n'a pas été réglé » alone, as on 2b4e9a7."""
+    facts, _p, _b = _file("pack-three-loans-unnamed-payment-then-named-in-delay")
+    came, back = date(2025, 9, 14), date(2025, 9, 16)
+    v_1 = CashEvent("V1", date(2025, 9, 13), 92_535)
+    v_2 = CashEvent("V2", came, 93_535, order="1", returned_on=back, payment_id="P", booking=came)
+    again = CashEvent("V3", back, 92_535, order="2", payment_id="P", booking=came)
+    assert _outcome(dataclasses.replace(facts, cash=(v_1, v_2, again))) == (
+        "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"
+    )
+
+
 def _two_loans(*cash: CashEvent, fee: tuple[int, date] | None = None) -> Facts:
     """PRO-2022-7's #39 (925,35 €) and 505,00 € of PRO-2023-8, due when PRO-2022-7's notice is
     received on 2025-09-15 (last day 2025-09-23); PRO-2023-8 has none."""
@@ -353,13 +385,29 @@ def test_what_each_payment_of_a_file_may_pay() -> None:
     assert read.loan == A
     assert list(read.payments) == [
         debts.Payment(
-            "payment:2025-08-12", (), (A, B, "V", "W", debts.since(B)), before_claim=True
+            "payment:2025-08-12",
+            (),
+            (A, B, "V", "W", debts.since(B)),
+            before_claim=True,
+            amount_minor=1,
         ),
         debts.Payment(
-            "payment:2025-09-09", ("X", "Y"), (A, B, "V", "W"), ("Y", "X"), before_claim=True
+            "payment:2025-09-09",
+            ("X", "Y"),
+            (A, B, "V", "W"),
+            ("Y", "X"),
+            before_claim=True,
+            amount_minor=1,
         ),
-        debts.Payment("payment:2025-09-10", (), (A, B, "V", "W")),
-        debts.Payment("payment:2025-09-20", (A, "Y"), (B, "V", "W", "X"), ("Y",), returned=True),
+        debts.Payment("payment:2025-09-10", (), (A, B, "V", "W"), amount_minor=1),
+        debts.Payment(
+            "payment:2025-09-20",
+            (A, "Y"),
+            (B, "V", "W", "X"),
+            ("Y",),
+            returned=True,
+            amount_minor=1,
+        ),
     ]
 
 

@@ -1,0 +1,50 @@
+# What the bank took back by the delay's last day of a payment taken back (« désimputé ») was not there on it. 1 000,00 €
+# of 2025-09-16, inside the delay (notice received on 2025-09-15, 8 days, to 2025-09-23), were taken back on 2025-09-17;
+# the bank returned 550,00 € on 2025-09-18, allocated nowhere, then 100,00 € on 2025-10-10: 350,00 € pending. On
+# 2025-09-23, 450,00 € of the payment were left (`left`): read with the 350,00 €, neither pays #39 (925,35 €): the notice
+# was left without effect, the acceleration counts. On bfedb70 the 1 000,00 € were read as there whole: undetermined,
+# `payment_taken_back:2025-09-16`, 19 628,93 €. By hand as pack-taken-back-pending: 19 560,47 + 68,46 + 351,12 + 981,45 =
+# 20 961,50 €. TO VALIDATE.
+schema: golden-case/1
+status: TO_VALIDATE
+pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+case: pack-taken-back-returned-in-delay
+source: "M3b-3, F2 of the shared readings' second review (new:taken-back-payment-read-whole-though-the-bank-took-part-of-it-back-in-the-delay); brief B2, B3"
+as_of: 2025-12-31
+inputs:
+  account: {id: PRO-7, legal_regime: professional_credit, currency: EUR, servicing_start: 2025-08-20, contract_date: 2022-06-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: PRO-2022-7, kind: loan_principal, issue_date: 2022-06-01}
+  openings:
+    - {item: PRO-2022-7, component: principal, date: 2025-08-20, amount: "19560.47"}
+  cash:
+    - {id: AL-1, date: 2025-09-16, amount: "1000.00", payment: PAY-T, order: "1", undone_on: 2025-09-17, ended: "2", left: [{date: 2025-09-18, amount: "450.00"}, {date: 2025-10-10, amount: "350.00"}]}
+  pending:
+    - {id: PAY-T, state: matched, amount: "350.00", date: 2025-09-16}
+  contract_terms:
+    contract_rate_percent: "4.2"
+    rate_type: fixed
+    term_months: 60
+    first_due_date: "2022-07-10"
+    instalment_minor: 92535
+    payment_frequency: monthly
+    late_margin_pp: "3"
+    contractual_indemnity: {percent: "5", base: [principal, contractual_interest]}
+    capitalisation_clause: true
+  schedule: {rebuild: {item: PRO-2022-7, principal: "50000.00", rate_percent: "4.2", months: 60, first_due_date: 2022-07-10}}
+  events:
+    - {id: MED-2, kind: formal_notice, date: 2025-09-15, details: {sent_on: "2025-09-12", received_on: "2025-09-15", method: lrar, regularisation_days: 8}}
+    - {id: DT-2, kind: acceleration, date: 2025-09-30, details: {notice_event_id: MED-2}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, capitalised_interest, contractual_indemnity]}
+expected:
+  charges:
+    - {item: PRO-2022-7, component: contractual_indemnity, date: 2025-09-30, base: "19628.93", percent: "5", amount: "981.45"}
+  lines:
+    - {item: PRO-2022-7, component: late_interest, from: 2025-10-01, to: 2025-12-31, days: 91, base: "19560.47", rate: "7.2", amount: "351.12"}
+  totals: {principal: "19560.47", interest: "419.58", indemnity: "981.45", total: "20961.50"}
+  statuses: []
+  notes:
+    - {code: payment_pending, date: 2025-09-16, detail: "matched:PAY-T"}
