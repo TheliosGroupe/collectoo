@@ -1098,7 +1098,7 @@ tests under load and refresh (B), then joined and read whole. Tests first: each 
   `test_card_wiring.py`, holds them to the committed packs; M3b-2 adds the consumers' row. The card's half was not in
   part A; it is ported on joining (`beforeStartWords`): 16 cases in `before-start.fixture.json`, written by hand, which
   `test_card_wiring.py` holds to the loader's `_policies` and `rules.claims`, and vitest to the page (26 since §20,
-  29 since §22).
+  29 since §22, 32 since §23).
   The reason « the waiver's clause when no pack computes a claimed component » (V4 of M3b-2's round 13) came with §20.
 - **The log's chunk read** (A4). M3b-2's migration moved here as `20261209090200`, with pgTAP `053c` (7 tests) and the
   integration test. Each half of the fix alone fails `053c`; with sorts allowed on a freshly reset database, tests 2, 5
@@ -1235,8 +1235,8 @@ Two lows, both in tests, both fixed (ADR-0015, the « brought down » block). No
   - no page either: the few rows of 60 files (61 accounts, 120 postings) are cheaper to read whole, once per line
     (3,660 accounts, 7,200 postings; bound 770);
   - the pages of rolled-back tests, which a vacuum keeps when another transaction holds the table: Postgres expects one
-    row whatever the index, and goes through the primary key whole, at any size (36,000 accounts and 72,000 postings with
-    600 files).
+    row by any index and reads one that does not start from the item: every receivable account, then every posting, once
+    per line, at any size (36,000 accounts and 72,000 postings with 600 files).
   - The test now posts for 600 files, checks 60 lines and analyses the two tables in its transaction. On 480 readings
     from random earlier states (rolled-back rows, vacuums that keep or drop the pages, analyses): 60 files as found, 92 of
     129 over the bound; 60 files analysed, 76 of 118; 600 files as found, 35 of 118; 600 files analysed, 0 of 115, 78 rows
@@ -1249,3 +1249,42 @@ Two lows, both in tests, both fixed (ADR-0015, the « brought down » block). No
   0 gaps, and `check --base origin/main`; rule packs check; ruff, mypy, eslint, tsc; vitest 911; migration order; pgTAP
   3762 of 3762 in 64 files; generated types identical; the integration step 469 passed. Not run again, as only tests and
   docs changed: the E2E suite and the 50k runs (§21).
+
+## 23. As built: the verifier's fourth round (2026-12-28)
+
+Three lows, in tests and texts, all fixed (ADR-0015, the « brought down » block). No product code, no migration.
+
+- **The clauses of several waivers, on every line that prints them** (low). The code cites them all; the tests held it only
+  for the days before our start and for the client page's words. The file's policy lines had no case with two waivers, the
+  client page as rendered neither, and no case had a second waiver of a component outside the pack.
+  - Card: one test with two waivers that each removed a component, for the version in force and the one to come. Client
+    page: one test with three waivers, one removing a component, one the days before our start, one both, so that the two
+    lists of clauses differ, again for both versions.
+  - Three cases more in `before-start.fixture.json` (32), held to the loader and `rules.claims` as the others. Where the
+    pack computes the €40 but not the contractual indemnity, the waiver that removed only the latter is not cited for the
+    €40; it is cited when nothing is left to claim, also when the pack computed none of what was waived.
+  - Mutants: 59 in the card, the client page and `claimPolicyApplied` (first clause only, last only, the other list's, the
+    whole version's for the pack's components and the reverse, none, another separator). 19 passed every test on 7fd4cb9;
+    all 59 are killed now.
+- **Two sentences on the allocation lines' reads** (low). The docstring of the test and §22 said that the bad plan goes
+  through the primary key. The verifier's plans show other indexes: every receivable account, then every posting, once per
+  line. Both say so now; the figures and the conclusion stand.
+- **`test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation`** (low; identical on `main` but for the
+  worker's role). On a database already used and analysed it failed at random: 1,600 to 3,344 reads of `bank_transfer` for
+  the servicer's 5 transfers.
+  - Cause, measured on stack B: the extra reads are all on `bank_transfer_account_amount_idx`, and planning makes them. A
+    bare `EXPLAIN` of a join on the paying account counts them, and the nightly makes them each time it plans such a
+    statement. To price the join, Postgres reads the lowest or highest paying account in that index, the only one led by
+    it that is not partial, through up to 100 heap pages of rows no longer visible. The tests' rolled-back transfers have
+    two random accounts, 5,000 rows each: when one of them sorts first or last, those rows are read.
+  - Built on purpose, 40,000 rolled-back transfers of an account that sorts last, then an analyse: 7fd4cb9's test fails
+    three times of three (9,495 to 9,545 reads); the new one passes from the same state (32). Where planning reads
+    nothing, the two measures agree to the row: the lines of the nightly, of the funds pass and of the four tabs.
+  - The test now counts what the executed plans read (`explain_helpers.rows_read`, on the plans `explained` collects), for
+    each of its bounds, not only the transfers', and first checks that every call's plans were logged. The bounds are
+    unchanged.
+  - Reads that are not keyed still fail it: @@MUTDB@@
+  - The nightly's reads were right, and planning costs a bounded read of an index's end: nothing changes in the product.
+- **To carry when stacking:** M3b-2, M3b-3 and M3b-4 take the three cases and the tests with this branch; their own
+  consumer or loan lines that cite waivers need the same cases.
+- **Runs:** @@RUNS@@

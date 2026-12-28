@@ -1456,7 +1456,7 @@ mutants and the runs. One migration, `20261209090200`.
   components the pack never computes. « Conditions » now says those days once, « Avant la date de reprise ([…]) : […] »,
   as `rules.claims` reads them: the version in force at our servicing start, less the waivers from origin that reach it,
   less what the seller already billed; otherwise « seuls les montants déclarés par le cédant » with the reason.
-  Twenty-nine written cases are held to the loader and the engine on one side and to the card on the other.
+  Thirty-two written cases are held to the loader and the engine on one side and to the card on the other.
 - **The summary job's read of its log** (medium; found in M3b-2's review round 2). Analysed empty while its deleted
   marks' pages are still there, the log looked one row long to the planner, which read it whole through its stamp: 40 004
   entries for a servicer with four marks. Migration `20261209090200`: `private.engine_summary_dirty_chunk` runs without
@@ -1531,6 +1531,23 @@ Its third round found two more, both in tests (2026-12-28; plan §22). No produc
   new:allocation-lines-read-test-fails-at-random; on `main` too). It bounded the rows read on ledger tables whose
   statistics were whatever autovacuum had last left. It now posts for 600 files, not 60, and analyses the two tables
   itself. Either change alone still fails in some states.
+
+Its fourth round found three more, in tests and texts (2026-12-28; plan §23). No product code, no migration.
+
+- **The file's card and the client page could cite one waiver of several** (low;
+  new:file-card-lines-citing-several-waivers-still-untested). The third round held only the days before our start and the
+  client page's words. Every line that prints the clauses of waivers from origin now has a case with several: the policy
+  in force and the one to come, on the card and on the client page as rendered, and the days before our start. Three
+  more cases in `before-start.fixture.json` (32) have a waiver of a component the pack does not compute: it is cited when
+  nothing is left to claim, never for another component.
+- **Two sentences said the wrong index** (low; new:dead-pages-reads-said-to-go-through-the-primary-key): the reads of the
+  third round's test go through indexes that do not start from the item, not through the primary key. Corrected in the
+  test and in plan §22.
+- **`test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation` failed at random** on a used, analysed
+  database (low; new:close-out-kinds-read-test-fails-on-a-used-analysed-database; on `main` too). It counted what planning
+  reads: Postgres looks up the lowest and highest paying account in `bank_transfer_account_amount_idx`, through the rows
+  that rolled-back tests left there. The test now counts what the executed plans read (`explain_helpers.rows_read`), for
+  each of its bounds. The nightly's own reads were right.
 
 ## Left open
 - M3a-4 verifier lows: in a file with several loans, an event-anchored charge (D312-16, the contractual indemnity) is

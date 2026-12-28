@@ -429,8 +429,9 @@ def test_the_allocation_lines_check_reads_per_line() -> None:
     """60 lines on a servicer of 600 files, the ledger's two tables analysed here: the reads do not depend on what
     autovacuum last saw of them. It could have seen no row: with no page either, Postgres reads 60 files' few pages
     whole, as it should (3,660 accounts and 7,200 postings for 60 lines); with the pages of rolled-back tests, it
-    expects one row by any index and goes through the whole primary key, at any size (36,000 and 72,000 at 600 files).
-    A ledger in use is neither."""
+    expects one row by any index and reads one that does not start from the item: every receivable account, then every
+    posting, once per line, at any size (36,000 accounts and 72,000 postings with 600 files). A ledger in use is
+    neither."""
     with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
         w = _world(conn, 600)
         _lines_for(conn, "late_penalty", 1000)

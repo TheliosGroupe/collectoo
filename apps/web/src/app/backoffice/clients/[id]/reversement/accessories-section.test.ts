@@ -131,6 +131,35 @@ describe("« Accessoires réclamés » rendered (review round 9)", () => {
     expect(nextBlocks(html)).toEqual([]);
   });
 
+  // M3b-1 follow-up verification, fourth round: the version in force and the one to come each cite every waiver that
+  // removed a component, and every one that removed the days before our start (no rendered case had two for one removal)
+  it("cites every waiver from origin that made each removal, on the version in force and on the one to come", () => {
+    const all = ["legal_interest", "late_penalty", "b2b_flat_indemnity"];
+    const waiver = (version: number, claimed: string[], clause: string, pre_cutoff: string) =>
+      row(version, "2026-01-01", claimed, clause, { waiver_scope: "from_origin", pre_cutoff });
+    const html = render(
+      [
+        waiver(5, all, "art. 10", "from_servicing_start"),
+        waiver(4, ["late_penalty", "b2b_flat_indemnity"], "art. 9", "from_servicing_start"),
+        waiver(3, ["legal_interest", "late_penalty"], "art. 8", "from_legal_start"),
+        row(2, "2027-03-01", all, "art. 5", { pre_cutoff: "from_legal_start" }),
+        row(1, "2026-01-01", all, "art. 4.2", { pre_cutoff: "from_legal_start" }),
+      ],
+      "2026-12-20",
+    );
+    const removed = [
+      "Non réclamés depuis l'origine (renonciation, art. 8, art. 9) : Intérêts au taux légal, Indemnité forfaitaire pour frais de recouvrement.",
+      "Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : seuls les montants déclarés par le cédant (renonciation depuis l'origine, art. 9, art. 10).",
+    ];
+    expect([current(html)[0], ...current(html).slice(2)]).toEqual([
+      "Accessoires réclamés selon le mandat, art. 4.2 : Pénalités de retard.",
+      ...removed,
+    ]);
+    expect(nextBlocks(html).map((b) => [...b.slice(0, 2), ...b.slice(3)])).toEqual([
+      ["À partir du 01/03/2027 :", "Accessoires réclamés selon le mandat, art. 5 : Pénalités de retard.", ...removed],
+    ]);
+  });
+
   // review round 10 (new:conditions-pre-start-words-not-from-the-version-at-start): the engine reads a file's days before
   // its servicing start from the version in force AT that start, so a version's « avant la date de reprise » choice
   // concerns the files taken over while it is in force, on the page's lines (BEFORE above) and in the form (below)

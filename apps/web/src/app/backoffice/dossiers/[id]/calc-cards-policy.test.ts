@@ -84,4 +84,19 @@ describe("« Conditions »: the claim policy as it applies", () => {
       "À partir du 01/02/2027 : pénalités de retard, indemnité forfaitaire pour frais de recouvrement (mandat, art. 6).",
     ]);
   });
+
+  // fourth round of this verification (new:file-card-lines-citing-several-waivers-still-untested): the version in force
+  // and the one to come each cite every waiver that removed a component, not one of them only
+  it("cites every waiver from origin that removed a component, on the version in force and on the one to come", () => {
+    const rows = [
+      version(4, "2026-01-01", ["late_penalty"], "art. 9", "from_origin"),
+      version(3, "2026-01-01", BOTH, "art. 8", "from_origin"),
+      version(2, "2027-01-15", [...BOTH, "contractual_indemnity"], "art. 5"),
+      version(1, "2026-01-01", [...BOTH, "contractual_indemnity"], "art. 4.2"),
+    ];
+    const removed =
+      "non réclamés depuis l'origine (renonciation, mandat, art. 8, art. 9) : indemnité forfaitaire pour frais de recouvrement, indemnité contractuelle (clause pénale).";
+    expect(lines(rows, "calc-policy")).toEqual([`Accessoires réclamés depuis le 01/01/2026 : pénalités de retard (mandat, art. 4.2) ; ${removed}`]);
+    expect(lines(rows, "calc-policy-next")).toEqual([`À partir du 15/01/2027 : pénalités de retard (mandat, art. 5) ; ${removed}`]);
+  });
 });

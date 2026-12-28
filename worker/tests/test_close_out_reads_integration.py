@@ -5,8 +5,9 @@ after 7a and again in PR #50's CI round (a per-row read by a parameter key whose
 index's predicate; a function without enable_seqscan off; a multi-column partial index losing to a
 single-column index under a correlated organization_id). Each test plants stale statistics in its own
 rolled-back transaction (the `*_reads_integration.py` files' plants: `_plant`, `_servicer_unseen`) and bounds
-the rows read (pg_stat_xact_*: sequential reads and the index entries returned). Each fails on the bodies
-7f-1 replaces (their latest definitions, read from the migration files where a test runs them side by side).
+the rows read (pg_stat_xact_*: sequential reads and the index entries returned; H3 to H6 by the plans that ran,
+explain_helpers.rows_read). Each fails on the bodies 7f-1 replaces (their latest definitions, read from the
+migration files where a test runs them side by side).
 
 - H3, H4, H5, H6 (`test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation`): PR #50's plant
   (the servicer unseen by the analyse, organization_id in the heap's order) and the servicer's own lines of
@@ -45,7 +46,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, explained, rows_read
 from integration_helpers import one, storage
 from reconciliation_helpers import pay
 from remittance_helpers import (
@@ -160,18 +161,6 @@ def _own_kinds(
     conn.execute("set local session_replication_role = origin")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 def _delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
     return {k: after[k] - before[k] for k in after if after[k] - before[k]}
 
@@ -192,6 +181,9 @@ def _kinds(conn: psycopg.Connection[Any], org: str) -> dict[str, int]:
 def test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation(  # noqa: PLR0915
     held: dict[str, Any],  # noqa: F811 - the shared fixture
 ) -> None:
+    """The rows are those the executed plans read (rows_read), not pg_stat_xact_*'s, which count the planner's own
+    reads too: on a database already used and analysed, planning the nightly alone read up to 3,344 entries of
+    bank_transfer's indexes for the servicer's 5 transfers, and the test failed at random (M3b-1 follow-up)."""
     tenant, lines = held["tenant"], held["lines"]
     org, user = str(tenant["servicer"]), str(tenant["staff"])
     measured: dict[str, dict[str, int]] = {}
@@ -227,39 +219,38 @@ def test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation(  
                 if mode:
                     conn.execute(f"set local plan_cache_mode = {mode}")
                 conn.execute("select private.run_payment_checks(%s)", (org,))
-            before = _rows(conn)
-            with conn.transaction(force_rollback=True):
+            with explained(conn) as plans, conn.transaction(force_rollback=True):
                 if mode:
                     conn.execute(f"set local plan_cache_mode = {mode}")
                 _as_worker(conn)  # the nightly job's role
                 conn.execute("select private.run_payment_checks(%s)", (org,))
-            measured[name] = _delta(before, _rows(conn))
-        before = _rows(conn)
-        cands = one(
-            conn,
-            "select count(*) from private.bank_booking_candidates(%s, null, null, %s)",
-            (org, LIMIT),
-        )
-        measured["bank_booking_candidates"] = _delta(before, _rows(conn))
+            measured[name] = rows_read(plans, WATCHED)
+        with explained(conn) as plans:
+            cands = one(
+                conn,
+                "select count(*) from private.bank_booking_candidates(%s, null, null, %s)",
+                (org, LIMIT),
+            )
+        measured["bank_booking_candidates"] = rows_read(plans, WATCHED)
         # « Débits et retours », its four tabs, as ops reads them (the API's session at aal2)
         for tab in ("a-classer", "doublons", "frais", "traites"):
-            before = _rows(conn)
-            with conn.transaction(force_rollback=True):
+            with explained(conn) as plans, conn.transaction(force_rollback=True):
                 _as(conn, user)
                 listed = one(conn, "select count(*) from public.debit_queue(%s, 0, 100)", (tab,))
                 conn.execute("reset role")
-            measured[f"debit_queue ({tab}: {listed} listed)"] = _delta(before, _rows(conn))
+            measured[f"debit_queue ({tab}: {listed} listed)"] = rows_read(plans, WATCHED)
         # the debit job's whole funds pass (the worker's reads and the SQL): its reviews replaced by key
-        before = _rows(conn)
-        with conn.transaction(force_rollback=True):
+        with explained(conn) as plans, conn.transaction(force_rollback=True):
             _as_worker(conn)  # the worker's role (its temporary tables)
             summary = _process_funds_lines(conn, org, None)
-        measured["funds pass"] = _delta(before, _rows(conn))
+        measured["funds pass"] = rows_read(plans, WATCHED)
     print(
         f"\nthe servicer's {own} lines ({kinds}) and {transfers} transfers, unseen by the analyse, organization_id"
         f" correlated; generic plans off unless named — rows read:\n  "
         + "\n  ".join(f"{n}: {r}" for n, r in measured.items())
     )
+    # every call's plans were logged and read: without them each bound below would hold
+    assert all(rows.get("bank_transaction") for rows in measured.values()), measured
     # H3: each of the nightly's probes reads the lines of its kinds only — debit_unclassified's branches (debit
     # kinds, own kinds read by an index holding label_reference too, other_debit), duplicate_unresolved (by the
     # debit kinds' index), run_transfer_checks' other_debit, run_advance_checks' label lines — plus one keyed read

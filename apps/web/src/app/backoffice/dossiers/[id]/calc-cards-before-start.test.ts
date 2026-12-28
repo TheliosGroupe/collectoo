@@ -59,6 +59,11 @@ const WORDS: Record<string, string> = {
   "waivers-of-the-mandate-and-of-the-portfolio-remove-the-days": `${ONLY} (non réclamés avant elle : renonciation depuis l'origine, mandat, art. 8, art. 9).`,
   "two-waivers-remove-one": `pénalités de retard, ${LEGAL} (mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 8, art. 9) : indemnité forfaitaire pour frais de recouvrement.`,
   "two-waivers-remove-all": `${ONLY} (aucun accessoire réclamé à cette date : renonciation depuis l'origine, mandat, art. 8, art. 9).`,
+  // fourth round (new:file-card-lines-citing-several-waivers-still-untested): the waiver that removed only a component the
+  // pack does not compute is cited when nothing is left to claim, never for a component it left
+  "a-waiver-of-one-the-pack-does-not-compute-is-not-cited-for-the-other": `pénalités de retard, ${LEGAL} (mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 9) : indemnité forfaitaire pour frais de recouvrement.`,
+  "two-waivers-remove-all-one-the-pack-does-not-compute": `${ONLY} (aucun accessoire réclamé à cette date : renonciation depuis l'origine, mandat, art. 8, art. 9).`,
+  "a-waiver-removes-all-the-pack-computing-none": `${ONLY} (aucun accessoire réclamé à cette date : renonciation depuis l'origine, mandat, art. 8).`,
 };
 const LABEL: Record<string, string> = {
   late_penalty: "pénalités de retard",

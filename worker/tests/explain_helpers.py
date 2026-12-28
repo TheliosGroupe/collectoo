@@ -4,7 +4,7 @@ buffers, no timing), and what each plan node handled. Deterministic — rows and
 cache. Needs `make up` (the local stack's superuser: auto_explain's settings are its own)."""
 
 import json
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from typing import Any
 
@@ -76,6 +76,37 @@ def work(node: dict[str, Any]) -> int:
         + int(node.get("Rows Removed by Index Recheck", 0))
     )
     return n + sum(work(c) for c in node.get("Plans", []))
+
+
+# The nodes that read a stored table; a bitmap's reads are its index scans' (the entries returned)
+SCANS = ("Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Index Scan", "Tid Scan")
+
+
+def rows_read(plans: list[dict[str, Any]], tables: Iterable[str]) -> dict[str, int]:
+    """The rows the executed plans read of each of `tables` (« public.x », its schema dropped in
+    the answer): what every scan of it returned and what the scan's filter or recheck threw away,
+    times its loops (a plan gives the average per loop, rounded: a probe that seldom finds a row
+    counts for none). Only what ran is counted. pg_stat_xact_*'s counters also hold what planning
+    reads: to price a condition or a join at the end of a column's histogram, the planner reads the
+    end of an index led by that column, through up to 100 heap pages of rows no longer visible
+    (rolled-back tests'), each time a statement is planned."""
+    names = {t.removeprefix("public.") for t in tables}
+    read: dict[str, int] = {}
+
+    def visit(node: dict[str, Any], heap: str) -> None:
+        kind = str(node.get("Node Type"))
+        relation = str(node.get("Relation Name", ""))
+        heap = relation if kind == "Bitmap Heap Scan" else heap
+        name = heap if kind == "Bitmap Index Scan" else relation
+        if kind in SCANS and name in names:
+            alone = {k: v for k, v in node.items() if k != "Plans"}
+            read[name] = read.get(name, 0) + work(alone)
+        for child in node.get("Plans", []):
+            visit(child, heap)
+
+    for plan in plans:
+        visit(plan["Plan"], "")
+    return read
 
 
 def temp_blocks(node: dict[str, Any]) -> int:
