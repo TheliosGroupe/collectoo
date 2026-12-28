@@ -1151,17 +1151,24 @@ class _Run:
 
     def _booked_order(self, cash: Sequence[CashEvent], *, probe: bool = False) -> list[CashEvent]:
         """`cash` as the replay books it: by day, on our start what came before it, as posted — in a
-        reading, in the order of its own dates (review round 10)."""
+        reading, in the order of its own dates (review round 10). The allocations of a payment held
+        at once and returned that very day come side by side, where the last one does: they pay what
+        the payment would whole, whatever was posted between them."""
         read = probe or self.probe
-        return sorted(
-            cash,
-            key=lambda c: (
-                max(c.date, self.start),
-                c.date if read else self.start,
-                c.order,
-                c.id,
-            ),
-        )
+
+        def posted(c: CashEvent) -> tuple[date, date, str, str]:
+            return max(c.date, self.start), c.date if read else self.start, c.order, c.id
+
+        place = {c.id: posted(c) for c in cash}
+        back = [
+            c
+            for c in cash
+            if c.returned_on is not None and c.returned_on <= max(c.date, self.start)
+        ]
+        for entries in readings.moves(back).values():
+            for held in readings.spells(entries):
+                place.update(dict.fromkeys((c.id for c in held), posted(held[-1])))
+        return sorted(cash, key=lambda c: (place[c.id], posted(c)))
 
     def _debts(
         self, cash: Sequence[CashEvent], item: Item, receipt: date, last: date

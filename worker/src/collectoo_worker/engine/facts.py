@@ -93,6 +93,9 @@ class CashEvent:
     # once taken back or returned, the posting order (as `order`) of the entry that did it: it tells
     # an allocation made beside this one from the same money allocated again (`readings.spells`)
     ended: str = ""
+    # taken back (`undone_on`): what was left of the whole payment from each day the bank took money
+    # of it back or a refund of it was paid, in their order (none: all of it is there still)
+    left: tuple[tuple[Day, int], ...] = ()
 
     def days(self) -> tuple[Day, ...]:
         """Its own distinct dates, the earlier first: a bank payment's booking and value dates,

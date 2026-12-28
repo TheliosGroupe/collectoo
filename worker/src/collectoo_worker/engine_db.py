@@ -463,6 +463,42 @@ class _Batch:
             ).fetchall()
         }
 
+    def _left(self, ids: Iterable[str]) -> dict[str, tuple[tuple[date, int], ...]]:
+        """What was left of each of the payments `ids`, taken back (« désimputés ») on a file, from
+        each day the bank took money of it back or a refund of it was paid (`CashEvent.left`): its
+        `cash_out` entries, which name no file when the money was allocated nowhere, never a refund
+        that came back unpaid (its entry reversed). Read only when there are such payments, each
+        table through its key in a lateral subquery (`offset 0` keeps it one; brief B5)."""
+        asked = sorted(set(ids))
+        out: dict[str, tuple[tuple[date, int], ...]] = {}
+        if not asked:
+            return out
+        for r in self.conn.execute(
+            """select p.id, o.day,
+                      (p.amount_minor - sum(o.gone) over (partition by p.id order by o.day))::bigint
+               from unnest(%s::uuid[]) v (id)
+               cross join lateral (select q.id, q.amount_minor from public.payment q
+                                   where q.id = v.id offset 0) p
+               cross join lateral (
+                 select e.effective_date as day, sum(l.amount_minor) as gone
+                 from (select y.id, y.effective_date, y.entry_type from public.ledger_entry y
+                       where y.payment_id = p.id offset 0) e
+                 cross join lateral (
+                   select x.amount_minor from public.ledger_posting x
+                   where x.entry_id = e.id
+                     and (select a.book from public.ledger_account a
+                          where a.id = x.ledger_account_id) = 'unallocated_payment'
+                   offset 0) l
+                 where e.entry_type = 'cash_out'
+                   and not exists (select 1 from public.ledger_entry z
+                                   where z.reverses_entry_id = e.id)
+                 group by e.effective_date offset 0) o
+               order by p.id, o.day""",
+            (asked,),
+        ).fetchall():
+            out[str(r[0])] = (*out.get(str(r[0]), ()), (r[1], int(r[2])))
+        return out
+
     def _dated(
         self,
         account: str,
@@ -493,6 +529,20 @@ class _Batch:
             ).fetchall()
         }
         payments = self._payments(entries)
+        # « désimputer »: the Paris day each allocation was taken back (brief B2), and what was left
+        # of its payment since
+        undone = {
+            x.reverses: _paris(x.posted_at)
+            for es in entries.values()
+            for x in es.values()
+            if x.type == "reversal" and x.reverses and (x.key or "").startswith(UNALLOCATED)
+        }
+        left = self._left(
+            x.payment_id
+            for es in entries.values()
+            for x in es.values()
+            if x.id in undone and x.payment_id is not None
+        )
         cash: dict[str, list[CashEvent]] = defaultdict(list)
         deltas: dict[str, list[Delta]] = defaultdict(list)
         ledger: dict[str, dict[str, int]] = {}
@@ -500,12 +550,6 @@ class _Batch:
             sums = dict.fromkeys(FAMILIES, 0)
             dated = self._dated(account, es, payments, starts.get(account))
             returned = dated.returned
-            # « désimputer »: the Paris day the allocation was taken back (brief B2)
-            undone = {
-                x.reverses: _paris(x.posted_at)
-                for x in es.values()
-                if x.type == "reversal" and x.reverses and (x.key or "").startswith(UNALLOCATED)
-            }
             for x in es.values():
                 for _item, component, amount in x.lines:
                     if x.day <= self.as_of:
@@ -550,6 +594,7 @@ class _Batch:
                             value=None if paid is None else paid.value,
                             undone_on=undone.get(x.id),
                             ended=dated.ended.get(x.id, ""),
+                            left=left.get(x.payment_id or "", ()) if x.id in undone else (),
                         )
                     )
                 elif x.type == "netting":

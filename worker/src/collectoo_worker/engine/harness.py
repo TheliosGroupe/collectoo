@@ -456,6 +456,7 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
             "payment",
             "undone_on",
             "ended",
+            "left",
         },
         ["id", "date", "amount"],
     )
@@ -481,7 +482,8 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
         day = start
     # M3b-3 (brief B2): a payment taken back (« désimputé ») on `undone_on` is live no day, as
     # engine_db's loader reads it; `payment` groups the allocations of one bank payment (its moves),
-    # `ended` says when, in the `order` of the allocations, one was taken back or returned
+    # `ended` says when, in the `order` of the allocations, one was taken back or returned; `left`,
+    # what was left of a payment taken back once the bank returned or a refund paid a part of it
     undone = r.opt_day(x.get("undone_on"), f"{w}.undone_on")
     returned = r.opt_day(x.get("returned_on"), f"{w}.returned_on")
     if returned is not None:  # the ledger dates a return on its allocation's day at the earliest
@@ -501,7 +503,13 @@ def _cash(r: _Reader, x: Mapping[str, Any], w: str, start: date) -> f.CashEvent:
         value=value,
         undone_on=undone,
         ended=str(x.get("ended", "")),
+        left=r.many(x.get("left"), f"{w}.left", lambda y, v: _left(r, y, v)),
     )
+
+
+def _left(r: _Reader, x: Mapping[str, Any], w: str) -> tuple[date, int]:
+    r.keys(x, w, {"date", "amount"}, ["date", "amount"])
+    return r.day(x.get("date"), f"{w}.date"), r.euros(x.get("amount"), f"{w}.amount")
 
 
 def _pending(r: _Reader, x: Mapping[str, Any], w: str) -> f.PendingMoney:

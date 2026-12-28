@@ -124,33 +124,34 @@ class Outcome:
 class Uncertain:
     """One payment read several ways: its token (what decides) and, per reading, the cash list it
     gives (`variants`): at its earlier date (as the replay) and, when `days` holds both, at the
-    later one, each without then with the money not allocated to the loan today: the allocations
-    taken back (`undone`, their ids), and `pending`, on each day it may be allocated (`on`: those of
-    its earlier date, then of its later)."""
+    later one, each without then with the money not allocated to the loan today: what was taken
+    back, as if it never was (`undone` at the earlier date, `undone_later` at the later: `_kept`),
+    and `pending`, on each day it may be allocated (`on`: those of its earlier date, then of its
+    later)."""
 
     token: str
     payment: str = ""  # `_key`
     days: tuple[date, ...] = ()
     pending: PendingMoney | None = None
     on: tuple[tuple[date, ...], ...] = ()
-    undone: tuple[str, ...] = ()
+    undone: tuple[CashEvent, ...] = ()
+    undone_later: tuple[CashEvent, ...] = ()
 
     def variants(self, cash: Sequence[CashEvent]) -> list[list[CashEvent]]:
-        ways = [list(cash)]
-        if self.undone:
-            ways.append(
-                [
-                    replace(c, returned_on=None, undone_on=None) if c.id in self.undone else c
-                    for c in cash
-                ]
-            )
-        later = [[self._later(c) for c in way] for way in ways] if self.days else []
+        # what is not allocated today has the payment's dates: both at the earlier, or at the later
+        low = list(cash)
+        high = [self._later(c) for c in cash] if self.days else low
+        ways = [low, high] if self.days else [low]
+        for way, back in ((low, self.undone), (high, self.undone_later)):
+            if back:
+                ids = {c.id for c in back}
+                ways.append([*(c for c in way if c.id not in ids), *back])
         if self.pending is None:
-            return ways + later
-        at = [(ways[0], d) for d in sorted({d for on in self.on for d in on})]
-        if self.days:  # the rest of a payment has its dates: both at the earlier, or at the later
-            at = [(ways[0], d) for d in self.on[0]] + [(later[0], d) for d in self.on[-1]]
-        return ways + later + [[*way, self._allocated(self.pending, d)] for way, d in at]
+            return ways
+        at = [(low, d) for d in sorted({d for on in self.on for d in on})]
+        if self.days:
+            at = [(low, d) for d in self.on[0]] + [(high, d) for d in self.on[-1]]
+        return ways + [[*way, self._allocated(self.pending, d)] for way, d in at]
 
     def _later(self, c: CashEvent) -> CashEvent:
         """`c`, one of the payment's allocations, read at its later date: what the bank left of it,
@@ -302,7 +303,9 @@ def uncertain(  # noqa: PLR0913 - the file's money, the delay and what bounds it
         return bound
     paid = _by_payment(c for c in cash if c.kind == "payment")
     if several_loans and any(
-        c.undone_on is not None and c.date <= last for x in paid.values() for c in x
+        c.undone_on is not None and c.date <= last and _kept([c], last, receipt)
+        for x in paid.values()
+        for c in x
     ):
         return Outcome(UNDETERMINED, detail="several_loans_taken_back")
     dated = {p.id: (p, on) for p, on in pending_by(cash, pending, last, start)}
@@ -313,7 +316,7 @@ def uncertain(  # noqa: PLR0913 - the file's money, the delay and what bounds it
         paid.items(), key=lambda x: min((c.date, c.order, c.id) for c in x[1])
     ):
         days = _both_dates(entries, last, receipt)
-        undone = _taken_back(entries, last)
+        undone, later = _taken_back(entries, last, receipt, days)
         if not days and not undone:
             continue
         first = entries[0]
@@ -324,10 +327,12 @@ def uncertain(  # noqa: PLR0913 - the file's money, the delay and what bounds it
         # a payment désimputé is pending again on the file (review round 1, ENG-4): one money, read
         # once — but what the file held, where less of it is pending, or on other days alone
         p, on = dated.pop(key, (None, ()))
-        same_days = {c.date for c in undone} <= {d for x in on for d in x}
-        if p is not None and same_days and _total(undone) <= p.amount_minor:
-            undone = []
-        out.append(Uncertain(token, key, days, p, on, tuple(c.id for c in undone)))
+        read = {d for x in on for d in x}
+        undone, later = (
+            () if p and _total(x) <= p.amount_minor and {c.date for c in x} <= read else x
+            for x in (undone, later)
+        )
+        out.append(Uncertain(token, key, days, p, on, undone, later))
     for p, on in dated.values():
         token = f"payment_pending:{p.days()[0].isoformat()}:{p.state}"
         out.append(Uncertain(token, p.id, pending=p, on=on))
@@ -349,13 +354,46 @@ def _both_dates(entries: Sequence[CashEvent], last: date, receipt: date | None) 
     return ()
 
 
-def _taken_back(entries: Sequence[CashEvent], last: date) -> list[CashEvent]:
+def _taken_back(
+    entries: Sequence[CashEvent], last: date, receipt: date | None, days: Sequence[date]
+) -> tuple[tuple[CashEvent, ...], tuple[CashEvent, ...]]:
     """What a payment taken back and not allocated again to the loan since may have paid by `last`:
-    the most the file held of it at once since its last bank return."""
+    the most the file held of it at once since its last bank return, as if it never was taken back
+    (`_kept`), at the day it was allocated on and, where the payment is read at both its dates
+    (`days`: its other allocations' are) or would be so allocated (`_both_dates`), at the later."""
     since = list(takewhile(lambda c: c.undone_on is not None, reversed(entries)))[::-1]
-    held = spells([c for c in since if c.date <= last])
-    most = max(held, key=_total, default=[])
-    return [] if _same_money(entries, _total(most), last) else most
+    held = max(spells([c for c in since if c.date <= last]), key=_total, default=[])
+    kept = _kept(held, last, receipt)
+    if _same_money(entries, _total([c for c in kept if c.returned_on is None]), last):
+        return (), ()
+    high = max(days or _both_dates(kept, last, receipt), default=date.max)
+    later = [replace(c, date=max(c.date, high)) for c in held]
+    return kept, _kept([c for c in later if c.date <= last], last, receipt)
+
+
+def _kept(held: Sequence[CashEvent], last: date, receipt: date | None) -> tuple[CashEvent, ...]:
+    """`held`, allocations taken back (« désimputées »), as if they never were: what was left of
+    them on `last`, from their day on — the bank may have returned money of the payment, or a refund
+    been paid, since (`CashEvent.left`) —; and what the notice found of them besides, received after
+    that day on `receipt`, until the day less was left."""
+    if not held:
+        return ()
+    first, total = held[0], _total(held)
+
+    def left(day: date) -> int:
+        return min((total, *(minor for since, minor in first.left if since <= day)))
+
+    stays = left(last)
+    kept = [replace(c, returned_on=None, undone_on=None) for c in held if stays]
+    if stays < total:
+        kept = [replace(c, amount_minor=stays) for c in kept[:1]]
+    if receipt is not None and first.date < receipt and left(receipt) > stays:
+        gone = min(
+            since for since, minor in first.left if since > receipt and minor < left(receipt)
+        )
+        found = replace(first, id=f"{first.id}:returned", returned_on=gone, undone_on=None)
+        kept.append(replace(found, amount_minor=left(receipt) - stays))
+    return tuple(kept)
 
 
 def readings(cash: Sequence[CashEvent], inputs: Sequence[Uncertain]) -> Iterator[list[CashEvent]]:
