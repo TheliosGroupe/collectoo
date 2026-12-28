@@ -3,8 +3,10 @@ import { AutoRefresh } from "@/components/auto-refresh";
 import { Badge, Section } from "@/components/ui";
 import { type CreditorTerms, creditorTermsInWords } from "@/lib/calc/accessories";
 import {
+  type AppliedClaimPolicy,
   type ClaimPolicyVersion,
   type Summary,
+  beforeStartWords,
   claimPolicyInForce,
   contractTermsWords,
   eventKindLabel,
@@ -16,9 +18,12 @@ import {
   packLabel,
   packNotice,
   reasonText,
+  sellerIncluded,
   statusChip,
   summaryRows,
+  waivedWords,
 } from "@/lib/calc/card";
+import { chipWhileRecalculating, whileRecalculating } from "@/lib/calc/recalculating";
 import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
 import { FactForm, VoidFact } from "./fact-form";
@@ -50,12 +55,18 @@ export type CalcCard = {
   claim_policy: ClaimPolicyVersion[];
 };
 
-/** « Accessoires réclamés … » of one claim-policy version. */
-function policyWords(p: ClaimPolicyVersion): string {
-  const claimed = p.claimed_components.map((c) => componentLabel(c).toLowerCase()).join(", ") || "aucun";
-  const before = p.pre_cutoff === "from_legal_start" ? " ; avant la reprise, depuis leur point de départ légal" : "";
+const labels = (components: string[]) => components.map((c) => componentLabel(c).toLowerCase()).join(", ");
+
+/** The words after « Accessoires réclamés » for one claim-policy version, as it applies (claimPolicyInForce): what it
+ * claims once the waivers from origin are applied, and what they removed from it (review round 7), with the clauses of
+ * the waivers that removed a component (review round 9). A waiver from origin is no version of its own, so it is never
+ * the one shown (review round 8). Never the days before our start: only the version in force AT the file's servicing
+ * start decides them, said once on their own line (beforeStartWords; review round 10,
+ * new:conditions-pre-start-words-not-from-the-version-at-start: each listed version said its own). */
+function policyWords(p: AppliedClaimPolicy): string {
+  const claimed = labels(p.claimed_components) || "aucun";
   const clause = p.mandate_clause_ref ? ` (mandat, ${p.mandate_clause_ref})` : "";
-  return `${claimed}${before}${clause}`;
+  return `${claimed}${clause}${waivedWords(p.waived, p.waiver_clause_refs)}`;
 }
 
 const STATE_LABEL: Record<string, string> = { to_validate: "à valider", validated: "validé, non activé", active: "activé" };
@@ -67,33 +78,42 @@ const CHIP_TONE = { ok: "ok", warn: "action", error: "error", neutral: "neutral"
  * file. The engine's figures come from public.account_engine_summary (the worker's `engine` queue): while the file is
  * marked to compute again the page reloads itself every two seconds, so a fact recorded here shows within seconds.
  */
-export function CalcCards({ card }: { card: CalcCard }) {
+export function CalcCards({ card, pending = false }: { card: CalcCard; pending?: boolean }) {
+  // M3b-1 follow-up: marked, or a step that changes the figures still to run (`pending`: the page reloads itself for it)
+  const recalculating = card.dirty || pending;
   const cur = card.account.currency;
   const refs = new Map(card.items.map((i) => [i.id, i.ref]));
   const s = card.summary;
   const chip = s ? statusChip(s, refs) : null;
-  const notice = s ? packNotice(s) : null;
+  const notice = s ? packNotice(whileRecalculating(s, recalculating)) : null;
   const rows = s ? summaryRows(s, cur) : [];
+  const status = chip ? chipWhileRecalculating(chip, recalculating) : null;
   const docs = card.documents.map((d) => ({ id: d.id, file_name: d.file_name }));
   const policy = claimPolicyInForce(card.claim_policy, card.today);
+  const beforeStart = beforeStartWords({
+    pack_code: card.pack?.code ?? null,
+    servicing_start: card.account.servicing_start,
+    claim_policy: card.claim_policy,
+    seller_included: sellerIncluded(card.contract_terms),
+  });
   return (
     <>
       <AutoRefresh active={card.dirty} abandonable={false} everyMs={2000} maxMs={120_000} />
       <Section title="Solde et calcul" testId="calc-card">
         {!s ? (
           <p className="text-sm text-zinc-600 dark:text-zinc-400" data-testid="calc-status">
-            {card.dirty ? "Calcul en cours…" : "Pas encore calculé."}
+            {recalculating ? "Calcul en cours…" : "Pas encore calculé."}
           </p>
         ) : (
           <div className="flex flex-col gap-2 text-sm">
             <div className="flex flex-wrap items-center gap-2" role="status" aria-live="polite">
               <span className="font-medium" data-testid="calc-headline">
-                {headline(s)}
+                {headline(whileRecalculating(s, recalculating))}
               </span>
-              <Badge tone={chip ? CHIP_TONE[chip.tone] : "neutral"} testId="calc-status">
-                {chip?.label}
+              <Badge tone={status ? CHIP_TONE[status.chip.tone] : "neutral"} testId="calc-status">
+                {status?.chip.label}
               </Badge>
-              {card.dirty ? <span className="text-xs text-zinc-600 dark:text-zinc-400">Recalcul en cours…</span> : null}
+              {status?.beside ? <span className="text-xs text-zinc-600 dark:text-zinc-400">Recalcul en cours…</span> : null}
             </div>
             {notice ? (
               <p className="rounded-md bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="calc-pack">
@@ -224,11 +244,12 @@ export function CalcCards({ card }: { card: CalcCard }) {
               Accessoires réclamés depuis le {frDate(policy.current.effective_from)} : {policyWords(policy.current)}.
             </li>
           )}
-          {policy.next !== null ? (
-            <li data-testid="calc-policy-next">
-              À partir du {frDate(policy.next.effective_from)} : {policyWords(policy.next)}.
+          {policy.upcoming.map((next) => (
+            <li data-testid="calc-policy-next" key={`${next.scope}-${next.version}`}>
+              À partir du {frDate(next.effective_from)} : {policyWords(next)}.
             </li>
-          ) : null}
+          ))}
+          {beforeStart ? <li data-testid="calc-policy-before">{beforeStart}</li> : null}
           {card.contract_terms.length === 0 ? (
             <li>Conditions du contrat : aucune enregistrée.</li>
           ) : (

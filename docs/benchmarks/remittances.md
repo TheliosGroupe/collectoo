@@ -78,7 +78,7 @@ of each mandate; case 2 + history: every (file, tier key) with a prior state. `c
 - **Design §19's « commission (Python) ≈ 0.5 s » is not reachable in pure Python** for two-part lines: the rest is
   per-line interpreter work (sorting, building the parts and results). The measured budget is ≈ 1.5–2.6 s for 50k
   lines in the prepare job, outside the allocation lock (§9.4); approval never reruns the engine (§9.5). The unit
-  guard `worker/tests/test_commission_scale.py` (case 2, < 15 s each for the engine and the documents; 2.6 s and
+  guard `worker/tests/test_commission_scale.py` (case 2, < 15 s each for the engine and the documents, in CPU time since 2026-12-28; 2.6 s and
   0.9 s here) catches a regression before the M2c-7 scale run.
 - **Second review** (the minimum and the rounding taken once on the file, the reserve counting the invoices the
   run's documents leave open, the re-tiering line): case 2 on the same VM, three runs each, the previous engine
@@ -212,7 +212,7 @@ Same VM (4 vCPU, 16 GB RAM, local stack), 2026-11-10.
 | Statement payload built in SQL (`remittance_statement_prepare`) | 50,000 lines, 50,000 files | **6.42 s** | — |
 | Statement CSV (Python) | 50,000 rows (14.6 MB) | **1.60 s** in the job, 1.33 s in the unit guard | < 2 s |
 | Statement PDF, 50,000 files (no per-file table: the CSV's SHA-256 names the detail) | 50,000 files | 1.50 s | — |
-| Statement PDF with the per-file table (`test_statement_scale.py`, pure Python) | 2,000 file rows | **1.55 s** (1.4 MB) | < 15 s |
+| Statement PDF with the per-file table (`test_statement_scale.py`, pure Python; the guard's bounds, 10 s for the CSV and 60 s for the PDF, are in CPU time since 2026-12-28) | 2,000 file rows | **1.55 s** (1.4 MB) | < 15 s |
 | Invoice PDF | 1–2 pages | ≈ 10 ms (the receipts' renderer: 14.3 ms a receipt with its upload) | ≈ 10 ms |
 | The documents job (build, render, upload, record) | one 50,000-line run | 9.67 s render + store, record 0.03 s | — |
 | Approval job then documents job (`drain()` of the scale test) | 50,000 lines | 15.9 s (approval ≈ 6.2 s, as M2c-4) | approval 2–4 s |

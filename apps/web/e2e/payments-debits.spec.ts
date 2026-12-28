@@ -148,6 +148,8 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
 
   // Diallo: the overpayment is refunded to the payer's IBAN; nothing is booked until the bank's debit
   const diallo = await paymentOf("DB-1");
+  // (M3b-1 follow-up: the statement imported, the worker still matches the payment, then allocates it)
+  await expect.poll(() => statusOf(diallo), { timeout: 60_000 }).toBe("partially_allocated");
   await page.goto(`/backoffice/encaissements/paiements/${diallo}`);
   await expect(page.getByTestId("payment-status")).toHaveText("Imputé en partie", { timeout: 60_000 });
   await page.getByTestId("request-refund").getByRole("button", { name: "Rembourser" }).click();
@@ -239,7 +241,8 @@ test("refund, bank return, lines to classify, direct payment and the checks", as
   // M2c-1: a debit the bank did not code as a charge, booked by ops as a bank fee (the servicer's cost)
   await page.getByRole("link", { name: "Frais et autres débits" }).click();
   const fee = page.getByTestId("debit-row");
-  await expect(fee).toHaveCount(1);
+  // (M3b-1 follow-up: the coded charge, DB-5, leaves this list once the debit job's second pass has booked it)
+  await expect(fee).toHaveCount(1, { timeout: 60_000 });
   await expect(fee).toContainText(n("− 12,00 €"));
   await reviewShot(page, testInfo, "m2c-debits-fees");
   await fee.getByTestId("book-fee").getByRole("button", { name: "Frais bancaires" }).click();

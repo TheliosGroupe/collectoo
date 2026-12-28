@@ -3517,26 +3517,39 @@ select is(pg_temp.isolated('p_queue_reads'),
 -- (review 6b-2c cs-1) a backlog of 10,000 other debits without our reference, of amounts no transfer of ours put in a
 -- file has: « Frais » and « À classer » read it well under the API's 8 s — rule 3b's probe (planned again at each call:
 -- its settings, 0.5–0.8 ms) run only for a line of the amount of a transfer of ours put in a file and for the rows shown
--- (bookable_as), never once per line of the servicer (before: 7 s and more for each tab)
+-- (bookable_as), never once per line of the servicer (before: 7 s and more for each tab). Counted, not timed (M3b-1
+-- follow-up: the 3 s first asserted here failed on a loaded machine): the probe's calls — one per row « Frais » shows,
+-- none for « À classer », whose rows here are our own lines — and the rows read from the tables, a few per line of the
+-- backlog (3 measured; every line per line would be 10,000)
 create or replace function pg_temp.p_queue_backlog() returns jsonb language plpgsql as $$
-declare v_t timestamptz; v_fast jsonb := '[]'; v_total jsonb := '[]'; v_tab text;
+declare v_calls bigint; v_rows bigint; v_probes jsonb := '[]'; v_reads jsonb := '[]'; v_total jsonb := '[]';
+        v_tab text;
 begin
   perform pg_temp.stmt2('ad1', private.paris_today() - 3, (
     select jsonb_agg(jsonb_build_object('amount', 700000 + g, 'kind', 'other_debit')) from generate_series(1, 10000) g));
   analyze public.bank_transaction;
+  set local track_functions = 'all';
   foreach v_tab in array array['frais', 'a-classer'] loop
-    v_t := clock_timestamp();
+    select coalesce(sum(f.calls), 0) into v_calls from pg_stat_xact_user_functions f
+    where f.schemaname = 'private' and f.funcname = 'transfer_line_candidates';
+    select sum(coalesce(s.seq_tup_read, 0) + coalesce(s.idx_tup_fetch, 0)) into v_rows
+    from pg_stat_xact_user_tables s where s.schemaname in ('public', 'private');
     v_total := v_total || pg_temp.read('01', format(
       'select to_jsonb(coalesce(max(q.total), 0) >= 10000) from public.debit_queue(%L, 0, 20) q', v_tab));
-    v_fast := v_fast || to_jsonb(clock_timestamp() - v_t < interval '3 seconds');
+    v_probes := v_probes || (select to_jsonb(coalesce(sum(f.calls), 0) - v_calls) from pg_stat_xact_user_functions f
+                             where f.schemaname = 'private' and f.funcname = 'transfer_line_candidates');
+    v_reads := v_reads || (select to_jsonb(sum(coalesce(s.seq_tup_read, 0) + coalesce(s.idx_tup_fetch, 0)) - v_rows
+                                             between 10000 and 100000)
+                           from pg_stat_xact_user_tables s where s.schemaname in ('public', 'private'));
   end loop;
-  return jsonb_build_object('backlog', v_total, 'fast', v_fast);
+  return jsonb_build_object('backlog', v_total, 'probes', v_probes, 'reads_bounded', v_reads);
 end $$;
 grant execute on all functions in schema pg_temp to authenticated;
-select is(pg_temp.isolated('p_queue_backlog'), '{"backlog": [true, false], "fast": [true, true]}'::jsonb,
+select is(pg_temp.isolated('p_queue_backlog'),
+  '{"backlog": [true, false], "probes": [20, 0], "reads_bounded": [true, true]}'::jsonb,
   'P (review 6b-2c cs-1; critic2 CSO2-13): « Frais » with a backlog of 10,000 other debits without our reference, and '
-  '« À classer » beside it, each read in under 3 s (the API stops a statement at 8 s) — rule 3b''s probe only for a '
-  'line of the amount of a transfer of ours put in a file, and for the rows shown');
+  '« À classer » beside it (the API stops a statement at 8 s) — rule 3b''s probe only for a line of the amount of a '
+  'transfer of ours put in a file, and for the rows shown; at most ten rows read per line of the backlog');
 
 -- §4.4 (critic CSO-9) the run page's and « Virements »' reads: money staff of the run's servicer at aal2 only (another
 -- servicer's ops, a client admin, a collector, an admin at aal1: null, no rows); a mix of ids gives only the servicer's.

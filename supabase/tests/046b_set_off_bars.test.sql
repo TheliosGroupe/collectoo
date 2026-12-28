@@ -1954,6 +1954,10 @@ create or replace function pg_temp.evt(p_c text, p_kind text, p_on date, p_ago i
   values ('00000000-0000-0000-0000-0000000000aa', pg_temp.c(p_c), p_kind, p_on, pg_temp.ev('8', p_c),
           '10000000-0000-0000-0000-000000000004', now() - p_ago, p_refers)
   returning id $$;
+-- the p_ago that records an event a minute after the clock: an event recorded after what the scenario posted
+-- (clock_timestamp()), never after now(), the transaction's start — the file may run past any fixed margin under load
+create or replace function pg_temp.after_clock() returns interval language sql volatile as $$
+  select now() - clock_timestamp() - interval '1 minute' $$;
 -- an old « Tutelle ou curatelle » row, as recorded before 7d-1 (qualified_at null: no command can write one since, so
 -- the guard is set aside)
 create or replace function pg_temp.old_tutelle(p_c text, p_on date, p_ago interval default '2 days') returns uuid
@@ -3099,7 +3103,7 @@ begin
   perform pg_temp.debit(vl, '230', d - 1);
   -- Lambert and Durand: their run's own invoice set off at its debit, then a death recorded
   perform pg_temp.inv_on('a4', '41', 200000, '410', d - 3, 30000, 5000);
-  perform pg_temp.evt('a4', 'death', d - 5, '-1 hour');
+  perform pg_temp.evt('a4', 'death', d - 5, pg_temp.after_clock());
   perform pg_temp.inv_on('a7', '71', 200000, '710', d - 3, 30000, 5000);
   perform pg_temp.evt('a7', 'death', d - 5, '2 hours');
   f6 := pg_temp.inv_on('a9', '91', 200000, '910', d - 12);

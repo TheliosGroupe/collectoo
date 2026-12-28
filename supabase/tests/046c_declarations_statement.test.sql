@@ -1967,6 +1967,12 @@ create or replace function pg_temp.evt(p_c text, p_kind text, p_on date, p_ago i
   values ('00000000-0000-0000-0000-0000000000aa', pg_temp.c(p_c), p_kind, p_on, pg_temp.ev('8', p_c),
           '10000000-0000-0000-0000-000000000004', now() - p_ago, p_refers)
   returning id $$;
+-- the p_ago that records an event a minute after the clock: an event recorded after a run's K (approved_at and the
+-- postings are clock_timestamp()), never after now(), the transaction's start — under load the file runs past a minute
+-- before it reaches a K, and an event at now() + 1 minute then falls before it (M3b-2 review round 5: tests 16, 21
+-- and 23 failed so on a loaded machine)
+create or replace function pg_temp.after_clock() returns interval language sql volatile as $$
+  select now() - clock_timestamp() - interval '1 minute' $$;
 -- an old « Tutelle ou curatelle » row, as recorded before 7d-1 (qualified_at null: no command can write one since, so
 -- the guard is set aside)
 create or replace function pg_temp.old_tutelle(p_c text, p_on date, p_ago interval default '2 days') returns uuid
@@ -3026,7 +3032,7 @@ begin
   perform pg_temp.approve_plain(v, 'k046c-so2');
   perform pg_temp.debit(v, '730', d - 1);
   e := pg_temp.ek('settle:' || v);
-  perform pg_temp.evt('a7', 'death', d - 6, '-1 minute');
+  perform pg_temp.evt('a7', 'death', d - 6, pg_temp.after_clock());
   return jsonb_build_object('alerted', pg_temp.rows_of(pg_temp.adv_run(d), 'set_off_after_bar', e),
                             'nettable', private.document_nettable(f, d - 1),
                             'outcome', pg_temp.code(pg_temp.outc('so2', e, 'kept')));
@@ -3145,7 +3151,7 @@ begin
   perform pg_temp.rep('sf2', e, pg_temp.person('notary'));
   v := pg_temp.zero_run('a7', '71', 'k046c-sf2');
   v9 := pg_temp.zero_run('a9', '91', 'k046c-sf2-9');
-  perform pg_temp.evt('a9', 'death', d - 10, '-1 minute');
+  perform pg_temp.evt('a9', 'death', d - 10, pg_temp.after_clock());
   p := pg_temp.stmt_of(v);
   p9 := pg_temp.stmt_of(v9);
   return jsonb_build_object(
@@ -3186,7 +3192,7 @@ begin
   end loop;
   -- the curatelle's client dies, recorded after K: its statement still addressed as at K (the client, the curator in
   -- copy), not to whoever acts after the death
-  perform pg_temp.evt('a5', 'death', d - 5, '-1 minute');
+  perform pg_temp.evt('a5', 'death', d - 5, pg_temp.after_clock());
   -- Lilas: a claw-back clause, its advance taken back by the run
   perform pg_temp.clawback('a2', 'art. 7.4');
   a := pg_temp.adv_on('a2', '28', 30000, '280', d - 5);

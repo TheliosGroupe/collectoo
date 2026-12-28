@@ -61,7 +61,7 @@ from integration_helpers import DB, one, storage
 from psycopg.types.json import Jsonb
 from remittance_helpers import paris_today
 from statement_helpers import bank_tenant, drain, upload
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_label_references_integration import DEBTOR, _fr, _transfers
 
 from collectoo_worker.jobs.debits import _process_funds_lines
@@ -350,7 +350,7 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
             try:
                 with conn.transaction():
                     if who is None:
-                        conn.execute("set local role postgres")
+                        _as_worker(conn)
                     else:
                         _as(conn, who)
                     value = one(conn, sql, params)
@@ -371,7 +371,7 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
         def staged(candidates: bool) -> str:
             statement = str(uuid.uuid4())
             with conn.transaction():
-                conn.execute("set local role postgres")
+                _as_worker(conn)
                 conn.execute(
                     """insert into public.bank_statement (id, organization_id, bank_account_id, currency, format,
                          file_name, file_sha256, size_bytes, storage_path)
@@ -422,7 +422,7 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
         assert cands == 4, cands  # the two lines read so, the released one, the new one
         before = _rows(conn)
         with conn.transaction():
-            conn.execute("set local role postgres")  # the worker's role (its temporary tables)
+            _as_worker(conn)  # the worker's role (its temporary tables)
             summary = _process_funds_lines(conn, org, None)
             conn.execute("reset role")
         after = _rows(conn)
@@ -442,7 +442,7 @@ def test_the_label_reference_reads_stay_keyed_whatever_the_statistics(held: dict
         queue_before: dict[str, dict[str, int]] = {}
         for name, sql in QUEUE_TABS:
             with conn.transaction(force_rollback=True):
-                conn.execute("set local role postgres")
+                _as_worker(conn)
                 conn.execute(_queue_before_7e2())
                 conn.execute("reset role")
                 call(name, user, sql)

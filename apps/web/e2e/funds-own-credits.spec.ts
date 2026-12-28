@@ -117,8 +117,9 @@ test("our own transfers offer no payment links; a debtor's payment relayed by th
   }
   // M2c-6b-1: our RMT debit is booked from the statement, never « explained » away (not_explainable); it waits for
   // ops as a P0 review (an RMT id no transfer of ours carries); our credit can still be explained
+  // (M3b-1 follow-up: the debit job reviews the line after the import; the page, opened before it, follows)
+  await expect(transfer.getByTestId("debit-review-p0")).toHaveCount(1, { timeout: 60_000 });
   await expect(transfer.getByTestId("explain")).toHaveCount(0);
-  await expect(transfer.getByTestId("debit-review-p0")).toHaveCount(1);
   await expect(own.getByTestId("explain")).toHaveCount(1);
   await expect(own.getByTestId("book-top-up")).toHaveCount(1);
 
@@ -333,6 +334,8 @@ test("a credit carrying our SWP or RMT id, unflagged, is neither a top-up nor a 
   const fromClient = rows.filter({ hasText: "Virement reçu d'un client" });
   await expect(fromOwn).toContainText("450,00");
   await expect(fromClient).toContainText("270,00");
+  // (M3b-1 follow-up: each reviewed by the debit job, after the import)
+  await expect(rows.getByTestId("debit-review")).toHaveCount(2, { timeout: 60_000 });
   for (const row of [fromOwn, fromClient]) {
     await expect(row.getByTestId("book-top-up")).toHaveCount(0);
     await expect(row.getByTestId("release-own-credit")).toHaveCount(0);

@@ -1,0 +1,40 @@
+# M3b-1 follow-up verification (new:waiver-from-origin-misses-later-dated-versions): public.set_claim_policy dates a
+# waiver from origin from its scope's FIRST version (pgTAP 051), not from the day it is recorded. The claim policy claims
+# the penalties and the €40 from 2026-01-01 (version 1) and from 2026-05-01 (version 2), then version 3 waives both from
+# origin, dated 2026-01-01 as the command dates it. The waiver lowers every version recorded before it in its scope (a
+# lower version number, whatever its day: rules.claims, `waived_by`), so version 2, dated after the waiver, claims
+# nothing either: no line, no €40, the notes `not_claimed`. Total 10 000,00 €. Lowering only the versions sorted before
+# the waiver (76d82c6) left version 2's days counted, from 2026-05-01, the day after the due date:
+#   2026-05-01 → 2026-07-01, 61 days: 1000000 × 786/10000 × 61/365 = 958 920/73 = 13 135,89… → 131,36;
+#   2026-07-01 → 2026-09-30, 91 days: 1000000 × 825/10000 × 91/365 = 1 501 500/73 = 20 568,49… → 205,68;
+#   with the €40 of 2026-05-01, 10 377,04 € instead of 10 000,00 €. TO VALIDATE; synthetic.
+schema: golden-case/1
+case: waiver-from-origin-dated-as-the-command
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; public.set_claim_policy; M3b-1 follow-up verification (new:waiver-from-origin-misses-later-dated-versions); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-WO-1, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-WO, kind: invoice, issue_date: 2026-02-28, due_date: 2026-04-30}
+  openings:
+    - {item: F-WO, component: principal, date: 2026-03-01, amount: "10000.00"}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [late_penalty, b2b_flat_indemnity]}
+    - {from: 2026-05-01, claimed: [late_penalty, b2b_flat_indemnity], version: 2}
+    - {from: 2026-01-01, claimed: [], waiver: from_origin, version: 3}
+expected:
+  lines: []
+  charges: []
+  totals: {principal: "10000.00", interest: "0.00", indemnity: "0.00", total: "10000.00"}
+  statuses: []
+  notes:
+    - {code: not_claimed, item: F-WO, component: b2b_flat_indemnity, date: 2026-05-01}
+    - {code: not_claimed, item: F-WO, component: late_penalty}
+  limitation:
+    - {item: F-WO, kind: prescription, ref: l110_4, from: 2026-04-30, date: 2031-04-30, uninterrupted: 2031-04-30}
+    - {item: F-WO, kind: prescription, ref: cpce_l34_2, from: 2026-04-30, date: 2027-04-30, uninterrupted: 2027-04-30}

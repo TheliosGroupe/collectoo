@@ -75,7 +75,7 @@ from remittance_helpers import (
     run_row,
     staff,
 )
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_client_payments_integration import _evidence
 from test_set_off_bar_reads_integration import WATCHED as WATCHED_7D2
 from test_set_off_bar_reads_integration import _plant as _plant_7d2
@@ -290,7 +290,7 @@ def test_the_declaration_and_liquidation_reads_stay_keyed_whatever_the_statistic
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
             before = _rows(conn)
             if user is None:
-                conn.execute("set role postgres")
+                _as_worker(conn)
             else:
                 _as(conn, user)
             value = one(conn, sql, params)
@@ -577,7 +577,7 @@ def test_the_withheld_set_off_s_reads_stay_keyed_through_a_returned_payout(
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
             before = _rows(conn)
             if user is None:
-                conn.execute("set role postgres")
+                _as_worker(conn)
             else:
                 _as(conn, user)
             value = one(conn, sql, params)

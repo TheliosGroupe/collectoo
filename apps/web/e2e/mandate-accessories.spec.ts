@@ -50,6 +50,10 @@ test("an admin chooses the accessories a mandate claims and records the client's
   ]) {
     await form.getByTestId(`accessory-${c}`).getByLabel("Non réclamé").check();
   }
+  // M3b-1 follow-up: « Oui » before the cut-off concerns the claimed accessories each file's pack computes
+  await expect(form).toContainText(
+    "Avec « Oui », s'ils sont réclamés : pour les factures professionnelles, pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal ; pour toute autre créance, dont les prêts, seuls les montants déclarés par le cédant.",
+  );
   await form.getByLabel("Clause du mandat").fill("art. 4.2 — Accessoires");
   await expect(form.getByLabel("À partir du")).toHaveValue(parisTomorrow());
   await form.getByRole("button", { name: "Enregistrer les accessoires" }).click();
@@ -58,7 +62,7 @@ test("an admin chooses the accessories a mandate claims and records the client's
   await expect(next).toContainText(
     "Accessoires réclamés selon le mandat, art. 4.2 — Accessoires : Pénalités de retard, Indemnité forfaitaire pour frais de recouvrement.",
   );
-  await expect(next).toContainText("Avant la date de reprise : seuls les montants déclarés par le cédant.");
+  await expect(next).toContainText("Avant la date de reprise (dossiers repris pendant que ce choix est en vigueur) : seuls les montants déclarés par le cédant.");
 
   // the client's CGV: a rate as written, for the invoices issued from a date, with the CGV
   const cgv = page.getByTestId("creditor-terms");

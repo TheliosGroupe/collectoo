@@ -10,7 +10,19 @@
 import { componentLabel } from "@/lib/payments/allocation";
 import { money } from "@/lib/payments/statements";
 import { formatRateMicro } from "@/lib/rates";
-import { rateFromText } from "./accessories";
+import { beforeStartComponents, rateFromText } from "./accessories";
+import { type ClaimPolicyVersion, claimPolicyApplied, inForceOn } from "./claim-policy";
+
+// the claim policy as it applies lives in claim-policy.ts, shared with the client's page (M3b-2 review round 8)
+export {
+  type Applied,
+  type AppliedClaimPolicy,
+  type ClaimPolicyVersion,
+  claimPolicyApplied,
+  claimPolicyChain,
+  claimPolicyInForce,
+  inForceOn,
+} from "./claim-policy";
 
 export type Reason = {
   state: string;
@@ -214,7 +226,8 @@ export function statusChip(s: Summary, refs: Map<string, string> = new Map()): C
   return { label: "Calcul à jour", tone: "ok" };
 }
 
-/** The note codes the replay writes (collectoo_worker.engine.replay `_note`), each worded below. */
+/** The note codes the replay writes (collectoo_worker.engine.replay `_note`) and the value-date reading's
+ * (collectoo_worker.engine.value_dates `choose`: `payment_value_date`, `payment_booking_date`), each worded below. */
 export const NOTE_CODES = [
   "below_floor",
   "stopped",
@@ -229,6 +242,8 @@ export const NOTE_CODES = [
   "notice_missing",
   "term_missing",
   "acceleration_before_servicing_start",
+  "payment_value_date",
+  "payment_booking_date",
 ] as const;
 
 /** A note the page shows without blocking. */
@@ -257,8 +272,17 @@ export function noteText(n: Note, refs: Map<string, string>): string {
       return `${lead}indemnité forfaitaire non due : procédure collective ouverte au plus tard à l'échéance (C. com. L441-10 II).`;
     case "charge_in_stop":
       return `${lead}indemnité non comptée : procédure collective, surendettement ou délai de grâce en cours à sa date.`;
-    case "allocation_outside_engine":
-      return `${lead}paiement du ${frDate(n.date ?? "")} postérieur à la date hors calcul : non imputé par le calcul.`;
+    case "allocation_outside_engine": {
+      // M3b-4 review round 10 (new:hors-calcul-day-payment-called-posterieur): `<the day the file is hors calcul
+      // from>:<the day the calculation counts it from>:<its kind>:<its id>`, dated on its own date, which may be that day
+      // or before it (before our servicing start, or allocated again on a bank return's day). A detail without days (a
+      // row written before): the note's date is the day the calculation counts it from.
+      const [frozen, counted, kind] = detail.split(":");
+      if (!counted) return `${lead}paiement que le calcul date du ${frDate(n.date ?? "")} : non imputé par le calcul (dossier hors calcul).`;
+      const name = kind === "netting" ? "avoir appliqué le" : "paiement du";
+      const dated = counted === n.date ? "" : `, que le calcul date du ${frDate(counted)}`;
+      return `${lead}${name} ${frDate(n.date ?? "")}${dated} : non imputé par le calcul (dossier hors calcul depuis le ${frDate(frozen)}).`;
+    }
     case "tape_event_ignored":
       return `${lead}fait du fichier du cédant non retenu comme point de départ : enregistrez-le avec sa pièce.`;
     case "notice_missing":
@@ -267,6 +291,51 @@ export function noteText(n: Note, refs: Map<string, string>): string {
       return `${lead}condition du contrat non enregistrée (${detail}) : accessoire non compté.`;
     case "acceleration_before_servicing_start":
       return `${lead}déchéance du terme antérieure à la reprise : accessoire non compté.`;
+    case "payment_value_date": {
+      // M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment counted from the earlier of its booking
+      // and value dates — the earlier-date reading, used because it claims no more than the booking dates on the
+      // calculation date (collectoo_worker.engine.value_dates `choose`, review rounds 5 and 6). The date is the day the
+      // calculation counts it
+      // from; the detail « booking:value:cause » says why that day (review round 2, new:card-note-retained-reason):
+      // `value` its value date; `start` our servicing start, later than the value date (the replay counts no cash
+      // before it). The value date is always shown, never taken for the day read.
+      const [booked, valued, cause] = detail.split(":");
+      const day = frDate(n.date ?? "");
+      const read =
+        cause === "value"
+          ? "retenu à sa date de valeur"
+          : cause === "start"
+            ? `retenu au ${day}, date de reprise du dossier`
+            : `retenu au ${day}`; // a cause this page does not know: the day read, never called the value date
+      return `${lead}paiement comptabilisé le ${frDate(booked ?? "")}, de date de valeur antérieure (${frDate(valued ?? "")}) : ${read}, à vérifier (question ouverte OQ-62).`;
+    }
+    case "payment_booking_date": {
+      // M3b-1 follow-up review rounds 5 and 6 (value_dates `choose`): the file's payments are counted at their booking
+      // dates, because counted at their earlier value dates the claim would be higher on the calculation date — the
+      // note's date. The detail « count:earlier:booked:currency:starts » gives how many payments have an earlier value
+      // date, both claims that day (minor units, in the file's currency) and how many of those payments the earlier
+      // reading counts from our servicing start, later than their value date (review round 6,
+      // new:fallback-note-says-value-date-when-start-was-read). A count it cannot read (round 5's rows had none): both
+      // days named, never the value date alone.
+      const [count, earlier, booked, currency, starts] = detail.split(":");
+      const many = Number(count) > 1;
+      const own = many ? "leur" : "sa";
+      const amount = /^-?\d+$/;
+      const figures =
+        amount.test(earlier ?? "") && amount.test(booked ?? "") && /^[A-Z]{3}$/.test(currency ?? "")
+          ? ` (${money(earlier, currency ?? "")} au lieu de ${money(booked, currency ?? "")})`
+          : "";
+      const counted = many
+        ? `${count} paiements comptés à leur date de comptabilisation, pas à leur date de valeur antérieure`
+        : "paiement compté à sa date de comptabilisation, pas à sa date de valeur antérieure";
+      const from =
+        starts === "0"
+          ? `à ${own} date de valeur`
+          : starts === count
+            ? `à la date de reprise du dossier, postérieure à ${own} date de valeur`
+            : `à ${own} date de valeur ou, si elle est postérieure, à la date de reprise du dossier`;
+      return `${lead}${counted} : ${from}, le montant réclamé au ${frDate(n.date ?? "")} serait plus élevé${figures}, à vérifier (question ouverte OQ-62).`;
+    }
     default:
       return `${lead}${n.code}${detail ? ` (${detail})` : ""}`;
   }
@@ -442,41 +511,71 @@ export function multipleFloorWords(multiple: string): string {
   return m >= BigInt(3_000_000) ? `${head} : conforme` : `${head} : inférieur au plancher, appliqué tel quel, à vérifier`;
 }
 
-/** A claim-policy version as public.account_calc_card gives it. */
-export type ClaimPolicyVersion = {
-  version: number;
-  effective_from: string;
-  claimed_components: string[];
-  pre_cutoff: string;
-  mandate_clause_ref: string | null;
-  scope: string;
-};
+/** The components the seller already billed, as the engine reads them (`contract_terms.seller_included` of the file's own
+ * terms: public.account_calc_card lists only the heads; item-level terms block the file). */
+export function sellerIncluded(terms: { claim_item_id: string | null; terms: Record<string, unknown> }[]): string[] {
+  const value = terms.find((t) => t.claim_item_id === null)?.terms.seller_included;
+  return Array.isArray(value) ? value.map(String) : [];
+}
 
-const SCOPE_LEVEL: Record<string, number> = { account: 2, portfolio: 1, mandate: 0 };
+const lowerLabels = (components: string[]) => components.map((c) => componentLabel(c).toLowerCase()).join(", ");
 
-/** The claim policy in force on `today` and the next one scheduled, chosen as the loader chooses them
- * (collectoo_worker.engine_db `_policies`): the most specific scope from its first version, a broader scope's versions
- * before it; in force = the latest version from on or before today. A policy is prospective (from tomorrow at the
- * earliest), so the newest version is often not yet the one the figures use. */
-export function claimPolicyInForce(
-  policies: ClaimPolicyVersion[],
-  today: string,
-): { current: ClaimPolicyVersion | null; next: ClaimPolicyVersion | null } {
-  const chosen: ClaimPolicyVersion[] = [];
-  let cutoff = null as string | null;
-  for (const level of [2, 1, 0]) {
-    const before = cutoff;
-    const take = policies.filter((p) => SCOPE_LEVEL[p.scope] === level && (before === null || p.effective_from < before));
-    if (take.length === 0) continue;
-    chosen.push(...take);
-    const first = take.map((p) => p.effective_from).sort()[0];
-    cutoff = before === null || first < before ? first : before;
+/** « ; non réclamés depuis l'origine (renonciation, mandat, art. 8) : intérêts au taux légal », the components waivers
+ * from origin removed, with those waivers' clauses; nothing when they removed none. Said on a version's line
+ * (calc-cards.tsx `policyWords`) and on the days before our start (beforeStartWords; review round 12). */
+export function waivedWords(components: string[], clauses: string[]): string {
+  if (components.length === 0) return "";
+  const refs = clauses.length > 0 ? `, mandat, ${clauses.join(", ")}` : "";
+  return ` ; non réclamés depuis l'origine (renonciation${refs}) : ${lowerLabels(components)}`;
+}
+
+/** « Conditions »: the days before our servicing start, said once, as the engine claims them (rules.claims; design §8.5):
+ * the version in force AT that start decides them, never a later one, as it applies (claimPolicyApplied: the waivers from
+ * origin that reach it, whatever their day, lower its components and its `from_legal_start`); then the components the
+ * file's pack computes, less those the seller already billed; else « seuls les montants déclarés par le cédant » with
+ * what decides it: the version's clause, or the clauses of the waivers that removed every component it claims, or its days
+ * before our start. When the version claims from its legal start, the line ends with the components the pack computes
+ * that waivers from origin removed from it, with those waivers' clauses (waivedWords). null without that start, or for a
+ * pack that counts nothing before it. Found in M3b-2's review rounds 10 to 12
+ * (new:conditions-pre-start-words-not-from-the-version-at-start,
+ * new:before-start-line-states-components-the-pack-never-computes): each version's line said it of itself. */
+export function beforeStartWords(file: {
+  pack_code: string | null;
+  servicing_start: string | null;
+  claim_policy: ClaimPolicyVersion[];
+  seller_included: string[];
+}): string | null {
+  const start = file.servicing_start;
+  const computes = beforeStartComponents(file.pack_code);
+  if (start === null || computes === null) return null;
+  const version = inForceOn(claimPolicyApplied(file.claim_policy), start);
+  // the same version read on the components the pack computes: what it keeps, what the waivers removed, with their clauses
+  const computed = inForceOn(
+    claimPolicyApplied(file.claim_policy.map((p) => ({ ...p, claimed_components: p.claimed_components.filter((c) => computes.includes(c)) }))),
+    start,
+  );
+  const head = `Avant la date de reprise (${frDate(start)}) : `;
+  const only = (why: string, source: string | null, also = "") =>
+    `${head}seuls les montants déclarés par le cédant (${why}${source ? ` : ${source}` : ""})${also}.`;
+  if (version === null || computed === null) return only("aucun mandat ne liste d'accessoires à cette date", null);
+  const clause = version.mandate_clause_ref ? `mandat, ${version.mandate_clause_ref}` : null;
+  const waivers = (refs: string[]) => `renonciation depuis l'origine${refs.length > 0 ? `, mandat, ${refs.join(", ")}` : ""}`;
+  if (version.claimed_components.length === 0) {
+    return only("aucun accessoire réclamé à cette date", version.waived.length > 0 ? waivers(version.waiver_clause_refs) : clause);
   }
-  const order = (a: ClaimPolicyVersion, b: ClaimPolicyVersion) =>
-    a.effective_from === b.effective_from ? a.version - b.version : a.effective_from < b.effective_from ? -1 : 1;
-  const sorted = [...chosen].sort(order);
-  const past = sorted.filter((p) => p.effective_from <= today);
-  return { current: past.at(-1) ?? null, next: sorted.find((p) => p.effective_from > today) ?? null };
+  if (version.pre_cutoff !== "from_legal_start") {
+    return only("non réclamés avant elle", version.waived_before_start ? waivers(version.before_start_clause_refs) : clause);
+  }
+  const waived = waivedWords(computed.waived, computed.waiver_clause_refs);
+  const counted = computed.claimed_components;
+  if (counted.length === 0) {
+    return only(`ce barème ne calcule aucun des accessoires ${waived ? "restant " : ""}réclamés avant elle`, clause, waived);
+  }
+  const billed = counted.filter((c) => file.seller_included.includes(c));
+  const left = counted.filter((c) => !billed.includes(c));
+  if (left.length === 0) return only("déjà facturés par le cédant", lowerLabels(billed), waived);
+  const also = billed.length > 0 ? ` ; déjà facturés par le cédant : ${lowerLabels(billed)}` : "";
+  return `${head}${lowerLabels(left)}, depuis leur point de départ légal${clause ? ` (${clause})` : ""}${also}${waived}.`;
 }
 
 const TERMS_SOURCE: Record<string, string> = { tape: "fichier du cédant", ops: "saisie", client: "client" };

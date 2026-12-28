@@ -5,27 +5,30 @@ close (M3c-1: an entry per file), restatement sets (M3c-2), the 50k allocation r
 
 Each test runs in one rolled-back transaction: it plants other servicers' rows on two keys (n_distinct 2: the
 planner then believes a key holds half the table) in the tables a read probes, analyses them, runs the read and
-bounds the rows each table gave (sequential tuples plus index entries returned, pg_stat_xact) per unit of work:
+bounds the rows the executed plans read of each table (`_reads`) per unit of work:
 - the LG010 guard (`private.ledger_posting_guard`'s engine pass, `private.ledger_engine_faults`), per engine line;
 - `private.ledger_post_set`'s reversal rows (the reversed entry's lines), per reversed entry;
 - `private.check_allocation_lines`, per allocation line (through `private.post_allocations`);
 - the legal-date refresh (`private.refresh_legal_dates`), per hold or event written;
 - `private.board_tape_facts`, per staged fact (notices, accelerations naming them, rates).
 
-Review round 1 adds what pg_stat cannot see on real tables: the working tables the engine pass and the reversal rows
-scan (`pg_temp._lg10_x`, `pg_temp._lps_entry`), bounded per line or per row too, at sizes where a scan per line or per
-row would be quadratic (200 capitalisations, 2,000 reversal rows); and the capitalisation's balance probe
+Review round 1 adds the working tables the engine pass and the reversal rows scan (`pg_temp._lg10_x`,
+`pg_temp._lps_entry`, by pg_stat_xact), bounded per line or per row too, at sizes where a scan per line or per row
+would be quadratic (200 capitalisations, 2,000 reversal rows); and the capitalisation's balance probe
 (`private.receivable_low`, per credited ledger account), the cost's title probes and the legal-date block (per file).
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
 import pytest
-from integration_helpers import DB, one
+from explain_helpers import ADMIN, explained, rows_read
+from integration_helpers import one
 
 pytestmark = pytest.mark.integration
 
@@ -46,25 +49,36 @@ WATCHED = (
 )
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {r[0]: int(r[1]) for r in rows}
+@contextmanager
+def _rolled_back() -> Iterator[psycopg.Connection[Any]]:
+    """As postgres, in a transaction rolled back, on the superuser's connection: auto_explain's settings are its own."""
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
+        conn.execute("set local role postgres")
+        yield conn
+
+
+@contextmanager
+def _reads(conn: psycopg.Connection[Any]) -> Iterator[dict[str, int]]:
+    """The rows the executed plans read meanwhile of each watched table, known at the end. Never pg_stat_xact_*'s
+    counts, which add what planning reads: the ends of the ledger's indexes, through the rolled-back rows of earlier
+    tests (M3b-1 follow-up: 9,694 postings for 60 lines)."""
+    reads: dict[str, int] = {}
+    conn.execute("reset role")
+    with explained(conn) as plans:
+        conn.execute("set local role postgres")
+        yield reads
+        conn.execute("reset role")
+    conn.execute("set local role postgres")
+    assert plans, "auto_explain logged nothing"
+    reads.update({t: n for t, n in rows_read(plans, WATCHED).items() if n})
 
 
 def _measure(
     conn: psycopg.Connection[Any], sql: str, params: tuple[Any, ...] = ()
 ) -> dict[str, int]:
-    before = _rows(conn)
-    conn.execute(sql, params)
-    after = _rows(conn)
-    return {k: after[k] - before[k] for k in after if after[k] != before[k]}
+    with _reads(conn) as reads:
+        conn.execute(sql, params)
+    return reads
 
 
 _REGIMES = {
@@ -87,10 +101,15 @@ def _temp_reads(conn: psycopg.Connection[Any], table: str) -> int:
 
 
 def _world(
-    conn: psycopg.Connection[Any], files: int, regime: str = "commercial_b2b"
+    conn: psycopg.Connection[Any],
+    files: int,
+    regime: str = "commercial_b2b",
+    batch: bool = False,
 ) -> dict[str, Any]:
     """A servicer, a client, `files` files of the regime (B2B by default) of one item each with a principal opening,
-    the pack; the accrual entries of a first set begun (pg_temp._lps_entry, lines to add)."""
+    the pack; the accrual entries of a first set begun (pg_temp._lps_entry, lines to add). `batch`: the files are
+    those of a committed batch, written with it (an update would leave two versions of each, both returned by every
+    read by key)."""
     claim_type, pack = _REGIMES[regime]
     org, client, portfolio = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     conn.execute(
@@ -127,12 +146,20 @@ def _world(
            and effective_from = '2010-01-01' and revision = 1""",
         (pack,),
     )
+    boarded = None
+    if batch:
+        boarded = one(
+            conn,
+            """insert into public.boarding_batch (organization_id, client_organization_id, portfolio_id, version,
+                 status, cut_off_date) values (%s, %s, %s, 1, 'committed', '2026-09-30') returning id""",
+            (org, client, portfolio),
+        )
     conn.execute(
         """insert into public.account (id, organization_id, client_organization_id, portfolio_id, claim_type_code,
-             external_ref, legal_regime, status)
-           select md5(%s || g)::uuid, %s, %s, %s, %s, 'R-' || g, %s, 'in_collection'
+             external_ref, legal_regime, status, boarding_batch_id)
+           select md5(%s || g)::uuid, %s, %s, %s, %s, 'R-' || g, %s, 'in_collection', %s
            from generate_series(1, %s) g""",
-        (str(portfolio), org, client, portfolio, claim_type, regime, files),
+        (str(portfolio), org, client, portfolio, claim_type, regime, boarded, files),
     )
     conn.execute(
         """insert into public.claim_ownership_period (account_id, owner_organization_id, servicer_organization_id,
@@ -169,6 +196,7 @@ def _world(
         "portfolio": portfolio,
         "version": version,
         "files": files,
+        "batch": boarded,
     }
 
 
@@ -286,14 +314,13 @@ def _faults_of(conn: psycopg.Connection[Any], key_like: str) -> dict[str, int]:
            where e.idempotency_key like %s""",
         (key_like,),
     )
-    before = _rows(conn)
-    assert one(conn, "select private.ledger_engine_faults()") is None
-    after = _rows(conn)
-    return {k: after[k] - before[k] for k in after if after[k] != before[k]}
+    with _reads(conn) as reads:
+        assert one(conn, "select private.ledger_engine_faults()") is None
+    return reads
 
 
 def test_the_engine_guard_reads_per_line_whatever_the_statistics() -> None:
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
+    with _rolled_back() as conn:
         _plant(conn)
         w = _world(conn, 60)
         _lines_for(conn, "late_penalty", 1000)
@@ -356,7 +383,7 @@ def test_the_engine_guard_reads_per_line_whatever_the_statistics() -> None:
 def test_the_capitalisation_guard_reads_per_line() -> None:
     """200 capitalisations in one set: each credited receivable's balance by its key (private.receivable_low), the
     item's Σ1100 once for all lines (a window), the legal-date block by the file's key."""
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
+    with _rolled_back() as conn:
         _plant(conn)
         w = _world(conn, 200, "professional_credit")
         _lines_for(conn, "contractual_interest", 1000)
@@ -397,7 +424,7 @@ def test_the_capitalisation_guard_reads_per_line() -> None:
 def test_reversal_rows_read_their_entries_by_key() -> None:
     """2,000 reversal rows (a restatement chunk's order): each reversed entry and its lines by key, and the request's
     rows checked against each other once (an entry named twice found by one grouping, not a scan per row)."""
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
+    with _rolled_back() as conn:
         w = _world(conn, 2000)
         _lines_for(conn, "late_penalty", 1000)
         conn.execute("select count(*) from private.ledger_post_set()")
@@ -426,28 +453,37 @@ def test_reversal_rows_read_their_entries_by_key() -> None:
 
 
 def test_the_allocation_lines_check_reads_per_line() -> None:
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
-        w = _world(conn, 60)
+    """60 lines on a servicer of 600 files, the ledger's two tables analysed here: the reads do not depend on what
+    autovacuum last saw of them. It could have seen no row: with no page either, Postgres reads 60 files' few pages
+    whole, as it should (3,660 accounts and 7,200 postings for 60 lines); with the pages of rolled-back tests, it
+    expects one row by any index and reads one that does not start from the item: every receivable account, then every
+    posting, once per line, at any size (36,000 accounts and 72,000 postings with 600 files). A ledger in use is
+    neither."""
+    with _rolled_back() as conn:
+        w = _world(conn, 600)
         _lines_for(conn, "late_penalty", 1000)
         conn.execute("select count(*) from private.ledger_post_set()")
         for table in ("public.claim_item", "public.claim_ownership_period"):
             conn.execute(f"alter table {table} alter column account_id set (n_distinct = 2)")
             conn.execute(f"analyze {table}")
+        conn.execute("analyze public.ledger_account")
+        conn.execute("analyze public.ledger_posting")
         conn.execute(
             """create temp table _cal_line on commit drop as
                select a.id::text as ref, row_number() over (order by a.id) as ord, a.id as account_id,
                       date '2026-10-05' as effective_date, 'EUR'::char(3) as currency,
                       md5('i' || a.id)::uuid as claim_item_id, 'late_penalty'::text as component, 500::bigint as amount_minor
-               from public.account a where a.portfolio_id = %s""",
+               from public.account a where a.portfolio_id = %s order by a.id limit 60""",
             (w["portfolio"],),
         )
+        assert one(conn, "select count(*) from pg_temp._cal_line") == 60
         reads = _measure(conn, "select private.check_allocation_lines()")
         print("\ncheck_allocation_lines:", reads)
         _bounded(reads, 60, 12)
 
 
 def test_the_legal_date_refresh_reads_per_hold() -> None:
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
+    with _rolled_back() as conn:
         _plant(conn)
         w = _world(conn, 60)
         reads = _measure(
@@ -473,19 +509,10 @@ def test_the_legal_date_refresh_reads_per_hold() -> None:
 def test_tape_facts_are_read_per_staged_fact() -> None:
     """Notices, accelerations naming them and rates, under planted statistics (other servicers' ops notices on two
     files): the acceleration names its row's notice by the id it was written with, never by a read of the batch's."""
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
+    with _rolled_back() as conn:
         _plant(conn)
-        w = _world(conn, 60)
-        batch = one(
-            conn,
-            """insert into public.boarding_batch (organization_id, client_organization_id, portfolio_id, version,
-                 status, cut_off_date) values (%s, %s, %s, 1, 'committed', '2026-09-30') returning id""",
-            (w["org"], w["client"], w["portfolio"]),
-        )
-        conn.execute(
-            "update public.account set boarding_batch_id = %s where portfolio_id = %s",
-            (batch, w["portfolio"]),
-        )
+        w = _world(conn, 60, batch=True)
+        batch = w["batch"]
         # other batches' staged rows, analysed: the batch's facts look like half the staging table
         other = one(
             conn,
@@ -510,9 +537,9 @@ def test_tape_facts_are_read_per_staged_fact() -> None:
         conn.execute("analyze private.boarding_staging")
         reads = _measure(conn, "select private.board_tape_facts(%s)", (batch,))
         print("\ntape facts:", reads)
-        _bounded(
-            reads, 60, 14
-        )  # the batch's files once; per fact three inserts, each its file by key twice
+        # per file, its three facts' inserts each read it by key twice; the batch's files once, by the batch's index,
+        # the portfolio's or both (as the planner likes: 60 or 120 entries)
+        _bounded(reads, 60, 8)
         assert (
             one(
                 conn,

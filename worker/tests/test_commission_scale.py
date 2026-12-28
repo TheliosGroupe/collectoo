@@ -1,7 +1,8 @@
 """The commission engine at the design's scale (§19: a 50k-line run): two parts a line (principal at
 a marginal rate with a minimum, interest at a bracket rate), two terms versions per mandate, 200
 mandates. A guard with a generous bound, so that a regression shows before the M2c-7 scale run;
-the measured figures are in docs/benchmarks/remittances.md."""
+the measured figures are in docs/benchmarks/remittances.md. Bounded: this process's CPU time (the
+engine only computes, in memory), not the time elapsed, which a loaded machine stretches."""
 
 from __future__ import annotations
 
@@ -20,7 +21,7 @@ from collectoo_worker.remittance.documents import run_documents
 from collectoo_worker.remittance.terms import CommissionSchedule
 
 N = 50_000
-BOUND_S = 15.0  # measured ≈ 2.6 s for the engine (hash included), ≈ 0.6 s for the documents
+BOUND_S = 15.0  # CPU, measured ≈ 2.6 s for the engine (hash included), ≈ 0.6 s for the documents
 
 
 def _schedule() -> CommissionSchedule:
@@ -87,12 +88,12 @@ def test_a_50k_line_run_stays_within_its_budget() -> None:
         lines.append(
             Line(f"E{i}", LineKind.ALLOCATION, fid, e, e, posted, sum(basis.values()), basis)
         )
-    t0 = time.perf_counter()
+    t0 = time.process_time()
     result = compute(lines, files, versions, {}, Decimal("0.2"))
-    t1 = time.perf_counter()
+    t1 = time.process_time()
     docs = run_documents(result.lines, files, {}, {}, Decimal("0.2"))
-    t2 = time.perf_counter()
-    print(f"commission {t1 - t0:.2f} s, documents {t2 - t1:.2f} s for {N} lines")
+    t2 = time.process_time()
+    print(f"CPU: commission {t1 - t0:.2f} s, documents {t2 - t1:.2f} s for {N} lines")
     assert len(result.lines) == N and len(docs) == 200
     assert sum(len(r.parts) for r in result.lines) == 2 * N
     assert t1 - t0 < BOUND_S and t2 - t1 < BOUND_S

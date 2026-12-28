@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import Link from "next/link";
+import { AutoRefresh } from "@/components/auto-refresh";
 import { Badge, InfoNote, Section, WidePage } from "@/components/ui";
 import { staffSession } from "@/lib/auth/staff";
 import { frenchDate } from "@/lib/payments/bank-accounts";
@@ -31,6 +32,7 @@ import {
   relayedPaymentEffect,
   returnEffect,
 } from "@/lib/payments/debits";
+import { awaitsDebitJob } from "@/lib/payments/pending";
 import { parseAllocationRemitted, type RemittedEntry, returnRemittedNote } from "@/lib/payments/remitted";
 import { money, signedMoney } from "@/lib/payments/statements";
 import { offersTransferLineBooking } from "@/lib/payments/transfer-lines";
@@ -187,12 +189,33 @@ export default async function DebitsPage({
   // M2c-6b-3a review round 1 (pages-texts-4): the flag the refund link's refusal is worded by
   const { data: cancellationOn } = await supabase.rpc("cancellation_after_download");
   const cancellationAfterDownload = cancellationOn === true;
+  // M3b-1 follow-up: a statement whose import is still to run (its lines are not here yet), read before the queue: a
+  // statement imported between the two reads is in the queue read, or the page reloads once more
+  const { data: importing } = await supabase
+    .from("bank_statement")
+    .select("id")
+    .eq("status", "uploaded")
+    .limit(1);
   const { data, error: queueError } = await supabase.rpc("debit_queue", {
     p_tab: tab,
     p_offset: (page - 1) * PAGE_SIZE,
     p_limit: PAGE_SIZE,
   });
   const rows = (data ?? []) as unknown as Row[];
+  // the bank's code of the other debits shown: its own charges are booked by the debit job, not by ops
+  const { data: coded } =
+    tab === "frais" && rows.length > 0
+      ? await supabase
+          .from("bank_transaction")
+          .select("id, bank_tx_code")
+          .in("id", rows.map((r) => r.bank_transaction_id))
+      : { data: [] };
+  const bankTxCode = new Map((coded ?? []).map((x) => [x.id, x.bank_tx_code]));
+  // the page follows the worker (AutoRefresh, bounded) while a statement is being imported, or the debit job has still
+  // to decide a line shown (link it, book it, or say why not)
+  const waiting =
+    (importing ?? []).length > 0 ||
+    rows.some((r) => awaitsDebitJob(tab, r, bankTxCode.get(r.bank_transaction_id)));
   const total = rows[0]?.total ?? 0;
   // review 6b-2c (cs-1): a queue the database could not read (its time limit) is said so, never « Aucune ligne » (0)
   const unread = Boolean(queueError);
@@ -248,6 +271,7 @@ export default async function DebitsPage({
 
   return (
     <WidePage title="Débits et retours" back={back}>
+      <AutoRefresh active={waiting} abandonable={false} everyMs={2000} maxMs={5 * 60_000} />
       <InfoNote>
         Un retour de la banque annule les imputations et reversements du
         paiement à la date du retour (notification enregistrée pour le client de

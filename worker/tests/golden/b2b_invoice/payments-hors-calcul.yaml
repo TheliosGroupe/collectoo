@@ -1,0 +1,47 @@
+# Payments a file hors calcul does not impute, each noted at its own date (M3b-1 follow-up; found in M3b-4's review
+# round 10): one invoice of 1 000,00 €, a judgment of 2026-04-15, five days before our servicing start (2026-04-20).
+# VIR-1 (2026-04-05) precedes both, VIR-2 (2026-04-16) follows the judgment and precedes our start: the calculation dates
+# each on our start, the note on the payment's own date. VIR-3 is of our start's day. VIR-4, booked on 2026-05-12 and
+# valued on 2026-05-08, is noted at its earlier date (neither reading imputes it: both claim the same, the earlier-date
+# reading is used), and never said « retenu à sa date de valeur » too: no `payment_value_date` note for a payment that is
+# not imputed. DIR-5 was paid to the client. By hand: no line, no charge (the flat indemnity of 2026-04-02 is before our
+# start), the principal as opened, 1 000,00 €. TO VALIDATE; synthetic.
+schema: golden-case/1
+case: payments-hors-calcul
+status: TO_VALIDATE
+source: "docs/design/m3b-1-followup-plan.md §19 (from M3b-4 review round 10); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-07-31
+inputs:
+  account: {id: M-4900, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-20}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-A, kind: invoice, issue_date: 2026-03-02, due_date: 2026-04-01}
+  openings:
+    - {item: F-A, component: principal, date: 2026-04-20, amount: "1000.00"}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-04-20, claimed: [late_penalty, b2b_flat_indemnity]}
+  cash:
+    - {id: VIR-1, date: 2026-04-05, amount: "100.00"}
+    - {id: VIR-2, date: 2026-04-16, amount: "100.00"}
+    - {id: VIR-3, date: 2026-04-20, amount: "100.00"}
+    - {id: VIR-4, date: 2026-05-12, value_date: 2026-05-08, amount: "100.00"}
+    - {id: DIR-5, kind: direct_payment, date: 2026-05-20, amount: "100.00"}
+  events:
+    - {id: JUG-1, kind: judgment, date: 2026-04-15, details: {court: "TC Lyon", case_ref: "26/00049"}}
+expected:
+  lines: []
+  charges: []
+  allocations: []
+  totals: {principal: "1000.00", interest: "0.00", indemnity: "0.00", total: "1000.00"}
+  statuses:
+    - {state: hors_calcul, reason: judgment, since: 2026-04-15}
+  notes:
+    - {code: before_cutoff, item: F-A, component: b2b_flat_indemnity, date: 2026-04-02}
+    - {code: allocation_outside_engine, date: 2026-04-05, detail: "2026-04-15:2026-04-20:payment:VIR-1"}
+    - {code: allocation_outside_engine, date: 2026-04-16, detail: "2026-04-15:2026-04-20:payment:VIR-2"}
+    - {code: allocation_outside_engine, date: 2026-04-20, detail: "2026-04-15:2026-04-20:payment:VIR-3"}
+    - {code: allocation_outside_engine, date: 2026-05-08, detail: "2026-04-15:2026-05-08:payment:VIR-4"}
+    - {code: allocation_outside_engine, date: 2026-05-20, detail: "2026-04-15:2026-05-20:direct_payment:DIR-5"}

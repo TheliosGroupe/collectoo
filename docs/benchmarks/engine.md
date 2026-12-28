@@ -134,3 +134,141 @@ loaded set-based by `collectoo_worker.engine_db`, one replay per file through to
   one servicer: the pre-fix self-join timed out at 10 s for a 4-mark servicer and for a 2,000-file chunk (a nested loop
   over every mark); `private.engine_summary_dirty_chunk` reads one index entry per file (≤ files + 50 fetches, no
   sequential read; `test_the_dirty_read_is_keyed_when_the_log_was_analysed_empty`).
+
+## M3b-1 follow-up (2026-12-12, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+Plan `docs/design/m3b-1-followup-plan.md` §1, §2, §5; ADR-0015 « M3b-1 follow-up ».
+
+### Dirty triggers without nested loops (brief B5)
+
+The brief's repro: 20,000 parties, each the borrower of one confirmed file of one servicer (`account_party`), then
+`update public.party set public_body = true where display_name like 'R13P%'` in a transaction rolled back, timed by psql.
+
+| Run | 56a9308 (base) | This slice |
+|---|---|---|
+| Fresh session | 1,275 ms | 1,256 ms |
+| After a one-row update of a party in the same session (the trigger's plan kept) | **31,191 ms** | **1,260 ms** |
+| Fresh session again | 1,351 ms | 1,264 ms |
+| The same, after a 50,000-file world was built in the database (final migration) | — | 1,560 / 1,468 / 1,404 ms |
+
+The brief measured 1.3 s, 29.8 s and 1.2 s. The confirmation trigger is timed by the nightly's world below (50,000 files
+confirmed in one statement).
+
+**The billing identity's read of its owner's files** (`claim_ownership_period.owner_organization_id = any (…)`), on the
+50,000-file world (50,250 ownership periods, three owners), as the trigger runs it (`enable_seqscan = off`,
+`enable_nestloop = off`):
+
+| Owner | With `claim_ownership_period_owner_idx` | Without an index (the plan before this migration) |
+|---|---|---|
+| A small owner (125 files) | Index Only Scan, 125 rows, 0.05 ms | Seq Scan of 50,250 rows (50,125 removed by the filter), 8.5 ms |
+| The 50,000-file owner | Index Only Scan, 50,000 rows, 6 ms | — |
+
+The 50,000-file owner's flag flipped (its trigger marks its 50,000 files): 358–550 ms for the statement.
+
+### The nightly `engine.summary` of 50,000 files, half its payments valued ten days before their booking (B4)
+
+`worker/tests/test_engine_summary_scale_integration.py` now values every other of its 500 payments ten days before its
+booking (camt.053 `ValDt`), so the loader's new read and mapping run at scale; it checks that every valued payment the
+ledger allocated is noted on its file (232–242 of 250 per run: the others were left « nothing due » by M2b, with no
+allocation to read) — since review round 6, either `payment_value_date` (read at its value date) or counted in its
+file's `payment_booking_date` (read at its booking date because the value date would claim more on the calculation
+date, each such note dated on its summary's day with the higher claim first). Rounding alone can do it: the round-6
+verifier's run found one file of 241 read at its booking date by a cent (11 295,89 € against 11 295,88 € on 03/11), so
+round 5's check that every one was read at its value date, and its row below, state one run's outcome, not a
+guarantee. Five runs of this slice on fresh resets (the last four with the set-based read below), one run
+of the base the same hour:
+
+| Run (2026-12-12) | Confirmation of 50,000 files | Nightly | Second nightly |
+|---|---|---|---|
+| This slice (the read's first, correlated version), 11:23 | 20.4 s | 32.3 s (marking 0.32 s, 27 messages) | 31.8 s |
+| This slice, 11:30 | 28.4 s | 36.9 s | 37.4 s |
+| **Base 56a9308 (its own migrations, code and test), 11:27** | 30.7 s | **39.1 s** (marking 0.43 s) | 42.6 s |
+| This slice, 11:35 | 27.7 s | 38.8 s | 38.6 s |
+| This slice, 11:39 | 23.9 s | 34.5 s | 32.8 s |
+| This slice, 11:42 | 19.9 s | 29.7 s (marking 0.25 s) | 32.2 s |
+| Review round 1 (`private.engine_payment_dates`), 15:27, the worker's unit suite running alongside | 24.7 s | 35.0 s (marking 0.34 s, 27 messages) | 34.5 s |
+| Review round 2 (the nettings' returns read from the entries already loaded; no new SQL), 2026-12-13 00:45 | 19.6 s | 27.7 s (marking 0.26 s, 27 messages) | 28.4 s |
+| Review round 3 (every rise of the file — returns of other cash, deltas raising an item — read from the entries already loaded; no new SQL), 2026-12-13 09:30 | 19.9 s | 28.9 s (marking 0.25 s, 27 messages; 241 valued payments noted) | 29.6 s |
+| Review round 4 (a payment held at its booking date when a return would give back other lines: the file's direct payments passed from the entries already loaded; no new SQL), 2026-12-13 15:12 | 18.9 s | 28.5 s (marking 0.25 s, 27 messages; 236 valued payments noted, each allocated) | 26.8 s |
+| Review round 5 (a file with a payment valued before its booking replayed twice, the two readings' claims compared day by day — the 242 files whose valued payment the ledger allocated; no new SQL), 2026-12-13 20:41 | 19.3 s | 28.3 s (marking 0.26 s, 27 messages; 242 valued payments noted, each allocated, every one read at its value date) | 28.3 s |
+| Review round 6 (the two readings compared on the calculation date only, `Replay.daily` removed; no new SQL), 2026-12-14 15:31 | 47.2 s | 31.1 s (marking 0.36 s, 27 messages; 242 valued payments noted, each allocated: 242 read at the value date, 0 at the booking date) | 29.2 s |
+| Review round 6, again on a fresh reset, 15:35 (five Hypothesis runs of 3 000 examples alongside) | 36.8 s | 34.2 s (marking 0.78 s, 27 messages; 237 noted: 237 and 0) | 35.2 s |
+
+Budget 5 minutes. The VM's load varied during the hour (other sessions share it); the base ran within the slice's range.
+Every summary « Calcul à jour » (50,000 « ok »), none final, nothing left dirty, the second nightly's figures the same.
+
+**The new read** (`engine_db._Batch._payments`, once per chunk): the payments' booking and value dates and their first
+bank return of an allocation, set-based (the reversals read once per chunk by `payment_id = any (…)`, not once per
+payment). On the same world (500 payments, 50,471 ledger entries, no reversal), EXPLAIN (ANALYZE, BUFFERS):
+
+- 500 payment ids (the first chunk holds them all): the payment table, 48 pages, read whole (it is the answer), then the
+  reversals through `ledger_entry_reversed_once_uq` (empty here) and the reversed entry by `ledger_entry_pkey` (never
+  executed): 0.27–0.40 ms;
+- 50 of the 500: the same plan (Postgres prefers reading 48 pages to 50 probes), 0.14 ms;
+- 50 of the 500 with sequential scans off, the path once the table outgrows a few pages: `payment_org_key` (Bitmap
+  Index Scan, 2 buffers) and the same reversal path.
+
+A first version of the read (a correlated subquery per payment) was replaced by this set-based one: its reversal
+subplan ran once per payment (loops=500) through whichever index the planner chose, which would multiply a poor choice
+by the chunk's payments. ~~No plan reads `ledger_entry` beyond an index.~~ That held on analysed statistics only
+(review round 1, F4): with both tables' statistics never analysed, a DB test found the plan reading every reversal of
+the database through `ledger_entry_reversal_posted_idx` and a sequential scan of `ledger_entry`, and at 500 ids above
+`payment` was read whole.
+
+**Review round 1 (F4): keyed whatever the statistics.** The read is now `private.engine_payment_dates(uuid[])`
+(migration `20261209090100`): `enable_seqscan = off`; `payment` by `id = any (…)`; per payment its own entries by
+`ledger_entry_payment_idx`, alone in a subquery fenced with `offset 0` (else a partial index whose predicate the outer
+filters imply, `ledger_entry_reversal_posted_idx`, is read with a filter); the reversed entry by its key. A SQL
+function plans its statement once, its argument a parameter, so the plan below is the same statement prepared with a
+generic plan and sequential scans off, EXPLAIN (ANALYZE, BUFFERS) on the 50k world after the nightly (500 payments,
+482 allocated, 50,483 ledger entries, no reversal):
+
+- 482 ids: `payment` by `payment_org_key` (Bitmap Index Scan, `id = ANY ($1)`, 6 index buffers, 19 heap blocks), then
+  per payment its entries by `ledger_entry_payment_idx` (loops=482, one entry each), the reversed entry by
+  `ledger_entry_pkey` (never executed: no return): 1.99 ms, 1,471 buffers; the function itself 1.92 ms;
+- 50 ids: the same plan, 0.28 ms.
+
+No plan reads `payment` or `ledger_entry` but by an index condition, whatever the statistics
+(`test_the_payment_dates_read_is_keyed_whatever_the_statistics`, under frozen empty statistics: no sequential scan, no
+other index, no live row beyond the payments' own entries). The per-payment probe costs about 1.6 ms more per batch
+than the set-based read at 500 ids; the nightly stayed within the slice's range above.
+
+### The log's chunk read, keyed whatever its statistics (2026-12-28, migration `20261209090200`; plan §19)
+
+Found in M3b-2's review round 2: analysed empty while its deleted marks' pages are still there, the log is one row long
+for the planner. The generic plan of `private.engine_summary_dirty_chunk` then cost 8.30 through the stamp (every
+servicer's marks, a filter, a sort of the one row expected), 8.47 through the old files' index
+`(organization_id, account_id)` and 8.41 through the new one, `(organization_id, account_id, stamp)`: the planner took
+the stamp and read the whole log, 40,004 entries for a servicer with 4 marks. The function now also runs with
+`enable_sort = off`, so only the files' index gives its order: 4 files read at most 54 entries and 2,000 files at most
+2,050 (pgTAP `053c`; with sorts allowed on a freshly reset database, 42,254 and, on a second run, 84,258 for the 4
+files, and 42,254 for the 2,000).
+
+The 50,000-file runs of the paths this change touches or feeds, 2026-12-28 (one fresh `supabase db reset`, then one
+after the other; four other sessions on the same 4 vCPU, so the load average is given with each):
+
+| Run | Load average (1 min) | Result | Budget |
+|---|---|---|---|
+| Nightly `engine.summary`, 50,000 files (the log's chunks read by the function above, the payments' two dates loaded) | 7.3 to 8.4 | **47.2 s** (marking 1.55 s, 27 messages; every status « ok »; 241 files noting a payment read at its value date, one per valued payment allocated); second nightly 43.2 s; confirmation 55.7 s | 300 s |
+| Statement import, 50,000 lines | 8.4 to 8.7 | **59.6 s** (parse 6.8 s, copy 0.4 s, ingest 19.5 s); the same lines again 17.7 s | 240 s |
+| Allocation, 50,000 payments (each marks its file) | 2.6 to 4.2 | **74.8 s** (post 11.0 to 12.5 s a chunk; boarded 84 s, imported and matched 29.5 s); a first run at a load average of 8.1 to 8.7 took 243 s, over the budget by 3 s: the machine, as this one shows | 240 s |
+| Boarding, 50,000 files | 7.3 to 8.1 | 284 s (commit 80.8 s, confirmation 94.7 s; 94 to 128 s in the runs of `remittances.md`, less loaded) | 300 s |
+
+Again after the verifier's round on that change (2026-12-28; the claim policies read with their scope, the same SQL), on a
+fresh reset at a load average of 7.6 to 9.7: nightly **39.9 s** (marking 0.80 s, 27 messages; every status « ok »; 236
+files noting a payment read at its value date, one per valued payment allocated), second nightly 48.2 s, confirmation
+48.8 s. The other three paths are not touched.
+
+And after its second round (2026-12-28; the same SQL, a broader scope's waivers kept whatever their day), on a fresh
+reset at a load average of 4.4 to 4.7: nightly **25.9 s** (marking 0.30 s, 27 messages; every status « ok »; 230 files
+noting a payment read at its value date, one per valued payment allocated), second nightly 32.6 s, confirmation 21.9 s.
+
+The one new kind of read, on the database those runs left (50,000 files, 100,500 bank lines), as a signed-in servicer
+(`explain (analyze, buffers)`):
+
+- the « Débits et retours » page's « is a statement waiting for its import? »: with 5,000 more statements of the
+  servicer, none waiting, a scan of `bank_statement`, 163 buffers, 1.5 ms. The table has one row per file imported, so
+  it needs no index;
+- the bank's codes of the 50 lines shown: `bank_transaction_pkey`, 50 rows, 58 buffers, 4.7 ms (51 of them read from
+  disk);
+- the summary job's chunk of 2,000 files among 150,000 marks: 2,061 buffers, 2.6 ms.

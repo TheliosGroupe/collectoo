@@ -25,6 +25,7 @@ import {
   signalText,
 } from "@/lib/payments/matching";
 import { paymentStatus } from "@/lib/payments/allocation";
+import { awaitsAllocation, awaitsMatching } from "@/lib/payments/pending";
 import { money } from "@/lib/payments/statements";
 import {
   AcceptSuggestion,
@@ -148,7 +149,7 @@ export default async function QueuePage({ searchParams }: PageProps<"/backoffice
   const acceptable = rows.filter(
     (r) => offersAssignment(r) && candidates.some((c) => c.payment_id === r.payment_id && c.acceptable),
   ).length;
-  const waiting = rows.some((r) => r.status === "unmatched" && r.review_reason === null);
+  const waiting = rows.some((r) => awaitsMatching(r) || awaitsAllocation(r));
   const filtered = q.motif !== null || q.client !== null || q.min !== null || q.max !== null || q.age !== null;
 
   return (

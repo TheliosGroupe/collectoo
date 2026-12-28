@@ -164,7 +164,7 @@ No single base. The synthesis takes:
 | [Cass. com. 3 mars 2009, 07-16.527](https://librejustice.fr/decision/7nnBK9Q9HZq0) | « … les pénalités de retard pour non paiement des factures sont dues de plein droit, sans rappel et sans avoir à être indiquées dans les conditions générales des contrats » | `no_clause` → the statutory rate, with no reminder needed; the pack applies by accrual day (`applies_by: accrual_day`). |
 | [C. com. D441-5](https://librejustice.fr/norm/fr/code-de-commerce/d441-5) | « … est fixé à 40 euros. » | `b2b_flat_indemnity` 4 000 minor units, EUR only. |
 | [CJUE 1er déc. 2022, C-370/21](https://librejustice.fr/decision/jj5vhyqjUk1b) points 25, 26 | « … est exigible pour chaque tranche de paiement non réglée à l'échéance. » · « … est dû à un créancier qui a rempli ses obligations pour chaque paiement non effectué à l'échéance en rémunération d'une transaction commerciale, attestée dans une facture … à moins que le débiteur ne soit pas responsable de ces retards » | One €40 per late claim item (invoice, or instalment of an invoice schedule). Held while a `dispute` hold is active on the file. Not charged when the seller already invoiced it (OQ-56). |
-| [C. com. L441-9](https://librejustice.fr/norm/fr/code-de-commerce/l441-9) I (version to 2026-12-31) | « Le règlement est réputé réalisé à la date à laquelle les fonds sont mis, par le client, à la disposition du bénéficiaire ou de son subrogé. » | The base drops on the allocation date (= booking date, M2b). Whether the value date matters is OQ-62. The 2027 version was not read. |
+| [C. com. L441-9](https://librejustice.fr/norm/fr/code-de-commerce/l441-9) I (versions to 2026-12-31 and from 2027-01-01, both read: the sentence is the same) | « Le règlement est réputé réalisé à la date à laquelle les fonds sont mis, par le client, à la disposition du bénéficiaire ou de son subrogé. » | The base drops on the payment's day: for a bank payment the **earlier** of its booking and value dates (never before our servicing start) when that reading claims no more than the booking dates on the calculation date, else its booking date — the file is replayed both ways and the earlier-date reading used only then (M3b-1 follow-up review rounds 5 and 6, `value_dates.choose`; founder question 25, default corrected 2026-12-04, brief B4; CALCULATION_RULES §2 « Payment date »), every pack; a netting's lines are kept from its date, so a payment read earlier takes only what they leave (I6); the ledger keeps the booking date and the card notes the reading used « à vérifier ». Which of the bank's two dates the text means is OQ-62, for counsel. |
 | [C. com. L622-28](https://librejustice.fr/norm/fr/code-de-commerce/l622-28) | « Le jugement d'ouverture arrête le cours des intérêts légaux et conventionnels, ainsi que de tous intérêts de retard et majorations, à moins qu'il ne s'agisse des intérêts résultant de contrats de prêt conclus pour une durée égale ou supérieure à un an ou de contrats assortis d'un paiement différé d'un an ou plus. » · « Les personnes physiques coobligées … peuvent se prévaloir … » · « … les intérêts échus de ces créances ne peuvent produire des intérêts. » | `collective_proceeding_opened {kind}` stops every stream at the opening date. Exception, for sauvegarde or redressement only: a loan ≥ 1 year (or with a deferred payment ≥ 1 year) keeps its **contract rate**; the late margin and capitalisation stop (conservative, OQ-58). No €40 for invoices due on or after the opening date. |
 | [C. com. L641-3](https://librejustice.fr/norm/fr/code-de-commerce/l641-3), [L643-1](https://librejustice.fr/norm/fr/code-de-commerce/l643-1) | « Le jugement qui ouvre la liquidation judiciaire a les mêmes effets que … par la première phrase de l'article L. 622-28 … » · « … rend exigibles les créances non échues … » | Liquidation: every stream stops at the opening date. A professional loan in liquidation is hors calcul after it (exigibility and the loan exception are for counsel, OQ-58). |
 | [C. conso L722-14](https://librejustice.fr/norm/fr/code-de-la-consommation/l722-14) (in force since 2018-01-01, no later version) | « Les créances figurant dans l'état d'endettement du débiteur dressé par la commission ne peuvent produire d'intérêts ou générer de pénalités de retard à compter de la date de recevabilité et jusqu'à la mise en œuvre des mesures prévues aux 1° et 2° de l'article L. 724-1 et aux articles L. 732-1, L. 733-1, L. 733-4 et L. 733-7. » | **New requirement, missing from COMPLIANCE (new INT-11).** `surendettement_admissible` stops every stream, the schedule interest of instalments falling due later, and every new charge, from the decision date. `surendettement_measures` → hors calcul (OQ-57). |
@@ -329,7 +329,18 @@ public.claim_policy(id, client_organization_id, mandate_id, portfolio_id null, a
                     claimed_components text[] (subset of the pack's), pre_cutoff from_legal_start|from_servicing_start,
                     waiver_scope null|from_origin|from_date, mandate_clause_ref, evidence_document_id, reason)
   most specific scope wins (item > account > portfolio > mandate); no row → principal + seller-declared
-  openings only; a waiver « depuis l'origine » is the only retroactive instruction (it can only lower amounts)
+  openings only; a waiver « depuis l'origine » is the only retroactive instruction (it can only lower amounts):
+  stored from its scope's first version (set_claim_policy), it lowers every version recorded before it in its scope
+  (a lower version, whatever its day) and the broader scopes' versions the file reads, whatever their number and
+  whenever they were recorded (no order of recording across scopes: claims less) and whatever the waiver's day (a
+  portfolio's, dated on or after a file's own first day, still lowers the mandate's version governing the file's days
+  before it: M3b-1 follow-up verification), never a
+  version of its own scope recorded after it nor a narrower scope's (M3b-2 review round 7, rules.waived_by). It is no
+  version of its own (never in force, so it never raises a day) and lowers what it does not claim and, unless it says
+  from_legal_start too, the days before the servicing start (M3b-2 review round 8). Versions are read by their days
+  (the one from the latest day on or before it; of two from one day, the higher version), in the engine, on the
+  file's card and on the client's page alike (M3b-2 review round 8); a scope's first day, from which it replaces the
+  broader scopes for the file, is its first version's, never a waiver's (M3b-2 review round 8)
 
 public.enforceable_title(id, account_id, kind judgment|injonction_de_payer|notarial_deed, decision_date,
                          enforceable_on, basis, evidence_document_id)     -- for the cost guard only
@@ -1043,6 +1054,9 @@ année civile ; chaque ligne arrondie au centime.  Barème b2b_invoice 2019-04-2
   - « Solde dû au JJ/MM/AAAA » with Principal / Intérêts et pénalités / Indemnités / Autres sommes;
   - « dont comptabilisé au … » and « couru depuis »;
   - status chip: « Calcul à jour », « Recalcul en cours… », « Recalcul à valider », « Provisoire : taux du 1ᵉʳ semestre 2027 non publié », « Bloqué : taux BCE non chargé », « Hors calcul : jugement du 12/03/2026 », « Intérêts arrêtés le 12/03/2026 (procédure collective) », « Déchéance du terme non justifiée »;
+    while a step that changes the figures is still to run (the file marked, a payment matched and not allocated, a direct
+    payment to book), « Recalcul en cours… » and « Calcul indicatif au […] », never « Calcul à jour » nor « Solde dû »; the
+    page follows the worker (M3b-1 follow-up);
   - links « Voir le calcul », « Établir un décompte », « Décomptes établis ».
 - **« Faits de calcul »:** events with their legal date, source and evidence.
   - « Ajouter un fait »: kind, date with a per-kind label (« date de réception de la mise en demeure », « date du jugement d'ouverture »), document, note.
@@ -1050,9 +1064,11 @@ année civile ; chaque ligne arrondie au centime.  Barème b2b_invoice 2019-04-2
   - « Corriger » voids the fact with a reason.
 - **« Conditions »:**
   - contract terms with their source (tape, ops, CGV);
-  - creditor terms (« Pénalités : taux des CGV 10,00 % (CGV du 01/09/2026) — plancher légal ce semestre 8,25 % : conforme »; below the floor: « inférieur au plancher : appliqué tel quel, à vérifier »);
-  - the claim policy (« Accessoires réclamés selon le mandat, clause 4.2 »).
-- **Mandate terms** (M2c-2 page, new section « Accessoires réclamés »): an explicit choice per component, with **no pre-ticked box**; « Calcul avant la date de reprise »; « Taux des pénalités (CGV) » with document.
+  - creditor terms (« Pénalités : taux des CGV 10,00 % (factures émises à partir du 01/09/2026). » then « plancher légal ce semestre 8,25 % : conforme »; below the floor: « plancher légal ce semestre 8,25 % : inférieur au plancher, appliqué tel quel, à vérifier »; M3b-1 follow-up: the card's own words);
+  - the claim policy (« Accessoires réclamés selon le mandat, clause 4.2 »); the days before our start once, from the
+    version in force at it (« Avant la date de reprise (30/09/2026) : pénalités de retard, indemnité forfaitaire pour frais
+    de recouvrement, depuis leur point de départ légal (mandat, art. 4.2). »; M3b-1 follow-up).
+- **Mandate terms** (M2c-2 page, new section « Accessoires réclamés »): an explicit choice per component, with **no pre-ticked box**; « Calcul avant la date de reprise des dossiers repris pendant que ce choix est en vigueur » (M3b-1 follow-up); « Taux des pénalités (CGV) » with document.
 - **« Recalcul à valider »** (`/backoffice/calcul/a-valider`): cards per §10.3, plus the bulk card for `restate_all`.
 - **« Taux »** (read-only): index × semester, value, arrêté link; banner from 1 June / 1 December when the next semester is missing.
 - **« Contrôles »:** the §9.6 checks.
@@ -1266,7 +1282,7 @@ Docs land with the slices:
 | Stop classification per stream; L722-14 covers schedule interest; L641-3 (legal L10; engine L3, L11; ops A2) | §3.2, §7; liquidation all stops; measures hors calcul; no auto-resume |
 | Capitalisation readings (legal L11, L12; ops M10; engine L11) | anniversary, unpaid only, includes instalment interest; separate charge bases; INT-04 aligned (§8.5, OQ-63) |
 | €40 conditions (legal L13; ops minor) | per item, dispute hold, seller-included skip, EUR only, invoices with principal > 0 (§7.2) |
-| Interest stop date in M2b paths; value date (legal L14, engine L9) | allocation date (booking); returns raise the base from the return date; OQ-62, OQ-25 |
+| Interest stop date in M2b paths; value date (legal L14, engine L9) | the earlier of the booking and value dates (never before our servicing start) when the file so read claims no more than at its booking dates on the calculation date, else the booking dates for the whole file (M3b-1 follow-up review rounds 5 and 6, by construction; founder question 25; the ledger's allocation date stays the booking date; every netting's lines reserved from its date, I6); returns raise the base from the return date; OQ-62, OQ-25 |
 | Variable rates (legal L15, engine C12) | blocked or hors calcul (§1) |
 | L341-8 moved; pre-2015 single rate; negative balancing line (legal L16) | §3.1; `rate_missing` before 2015; `cap_items` already caps by item net |
 | Crystallise and allocate must alternate per date (legal C2) | the replay interleaves (§8.6) |
@@ -1373,9 +1389,9 @@ Docs land with the slices:
   Default: notice required; base at the acceleration date, capital after the last due instalment.
 - **OQ-62 Interest base and payment date:**
   - Do L312-39's « sommes restant dues » include the échus interest?
-  - Is the date of « règlement effectif » (L312-39), or of funds « mis … à la disposition du bénéficiaire » (L441-9), the booking date or the value date on our dedicated account (we receive « pour son compte »)?
+  - Is the date « du règlement effectif » (L312-39), or the date « à laquelle les fonds sont mis, par le client, à la disposition du bénéficiaire ou de son subrogé » (L441-9 I), the booking date or the value date on our dedicated account (we receive under a « pouvoir de recevoir pour son compte », CPCE R124-3)?
 
-  Default: capital only; the booking date.
+  Default: capital only; the **earlier** of the booking and value dates, every pack, never before our servicing start, when the file so read claims no more than at its booking dates on the calculation date, exactly; else the booking dates for the whole file (M3b-1 follow-up review rounds 5 and 6: the file replayed both ways, `value_dates.choose`; the claim alone compared, founder question 27; round 5 compared every day from our servicing start, so a file could show more than the earlier dates claim on the calculation date; rounds 1 to 4 bounded the earlier date shape by shape and each verification found another shape, overpayments included), the card noting the reading used, « à vérifier » (founder question 25, default corrected 2026-12-04; M3b-1 follow-up; it was the booking date). Open for counsel (COMPLIANCE OQ-62).
 - **OQ-63 Capitalisation (1343-2):**
   - Does « intérêts échus, dus au moins pour une année entière » mean interest accrued over a full year, capitalised at each anniversary, or interest that has been due for a full year?
   - Is instalment interest included?

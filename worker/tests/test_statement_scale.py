@@ -1,7 +1,9 @@
 """The statement's files at the design's scale (§19: « Statement CSV / PDF — 50k rows / ≤ 2,000 file
 rows — < 2 s / < 15 s »): a 50,000-line payload over 2,000 files, the CSV of every line and the PDF
 with its 2,000-file table. A guard with generous bounds, so that a regression shows before the scale
-run; the measured figures are in docs/benchmarks/remittances.md."""
+run; the measured figures are in docs/benchmarks/remittances.md. Bounded: this process's CPU time
+(both renderers only compute, in memory), not the time elapsed, which a loaded machine stretches at
+will (13.2 s elapsed at a load of 12-14 for the CSV's 1.1 s alone)."""
 
 from __future__ import annotations
 
@@ -16,8 +18,8 @@ from collectoo_worker.remittance.statement_pdf import render_statement_pdf
 
 LINES = 50_000
 FILES = PDF_FILE_ROWS_MAX
-CSV_BOUND_S = 10.0  # measured ≈ 1.3 s (14.6 MB)
-PDF_BOUND_S = 60.0  # measured ≈ 1.6 s for 2,000 file rows
+CSV_BOUND_S = 10.0  # CPU, measured ≈ 1.3 s (14.6 MB)
+PDF_BOUND_S = 60.0  # CPU, measured ≈ 1.6 s for 2,000 file rows
 
 
 def _big_payload() -> dict[str, object]:
@@ -48,15 +50,15 @@ def _big_payload() -> dict[str, object]:
 
 def test_a_50k_line_statement_renders_within_the_targets() -> None:
     p = _big_payload()
-    t0 = time.monotonic()
+    t0 = time.process_time()
     data = render_statement_csv(p)
-    t1 = time.monotonic()
+    t1 = time.process_time()
     pdf = render_statement_pdf(p, hashlib.sha256(data).hexdigest())
-    t2 = time.monotonic()
+    t2 = time.process_time()
     assert data.count(b"\r\n") == LINES + 1
     assert pdf.startswith(b"%PDF-")
     print(
-        f"\n{LINES} lines, {FILES} files: CSV {t1 - t0:.2f}s ({len(data) / 1e6:.1f} MB), "
+        f"\n{LINES} lines, {FILES} files (CPU): CSV {t1 - t0:.2f}s ({len(data) / 1e6:.1f} MB), "
         f"PDF {t2 - t1:.2f}s ({len(pdf) / 1e6:.1f} MB)"
     )
     assert t1 - t0 < CSV_BOUND_S

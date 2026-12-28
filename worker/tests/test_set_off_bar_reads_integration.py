@@ -41,7 +41,7 @@ from remittance_helpers import (
     run_row,
 )
 from test_client_event_reads_integration import _plant as _plant_7d1
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_client_payments_integration import _evidence
 from test_set_off_bars_integration import NO_NETTING, _due_invoice, _netting_from_now
 
@@ -218,7 +218,7 @@ def test_the_set_off_bar_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
             before = _rows(conn)
             if user is None:
-                conn.execute("set role postgres")
+                _as_worker(conn)
             else:
                 _as(conn, user)
             value = one(conn, sql, params)
@@ -338,7 +338,7 @@ def test_the_set_off_bar_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0
         # the prepare's held items (jobs/remittances.py HELD_TO_SQL, its third branch the withheld
         # settlements'): a server-side prepared statement, generic, on the planted queue
         before = _rows(conn)
-        conn.execute("set role postgres")
+        _as_worker(conn)
         conn.execute(HELD_TO_SQL, (run,), prepare=True).fetchall()
         conn.execute("reset role")
         after = _rows(conn)
@@ -396,7 +396,7 @@ def test_the_set_off_bar_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0
             (run, withheld),
         )
         before = _rows(conn)
-        conn.execute("set role postgres")
+        _as_worker(conn)
         held = conn.execute(HELD_TO_SQL, (run,), prepare=True).fetchall()
         conn.execute("reset role")
         after = _rows(conn)
@@ -475,7 +475,7 @@ def test_a_run_drafted_after_the_event_re_checks_its_plan_by_key(barred: dict[st
         )
         conn.execute("reset role")
         token = one(conn, "select job_token from public.remittance_run where id = %s", (run,))
-        conn.execute("set role postgres")  # the worker's prepare
+        _as_worker(conn)  # the worker's prepare
         facts = load_facts(conn, str(run), str(token))
         assert facts is not None
         assert write_draft(conn, str(run), str(token), prepare_run(facts))
@@ -491,7 +491,7 @@ def test_a_run_drafted_after_the_event_re_checks_its_plan_by_key(barred: dict[st
         conn.execute("reset role")
         assert [x["status"] for x in queued["results"]] == ["queued"], queued
         before = _rows(conn)
-        conn.execute("set role postgres")
+        _as_worker(conn)
         refusal = one(
             conn,
             """select private.remittance_approval_refusal(r, d, private.paris_today())

@@ -2,9 +2,11 @@ import { randomUUID } from "node:crypto";
 import { ActionForm } from "@/components/action-form";
 import { buttonClass, inputClass } from "@/components/ui";
 import {
+  BEFORE_START_LABEL,
   ENGINE_COMPONENTS,
   type ClaimPolicy,
   type CreditorTerms,
+  beforeStartByKind,
   creditorTermsInWords,
   currentCreditorTerms,
   mandateVersions,
@@ -17,8 +19,8 @@ import { recordCreditorTerms, setClaimPolicy } from "../../actions";
 type Doc = { id: string; file_name: string | null };
 
 /**
- * M3a-3 (design §13, D3): « Accessoires réclamés » of one mandate (R124-3 1° « … avec l'indication distincte des
- * différents éléments de la ou des créances … »). What the mandate claims, in words, and for an admin a form with one
+ * M3a-3 (design §13, D3): « Accessoires réclamés » of one mandate (R124-3 1° « […] avec l'indication distincte des
+ * différents éléments de la ou des créances […] »). What the mandate claims, in words, and for an admin a form with one
  * explicit choice per component — « Réclamé » or « Non réclamé », none pre-selected — the treatment before our cut-off,
  * the mandate's clause and document, from tomorrow at the earliest (a choice never re-allocates earlier payments).
  */
@@ -42,7 +44,7 @@ export function MandateAccessories({
   firstStart: string;
 }) {
   const versions = mandateVersions(policies, mandateId);
-  const { current, next } = policyState(versions, today);
+  const { current, upcoming } = policyState(versions, today);
   return (
     <section className="flex flex-col gap-2 rounded-md border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="mandate-accessories">
       <h3 className="font-medium">Accessoires réclamés</h3>
@@ -57,8 +59,8 @@ export function MandateAccessories({
           Aucun choix en vigueur : seuls le principal et les montants déclarés par le cédant sont réclamés.
         </p>
       )}
-      {next ? (
-        <div data-testid="accessories-next">
+      {upcoming.map((next) => (
+        <div data-testid="accessories-next" key={`${next.version}-${next.effective_from}`}>
           <p className="font-medium">À partir du {frenchDate(next.effective_from)} :</p>
           <ul className="list-disc pl-5">
             {policyInWords(next, labels).map((l) => (
@@ -66,7 +68,7 @@ export function MandateAccessories({
             ))}
           </ul>
         </div>
-      ) : null}
+      ))}
       {isAdmin ? (
         <details className="rounded-md border border-zinc-200 p-3 dark:border-zinc-800">
           <summary className="cursor-pointer font-medium">Choisir les accessoires réclamés</summary>
@@ -108,16 +110,20 @@ export function MandateAccessories({
                 ))}
               </fieldset>
               <label className="flex flex-col gap-1">
-                Calcul avant la date de reprise
-                <select name="pre_cutoff" defaultValue="from_servicing_start" className={inputClass}>
+                {BEFORE_START_LABEL}
+                <select
+                  name="pre_cutoff"
+                  aria-describedby={`pre-cutoff-help-${mandateId}`}
+                  defaultValue="from_servicing_start"
+                  className={inputClass}
+                >
                   <option value="from_servicing_start">Non : seuls les montants déclarés par le cédant</option>
-                  <option value="from_legal_start">
-                    Oui : factures professionnelles depuis le point de départ légal, sur le principal à la date de reprise
-                    (s&apos;ils ne sont pas déjà facturés) ; factures de particuliers depuis une mise en demeure prouvée ;
-                    prêts : montants du cédant seulement
-                  </option>
+                  <option value="from_legal_start">Oui : les accessoires réclamés que le barème du dossier calcule</option>
                 </select>
               </label>
+              <p id={`pre-cutoff-help-${mandateId}`} className="text-zinc-600 dark:text-zinc-400">
+                {`Avec « Oui », s'ils sont réclamés : ${beforeStartByKind(ENGINE_COMPONENTS, labels)}`}
+              </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="flex flex-col gap-1">
                   Clause du mandat

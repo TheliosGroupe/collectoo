@@ -17,7 +17,10 @@ of the requested advances, the withdrawal, the letter's job rows, the night's ad
 read from the planted tables: a few per advance, never the planted rows. (Review round 1, CC-3)
 The queue of other drafts planted too: the approval's re-check counts its run's items by the run's
 key, never the whole queue; and a dedicated-account line whose label names the request's number
-(read and booked: the requests by their number, never the servicer's planted ones)."""
+(read and booked: the requests by their number, never the servicer's planted ones). (M3b-1
+follow-up) The night's checks read every planted advance: about 3.5 s at rest, their size and not a
+slow read, so they run as the worker does, with no time limit; and the pages read of the slice's
+tables and indexes are bounded too, which an index read whole for a row or two shows."""
 
 from __future__ import annotations
 
@@ -30,7 +33,7 @@ import pytest
 from explain_helpers import ADMIN
 from integration_helpers import one
 from remittance_helpers import TERMS, request_run, run_row
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_client_payment_reads_integration import _plant as _plant_7c1
 from test_client_payments_integration import _client_credit_line
 from test_repayment_requests_integration import _worked_example
@@ -39,6 +42,11 @@ pytestmark = pytest.mark.integration
 PLANTED = 10_000
 PER_ADVANCE = 12
 SLACK = 60
+# The pages read of the slice's own tables and indexes: under 50 in one call (the withdrawal),
+# 158 or more for one read of an advance's items that passes over their whole index; the night's
+# checks two per planted advance, against as many.
+PAGES = 100
+NIGHT_PAGES_PER_ADVANCE = 4
 WATCHED = (
     "public.advance_repayment_request",
     "public.advance_repayment_request_item",
@@ -47,6 +55,7 @@ WATCHED = (
     "public.ledger_entry",
     "private.remittance_pending",
 )
+OWN = WATCHED[:2]  # this slice's tables
 TWO = "(array[gen_random_uuid(), gen_random_uuid()])"
 
 
@@ -127,6 +136,22 @@ def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
     return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
 
 
+def _pages(conn: psycopg.Connection[Any]) -> int:
+    """The pages this transaction read of the slice's own tables and of their indexes. An index read
+    whole for each advance (its condition on a column that does not lead it) returns a row or two:
+    only its pages show it, whatever the machine's load (M3b-1 follow-up)."""
+    row = conn.execute(
+        """select coalesce(sum(pg_stat_get_xact_blocks_fetched(x.relid)), 0)
+           from (select unnest(%(own)s::regclass[])::oid relid
+                 union all
+                 select i.indexrelid from pg_index i
+                 where i.indrelid = any (%(own)s::regclass[]::oid[])) x""",
+        {"own": list(OWN)},
+    ).fetchone()
+    assert row is not None
+    return int(row[0])
+
+
 @pytest.fixture(scope="module")
 def martin() -> dict[str, Any]:
     """§7.2's Martin with the claw-back clause: A1 open (200 000), RV-3's draft taking it back;
@@ -147,14 +172,15 @@ def test_the_repayment_request_reads_stay_keyed_whatever_the_statistics(  # noqa
     a1, rv3 = martin["a1"], martin["rv3"]
     measured: dict[str, dict[str, int]] = {}
     bounds: dict[str, int] = {}
+    pages: dict[str, int] = {}
     with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         _plant(conn, org)
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, advances: int, user: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
+            before, pages_before = _rows(conn), _pages(conn)
             if user is None:
-                conn.execute("set role postgres")
+                _as_worker(conn)
             else:
                 _as(conn, user)
             value = one(conn, sql, params)
@@ -162,6 +188,7 @@ def test_the_repayment_request_reads_stay_keyed_whatever_the_statistics(  # noqa
             after = _rows(conn)
             measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
             bounds[name] = PER_ADVANCE * advances + SLACK
+            pages[name] = _pages(conn) - pages_before
             return value
 
         preview = call(
@@ -349,6 +376,9 @@ def test_the_repayment_request_reads_stay_keyed_whatever_the_statistics(  # noqa
     earlier = ("approve_remittance_run", "run_advance_checks")
 
     def over(name: str, rows: dict[str, int]) -> bool:
+        night = name.startswith("run_advance_checks")
+        if pages[name] > PAGES + (NIGHT_PAGES_PER_ADVANCE * PLANTED if night else 0):
+            return True
         if sum(v for k, v in rows.items() if k in seven_c_two) > bounds[name]:
             return True
         # (review round 1, CC-3) the approval's re-check reads its run's items, not the queue
@@ -356,16 +386,16 @@ def test_the_repayment_request_reads_stay_keyed_whatever_the_statistics(  # noqa
             rows.get("private.remittance_pending", 0) > bounds[name]
         ):
             return True
-        if name.startswith("run_advance_checks"):
+        if night:
             return rows.get("client_advance", 0) > 4 * PLANTED + SLACK
         if name.startswith(earlier):
             return False
         return sum(rows.values()) > bounds[name]
 
-    lines = [f"{n}: {r} (bound {bounds[n]})" for n, r in measured.items()]
+    lines = [f"{n}: {r} (bound {bounds[n]}), {pages[n]} pages" for n, r in measured.items()]
     print(
         f"\n{PLANTED} rows planted per table (two values of each key, the servicer's own rows for"
         " other clients), generic plans — rows read from the planted tables:\n  "
         + "\n  ".join(lines)
     )
-    assert {n: r for n, r in measured.items() if over(n, r)} == {}
+    assert {n: (r, pages[n]) for n, r in measured.items() if over(n, r)} == {}

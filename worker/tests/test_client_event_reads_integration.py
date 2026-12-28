@@ -49,7 +49,7 @@ from remittance_helpers import (
     run_row,
 )
 from test_client_events_integration import NOTARY, _event
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_client_payment_reads_integration import _plant as _plant_7c1
 from test_client_payments_integration import _evidence
 
@@ -247,7 +247,7 @@ def test_the_client_event_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
             before = _rows(conn)
             if user is None:
-                conn.execute("set role postgres")
+                _as_worker(conn)
             else:
                 _as(conn, user)
             value = one(conn, sql, params)
@@ -312,7 +312,7 @@ def test_the_client_event_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR
         assert state_in(conn, estate["held"]) == "client_mandate_ended"
         # the allocation job's own gate: the file's facts with its client's mandate end
         before = _rows(conn)
-        conn.execute("set role postgres")
+        _as_worker(conn)
         files = load_files(conn, org, [estate["account"]])
         conn.execute("reset role")
         after = _rows(conn)
