@@ -9,6 +9,12 @@ const port = Number(process.env.WEB_PORT ?? 3100);
  * under the desktop and mobile names.
  */
 const SWITCH_ON = /switch-on\.spec\.ts$/;
+/**
+ * M3b-1 follow-up: `worker-steps.spec.ts` holds the worker before each of its steps, and the worker runs every queue in
+ * turn: a held step holds the other specs' jobs too. So its one project runs after them, alone, and opens a desktop and a
+ * mobile context itself.
+ */
+const WORKER_STEPS = /worker-steps\.spec\.ts$/;
 
 export default defineConfig({
   testDir: "e2e",
@@ -19,9 +25,10 @@ export default defineConfig({
   // A failed test keeps its screenshot beside its page snapshot (test-results/; uploaded by CI on failure).
   use: { baseURL: `http://127.0.0.1:${port}`, trace: "off", screenshot: "only-on-failure" },
   projects: [
-    { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: SWITCH_ON },
-    { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: SWITCH_ON },
+    { name: "desktop", use: { ...devices["Desktop Chrome"] }, testIgnore: [SWITCH_ON, WORKER_STEPS] },
+    { name: "mobile", use: { ...devices["Pixel 7"] }, testIgnore: [SWITCH_ON, WORKER_STEPS] },
     { name: "switch-on", use: { ...devices["Desktop Chrome"] }, testMatch: SWITCH_ON, dependencies: ["desktop", "mobile"] },
+    { name: "worker-steps", use: { ...devices["Desktop Chrome"] }, testMatch: WORKER_STEPS, dependencies: ["switch-on"] },
   ],
   webServer: {
     command: `npm run start -- --port ${port}`,

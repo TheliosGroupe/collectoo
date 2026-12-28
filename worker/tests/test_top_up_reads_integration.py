@@ -44,7 +44,7 @@ from integration_helpers import DB, one, storage
 from psycopg.types.json import Jsonb
 from remittance_helpers import drain, own_account, paris_today, remittance_tenant, staff
 from statement_helpers import upload
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_top_ups_integration import _fee, _import_only, _last_statement
 
 from collectoo_worker.jobs.debits import _process_funds_lines
@@ -324,7 +324,7 @@ def test_the_top_up_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0915
             try:
                 with conn.transaction(force_rollback=not keep):
                     if who is None:
-                        conn.execute("set local role postgres")
+                        _as_worker(conn)
                     else:
                         _as(conn, who)
                     value = one(conn, sql, params)
@@ -374,7 +374,7 @@ def test_the_top_up_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0915
         assert again["download"] == 2, again
         before = _rows(conn)
         with conn.transaction():
-            conn.execute("set local role postgres")  # the worker's role (its temporary tables)
+            _as_worker(conn)  # the worker's role (its temporary tables)
             summary = _process_funds_lines(conn, org, None)
             conn.execute("reset role")
         after = _rows(conn)

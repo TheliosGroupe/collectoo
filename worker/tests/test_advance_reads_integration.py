@@ -189,6 +189,13 @@ def _as(conn: psycopg.Connection[Any], user: str) -> None:
     conn.execute("set local statement_timeout = '8s'")
 
 
+def _as_worker(conn: psycopg.Connection[Any]) -> None:
+    """The next statements as the worker's role, without the API's time limit that `_as` leaves for
+    the rest of the transaction: the worker's jobs have none (these are counted, not timed)."""
+    conn.execute("set local role postgres")
+    conn.execute("set local statement_timeout to default")
+
+
 class _Reads:
     """The rows each measured read took from the watched tables, and its bound."""
 
@@ -217,7 +224,7 @@ class _Reads:
         """`sql`'s single value, as `user` (the API's session) or the worker's role, measured."""
         self.start()
         if user is None:
-            self.conn.execute("set role postgres")
+            _as_worker(self.conn)
         else:
             _as(self.conn, user)
         value = one(self.conn, sql, params)
@@ -449,7 +456,7 @@ def test_the_claw_back_s_prepare_and_approval_read_by_key_whatever_the_statistic
                     (str(uuid.uuid4()), a0["client"]))["run_id"]  # fmt: skip
         conn.execute("reset role")
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        conn.execute("set role postgres")  # the worker's role
+        _as_worker(conn)  # the worker's role
         reads.start()
         facts = load_facts(conn, str(draft), str(token))
         reads.stop("load_facts", 1, SEVEN_B)
@@ -475,7 +482,7 @@ def test_the_claw_back_s_prepare_and_approval_read_by_key_whatever_the_statistic
         conn.execute("reset role")
         assert [r["status"] for r in approved["results"]] == ["queued"], approved
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        conn.execute("set role postgres")
+        _as_worker(conn)
         reads.start()
         one(conn, "select private.approve_remittance_run(%s, %s)", (str(draft), str(token)))
         conn.execute("set constraints all immediate")

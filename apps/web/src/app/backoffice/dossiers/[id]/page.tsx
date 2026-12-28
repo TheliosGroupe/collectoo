@@ -16,6 +16,7 @@ import {
 import { frenchDate } from "@/lib/payments/bank-accounts";
 import { DIRECT_REFUSAL, DIRECT_STATUS } from "@/lib/payments/debits";
 import { reviewReason } from "@/lib/payments/matching";
+import { awaitsAllocation, figuresPending } from "@/lib/payments/pending";
 import { money } from "@/lib/payments/statements";
 import { ApplyCreditNote } from "./credit-note";
 import { type CalcCard, CalcCards } from "./calc-cards";
@@ -77,6 +78,8 @@ export default async function FilePage({ params }: PageProps<"/backoffice/dossie
   // M2b-6: payments the debtor made to the client directly (declared from the client's statement)
   const direct = d.direct_payments ?? [];
   const directWaiting = direct.some((x) => x.status === "requested");
+  // M3b-1 follow-up: a payment matched to the file and not allocated yet (the worker's next step changes the figures)
+  const allocating = d.payments.some(awaitsAllocation);
   const docs = (d.documents ?? []).map((x) => ({
     id: x.id,
     label: `${x.kind} · classé le ${frenchDate(x.created_at.slice(0, 10))}`,
@@ -89,7 +92,12 @@ export default async function FilePage({ params }: PageProps<"/backoffice/dossie
 
   return (
     <WidePage title={`Dossier ${a.external_ref}`} back={back}>
-      <AutoRefresh active={directWaiting} abandonable={false} everyMs={2000} maxMs={60_000} />
+      <AutoRefresh
+        active={allocating || directWaiting}
+        abandonable={false}
+        everyMs={2000}
+        maxMs={allocating ? 5 * 60_000 : 60_000}
+      />
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={a.status.startsWith("closed") ? "neutral" : "ok"} testId="file-status">
           {ACCOUNT_STATUS[a.status] ?? a.status}
@@ -117,7 +125,7 @@ export default async function FilePage({ params }: PageProps<"/backoffice/dossie
         Soldes tenus par la comptabilité à ce jour. Les intérêts de retard et indemnités calculés ci-dessous ne sont pas
         comptabilisés : aucun solde restant dû n&apos;est communiqué au débiteur tant que le barème n&apos;est pas validé.
       </InfoNote>
-      {card ? <CalcCards card={card} /> : null}
+      {card ? <CalcCards card={card} pending={figuresPending(d)} /> : null}
 
       {d.proposal ? (
         <Section title="Avoir à appliquer" testId="file-credit-note">

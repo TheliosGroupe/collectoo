@@ -37,6 +37,11 @@ OWNER_CATEGORIES = frozenset({"consumer_creditor", "other"})
 Day = date  # the type, where a field is named `date`
 
 
+def _days(booking: date, value: date | None) -> tuple[date, ...]:
+    """A bank movement's distinct dates, the earlier first."""
+    return (booking,) if value is None else tuple(sorted({booking, value}))
+
+
 @dataclass(frozen=True, slots=True)
 class Item:
     """A claim item (invoice, instalment, loan principal …)."""
@@ -61,10 +66,13 @@ class Delta:
 
 @dataclass(frozen=True, slots=True)
 class CashEvent:
-    """A payment, a direct payment (made to the client) or a netting on the file, at its booking
-    date (design §8.6). A netting keeps its given lines (OQ-68); a payment's lines are the
-    waterfall's. `allocated_minor` is the live allocated amount A of a payment being restated (None:
-    a new one)."""
+    """A payment, a direct payment (made to the client) or a netting on the file, at its day (design
+    §8.6): a bank payment's is its booking date, or in the earlier-date reading the earlier of its
+    booking and value dates (M3b-1 follow-up, brief B4; review rounds 5 and 6:
+    `value_dates.choose` uses that reading only if it claims no more on the calculation date), a
+    direct payment's its date on the client's statement, a netting's its own. A netting keeps its
+    given lines (OQ-68); a payment's lines are the waterfall's. `allocated_minor` is the live
+    allocated amount A of a payment being restated (None: a new one)."""
 
     id: str
     date: date
@@ -76,6 +84,16 @@ class CashEvent:
     lines: tuple[tuple[str, str, int], ...] = ()
     policy: Mapping[str, Any] | None = None  # the policy stored with a restated allocation
     allocated_minor: int | None = None
+    # a bank payment's own two dates, whatever day its allocation is counted from (`date`)
+    booking: Day | None = None
+    value: Day | None = None
+
+    def days(self) -> tuple[Day, ...]:
+        """Its own distinct dates, the earlier first (M3b-4 review round 10): a bank payment's
+        booking and value dates, whatever day the ledger dates its allocation on (`date`: our
+        servicing start for one booked before it, a bank return's day for one allocated again after
+        it); any other's its date. The card names it by the first."""
+        return (self.date,) if self.booking is None else _days(self.booking, self.value)
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,18 +119,29 @@ class Hold:
         return self.placed_on <= day and (self.lifted_on is None or self.lifted_on > day)
 
 
+#: A claim policy's scopes, broadest first (design §5.2: the most specific scope wins; an item's
+#: scope blocks the file in the loader, `claim_policy_item_scope`)
+CLAIM_POLICY_SCOPES = ("mandate", "portfolio", "account")
+
+
 @dataclass(frozen=True, slots=True)
 class ClaimPolicy:
     """A claim-policy version (design §5.2): the components the mandate claims from `effective_from`
-    (prospective); a waiver from origin removes components from every earlier version. Of two
-    versions from one day, the higher `version` (public.claim_policy.version) is in force; two with
-    the same day and version are an input error (their order would decide)."""
+    (prospective); a waiver from origin is no version of its own: it removes components, and the
+    days before our start, from every earlier version of its scope and from a broader scope's
+    (rules.waived_by, rules.claims; M3b-2 review round 8). Of two versions from one day, the higher
+    `version` (public.claim_policy.version) is in force; two with the same day and version (waivers
+    from origin apart: they are never in force), or two rows of one scope with one version, are an
+    input error (their order would decide). `scope` is the level the row was recorded at
+    (`engine_db._policies`; version numbers are per scope, claim_policy_version_uq); a golden
+    case's versions are all the file's own."""
 
     effective_from: date
     claimed: frozenset[str]
     pre_cutoff: str = "from_servicing_start"  # or from_legal_start
     waiver_scope: str | None = None  # None | from_date | from_origin
     version: int = 1
+    scope: str = "account"  # account | portfolio | mandate (CLAIM_POLICY_SCOPES)
 
 
 @dataclass(frozen=True, slots=True)
@@ -176,16 +205,41 @@ class Facts:
 DEBTOR_EVENTS = frozenset({"collective_proceeding_opened", "surendettement_admissible"})
 
 
+def payment_day(booking: date, value: date | None) -> date:
+    """A bank payment's day in the earlier-date reading: the EARLIER of its booking and value dates
+    (M3b-1 follow-up, brief B4; founder question 25, default corrected 2026-12-04; OQ-62 open for
+    counsel) — as `private.encaissement_date` and `remittance.deadline.encaissement_date` date an
+    encaissement (founder #2, OQ-36). Question 25's premise, that it claims less, is checked on the
+    calculation date, not assumed (`value_dates.choose`, review rounds 5 and 6). C. com. L441-9 I:
+    « Le règlement est réputé réalisé à la date à laquelle les fonds sont mis, par le client, à la
+    disposition du bénéficiaire ou de son subrogé. » No text says which of the two dates that is on
+    our dedicated account."""
+    return booking if value is None or value >= booking else value
+
+
 def check(facts: Facts) -> None:
     """Refuse inputs whose order would decide the result (design §8.1: « their order never
-    matters »): two claim-policy versions of one day and number, two owner periods from one day.
-    Refuse a debtor's event tagged to one claim (`DEBTOR_EVENTS`): it would stop that claim only."""
+    matters »): two claim-policy versions of one day and number (a waiver from origin is none: the
+    file's and its portfolio's may share both), two rows of one scope and number (a waiver from
+    origin reaches the lower numbers of its scope: M3b-2 review round 7), a scope the engine does
+    not know, two owner periods from one day. Refuse a debtor's event tagged to one claim
+    (`DEBTOR_EVENTS`): it would stop that claim only."""
     tagged = sorted(e.id for e in facts.events if e.kind in DEBTOR_EVENTS and e.item_id is not None)
     if tagged:
         raise ValueError(f"a debtor's event tagged to one claim: {', '.join(tagged)}")
-    versions = [(p.effective_from, p.version) for p in facts.claim_policies]
+    versions = [
+        (p.effective_from, p.version)
+        for p in facts.claim_policies
+        if p.waiver_scope != "from_origin"
+    ]
     if len(set(versions)) != len(versions):
         raise ValueError("two claim-policy versions with the same effective_from and version")
+    unknown = sorted({p.scope for p in facts.claim_policies} - set(CLAIM_POLICY_SCOPES))
+    if unknown:
+        raise ValueError(f"a claim-policy scope the engine does not know: {', '.join(unknown)}")
+    numbers = [(p.scope, p.version) for p in facts.claim_policies]
+    if len(set(numbers)) != len(numbers):
+        raise ValueError("two claim-policy versions of one scope with the same version")
     starts = [o.start for o in facts.owners]
     if len(set(starts)) != len(starts):
         raise ValueError("two owner periods from the same day")

@@ -64,6 +64,7 @@ from test_advance_reads_integration import (
 from test_client_payment_reads_integration import WATCHED as CP_WATCHED
 from test_client_payment_reads_integration import (
     _as,
+    _as_worker,
     owing,  # noqa: F401 - the module's fixture, shared
 )
 from test_client_payment_reads_integration import _plant as _plant_payments
@@ -230,7 +231,7 @@ def test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation(  
             with conn.transaction(force_rollback=True):
                 if mode:
                     conn.execute(f"set local plan_cache_mode = {mode}")
-                conn.execute("set local role postgres")  # the nightly job's role
+                _as_worker(conn)  # the nightly job's role
                 conn.execute("select private.run_payment_checks(%s)", (org,))
             measured[name] = _delta(before, _rows(conn))
         before = _rows(conn)
@@ -251,7 +252,7 @@ def test_the_servicers_lines_are_read_by_their_kinds_whatever_the_correlation(  
         # the debit job's whole funds pass (the worker's reads and the SQL): its reviews replaced by key
         before = _rows(conn)
         with conn.transaction(force_rollback=True):
-            conn.execute("set local role postgres")  # the worker's role (its temporary tables)
+            _as_worker(conn)  # the worker's role (its temporary tables)
             summary = _process_funds_lines(conn, org, None)
         measured["funds pass"] = _delta(before, _rows(conn))
     print(
@@ -488,7 +489,7 @@ def test_the_prepare_and_the_approval_read_every_table_by_key_whatever_the_stati
                     (str(uuid.uuid4()), a0["client"]))["run_id"]  # fmt: skip
         conn.execute("reset role")
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        conn.execute("set role postgres")  # the worker's role
+        _as_worker(conn)  # the worker's role
         reads.start()
         facts = load_facts(conn, str(draft), str(token))
         reads.stop("load_facts", 1)
@@ -508,7 +509,7 @@ def test_the_prepare_and_the_approval_read_every_table_by_key_whatever_the_stati
         conn.execute("reset role")
         assert [r["status"] for r in approved["results"]] == ["queued"], approved
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        conn.execute("set role postgres")
+        _as_worker(conn)
         reads.start()
         one(conn, "select private.approve_remittance_run(%s, %s)", (str(draft), str(token)))
         conn.execute("set constraints all immediate")
@@ -1712,7 +1713,7 @@ def test_the_servicers_top_up_reads_are_keyed_per_call_without_statistics(  # no
             before = _file_rows(conn)
             with conn.transaction(force_rollback=True):
                 if who is None:
-                    conn.execute("set local role postgres")  # the jobs' role
+                    _as_worker(conn)  # the jobs' role
                 else:
                     _as(conn, who)
                 value = one(conn, sql, params)

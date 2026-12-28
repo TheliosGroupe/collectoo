@@ -36,6 +36,7 @@ import {
   returnedNote,
 } from "@/lib/payments/debits";
 import { METHOD_LABEL, RULE_LABEL, formatRf, reviewReason } from "@/lib/payments/matching";
+import { awaitsAllocation, awaitsMatching } from "@/lib/payments/pending";
 import { RECEIPT_KIND, type ReceiptVersion, receiptPending, receiptVersions, shortHash } from "@/lib/payments/receipts";
 import { parseAdvanceIds, parseAllocationRemitted, reverseNotice, reverseRemittedEffect } from "@/lib/payments/remitted";
 import { money } from "@/lib/payments/statements";
@@ -126,8 +127,10 @@ export default async function PaymentPage({
   const figures = positionFigures(d.position);
   const forwarded = BigInt(figures.forwarded) > BigInt(0);
   const status = paymentStatus(p.status, { forwarded });
-  const reason = p.review_reason ? reviewReason(p.review_reason) : null;
-  const waiting = (p.status === "matched" || p.status === "partially_allocated") && p.review_reason === null;
+  // M3b-1 follow-up: opened between the import and the matching, the page says so and follows the worker
+  const matching = awaitsMatching(p);
+  const reason = p.review_reason || matching ? reviewReason(p.review_reason) : null;
+  const waiting = awaitsAllocation(p);
   const rows = allocationRows(d.entries);
   const live = liveAllocations(d.entries);
   const actions = paymentActions(d);
@@ -169,7 +172,7 @@ export default async function PaymentPage({
 
   return (
     <WidePage title={`Paiement de ${money(p.amount_minor, cur)}`} back={back}>
-      <AutoRefresh active={waiting || receiptWaiting} abandonable={false} everyMs={2000} maxMs={5 * 60_000} />
+      <AutoRefresh active={matching || waiting || receiptWaiting} abandonable={false} everyMs={2000} maxMs={5 * 60_000} />
       {reversedNotice !== null ? (
         <p role="status" className="text-sm font-medium" data-testid="reverse-notice">
           {reversedNotice}

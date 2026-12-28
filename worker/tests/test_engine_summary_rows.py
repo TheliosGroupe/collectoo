@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from collectoo_worker import engine_db, golden
+from collectoo_worker.engine.replay import Note
 from collectoo_worker.jobs import engine as engine_job
 
 B2B = Path(__file__).parent / "golden" / "b2b_invoice"
@@ -124,3 +125,33 @@ def test_hors_calcul_keeps_its_first_day_and_no_figure() -> None:
         case.result.frozen_from.isoformat(),
     )
     assert "total_minor" not in row and row["reasons"][0]["reason"] == "judgment"
+
+
+def test_the_value_date_notes_follow_the_replay_s() -> None:
+    """M3b-1 follow-up (brief B4; founder question 25; OQ-62; review rounds 5 and 6): the job's
+    replay (`jobs.engine._replay`, `value_dates.choose`) puts the value-date note after the
+    replay's own — here the booking dates used, the earlier date claiming more on the calculation
+    date 2026-12-31 — and the row carries every note in that order; a blocked file shows none."""
+    case = golden.run_case(B2B / "cash-counted-first-returned-after-booking.yaml")
+    loaded = replace(_loaded(case), earlier=case.case.earlier, moved=case.case.moved)
+    result = engine_job._replay(loaded, golden.book_for(case.case), case.case.as_of)
+    version = str(loaded.packs[0].version_id)
+    states = {version: ("to_validate", date(2019, 4, 26), 1)}
+    row = engine_job.summary_row(loaded, result, as_of=case.case.as_of, stamp=1, states=states)
+    assert [n["code"] for n in row["notes"]] == [n.code for n in result.notes]
+    assert row["notes"][-1] == {
+        "code": "payment_booking_date",
+        "date": "2026-12-31",
+        "detail": "1:5052824:5052625:EUR:0",
+    }
+    assert result.notes[-1] == Note(
+        "payment_booking_date", None, None, date(2026, 12, 31), "1:5052824:5052625:EUR:0"
+    )
+    assert row["total_minor"] == 5_052_625
+    blocked = replace(loaded, blocked=(engine_db.Block("ledger_unsupported", "reversal x"),))
+    assert (
+        engine_job.summary_row(blocked, None, as_of=case.case.as_of, stamp=1, states=states)[
+            "notes"
+        ]
+        == []
+    )

@@ -1,0 +1,41 @@
+# M3b-1 follow-up verification (new:waiver-from-origin-misses-later-dated-versions and
+# new:waiver-from-origin-pre-cutoff-raises-days-before-start): before our start the version in force at it claims what the
+# waivers from origin reaching it leave of it, and nothing they removed. Versions 1 (from 2026-01-01) and 2 (from
+# 2026-02-01) claim the penalties and the €40 from their legal start; version 3, a waiver from origin dated 2026-01-01 as
+# public.set_claim_policy dates it, keeps the penalties (`from_legal_start` too) and waives the €40. The penalties run from
+# 2026-01-11, the day after the due date, before our start (2026-03-01), the €40 due that day is not claimed:
+#   2026-01-11 → 2026-07-01, 171 days: 1000000 × 786/10000 × 171/365 = 2 688 120/73 = 36 823,56… → 368,24;
+#   2026-07-01 → 2026-09-30, 91 days: 1000000 × 825/10000 × 91/365 = 1 501 500/73 = 20 568,49… → 205,68.
+#   Total 10 000,00 + 368,24 + 205,68 = 10 573,92 €. 76d82c6 left version 2, dated after the waiver, its €40: 10 613,92 €.
+#   TO VALIDATE; synthetic.
+schema: golden-case/1
+case: waiver-from-origin-removes-one-before-start
+status: TO_VALIDATE
+source: "docs/design/m3-calculation.md §5.2, §8.5; rules.claims; public.set_claim_policy; M3b-1 follow-up verification (new:waiver-from-origin-misses-later-dated-versions, new:waiver-from-origin-pre-cutoff-raises-days-before-start); synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-09-30
+inputs:
+  account: {id: M-WO-4, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-03-01}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-WO, kind: invoice, issue_date: 2026-01-05, due_date: 2026-01-10}
+  openings:
+    - {item: F-WO, component: principal, date: 2026-03-01, amount: "10000.00"}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-01-01, claimed: [late_penalty, b2b_flat_indemnity], pre_cutoff: from_legal_start}
+    - {from: 2026-02-01, claimed: [late_penalty, b2b_flat_indemnity], pre_cutoff: from_legal_start, version: 2}
+    - {from: 2026-01-01, claimed: [late_penalty], waiver: from_origin, pre_cutoff: from_legal_start, version: 3}
+expected:
+  lines:
+    - {item: F-WO, component: late_penalty, from: 2026-01-11, to: 2026-07-01, days: 171, base: "10000.00", rate: "7.86", amount: "368.24"}
+    - {item: F-WO, component: late_penalty, from: 2026-07-01, to: 2026-09-30, days: 91, base: "10000.00", rate: "8.25", amount: "205.68"}
+  charges: []
+  totals: {principal: "10000.00", interest: "573.92", indemnity: "0.00", total: "10573.92"}
+  statuses: []
+  notes:
+    - {code: before_cutoff, item: F-WO, component: b2b_flat_indemnity, date: 2026-01-11}
+  limitation:
+    - {item: F-WO, kind: prescription, ref: l110_4, from: 2026-01-10, date: 2031-01-10, uninterrupted: 2031-01-10}
+    - {item: F-WO, kind: prescription, ref: cpce_l34_2, from: 2026-01-10, date: 2027-01-10, uninterrupted: 2027-01-10}

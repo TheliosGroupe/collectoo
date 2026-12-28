@@ -1,0 +1,6 @@
+{
+ "b2b_invoice.commercial_b2b": [
+  "b2b_flat_indemnity",
+  "late_penalty"
+ ]
+}

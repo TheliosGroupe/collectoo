@@ -286,7 +286,10 @@ test("an admin issues a manual credit note on an invoice and the client reads it
     await page.reload();
     await expect(clientLine).toBeVisible({ timeout: 5_000 });
   }).toPass({ timeout: 60_000 });
-  await expect(clientLine.getByTestId("debit-review")).toContainText("règlement d'une facture ou d'une avance du cabinet");
+  // (M3b-1 follow-up: the line is there once imported; the debit job then says what it may be, and the page follows)
+  await expect(clientLine.getByTestId("debit-review")).toContainText("règlement d'une facture ou d'une avance du cabinet", {
+    timeout: 60_000,
+  });
   await clientLine.getByTestId("client-payment-line-open").click();
   const lineSheet = page.getByTestId("client-payment-line-sheet");
   await expect(lineSheet).toContainText(tenant.clientName);

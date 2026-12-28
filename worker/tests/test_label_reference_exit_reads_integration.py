@@ -34,7 +34,7 @@ from integration_helpers import DB, one, storage
 from psycopg.types.json import Jsonb
 from remittance_helpers import paris_today
 from statement_helpers import drain, upload
-from test_client_payment_reads_integration import _as
+from test_client_payment_reads_integration import _as, _as_worker
 from test_label_reference_reads_integration import PLANTED, WATCHED, _plant
 from test_label_references_integration import DEBTOR
 from test_transfer_files_integration import _two_runs
@@ -223,7 +223,7 @@ def _exits(held: dict[str, Any], *, planted: bool) -> tuple[Reads, Reads]:
             before = _rows(conn)
             with conn.transaction():
                 if who is None:
-                    conn.execute("set local role postgres")
+                    _as_worker(conn)
                 else:
                     _as(conn, who)
                 value = one(conn, sql, params)

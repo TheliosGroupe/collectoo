@@ -4,8 +4,10 @@ import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { adminClient, createClientDocument, createMandate, createMember, createTenant, type Tenant } from "./support/admin";
+import { camt053, ibanFr } from "./support/camt";
 import { firstMissingSemester } from "./support/semesters";
 import { loginAsStaff } from "./support/session";
+import { expectOwnImport } from "./support/statements";
 import { reviewElementShot, reviewShot } from "./screenshot";
 
 /**
@@ -144,7 +146,8 @@ function tomorrow(): string {
   return addDays(parisToday(), 1);
 }
 
-/** A claim-policy version 2 from tomorrow that claims nothing (the command's prospective rule), through psql. */
+/** A claim-policy version 2 from tomorrow that claims nothing and a version 3 ten days later claiming the penalties again
+ * (the command's prospective rule), through psql. */
 function scheduleNoAccessories(tenant: Tenant, mandate: string) {
   for (const id of [mandate, tenant.portfolioId]) if (!UUID.test(id)) throw new Error(`not a uuid: ${id}`);
   execFileSync(
@@ -158,8 +161,12 @@ function scheduleNoAccessories(tenant: Tenant, mandate: string) {
       "-c",
       `insert into public.claim_policy (mandate_id, portfolio_id, version, effective_from, claimed_components, pre_cutoff,
          mandate_clause_ref, evidence_document_id, reason)
-       select mandate_id, portfolio_id, 2, '${tomorrow()}', '{}', 'from_servicing_start', 'art. 4.3', evidence_document_id,
-              'Plus d''accessoires (fixture E2E)'
+       select mandate_id, portfolio_id, 2, '${tomorrow()}'::date, '{}'::text[], 'from_servicing_start', 'art. 4.3',
+              evidence_document_id, 'Plus d''accessoires (fixture E2E)'
+       from public.claim_policy where mandate_id = '${mandate}' and version = 1
+       union all
+       select mandate_id, portfolio_id, 3, '${addDays(tomorrow(), 10)}'::date, array['late_penalty'], 'from_servicing_start',
+              'art. 4.4', evidence_document_id, 'Pénalités de nouveau (fixture E2E)'
        from public.claim_policy where mandate_id = '${mandate}' and version = 1`,
     ],
     { encoding: "utf-8" },
@@ -207,13 +214,25 @@ test("a B2B file's calculation, its facts and its conditions; a judgment changes
   const policy = page.getByTestId("calc-policy");
   await expect(policy).toContainText("Accessoires réclamés depuis le 01/01/2026 : pénalités de retard");
   await expect(policy).toContainText("(mandat, art. 4.2)");
+  // the days before our start (the batch's cut-off, 30/09/2026) said once, from the version in force at it, never on a
+  // version's own line
+  const beforeStart = page.getByTestId("calc-policy-before");
+  const fromLegalStart =
+    "Avant la date de reprise (30/09/2026) : pénalités de retard, indemnité forfaitaire pour frais de recouvrement, depuis leur point de départ légal (mandat, art. 4.2).";
+  await expect(beforeStart).toHaveText(fromLegalStart);
+  await expect(policy).not.toContainText("avant la reprise");
   await card.scrollIntoViewIfNeeded();
   await reviewShot(page, testInfo, "m3-file-calc");
-  // a new version from tomorrow claiming nothing: the card keeps today's, the new one shown apart, the €40 still counted
+  // a new version from tomorrow claiming nothing: the card keeps today's, the new one shown apart, the €40 still counted;
+  // every scheduled version listed in the order they take over (M3b-2 review round 8: the card showed the first only)
   scheduleNoAccessories(tenant, mandate);
   await page.reload();
   await expect(policy).toContainText("Accessoires réclamés depuis le 01/01/2026 : pénalités de retard");
-  await expect(page.getByTestId("calc-policy-next")).toContainText(`À partir du ${fr(tomorrow())} : aucun`);
+  const scheduled = page.getByTestId("calc-policy-next");
+  await expect(scheduled).toHaveCount(2);
+  await expect(scheduled.nth(0)).toHaveText(`À partir du ${fr(tomorrow())} : aucun (mandat, art. 4.3).`);
+  await expect(scheduled.nth(1)).toHaveText(`À partir du ${fr(addDays(tomorrow(), 10))} : pénalités de retard (mandat, art. 4.4).`);
+  await expect(beforeStart).toHaveText(fromLegalStart);
   await expect(card.getByTestId("calc-row-indemnity")).toContainText("40,00 €");
   await reviewElementShot(page.getByTestId("calc-terms"), testInfo, "m3-file-terms");
 
@@ -277,4 +296,92 @@ test("a collector reads the cards, with no form", async ({ page }) => {
   await expect(page.getByTestId("calc-facts")).toBeVisible();
   await expect(page.getByTestId("fact-form")).toHaveCount(0);
   await expect(page.getByText("Ajouter un fait")).toHaveCount(0);
+});
+
+/**
+ * M3b-1 follow-up (brief B4; founder question 25; OQ-62): a bank payment whose value date is earlier than its booking
+ * date counts from the value date — the earlier of the two — when, so read, the file claims no more on the calculation
+ * date than at its booking dates (review rounds 5 and 6, value_dates.choose: here one payment, read ten days earlier,
+ * bears ten days' penalties less; C. com. L441-9 I: « Le règlement est réputé réalisé à la date à laquelle les fonds
+ * sont mis, par le client, à la disposition du bénéficiaire ou de son subrogé. ») — and the card says so, à vérifier.
+ * Synthetic statement: 300,00 € booked 16/11/2026, valued 06/11/2026, paid to C2929 by its RF reference.
+ */
+test("a payment valued before its booking counts from its value date, the card says so to be checked", async ({ page }, testInfo) => {
+  test.setTimeout(300_000);
+  const tenant = await createTenant();
+  const mandate = await createMandate(tenant);
+  const bank = ibanFr(929292);
+  const { error } = await adminClient().from("bank_account").insert({
+    organization_id: tenant.servicerId,
+    iban: bank,
+    currency: "EUR",
+    label: "Fonds de tiers – Banque V",
+    feed: "camt053",
+    opened_on: "2026-01-01",
+  });
+  if (error) throw error;
+  await loginAsStaff(page, await createMember(tenant.servicerId, "admin"));
+  await boardAndConfirm(page);
+  // the client's CGV « 3 × le taux légal », so the card computes (as above)
+  await page.goto(`/backoffice/clients/${tenant.clientId}/reversement`);
+  const cgv = page.getByTestId("creditor-terms");
+  await cgv.getByText("Enregistrer la clause des CGV").click();
+  const cgvForm = cgv.getByTestId("creditor-terms-form");
+  await cgvForm.getByLabel("Multiple du taux légal (CGV)", { exact: true }).check();
+  await cgvForm.getByLabel(/^Multiple du taux d'intérêt légal/).fill("3");
+  await cgvForm.getByLabel("Pour les factures émises à partir du").fill("2025-01-01");
+  await cgvForm.getByRole("button", { name: "Enregistrer la clause" }).click();
+  await expect(cgv.getByTestId("creditor-terms-current")).toContainText("3 fois le taux d'intérêt légal");
+  // the penalties claimed from their legal start (as above): the payment's day changes what they come to
+  await claimFromLegalStart(tenant, mandate);
+  const admin = adminClient();
+  const { data: account, error: e2 } = await admin
+    .from("account")
+    .select("id")
+    .eq("portfolio_id", tenant.portfolioId)
+    .eq("external_ref", "C2929")
+    .single();
+  if (e2) throw e2;
+  const { data: ref, error: e3 } = await admin
+    .from("payment_reference")
+    .select("rf")
+    .eq("account_id", account.id)
+    .eq("status", "active")
+    .single();
+  if (e3) throw e3;
+
+  await page.goto("/backoffice/encaissements");
+  const form = page.getByTestId("statement-upload");
+  await form.getByLabel("Relevé CAMT.053 (XML)").setInputFiles({
+    name: "releve-date-de-valeur.xml",
+    mimeType: "application/xml",
+    buffer: Buffer.from(
+      camt053(bank, "2026-11-16", [
+        { ref: "VD-1", amountMinor: BigInt(30000), name: "DIALLO", iban: ibanFr(29), rf: ref.rf, valueDate: "2026-11-06" },
+      ]),
+      "utf-8",
+    ),
+  });
+  await form.getByRole("button", { name: "Importer le relevé" }).click();
+  await expectOwnImport(page);
+  await expect(page.getByTestId("match-counts")).toContainText("Rapprochés automatiquement 100 %", { timeout: 60_000 });
+  // the worker allocates the payment after matching it: the figures read below are those after the payment (a page
+  // opened between the two says « Recalcul en cours… » and follows: worker-steps.spec.ts)
+  await expect
+    .poll(async () => (await admin.from("payment").select("status").eq("account_id", account.id).single()).data?.status, {
+      timeout: 60_000,
+    })
+    .toBe("allocated");
+
+  await page.goto(`/backoffice/dossiers/${account.id}`);
+  const card = page.getByTestId("calc-card");
+  // computed (never « Bloqué » or « À compléter »), the payment counted from its value date
+  await expect(card.getByTestId("calc-status")).toHaveText(await expectedStatus(account.id), { timeout: 30_000 });
+  await expect(card.getByTestId("calc-notes")).toContainText(
+    "paiement comptabilisé le 16/11/2026, de date de valeur antérieure (06/11/2026) : retenu à sa date de valeur, à vérifier (question ouverte OQ-62).",
+    { timeout: 30_000 },
+  );
+  await expect(card.getByTestId("calc-row-principal")).toContainText("700,00 €");
+  await expect(card.getByTestId("calc-row-interest")).not.toContainText("–");
+  await reviewElementShot(card, testInfo, "m3-file-calc-value-date");
 });

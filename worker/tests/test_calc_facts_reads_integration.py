@@ -426,21 +426,29 @@ def test_reversal_rows_read_their_entries_by_key() -> None:
 
 
 def test_the_allocation_lines_check_reads_per_line() -> None:
+    """60 lines on a servicer of 600 files, the ledger's two tables analysed here: the reads do not depend on what
+    autovacuum last saw of them. It could have seen no row: with no page either, Postgres reads 60 files' few pages
+    whole, as it should (3,660 accounts and 7,200 postings for 60 lines); with the pages of rolled-back tests, it
+    expects one row by any index and goes through the whole primary key, at any size (36,000 and 72,000 at 600 files).
+    A ledger in use is neither."""
     with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
-        w = _world(conn, 60)
+        w = _world(conn, 600)
         _lines_for(conn, "late_penalty", 1000)
         conn.execute("select count(*) from private.ledger_post_set()")
         for table in ("public.claim_item", "public.claim_ownership_period"):
             conn.execute(f"alter table {table} alter column account_id set (n_distinct = 2)")
             conn.execute(f"analyze {table}")
+        conn.execute("analyze public.ledger_account")
+        conn.execute("analyze public.ledger_posting")
         conn.execute(
             """create temp table _cal_line on commit drop as
                select a.id::text as ref, row_number() over (order by a.id) as ord, a.id as account_id,
                       date '2026-10-05' as effective_date, 'EUR'::char(3) as currency,
                       md5('i' || a.id)::uuid as claim_item_id, 'late_penalty'::text as component, 500::bigint as amount_minor
-               from public.account a where a.portfolio_id = %s""",
+               from public.account a where a.portfolio_id = %s order by a.id limit 60""",
             (w["portfolio"],),
         )
+        assert one(conn, "select count(*) from pg_temp._cal_line") == 60
         reads = _measure(conn, "select private.check_allocation_lines()")
         print("\ncheck_allocation_lines:", reads)
         _bounded(reads, 60, 12)

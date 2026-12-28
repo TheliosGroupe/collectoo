@@ -159,6 +159,13 @@ test("a death with its notary: the payment after it held and forwarded, the nota
   const dayFr = day.split("-").reverse().join("/");
   const before: Credit[] = [{ ref: "EV-1", amountMinor: BigInt(50000), name: "DIALLO", iban: ibanFr(41), rf: await rfOf("C2929") }];
   await importStatement(page, "releve-avant-deces.xml", camt053(BANK_IBAN, day, before));
+  // (M3b-1 follow-up: matched and allocated by the worker before the death is recorded, or it would be held by it)
+  const earlier = await paymentOf("EV-1");
+  await expect
+    .poll(async () => (await adminClient().from("payment").select("status").eq("id", earlier).single()).data?.status, {
+      timeout: 60_000,
+    })
+    .toBe("allocated");
 
   // the client's death, with its evidence and the notary who acts for the estate
   const clientPage = `/backoffice/clients/${tenant.clientId}/reversement`;
@@ -195,7 +202,7 @@ test("a death with its notary: the payment after it held and forwarded, the nota
   await importStatement(page, "releve-apres-deces.xml", camt053(BANK_IBAN, day, after));
   const held = await paymentOf("EV-2");
   await page.goto(`/backoffice/encaissements/paiements/${held}`);
-  await expect(page.getByTestId("payment-reason")).toHaveText("Reçu après la fin du mandat", { timeout: 30_000 });
+  await expect(page.getByTestId("payment-reason")).toHaveText("Reçu après la fin du mandat", { timeout: 60_000 });
   await expect(page.getByText(/à reverser au client \(ou à son bénéficiaire\) ou à restituer au payeur/)).toBeVisible();
   await reviewShot(page, testInfo, "m2c7-paiement-apres-fin-mandat");
   await page.getByTestId("forward").getByRole("button", { name: "Reverser au client" }).click();

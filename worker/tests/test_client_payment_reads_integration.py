@@ -197,6 +197,13 @@ def _as(conn: psycopg.Connection[Any], user: str) -> None:
     conn.execute("set local statement_timeout = '8s'")
 
 
+def _as_worker(conn: psycopg.Connection[Any]) -> None:
+    """The next statements as the worker's role, without the API's time limit that `_as` leaves for
+    the rest of the transaction: the worker's jobs have none (these are counted, not timed)."""
+    conn.execute("set local role postgres")
+    conn.execute("set local statement_timeout to default")
+
+
 @pytest.fixture(scope="module")
 def owing() -> dict[str, Any]:
     """A client owing one invoice (36 000 TTC), the own account, the evidence, and a credit of the
@@ -225,7 +232,7 @@ def test_the_client_payment_reads_stay_keyed_whatever_the_statistics(owing: dict
         def call(name: str, documents: int, user: str | None, sql: str, *params: Any) -> Any:
             before = _rows(conn)
             if user is None:
-                conn.execute("set role postgres")
+                _as_worker(conn)
             else:
                 _as(conn, user)
             value = one(conn, sql, params)

@@ -1,0 +1,119 @@
+[
+ {"case": "legal-start", "seller_included": [], "counted": ["late_penalty", "b2b_flat_indemnity"], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "our-start", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_servicing_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-later-version-never-changes-them", "seller_included": [], "counted": ["late_penalty", "b2b_flat_indemnity"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-06-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 5"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-later-version-never-adds-them", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-06-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 5"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_servicing_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "the-day-of-our-start", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-05-04", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 5"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "no-version-at-our-start", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "nothing-claimed", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "claimed-ones-the-pack-does-not-compute", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest", "procedure_cost"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "one-the-pack-computes-of-two", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest", "late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "one-billed-by-the-seller", "seller_included": ["b2b_flat_indemnity"], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "all-billed-by-the-seller", "seller_included": ["late_penalty", "b2b_flat_indemnity"], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "the-files-own-version-only-later", "seller_included": [], "counted": ["late_penalty", "b2b_flat_indemnity"], "rows": [
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "the-files-own-version-at-our-start", "seller_included": [], "counted": ["b2b_flat_indemnity"], "rows": [
+  {"scope": "account", "version": 1, "effective_from": "2026-05-01", "claimed_components": ["b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-on-the-file-removes-one", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "account", "version": 2, "effective_from": "2026-06-01", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-on-the-file-removes-all", "seller_included": [], "counted": [], "rows": [
+  {"scope": "account", "version": 2, "effective_from": "2026-06-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-from-the-day-of-our-start", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-05-04", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-05-04", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-dated-as-the-command", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-04-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 5"},
+  {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-that-removes-nothing", "seller_included": [], "counted": [], "rows": [
+  {"scope": "account", "version": 2, "effective_from": "2026-06-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-never-adds-them", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_servicing_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-removes-the-days", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-04-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 5"},
+  {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_servicing_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-leaves-one-the-pack-does-not-compute", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["legal_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest", "late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-leaves-one-billed-by-the-seller", "seller_included": ["b2b_flat_indemnity"], "counted": [], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-removes-one-the-pack-does-not-compute", "seller_included": [], "counted": ["late_penalty", "b2b_flat_indemnity"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest", "late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "two-versions-from-one-day", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 5"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "one-billed-the-pack-does-not-compute", "seller_included": ["legal_interest"], "counted": ["late_penalty", "b2b_flat_indemnity"], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["legal_interest", "late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-waiver-from-a-date-removes-none", "seller_included": [], "counted": ["late_penalty", "b2b_flat_indemnity"], "rows": [
+  {"scope": "mandate", "version": 2, "effective_from": "2026-06-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": "from_date", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "waivers-of-the-mandate-and-of-the-portfolio-remove-the-days", "seller_included": [], "counted": [], "rows": [
+  {"scope": "portfolio", "version": 2, "effective_from": "2026-07-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_servicing_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "portfolio", "version": 1, "effective_from": "2026-07-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 6"},
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 7"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_servicing_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "two-waivers-remove-one", "seller_included": [], "counted": ["late_penalty"], "rows": [
+  {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "two-waivers-remove-all", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": [], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["late_penalty"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["late_penalty", "b2b_flat_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]}
+]
