@@ -4,8 +4,9 @@ buffers, no timing), and what each plan node handled. Deterministic — rows and
 cache. Needs `make up` (the local stack's superuser: auto_explain's settings are its own)."""
 
 import json
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any
 
 import psycopg
@@ -44,6 +45,8 @@ def explained(
         "set auto_explain.log_buffers = on",
         "set auto_explain.log_format = 'json'",
         "set auto_explain.log_nested_statements = on",
+        # to this session only: in the server's log too, one reads test fills the disk (gigabytes)
+        "set log_min_messages = fatal",
         "set client_min_messages = log",
     ):
         conn.execute(setting)
@@ -56,6 +59,7 @@ def explained(
             if failed
             else (  # (a failed transaction: rolled back by the caller)
                 "set client_min_messages = notice",
+                "reset log_min_messages",
                 "reset auto_explain.log_min_duration",
                 "reset auto_explain.log_analyze",
                 "reset auto_explain.log_nested_statements",
@@ -78,8 +82,59 @@ def work(node: dict[str, Any]) -> int:
     return n + sum(work(c) for c in node.get("Plans", []))
 
 
-# The nodes that read a stored table; a bitmap's reads are its index scans' (the entries returned)
+# The nodes that read a stored table by themselves; a bitmap's reads are its index scans' (the
+# entries returned), its heap scan's the rows those led to
 SCANS = ("Seq Scan", "Index Scan", "Index Only Scan", "Bitmap Index Scan", "Tid Scan")
+BITMAP = ("Bitmap Index Scan", "BitmapAnd", "BitmapOr")
+
+
+@dataclass(frozen=True)
+class Scan:
+    """What one node of an executed plan read of a stored table."""
+
+    kind: str  # its node type
+    table: str  # its name, no schema (a plan gives none)
+    index: str | None  # the index it went through; None: the table itself, or a bitmap's heap scan
+    loops: int  # the times it ran
+    entries: int  # what it returned and its filter or recheck threw away (0: a bitmap's heap scan)
+    rows: int  # of them, the rows the table's heap gave
+    pages: int  # the pages it hit or read, its index's included
+
+
+def scans_of(plan: dict[str, Any]) -> Iterator[Scan]:
+    """The scans of stored tables in one logged plan, those that never ran included (0 loops)."""
+
+    def blocks(node: dict[str, Any]) -> int:
+        return int(node.get("Shared Hit Blocks", 0)) + int(node.get("Shared Read Blocks", 0))
+
+    def visit(node: dict[str, Any], heap: str) -> Iterator[Scan]:
+        kind, children = str(node.get("Node Type")), node.get("Plans", [])
+        if kind == "Bitmap Heap Scan":
+            heap = str(node.get("Relation Name"))
+        if kind in SCANS or kind == "Bitmap Heap Scan":
+            n = work({k: v for k, v in node.items() if k != "Plans"})
+            # a node's buffers include its children's: taken off, but for the bitmap a heap scan
+            # reads by; the bitmap's index scans then count none
+            pages = blocks(node) - sum(
+                blocks(c) for c in children if c.get("Node Type") not in BITMAP
+            )
+            yield Scan(
+                kind=kind,
+                table=heap if kind.startswith("Bitmap") else str(node.get("Relation Name", "")),
+                index=node.get("Index Name"),
+                loops=int(node.get("Actual Loops", 0)),
+                entries=0 if kind == "Bitmap Heap Scan" else n,
+                rows={
+                    "Bitmap Index Scan": 0,
+                    # (the heap is also visited for entries whose row the scan does not see)
+                    "Index Only Scan": min(int(node.get("Heap Fetches", 0)), n),
+                }.get(kind, n),
+                pages=0 if kind == "Bitmap Index Scan" else max(pages, 0),
+            )
+        for child in children:
+            yield from visit(child, heap)
+
+    yield from visit(plan["Plan"], "")
 
 
 def rows_read(plans: list[dict[str, Any]], tables: Iterable[str]) -> dict[str, int]:
@@ -92,21 +147,71 @@ def rows_read(plans: list[dict[str, Any]], tables: Iterable[str]) -> dict[str, i
     (rolled-back tests'), each time a statement is planned."""
     names = {t.rsplit(".", 1)[-1] for t in tables}
     read: dict[str, int] = {}
-
-    def visit(node: dict[str, Any], heap: str) -> None:
-        kind = str(node.get("Node Type"))
-        relation = str(node.get("Relation Name", ""))
-        heap = relation if kind == "Bitmap Heap Scan" else heap
-        name = heap if kind == "Bitmap Index Scan" else relation
-        if kind in SCANS and name in names:
-            alone = {k: v for k, v in node.items() if k != "Plans"}
-            read[name] = read.get(name, 0) + work(alone)
-        for child in node.get("Plans", []):
-            visit(child, heap)
-
     for plan in plans:
-        visit(plan["Plan"], "")
+        for scan in scans_of(plan):
+            if scan.table in names:
+                read[scan.table] = read.get(scan.table, 0) + scan.entries
     return read
+
+
+class Reads(dict[str, int]):
+    """What `counted` counted: the rows read of each table, and `pages`, the pages read of it and of
+    its indexes (an index read whole for a row or two shows by them only)."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.pages: dict[str, int] = {}
+
+
+@contextmanager
+def as_role(conn: psycopg.Connection[Any], role: str | None) -> Iterator[None]:
+    """The statements run as `role` meanwhile (none: as the connection's own)."""
+    if role is not None:
+        conn.execute(f"set role {role}")
+    yield
+    if role is not None:
+        conn.execute("reset role")
+
+
+class Folded(list[dict[str, Any]]):
+    """A list for `explained` that hands each plan's scans to `scanned` as it is logged and keeps no
+    plan: a job logs one per statement it runs, nested ones included (tens of thousands)."""
+
+    def __init__(self, scanned: Callable[[Scan], None]) -> None:
+        super().__init__()
+        self.scanned = scanned
+        self.logged = 0
+
+    def append(self, plan: dict[str, Any]) -> None:
+        self.logged += 1
+        for scan in scans_of(plan):
+            self.scanned(scan)
+
+
+@contextmanager
+def counted(
+    conn: psycopg.Connection[Any], tables: Iterable[str], role: str | None = None
+) -> Iterator[Reads]:
+    """The rows (as rows_read) and the pages the plans executed meanwhile read of each of `tables`,
+    known at the end; a table is named as given, « public. » dropped, and left out when nothing was
+    read of it. `conn` as in `explained`; its statements run as `role` meanwhile, if given. Fails if
+    no plan was logged: every bound would hold."""
+    shown = {t.rsplit(".", 1)[-1]: t.removeprefix("public.") for t in tables}
+    reads = Reads()
+
+    def add(scan: Scan) -> None:
+        name = shown.get(scan.table)
+        if name is None:
+            return
+        if scan.entries:
+            reads[name] = reads.get(name, 0) + scan.entries
+        if scan.pages:
+            reads.pages[name] = reads.pages.get(name, 0) + scan.pages
+
+    plans = Folded(add)
+    with explained(conn, into=plans), as_role(conn, role):
+        yield reads
+    assert plans.logged, "auto_explain logged nothing"
 
 
 def temp_blocks(node: dict[str, Any]) -> int:

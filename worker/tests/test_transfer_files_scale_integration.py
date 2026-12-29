@@ -31,10 +31,10 @@ from explain_helpers import work
 from integration_helpers import DB, one, storage
 from psycopg.conninfo import make_conninfo
 from psycopg.types.json import Jsonb
+from reads_helpers import timed_then_read
 from reconciliation_helpers import pay
 from remittance_helpers import drain, recent_business_day, staff
-from statement_helpers import bank_tenant
-from statement_helpers import drain as drain_payments
+from statement_helpers import bank_tenant, drain_counted
 from stats_helpers import forget_statistics
 
 from collectoo_worker.remittance import pain001
@@ -49,24 +49,6 @@ def _credits(n: int) -> list[Credit]:
         Credit(1000 + k, f"PAYEUR {k}", None, (f"VIREMENT {k}",), None, None, "no_match", "none")
         for k in range(n)
     ]
-
-
-_FETCHED = (
-    "select coalesce(sum(idx_tup_fetch + seq_tup_read), 0) from pg_stat_xact_user_tables"
-    " where relid = 'public.bank_transaction'::regclass"
-)
-
-
-def _transfer_reads() -> int:
-    """Rows of bank_transfer read since the statistics were last reset, by every backend (the
-    job's own connections included): the M2b and funds passes read each transfer by key."""
-    with psycopg.connect(DB) as conn:
-        conn.execute("select pg_stat_force_next_flush()")
-        row = conn.execute(
-            "select coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) from pg_stat_user_tables"
-            " where relid = 'public.bank_transfer'::regclass"
-        ).fetchone()
-    return int(row[0]) if row else 0
 
 
 # The nightly checks' reads, by table (review round 2, P3): the rows of the servicer's own each
@@ -119,30 +101,27 @@ SEQ_PER_OWN_ROW = 2
 
 
 def checks_with_reads(tenant: dict[str, Any]) -> tuple[dict[str, Any], float, dict[str, Any]]:
-    """The nightly checks of the servicer (the job's SQL), timed, and the rows their transaction
-    read from each table: (by index, by sequential scans) — deterministic, whatever the cache.
-    Prints where the time went (the functions' own time, track_functions)."""
+    """The nightly checks of the servicer (the job's SQL), timed, and the rows their plans read
+    from each table: (by index, by sequential scans) — deterministic, whatever the cache. Prints
+    where the time went (the functions' own time, track_functions)."""
+    spent: list[list[Any]] = []
     with psycopg.connect(ADMIN) as conn, conn.transaction():
-        conn.execute("set local track_functions = 'all'")
-        started = time.monotonic()
-        row = conn.execute(
-            "select private.run_payment_checks(%s)", (tenant["servicer"],)
-        ).fetchone()
-        elapsed = time.monotonic() - started
-        rows = conn.execute(
-            """select schemaname || '.' || relname, coalesce(idx_tup_fetch, 0),
-                      coalesce(seq_tup_read, 0)
-               from pg_stat_xact_user_tables
-               where coalesce(idx_tup_fetch, 0) + coalesce(seq_tup_read, 0) > 0"""
-        ).fetchall()
-        spent = conn.execute(
-            """select funcname, round(self_time::numeric), calls from pg_stat_xact_user_functions
-               order by self_time desc limit 5"""
-        ).fetchall()
-    print(f"\nnightly checks {elapsed:.2f}s, the functions' own ms (calls): {spent}")
-    assert row is not None
-    reads = {str(r[0]): (int(r[1]), int(r[2])) for r in rows}  # (schema-qualified: private's too)
-    return dict(row[0]), elapsed, reads
+
+        def checks() -> Any:
+            conn.execute("set local track_functions = 'all'")
+            run = one(conn, "select private.run_payment_checks(%s)", (tenant["servicer"],))
+            spent.append(
+                conn.execute(
+                    """select funcname, round(self_time::numeric), calls
+                       from pg_stat_xact_user_functions order by self_time desc limit 5"""
+                ).fetchall()
+            )
+            return run
+
+        run, elapsed, tables = timed_then_read(conn, checks)
+    print(f"\nnightly checks {elapsed:.2f}s, the functions' own ms (calls): {spent[0]}")
+    reads = {t: (r.rows - r.seq_rows, r.seq_rows) for t, r in tables.items() if r.rows}
+    return dict(run), elapsed, reads
 
 
 # The local stack's superuser (as stats_helpers): auto_explain's ANALYZE settings are its own.
@@ -237,13 +216,15 @@ def assert_checks_keyed(org: str, reads: dict[str, Any]) -> None:
 
 
 def _cash(tenant: dict[str, Any]) -> tuple[dict[str, Any], float, int]:
-    """The cash check, its time, and the bank lines it read (this transaction's counters)."""
-    started = time.monotonic()
-    with psycopg.connect(DB) as conn:
-        before = one(conn, _FETCHED)
-        cash = one(conn, "select private.transfer_cash_position(%s)", (tenant["bank"],))
-        read = one(conn, _FETCHED) - before
-    return dict(cash), time.monotonic() - started, int(read)
+    """The cash check, its time, and the bank lines its plans read."""
+    with psycopg.connect(ADMIN) as conn:
+        cash, elapsed, reads = timed_then_read(
+            conn,
+            lambda: one(conn, "select private.transfer_cash_position(%s)", (tenant["bank"],)),
+            "postgres",
+        )
+        conn.rollback()
+    return dict(cash), elapsed, reads["public.bank_transaction"].rows
 
 
 def test_a_file_of_5000_transfers(  # noqa: PLR0915 - one scenario, its timings printed together
@@ -384,11 +365,10 @@ def test_a_file_of_5000_transfers(  # noqa: PLR0915 - one scenario, its timings 
             "select pgmq.send('payments', %s)",
             (Jsonb({"type": "process_debits", "organization_id": str(tenant["servicer"])}),),
         )
-    transfers_before = _transfer_reads()
-    booking = time.monotonic()
-    drain_payments(storage())
-    book_s = time.monotonic() - booking
-    transfer_reads = _transfer_reads() - transfers_before
+    book_s, jobs = drain_counted(storage())
+    transfer_reads = sum(
+        j["public.bank_transfer"].rows for j in jobs if "public.bank_transfer" in j
+    )
     with psycopg.connect(DB) as conn:
         executed = one(
             conn,

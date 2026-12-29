@@ -61,7 +61,7 @@ import pytest
 from allocation_helpers import File, Item, create_file, credit, statement
 from explain_helpers import ADMIN
 from integration_helpers import DB, one, storage
-from reads_helpers import TableReads, reads_since, table_reads
+from reads_helpers import TableReads, table_reads
 from remittance_helpers import (
     add_admin,
     approve,
@@ -104,14 +104,11 @@ SET_OFF_READS: dict[str, tuple[float, float]] = {
 BORN = date(2026, 6, 1)  # the first planted advance's birth (its entry's effective date)
 
 
-def _rows(
-    conn: psycopg.Connection[Any], before: dict[str, TableReads], tables: tuple[str, ...]
-) -> dict[str, int]:
-    """This transaction's reads of each table since `before` (reads_helpers.table_reads earlier in it): its heap rows
-    or its indexes' entries, the larger (CI round 3 of PR #53: its sequential reads and its indexes' entries until
-    then, at most as many)."""
-    reads = reads_since(conn, before)
-    return {t: reads[t].read if t in reads else 0 for t in tables}
+def _rows(reads: dict[str, TableReads], tables: tuple[str, ...]) -> dict[str, int]:
+    """The reads of each table (reads_helpers.table_reads): its heap rows or its indexes' entries, the larger (CI
+    round 3 of PR #53: its sequential reads and its indexes' entries until then, at most as many); a tiny table's
+    scans (TableReads.tiny: read whole for the few rows earlier files left in it)."""
+    return {t: (r.scans if r.tiny else r.read) if (r := reads.get(t)) else 0 for t in tables}
 
 
 def _as(conn: psycopg.Connection[Any], user: str) -> None:
@@ -189,23 +186,23 @@ def test_a_credit_notes_check_reads_its_own_allocations_by_key_whatever_the_stat
             _analysed_while_empty(conn, COMMISSION)
         if plans == "generic":
             conn.execute("set local plan_cache_mode = force_generic_plan")
-        before = table_reads(conn)
-        _as(conn, tenant["admin"])
-        out = one(
-            conn,
-            "select public.issue_credit_note(%s, %s, %s, %s, %s, %s, %s)",
-            (
-                str(uuid.uuid4()),
-                invoiced["invoice"],
-                f"{half // 100},{half % 100:02d}",
-                "terms_error",
-                "taux négocié non saisi (test de lecture)",
-                str(invoiced["ht"]),
-                None,
-            ),
-        )
-        conn.execute("reset role")
-        reads = _rows(conn, before, COMMISSION)
+        with table_reads(conn) as every:
+            _as(conn, tenant["admin"])
+            out = one(
+                conn,
+                "select public.issue_credit_note(%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()),
+                    invoiced["invoice"],
+                    f"{half // 100},{half % 100:02d}",
+                    "terms_error",
+                    "taux négocié non saisi (test de lecture)",
+                    str(invoiced["ht"]),
+                    None,
+                ),
+            )
+            conn.execute("reset role")
+        reads = _rows(every, COMMISSION)
         allocations = int(
             one(
                 conn,
@@ -302,24 +299,19 @@ def test_the_set_off_check_reads_the_clients_bars_once_whatever_its_advances(
             conn.execute("set local plan_cache_mode = force_generic_plan")
         conn.execute("set local track_functions = 'all'")
         before_calls = _calls(conn)
-        before = table_reads(conn)
-        conn.execute("set role postgres")  # the approval's job: the worker's role
-        changed = one(
-            conn,
-            "select private.run_set_off_changed(%s, %s, %s::jsonb, %s)",
-            (str(uuid.uuid4()), client, json.dumps(settles), paris_today()),
-        )
-        conn.execute("reset role")
-        calls = {f: n - before_calls.get(f, 0) for f, n in _calls(conn).items()}
-        every = reads_since(conn, before)
-        reads = {
-            t: every[t].read if t in every else 0
-            for t in (
-                "public.client_advance",
-                "public.commission_invoice",
-                "public.client_status_event",
+        with table_reads(conn) as every:
+            conn.execute("set role postgres")  # the approval's job: the worker's role
+            changed = one(
+                conn,
+                "select private.run_set_off_changed(%s, %s, %s::jsonb, %s)",
+                (str(uuid.uuid4()), client, json.dumps(settles), paris_today()),
             )
-        }
+            conn.execute("reset role")
+        calls = {f: n - before_calls.get(f, 0) for f, n in _calls(conn).items()}
+        reads = _rows(
+            every,
+            ("public.client_advance", "public.commission_invoice", "public.client_status_event"),
+        )
     client_calls = sum(calls.get(f, 0) for f in CLIENT_HELPERS)
     over = _set_off_over(every)
     print(

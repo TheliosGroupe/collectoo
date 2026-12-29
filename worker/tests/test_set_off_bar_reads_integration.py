@@ -31,7 +31,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import DB, one
 from remittance_helpers import (
     paid_file,
@@ -165,18 +165,6 @@ def _raw(conn: psycopg.Connection[Any], table: str, sql: str, params: tuple[Any,
     conn.execute("set local session_replication_role = origin")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 @pytest.fixture(scope="module")
 def barred() -> dict[str, Any]:
     """A client owing FC-1 (born d - 8); the netting clause on; a run prepared that sets FC-1 off;
@@ -216,15 +204,13 @@ def test_the_set_off_bar_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, user: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            if user is None:
-                _as_worker(conn)
-            else:
-                _as(conn, user)
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                if user is None:
+                    _as_worker(conn)
+                else:
+                    _as(conn, user)
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             return value
 
         refusal = """select private.remittance_approval_refusal(r, d, private.paris_today())
@@ -337,14 +323,10 @@ def test_the_set_off_bar_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0
         assert facts["opening_on"] == barred["opening"].isoformat(), facts
         # the prepare's held items (jobs/remittances.py HELD_TO_SQL, its third branch the withheld
         # settlements'): a server-side prepared statement, generic, on the planted queue
-        before = _rows(conn)
-        _as_worker(conn)
-        conn.execute(HELD_TO_SQL, (run,), prepare=True).fetchall()
-        conn.execute("reset role")
-        after = _rows(conn)
-        measured["HELD_TO_SQL (the prepare's held items)"] = {
-            k: after[k] - before[k] for k in after if after[k] - before[k]
-        }
+        with counted(conn, WATCHED) as measured["HELD_TO_SQL (the prepare's held items)"]:
+            _as_worker(conn)
+            conn.execute(HELD_TO_SQL, (run,), prepare=True).fetchall()
+            conn.execute("reset role")
         transfer = one(conn, "select transfer_id from public.remittance_run where id = %s", (run,))
         assert (
             call(
@@ -395,14 +377,10 @@ def test_the_set_off_bar_reads_stay_keyed_whatever_the_statistics(  # noqa: PLR0
             "update private.remittance_pending set draft_run_id = %s where ledger_entry_id = %s",
             (run, withheld),
         )
-        before = _rows(conn)
-        _as_worker(conn)
-        held = conn.execute(HELD_TO_SQL, (run,), prepare=True).fetchall()
-        conn.execute("reset role")
-        after = _rows(conn)
-        measured["HELD_TO_SQL (the withheld item reserved)"] = {
-            k: after[k] - before[k] for k in after if after[k] - before[k]
-        }
+        with counted(conn, WATCHED) as measured["HELD_TO_SQL (the withheld item reserved)"]:
+            _as_worker(conn)
+            held = conn.execute(HELD_TO_SQL, (run,), prepare=True).fetchall()
+            conn.execute("reset role")
         assert [str(r[0]) for r in held] == [str(withheld)], held
         _raw(
             conn,
@@ -490,18 +468,16 @@ def test_a_run_drafted_after_the_event_re_checks_its_plan_by_key(barred: dict[st
                                                       "net_text": str(head[1])}])))  # fmt: skip
         conn.execute("reset role")
         assert [x["status"] for x in queued["results"]] == ["queued"], queued
-        before = _rows(conn)
-        _as_worker(conn)
-        refusal = one(
-            conn,
-            """select private.remittance_approval_refusal(r, d, private.paris_today())
-               from public.remittance_run r join private.remittance_draft d on d.run_id = r.id
-               where r.id = %s""",
-            (run,),
-        )
-        conn.execute("reset role")
-        after = _rows(conn)
-        reads = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+        with counted(conn, WATCHED) as reads:
+            _as_worker(conn)
+            refusal = one(
+                conn,
+                """select private.remittance_approval_refusal(r, d, private.paris_today())
+                   from public.remittance_run r join private.remittance_draft d on d.run_id = r.id
+                   where r.id = %s""",
+                (run,),
+            )
+            conn.execute("reset role")
         drawn = one(
             conn, "select count(*) from private.remittance_draft_line where run_id = %s", (run,)
         )

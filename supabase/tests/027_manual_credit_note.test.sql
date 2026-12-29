@@ -21,6 +21,17 @@
 --     (security-concurrency#0); a draft the engine could not price for good (`commission_input_error`) is approvable,
 --     its commission pending (M2c-4's rule, review round 2: no `engine_error`).
 -- Design docs/design/m2c-remittances.md §4, §14.1, §16, §20 R2; ADR-0014 M2c-5b.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(78);
 

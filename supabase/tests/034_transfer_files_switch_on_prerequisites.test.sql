@@ -23,6 +23,17 @@
 -- scenarios may gain the debit bookings M2c-6b adds, never lose an assertion — and 033 turned into the switch-on test.
 -- M2c-6b-3a removed the todo() lines (every assertion kept, no booking added); the follow-ups are pgTAP 039's.
 -- 6b-3b's one-line migration switches the flag on.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(18);
 

@@ -19,7 +19,7 @@ read run as its caller runs it — the SQL helpers, the pages, the item's settle
 advance checks, « Passer en perte », transfer_line_check's advance_in_flight rule; the worker's
 prepare (its loader, as its role reads it), the draft written and its approval (the documents'
 re-check, the line insert guard) — and the rows it read from the planted tables
-(pg_stat_xact: sequential reads and index entries returned) a few per advance, never the planted
+(explain_helpers.counted: what the executed plans read) a few per advance, never the planted
 rows. Before the round, the loader's three 7b statements read every planted client_advance
 (twice) and unplanned_paid_item row: a hash of the table, a sequential scan."""
 
@@ -27,12 +27,14 @@ from __future__ import annotations
 
 import json
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import one
 from psycopg.types.json import Jsonb
 from test_debit_bookings_integration import _run_transfer
@@ -163,24 +165,6 @@ def _plant(conn: psycopg.Connection[Any]) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    """This transaction's rows of each watched table so far: sequential reads and the index
-    entries its indexes returned (an index-only or bitmap read of a whole index counts)."""
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
-def _delta(before: dict[str, int], after: dict[str, int]) -> dict[str, int]:
-    return {k: after[k] - before[k] for k in after if after[k] - before[k]}
-
-
 def _as(conn: psycopg.Connection[Any], user: str) -> None:
     """The rest of this transaction's statements as the API's session at aal2 (until a reset)."""
     claims = json.dumps({"sub": user, "role": "authenticated", "aal": "aal2"})
@@ -203,15 +187,14 @@ class _Reads:
         self.conn = conn
         self.rows: dict[str, dict[str, int]] = {}
         self.bounds: dict[str, int] = {}
-        self.before: dict[str, int] = {}
 
-    def start(self) -> None:
-        self.before = _rows(self.conn)
-
-    def stop(self, name: str, advances: int, only: tuple[str, ...] | None = None) -> None:
-        """The reads since start(), bounded at `advances` advances; with `only`, the tables
-        outside it printed apart (earlier slices' statements), not bounded."""
-        got = _delta(self.before, _rows(self.conn))
+    @contextmanager
+    def of(self, name: str, advances: int, only: tuple[str, ...] | None = None) -> Iterator[None]:
+        """The reads made meanwhile, bounded at `advances` advances (entered and left with the
+        connection's own role); with `only`, the tables outside it printed apart (earlier slices'
+        statements), not bounded."""
+        with counted(self.conn, WATCHED) as got:
+            yield
         self.rows[name] = {k: v for k, v in got.items() if only is None or k in only}
         self.bounds[name] = PER_ADVANCE * advances + SLACK
         if only is not None and any(k not in only for k in got):
@@ -222,14 +205,13 @@ class _Reads:
 
     def call(self, name: str, advances: int, user: str | None, sql: str, *params: Any) -> Any:
         """`sql`'s single value, as `user` (the API's session) or the worker's role, measured."""
-        self.start()
-        if user is None:
-            _as_worker(self.conn)
-        else:
-            _as(self.conn, user)
-        value = one(self.conn, sql, params)
-        self.conn.execute("reset role")
-        self.stop(name, advances)
+        with self.of(name, advances):
+            if user is None:
+                _as_worker(self.conn)
+            else:
+                _as(self.conn, user)
+            value = one(self.conn, sql, params)
+            self.conn.execute("reset role")
         return value
 
     def check(self) -> None:
@@ -456,21 +438,23 @@ def test_the_claw_back_s_prepare_and_approval_read_by_key_whatever_the_statistic
                     (str(uuid.uuid4()), a0["client"]))["run_id"]  # fmt: skip
         conn.execute("reset role")
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        _as_worker(conn)  # the worker's role
-        reads.start()
-        facts = load_facts(conn, str(draft), str(token))
-        reads.stop("load_facts", 1, SEVEN_B)
+        with reads.of("load_facts", 1, SEVEN_B):
+            _as_worker(conn)  # the worker's role
+            facts = load_facts(conn, str(draft), str(token))
+            conn.execute("reset role")
         assert facts is not None and [a.id for a in facts.open_advances] == [a0["advance"]]
-        reads.start()
-        assert [a.id for a in _open_advances(conn, a0["client"], "EUR")] == [a0["advance"]]
-        reads.stop("_open_advances", 1)
-        reads.start()  # (a booking of ours that paid nothing: none of the planted rows is its)
-        assert _unplanned_paid(conn, [str(uuid.uuid4()) for _ in range(8)]) == []
-        reads.stop("_unplanned_paid", 0)
-        reads.start()
-        assert write_draft(conn, str(draft), str(token), prepare_run(facts))
-        reads.stop("write_draft", 1, SEVEN_B)
-        conn.execute("reset role")
+        with reads.of("_open_advances", 1):
+            _as_worker(conn)
+            assert [a.id for a in _open_advances(conn, a0["client"], "EUR")] == [a0["advance"]]
+            conn.execute("reset role")
+        with reads.of("_unplanned_paid", 0):  # (a booking of ours that paid nothing: none is its)
+            _as_worker(conn)
+            assert _unplanned_paid(conn, [str(uuid.uuid4()) for _ in range(8)]) == []
+            conn.execute("reset role")
+        with reads.of("write_draft", 1, SEVEN_B):
+            _as_worker(conn)
+            assert write_draft(conn, str(draft), str(token), prepare_run(facts))
+            conn.execute("reset role")
         head = conn.execute(
             "select inputs_hash, net_minor from public.remittance_run where id = %s", (draft,)
         ).fetchone()
@@ -482,13 +466,12 @@ def test_the_claw_back_s_prepare_and_approval_read_by_key_whatever_the_statistic
         conn.execute("reset role")
         assert [r["status"] for r in approved["results"]] == ["queued"], approved
         token = one(conn, "select job_token from public.remittance_run where id = %s", (draft,))
-        _as_worker(conn)
-        reads.start()
-        one(conn, "select private.approve_remittance_run(%s, %s)", (str(draft), str(token)))
-        conn.execute("set constraints all immediate")
-        conn.execute("set constraints all deferred")
-        reads.stop("approve_remittance_run (the job)", 1, SEVEN_B)
-        conn.execute("reset role")
+        with reads.of("approve_remittance_run (the job)", 1, SEVEN_B):
+            _as_worker(conn)
+            one(conn, "select private.approve_remittance_run(%s, %s)", (str(draft), str(token)))
+            conn.execute("set constraints all immediate")
+            conn.execute("set constraints all deferred")
+            conn.execute("reset role")
         status = one(conn, "select status from public.remittance_run where id = %s", (draft,))
         assert status == "approved", status
     reads.check()
@@ -566,27 +549,25 @@ def test_an_unplanned_return_s_advance_rules_read_by_key_whatever_the_statistics
         reads = _Reads(conn)
         _plant(conn)
         conn.execute("set local plan_cache_mode = force_generic_plan")
-        reads.start()
-        _as(conn, ops)
-        opts = one(conn, "select public.transfer_line_options(%s)", (back,))
-        conn.execute("reset role")
-        reads.stop("transfer_line_options (an unplanned return)", 1, only)
+        with reads.of("transfer_line_options (an unplanned return)", 1, only):
+            _as(conn, ops)
+            opts = one(conn, "select public.transfer_line_options(%s)", (back,))
+            conn.execute("reset role")
         (ret,) = [p for p in opts["proposals"] if p["action"] == "returned"]
         assert [p["kind"] for p in ret["request"]] == ["unplanned_payout_returned"], ret
-        reads.start()
-        _as(conn, ops)
-        res = one(
-            conn,
-            "select public.book_transfer_line(%s, %s, %s, %s, %s)",
-            (
-                str(uuid.uuid4()),
-                back,
-                Jsonb(ret["request"]),
-                ret["preview"]["expected_text"],
-                REASON,
-            ),
-        )
-        conn.execute("reset role")
-        reads.stop("book_transfer_line (an unplanned return)", 1, only)
+        with reads.of("book_transfer_line (an unplanned return)", 1, only):
+            _as(conn, ops)
+            res = one(
+                conn,
+                "select public.book_transfer_line(%s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()),
+                    back,
+                    Jsonb(ret["request"]),
+                    ret["preview"]["expected_text"],
+                    REASON,
+                ),
+            )
+            conn.execute("reset role")
         assert [b["kind"] for b in res["bookings"]] == ["unplanned_payout_returned"], res
     reads.check()

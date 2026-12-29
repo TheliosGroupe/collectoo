@@ -31,6 +31,17 @@
 --   §3.3  the worked example's 12/11 return through the job's mode.
 -- The cancellation-after-download switch stays off: every switch-on case runs in its own rolled-back scenario
 -- (pg_temp.isolated_on); a guard at the end checks it is off.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(54);
 

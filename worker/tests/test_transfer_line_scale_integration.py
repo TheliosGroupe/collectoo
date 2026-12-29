@@ -6,8 +6,8 @@ one member (class B, the only subset over every member). As an aal2 API session 
 books it — each timed against the plan's budget (options < 2 s, command ≤ 4 s) and written up in
 docs/benchmarks/remittances.md. The same line one member longer than the cap is refused
 lot_too_large at once (before any subset is searched), with its member count and no member
-list. First, in a rolled-back transaction, the same booking read from pg_stat_xact_user_tables (CI
-scale fix): every table read once per member read by key, whatever the statistics.
+list. First, in a rolled-back transaction, the same booking's reads counted from its plans (CI scale
+fix): every table read once per member read by key, whatever the statistics.
 
 M2c-6b-2b deferred tests (ADR-0014 « M2c-6b-2b deferred tests »): the time the command holds the
 servicer's allocation lock (`payments:`) while it books the 500-member lot, watched in pg_locks
@@ -32,8 +32,10 @@ from typing import Any
 import psycopg
 import pytest
 from debit_helpers import api
+from explain_helpers import ADMIN
 from integration_helpers import DB, one
 from psycopg.types.json import Jsonb
+from reads_helpers import timed_then_read
 from remittance_helpers import remittance_tenant, run_row, staff
 from test_debit_bookings_integration import _downloaded
 from test_debit_bookings_scale_integration import _file_payouts, _statement
@@ -109,17 +111,6 @@ PER_MEMBER = (
 )
 
 
-def _reads(conn: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
-    """This transaction's reads so far (pg_stat_xact_user_tables): table -> (sequential scans,
-    rows read by them or fetched by index)."""
-    rows = conn.execute(
-        """select schemaname || '.' || relname, seq_scan,
-                  seq_tup_read + coalesce(idx_tup_fetch, 0)
-           from pg_stat_xact_user_tables where schemaname in ('public', 'private')"""
-    ).fetchall()
-    return {str(r[0]): (int(r[1]), int(r[2])) for r in rows}
-
-
 def test_the_command_reads_a_lot_by_key(lot: dict[str, Any]) -> None:
     """CI scale fix (ADR-0014 « M2c-6b-2b review fixes »): this file runs after the 50,000-line
     runs in the CI order, and two runs then hold almost every remittance line — the analysed
@@ -130,31 +121,39 @@ def test_the_command_reads_a_lot_by_key(lot: dict[str, Any]) -> None:
     the cap short of one member, then the options and the command as the API's session: every
     per-member table read by key (no sequential scan), the lot's runs' lines a few times each —
     what they read, not how long they take, whatever the statistics of the moment."""
-    with psycopg.connect(DB) as conn, conn.transaction(force_rollback=True):
+    times: list[tuple[float, float]] = []
+    with psycopg.connect(ADMIN) as conn, conn.transaction(force_rollback=True):
         line, left = _insert_short_line(conn, lot)
-        _as_ops(conn, lot["tenant"])
-        before = _reads(conn)
-        mark = time.monotonic()
-        opts = one(conn, "select public.transfer_line_options(%s)", (line,))
-        options_s = time.monotonic() - mark
-        assert (opts["class"], opts["member_count"], opts["refusal"]) == ("B", LOT, None), opts
-        (proposal,) = opts["proposals"]
-        mark = time.monotonic()
-        res = one(
-            conn,
-            "select public.book_transfer_line(%s, %s, %s, %s, %s)",
-            (
-                str(uuid.uuid4()),
-                line,
-                Jsonb(proposal["request"]),
-                proposal["preview"]["expected_text"],
-                REASON,
-            ),
-        )
-        command_s = time.monotonic() - mark
-        after = _reads(conn)
-    seq = {t: after.get(t, (0, 0))[0] - before.get(t, (0, 0))[0] for t in PER_MEMBER}
-    rows = {t: after.get(t, (0, 0))[1] - before.get(t, (0, 0))[1] for t in PER_MEMBER}
+
+        def booked() -> tuple[dict[str, Any], dict[str, Any]]:
+            _as_ops(conn, lot["tenant"])
+            if times:  # (run again to count its reads: slower, the API's limit already held)
+                conn.execute("set local statement_timeout = 0")
+            mark = time.monotonic()
+            opts = one(conn, "select public.transfer_line_options(%s)", (line,))
+            options_s = time.monotonic() - mark
+            assert (opts["class"], opts["member_count"], opts["refusal"]) == ("B", LOT, None), opts
+            (proposal,) = opts["proposals"]
+            mark = time.monotonic()
+            res = one(
+                conn,
+                "select public.book_transfer_line(%s, %s, %s, %s, %s)",
+                (
+                    str(uuid.uuid4()),
+                    line,
+                    Jsonb(proposal["request"]),
+                    proposal["preview"]["expected_text"],
+                    REASON,
+                ),
+            )
+            times.append((options_s, time.monotonic() - mark))
+            conn.execute("reset role")
+            return proposal, res
+
+        (proposal, res), _s, reads = timed_then_read(conn, booked)
+    options_s, command_s = times[0]
+    seq = {t: reads[t].seq_scans if t in reads else 0 for t in PER_MEMBER}
+    rows = {t: reads[t].rows if t in reads else 0 for t in PER_MEMBER}
     print(
         f"\n{LOT}-member lot short of one (rolled back): transfer_line_options {options_s:.2f}s,"
         f" book_transfer_line {command_s:.2f}s ({len(res['bookings'])} bookings); sequential"

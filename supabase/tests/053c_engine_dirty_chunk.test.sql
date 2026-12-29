@@ -8,8 +8,12 @@
 --   of the fix alone fails here: without `enable_sort = off` the settings' pin and, the log's indexes still small (a
 --   database just reset), the reads, the planner taking the 4 through the stamp (every entry of the log: the index
 --   costs more than sorting the one row it expects); without the index, the catalogue's pin.
+-- The servicers are new ones at each run: the entries an earlier run of the file rolled back stay in the index until a
+-- vacuum, and a read of the same servicer's marks would meet them (4,003 entries for 2,000 files).
 begin;
 select plan(7);
+create temp table servicer on commit drop as
+  select k, gen_random_uuid() as id from unnest(array['gone', 'big', 'small']) k;
 
 select is((select array_agg(pg_get_indexdef(i.indexrelid) order by pg_get_indexdef(i.indexrelid))
            from pg_index i where i.indrelid = 'private.engine_summary_dirty'::regclass),
@@ -25,7 +29,7 @@ select is((select array_agg(c order by c) from pg_proc p cross join unnest(p.pro
 -- The log as autovacuum may leave it between runs: analysed empty, its deleted marks' pages still there ------------
 delete from private.engine_summary_dirty;
 insert into private.engine_summary_dirty (stamp, account_id, organization_id)
-  select nextval('private.engine_summary_stamp'), gen_random_uuid(), '00000000-0000-0000-0000-0000000053c0'
+  select nextval('private.engine_summary_stamp'), gen_random_uuid(), (select id from servicer where k = 'gone')
   from generate_series(1, 2000);
 delete from private.engine_summary_dirty;
 analyze private.engine_summary_dirty;
@@ -33,10 +37,10 @@ select ok((select c.relpages > 0 and c.reltuples = 0 from pg_class c
            where c.oid = 'private.engine_summary_dirty'::regclass),
   'the log analysed empty, its pages still there: the planner takes it for one row');
 insert into private.engine_summary_dirty (stamp, account_id, organization_id)
-  select nextval('private.engine_summary_stamp'), gen_random_uuid(), '00000000-0000-0000-0000-0000000053cb'
+  select nextval('private.engine_summary_stamp'), gen_random_uuid(), (select id from servicer where k = 'big')
   from generate_series(1, 40000);
 insert into private.engine_summary_dirty (stamp, account_id, organization_id)
-  select nextval('private.engine_summary_stamp'), gen_random_uuid(), '00000000-0000-0000-0000-0000000053ca'
+  select nextval('private.engine_summary_stamp'), gen_random_uuid(), (select id from servicer where k = 'small')
   from generate_series(1, 4);
 
 -- [files, index entries read, rows read by a sequential scan] of one chunk read, in this transaction
@@ -57,9 +61,9 @@ begin
 end;
 $$;
 create temp table reads as
-  select 'small' as servicer, pg_temp.chunk_reads('00000000-0000-0000-0000-0000000053ca', 2000) as r
+  select 'small' as servicer, pg_temp.chunk_reads((select id from servicer where k = 'small'), 2000) as r
   union all
-  select 'big', pg_temp.chunk_reads('00000000-0000-0000-0000-0000000053cb', 2000);
+  select 'big', pg_temp.chunk_reads((select id from servicer where k = 'big'), 2000);
 select is((select r[1] from reads where servicer = 'small'), 4, 'the small servicer''s chunk: its 4 files');
 select ok((select r[2] <= 4 + 50 and r[3] = 0 from reads where servicer = 'small'),
   'read by its own index entries, never the other servicer''s 40,000 marks (index entries, sequential rows: '

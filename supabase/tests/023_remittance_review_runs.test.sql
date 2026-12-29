@@ -7,6 +7,17 @@
 -- meanwhile), the line guard as a column comparison (performance #1), and the read policies of the late approvals
 -- (clients A/B, a restricted viewer, a collector, another servicer). Design docs/design/m2c-remittances.md §9.5–§9.7,
 -- §14; ADR-0014 M2c-4.
+-- One transaction, one Paris day: the product numbers no document in a transaction the day turned in (« retry », 023).
+do $$
+declare
+  v_midnight timestamptz := ((clock_timestamp() at time zone 'Europe/Paris')::date + 1)::timestamp
+                            at time zone 'Europe/Paris';
+begin
+  if v_midnight - clock_timestamp() < interval '10 minutes' then
+    raise notice 'waiting for midnight in Paris (%)', v_midnight;
+    perform pg_sleep_until(v_midnight);
+  end if;
+end $$;
 begin;
 select plan(72);
 

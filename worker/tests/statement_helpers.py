@@ -9,7 +9,9 @@ from datetime import date
 from typing import Any
 
 import psycopg
+from explain_helpers import ADMIN
 from integration_helpers import DB, as_user, make_tenant, one
+from reads_helpers import TableReads, timed_then_read
 
 from collectoo_worker.jobs.payments import make_handler, record_dead_job
 from collectoo_worker.runtime.queue import QueueConsumer
@@ -91,6 +93,30 @@ def drain(store: Storage, *, allocate: bool = True, receipts: bool = False, **kw
     consumer = QueueConsumer(DB, "payments", handler, on_dead=record_dead_job, **kwargs)
     while consumer.poll_once():
         pass
+
+
+def drain_counted(store: Storage) -> tuple[float, list[dict[str, TableReads]]]:
+    """`drain`, each job timed, then run again with its plans' reads counted (timed_then_read; the
+    checks its commit would run, run with it): the jobs' seconds in all, and each one's reads."""
+    handle = make_handler(store)
+    seconds: list[float] = []
+    counts: list[dict[str, TableReads]] = []
+
+    def handler(payload: dict[str, Any], conn: psycopg.Connection[Any]) -> None:
+        def job() -> None:
+            handle(payload, conn)
+            conn.execute("set constraints all immediate")
+            conn.execute("set constraints all deferred")
+
+        if payload.get("type") != "receipts":
+            _, elapsed, reads = timed_then_read(conn, job, "postgres")  # the worker's role
+            seconds.append(elapsed)
+            counts.append(reads)
+
+    consumer = QueueConsumer(ADMIN, "payments", handler, on_dead=record_dead_job)
+    while consumer.poll_once():
+        pass
+    return sum(seconds), counts
 
 
 def statement(statement_id: str) -> dict[str, Any]:

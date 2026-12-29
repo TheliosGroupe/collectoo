@@ -27,7 +27,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN, explained, rows_read
+from explain_helpers import ADMIN, counted
 from integration_helpers import one
 
 pytestmark = pytest.mark.integration
@@ -62,15 +62,10 @@ def _reads(conn: psycopg.Connection[Any]) -> Iterator[dict[str, int]]:
     """The rows the executed plans read meanwhile of each watched table, known at the end. Never pg_stat_xact_*'s
     counts, which add what planning reads: the ends of the ledger's indexes, through the rolled-back rows of earlier
     tests (M3b-1 follow-up: 9,694 postings for 60 lines)."""
-    reads: dict[str, int] = {}
     conn.execute("reset role")
-    with explained(conn) as plans:
-        conn.execute("set local role postgres")
+    with counted(conn, WATCHED, role="postgres") as reads:
         yield reads
-        conn.execute("reset role")
     conn.execute("set local role postgres")
-    assert plans, "auto_explain logged nothing"
-    reads.update({t: n for t, n in rows_read(plans, WATCHED).items() if n})
 
 
 def _measure(
@@ -88,7 +83,8 @@ _REGIMES = {
 
 
 def _temp_reads(conn: psycopg.Connection[Any], table: str) -> int:
-    """Rows a working table of this transaction gave (sequential tuples plus index entries returned): its scans."""
+    """Rows a working table of this transaction gave (sequential tuples plus index entries returned): its scans.
+    Planning adds nothing to these counters: it reads an index's end only for a table that was analysed."""
     return int(
         one(
             conn,

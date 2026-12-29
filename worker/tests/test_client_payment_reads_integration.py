@@ -25,7 +25,7 @@ from typing import Any
 
 import psycopg
 import pytest
-from explain_helpers import ADMIN
+from explain_helpers import ADMIN, counted
 from integration_helpers import one
 from remittance_helpers import own_account, remittance_tenant
 from test_client_payments_integration import (
@@ -178,18 +178,6 @@ def _plant(conn: psycopg.Connection[Any], org: str) -> None:
         conn.execute(f"analyze {table}")
 
 
-def _rows(conn: psycopg.Connection[Any]) -> dict[str, int]:
-    rows = conn.execute(
-        """select t.relid::regclass::text,
-                  coalesce(pg_stat_get_xact_tuples_returned(t.relid), 0)
-                  + coalesce((select sum(pg_stat_get_xact_tuples_returned(i.indexrelid))
-                              from pg_index i where i.indrelid = t.relid), 0)
-           from (select unnest(%s::regclass[]) relid) t""",
-        (list(WATCHED),),
-    ).fetchall()
-    return {str(r[0]).replace("public.", ""): int(r[1]) for r in rows}
-
-
 def _as(conn: psycopg.Connection[Any], user: str) -> None:
     claims = json.dumps({"sub": user, "role": "authenticated", "aal": "aal2"})
     conn.execute("select set_config('request.jwt.claims', %s, true)", (claims,))
@@ -230,15 +218,13 @@ def test_the_client_payment_reads_stay_keyed_whatever_the_statistics(owing: dict
         conn.execute("set local plan_cache_mode = force_generic_plan")
 
         def call(name: str, documents: int, user: str | None, sql: str, *params: Any) -> Any:
-            before = _rows(conn)
-            if user is None:
-                _as_worker(conn)
-            else:
-                _as(conn, user)
-            value = one(conn, sql, params)
-            conn.execute("reset role")
-            after = _rows(conn)
-            measured[name] = {k: after[k] - before[k] for k in after if after[k] - before[k]}
+            with counted(conn, WATCHED) as measured[name]:
+                if user is None:
+                    _as_worker(conn)
+                else:
+                    _as(conn, user)
+                value = one(conn, sql, params)
+                conn.execute("reset role")
             bounds[name] = PER_DOCUMENT * documents + SLACK
             return value
 
@@ -330,11 +316,17 @@ def test_the_client_payment_reads_stay_keyed_whatever_the_statistics(owing: dict
             check,
             org,
         )
+        reversals = one(
+            conn, "select count(*) from public.ledger_entry where reverses_entry_id is not null"
+        )
     # the servicer's own rows each statement of the full pass reads once, never once per row: its
     # credits by client_credit_owed and client_credit_ledger, its recoveries by
     # written_off_recovery_ledger, its advances by 7b's advance_ledger and advance_open — two
     # statements at most per table
     once = {"client_credit", "advance_write_off_recovery", "client_advance"}
+    # beside the servicer's planted advances, three statements may rightly hash the database's
+    # reversals (as many as earlier files left: none when this one runs alone)
+    bounds["run_advance_checks (full)"] += 3 * reversals
 
     def over(name: str, rows: dict[str, int]) -> bool:
         if name.startswith("run_payment_checks"):
