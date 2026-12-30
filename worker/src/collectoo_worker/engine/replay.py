@@ -3056,15 +3056,15 @@ class _Run:
         """The first unregularised payment incident (C. conso R312-35): of the schedule's due dates
         (from the event's day on, after one), the first that what the file owes shows unpaid
         (`_first_unpaid`) the day it owes more than the schedule says — by our start, by our
-        opening —, never brought back to zero since; read again the day a sum is booked since, the
-        earlier kept; a payment paying from the day it was credited (`_paid`). Read on the table
-        recorded, while it is in force and the file is computed; `limitation.Unknown` where one may
-        have come unread: on any day without a table, or on one put in place while we serviced the
-        loan (the instalments of the one before it are not recorded); where nothing says which
-        instalment a sum owed comes from; and, before the acceleration, from the next due date once
-        the file is hors calcul or our servicing ended, or the day the table is replaced by one not
-        recorded, no instalment being read unpaid until then — nor one the opening shows unpaid, due
-        by then."""
+        opening —, never brought back to zero since; read again the day a sum is booked since (the
+        last day read, for one booked once nothing is read any more), the earlier kept; a payment
+        paying from the day it was credited (`_paid`). Read on the table recorded, while it is in
+        force and the file is computed; `limitation.Unknown` where one may have come unread: on any
+        day without a table, or on one put in place while we serviced the loan (the instalments of
+        the one before it are not recorded); where nothing says which instalment a sum owed comes
+        from; and, before the acceleration, from the next due date once the file is hors calcul or
+        our servicing ended, or the day the table is replaced by one not recorded, no instalment
+        being read unpaid until then — nor one the opening shows unpaid, due by then."""
         lines = self.schedule_of.get(item.id, [])
         put, (_lo, hi) = self._table_since(item), self._window(item)
         if not lines or max(self.start, after or date.min) < max(put, default=date.min):
@@ -3077,6 +3077,12 @@ class _Run:
         theirs = (*ARREARS_INTEREST, SELLER_INTEREST)  # an instalment's
         paid, booked = self._paid(item), [d for d in self.facts.deltas if d.item_id == item.id]
         due = [x.due_date for x in lines if after is None or x.due_date >= after]
+        end = min(stop, cut)
+        first, last = min(self.start, end - ONE_DAY), end - ONE_DAY
+        unread: dict[str, int] = {}  # booked once nothing is read any more: read on the last day
+        for d in booked:
+            if max(last, self.start) < d.date <= self.through:
+                unread[d.component] = unread.get(d.component, 0) + d.amount_minor
 
         def owed(component: str, day: date, *, computed: bool = True) -> int:
             """The loan's, a payment not credited yet not counted; without what the file `computed`
@@ -3088,6 +3094,8 @@ class _Run:
             else:
                 sums = (d.amount_minor for d in booked if d.component == component and d.date <= at)
                 balance = sum(sums) - sum(p.amount_minor for p in of)
+            if day == last:
+                balance += max(unread.get(component, 0), 0)
             return balance + sum(p.amount_minor for p in of if day < p.credited)
 
         def arrears(day: date) -> int:
@@ -3108,11 +3116,10 @@ class _Run:
                 return first
             return next((d for d in due if first <= d <= day), None)
 
-        first, end = min(self.start, min(stop, cut) - ONE_DAY), min(stop, cut)
         incident = unpaid(first) if arrears(first) > 0 else None
         # nothing is older than the contract's first instalment, or the first since the event
         oldest = due[:1] if after is not None or not put else []
-        added = {d.date for d in booked}
+        added = {d.date for d in booked} | ({last} if unread else set())
         checks = {*due, *added}
         checks |= {d for c in self.facts.cash for d in (c.date, c.booking) if d is not None}
         for day in sorted(d for d in checks if first < d < end):

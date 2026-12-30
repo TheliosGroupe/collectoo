@@ -682,3 +682,16 @@ statement, allocation and invoice paths are the same, not timed again.
 They stand against 267.1 s at a load of 4.1 on fix round 3's code. A file of three payments pending, accelerated, makes
 7,695 function calls a replay for 7,457 (3 % more); in six runs of 400 replays of it on each code, one after the other, the
 best took 1.49 ms on this one and 1.48 ms on that one, each code's best going from 1.5 to 2.2 ms from one run to the next.
+
+## M3b-3 fix round 6 on the stack (2026-12-30, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack A, fresh `supabase db reset` before)
+
+What changed on the timed path: the replay reads the first unpaid instalment of a loan (the prescription's start) with the
+same rule on any day the loan begins to owe more than its schedule says, and the day a correction adds a sum. No read,
+column or trigger changed; the statement, allocation and invoice paths are the same, not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`; 14:48–14:52 UTC, load 4.4 on average, 5.2 at most, our integration tests and a property run of ours beside it) | **241.2 s** (marking 0.35 s, 27 messages; the world built in 1,643 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+A file of three payments pending, accelerated, makes 7,593 function calls a replay, for 7,695 on fix round 5's code: our
+start's own day is read once, no longer twice.

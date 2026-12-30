@@ -4080,7 +4080,7 @@ figure, date or word of the card).
 **Fix round 6 on the stack** (2026-12-30, on `bd60f5b`: three findings, all low, and what the same function held).
 
 - **new:first-unpaid-instalment-still-dated-too-late-in-three-cases** (low; displayed nowhere): three more starts could be
-  later than the real one (claims more), and two found with them. What the loan owes is read with one rule
+  later than the real one (claims more), and three found with them. What the loan owes is read with one rule
   (`_Run._first_unpaid`) on any day it begins to owe more than its schedule says, not at our start alone. (1) A capital
   owed beyond the whole of a table a rescheduling put in place, even by one cent, may be the table before's: no date, for
   that table's first instalment. (2) A sum booked since our start (a correction: no screen posts one on a loan) was given
@@ -4088,8 +4088,11 @@ figure, date or word of the card).
   be: 2 000,00 € of capital booked on 2025-09-01 are of 2025-06-10, for 2025-08-10; 71,45 € of interest booked on
   2025-10-20, more than #40's 65,46 €, go back to #39, 2025-09-10 (fix round 5's own row said 2025-10-10); a late interest
   gives no date. Found with it: a sum booked while an instalment was already unpaid was not read at all; it is, the earlier
-  of the two starts kept, unless that instalment is the contract's first, which nothing precedes. A legal interest the file
-  computes itself, on an instalment it reads unpaid, is no such sum. (3) A rule that starts again after an event (no
+  of the two starts kept, unless that instalment is the contract's first, which nothing precedes. Nor was one booked once
+  nothing is read any more, from the acceleration on, or the file hors calcul, our servicing ended, the table replaced: it
+  is read on the last day read, less what was booked back since (a file accelerated on 2025-09-30, #39 paid, 2 000,00 € of
+  capital booked on 2025-10-01: 2025-07-10, for the acceleration's date). A legal interest the file computes itself, on an
+  instalment it reads unpaid, is no such sum. (3) A rule that starts again after an event (no
   committed pack has one) reads what our opening owes too (fix round 4 said never), and starts on the first unpaid
   instalment due from the event's day on: #37, 2025-07-10, for #38 after an event of 2025-07-01. Found with it: an
   instalment due on the event's own day may have fallen unpaid after it, so it counts, and no later date stands for it when

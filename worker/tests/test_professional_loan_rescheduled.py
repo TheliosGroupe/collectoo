@@ -717,9 +717,11 @@ def test_our_opening_is_read_at_the_day_the_reading_ends_before_our_start() -> N
         # #37 paid, 1,00 € of capital ahead of its schedule and 1,00 € of interest behind
         even = _opened(ended, principal=2_041_437 - 100, accrued_interest=100)
         assert _starts(_run(even)) == paid, end.kind
-    # accelerated the day after #38 fell due, unpaid
+    # accelerated the day after #38 fell due, unpaid; #37 too, the interest owed being of the two
     ended = pro(events=(f.Event("DT", "acceleration", date(2025, 8, 11)),))
     assert _starts(_run(_opened(ended, principal=2_041_437))) == [date(2025, 8, 10)]
+    both = _opened(ended, principal=2_126_529, accrued_interest=7_145 + 7_443)
+    assert _starts(_run(both)) == [date(2025, 7, 10)]
     # accelerated before #37, its table replaced after it: 77,41 € are #36's 77,40 € and #35's
     twice = (f.Event("DT", "acceleration", date(2025, 7, 5)), _resched(date(2025, 8, 5)))
     facts = _opened(pro(events=twice), principal=2_126_529, accrued_interest=7_741)
@@ -836,6 +838,53 @@ def test_a_sum_booked_since_our_start_never_dates_the_first_unpaid_instalment_la
     ):
         facts = replace(_opened(BARE, **owed), cash=ON_TIME)
         assert _starts(_run(_booked(facts, date(2025, 10, 20), principal=1))) == starts, owed
+
+
+def test_a_sum_booked_once_nothing_is_read_any_more_is_read_on_the_last_day_read() -> None:
+    """A correction booked from the acceleration on, or once the file is hors calcul, our servicing
+    ended or the table replaced: as our opening would show it on the day before. Left unread, the
+    acceleration started the prescription, maybe later than the instalment it is of."""
+    accelerated = f.Event("DT", "acceleration", date(2025, 9, 30))
+    paid = pro(events=(accelerated,), cash=ON_TIME[:1])
+    later = f.Event("DT", "acceleration", date(2025, 10, 5))
+    judged = replace(paid, events=(later, f.Event("J", "judgment", date(2025, 9, 11))))
+    ended = replace(paid, events=(later,), servicing_end=date(2025, 9, 11))
+    replaced = replace(paid, events=(later, _resched(date(2025, 9, 11))))
+    for facts, unread in (
+        (paid, [date(2025, 9, 30)]),
+        (judged, [date(2025, 10, 5)]),
+        (ended, [date(2025, 10, 5)]),
+        (replaced, []),
+    ):
+        assert _starts(_run(facts)) == unread
+        for sums, starts in (
+            # 2 000,00 € of capital: 856,89 € are #39's, 853,90 € #38's, the rest #37's
+            ({"principal": 200_000}, [date(2025, 7, 10)]),
+            ({"accrued_interest": 6_846}, [date(2025, 9, 10)]),
+            ({"accrued_interest": 6_847}, [date(2025, 8, 10)]),
+            ({"late_interest": 1_200}, []),
+            ({"procedure_cost": 5_000}, unread),
+        ):
+            booked = _booked(facts, date(2025, 10, 1), **sums)
+            assert _starts(_run(booked)) == starts, sums
+            if starts is not unread or facts is paid:  # the very day it is booked
+                assert _starts(_run(booked, date(2025, 10, 1))) == starts, sums
+            assert _starts(_run(booked, date(2025, 9, 30))) == (
+                [date(2025, 9, 30)] if facts is paid else []
+            )
+        # booked, then taken back by a reversal
+        wrong = _booked(facts, date(2025, 10, 1), principal=200_000)
+        assert _starts(_run(_booked(wrong, date(2025, 10, 2), principal=-200_000))) == unread
+    # accelerated before our start, #37 paid
+    before = pro(events=(f.Event("DT", "acceleration", date(2025, 8, 5)),))
+    before = _opened(before, principal=2_041_437)
+    assert _starts(_run(before)) == [date(2025, 8, 5)]
+    for sums in ({"principal": 1}, {"accrued_interest": 7_443}, {"principal": 85_092 + 1}):
+        booked = _booked(before, date(2025, 10, 20), **sums)
+        opened = {**sums, "principal": 2_041_437 + sums.get("principal", 0)}
+        [start] = _starts(_run(booked))
+        assert start < date(2025, 8, 5)
+        assert [start] == _starts(_run(_opened(before, **opened))), sums
 
 
 def test_nothing_booked_since_our_start_is_older_than_the_contract_s_first_instalment() -> None:
