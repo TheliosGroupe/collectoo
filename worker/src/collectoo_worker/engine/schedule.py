@@ -88,7 +88,7 @@ def from_terms(item_id: str, terms: Mapping[str, Any]) -> list[ScheduleLine] | s
     the rate, the term and the first due date (`terms_incomplete`), monthly (`not_monthly`),
     without a deferral (`deferral`); a recorded instalment the rebuild does not give blocks it
     (`schedule_mismatch`): never a guess. Each line is marked `rebuilt`: the contract's own table,
-    never one a rescheduling put in place."""
+    never one a replacement (`replay.REPLACEMENTS`) put in place."""
     principal = terms.get("principal_minor")
     rate = terms.get("contract_rate_percent")
     months = terms.get("term_months")

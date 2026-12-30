@@ -201,8 +201,9 @@ class OwnerPeriod:
 class ScheduleLine:
     """A loan's instalment. `rebuilt`: the line was rebuilt from the contract's own terms
     (`schedule.from_terms`, the loader's when no table is imported), so its table is the contract's,
-    never one a rescheduling put in place; an imported table (`public.import_schedule`) names no
-    agreement: `Facts.since_import` says which were recorded after it."""
+    never one a replacement (`replay.REPLACEMENTS`) put in place; an imported table
+    (`public.import_schedule`) names no agreement: `Facts.since_import` says which replacements were
+    recorded after it."""
 
     item_id: str
     seq: int
@@ -253,9 +254,7 @@ class PendingMoney:
 
     def days(self) -> tuple[date, ...]:
         """Its distinct dates, the earlier first."""
-        if self.value is None or self.value == self.booking:
-            return (self.booking,)
-        return tuple(sorted((self.booking, self.value)))
+        return _days(self.booking, self.value)
 
 
 @dataclass(frozen=True, slots=True)

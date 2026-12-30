@@ -91,6 +91,10 @@ const WORDS: Record<string, string> = {
   "a-professional-loan-claimed-from-its-legal-start": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
   "a-professional-loan-two-waivers-remove-its-late-interest": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
   "a-professional-loan-the-portfolios-waiver-after-the-files-version": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
+  // M3b-4: the consumer instalment loan's two packs, the same
+  "a-consumer-loan-claimed-from-its-legal-start": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
+  "a-consumer-loan-two-waivers-remove-its-late-interest-and-indemnity": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
+  "a-consumer-loan-the-portfolios-waiver-after-the-files-version": `${ONLY} (ce barème ne compte aucun accessoire avant elle).`,
 };
 const LABEL: Record<string, string> = {
   legal_interest: "intérêts au taux légal",

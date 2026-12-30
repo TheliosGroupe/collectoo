@@ -169,7 +169,7 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
               {status?.beside ? <span className="text-xs text-zinc-600 dark:text-zinc-400">Recalcul en cours…</span> : null}
             </div>
             {notice ? (
-              <p className="rounded-md bg-amber-50 p-2 text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="calc-pack">
+              <p className="rounded-md bg-amber-50 p-2 break-words text-amber-900 dark:bg-amber-950 dark:text-amber-200" data-testid="calc-pack">
                 {notice}
               </p>
             ) : null}
@@ -281,7 +281,9 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
 
       <Section title="Conditions" testId="calc-terms">
         <ul className="flex flex-col gap-1 text-sm">
-          <li>
+          {/* M3b-4: a pack's code is one long word (consumer_instalment_loan.consumer_credit_pre_ccd2): broken at the
+              card's edge on a phone */}
+          <li className="break-words">
             Barème :{" "}
             {card.pack ? `${packLabel(card.pack)}, ${STATE_LABEL[card.pack.state] ?? card.pack.state}` : "aucun pour ce type de créance"}
           </li>
@@ -332,15 +334,16 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
           ? loans.map((item) => {
               const sched = card.schedule.find((x) => x.item_id === item.id);
               const latest = card.schedule.reduce<number | null>((m, x) => (m === null || x.version > m ? x.version : m), null);
-              // on the stack: a table replaced by a rescheduling whose own is to be imported announces no instalment. Imported
-              // on a file whose figures stopped by the rescheduling's day, that table would take from them what the one it
-              // replaced gives: asked for only when the reasons do (fix round 5), be it for an earlier rescheduling of the
-              // table's first due date, `replaced` then being the later one's day (fix round 6). On a file whose figures stop
-              // on `stop`, only a rescheduling dated before it puts a table to import in place (fix round 7)
+              // on the stack: a table replaced by a rescheduling whose own is to be imported announces no instalment (M3b-4: nor
+              // one that surendettement measures replaced). Imported on a file whose figures stopped by the rescheduling's day,
+              // that table would take from them what the one it replaced gives: asked for only when the reasons do (fix round 5),
+              // be it for an earlier rescheduling of the table's first due date, `replaced` then being the later one's day (fix
+              // round 6). On a file whose figures stop on `stop`, the day of surendettement measures too, only a rescheduling
+              // dated before it puts a table to import in place (fix round 7)
               const replaced = sched ? tableReplacedOn(card.events, sched) : null;
               const stop = s?.frozen_from;
               const codes = ["schedule_replaced", "schedule_same_day_replacement"];
-              const asked = !(stop && replaced && replaced >= stop) && s?.reasons.some((r) => codes.includes(r.reason) && r.item_id === item.id);
+              const asked = !(stop && replaced && replaced.day >= stop) && s?.reasons.some((r) => codes.includes(r.reason) && r.item_id === item.id);
               const last = stop ? `daté avant le ${frDate(stop)}, jour où le calcul s'arrête,` : "enregistré";
               const next = replaced ? [] : (sched?.lines.filter((l) => l.due_date >= card.today).slice(0, 3) ?? []);
               const refused = s?.reasons.find((r) => r.reason === "schedule_mismatch" && r.item_id === item.id);
@@ -349,7 +352,7 @@ export function CalcCards({ card, pending = false }: { card: CalcCard; pending?:
                   <p>
                     Tableau d&apos;amortissement ({item.ref}) :{" "}
                     {sched
-                      ? `${SCHEDULE_SOURCE[sched.source] ?? sched.source}, version ${sched.version}, ${sched.lines.length} échéances${replaced ? `, lu comme remplacé le ${frDate(replaced)} par un rééchelonnement ; ${asked ? `le tableau du dernier rééchelonnement ${last} est à importer` : "ses prochaines échéances ne sont plus affichées"}` : ""}.`
+                      ? `${SCHEDULE_SOURCE[sched.source] ?? sched.source}, version ${sched.version}, ${sched.lines.length} échéances${replaced ? `, lu comme remplacé le ${frDate(replaced.day)} par ${replaced.kind === "rescheduling" ? "un rééchelonnement" : "un plan ou des mesures de surendettement"} ; ${asked ? `le tableau du dernier rééchelonnement ${last} est à importer` : "ses prochaines échéances ne sont plus affichées"}` : ""}.`
                       : refused
                         ? "aucun importé ; reconstitution refusée : l'échéance enregistrée dans les conditions du contrat diffère de celle du tableau reconstitué, importez le tableau du contrat."
                         : `aucun importé ; reconstitué à partir des conditions du contrat pour un seul prêt au dossier${loans.length > 1 ? " (ce dossier en a plusieurs : importez le tableau de chacun)" : ""}, à échéances mensuelles sans différé, quand elles donnent le capital emprunté, le taux, la durée et la première échéance.`}

@@ -34,7 +34,11 @@
       "minProperties": 1,
       "properties": {
         "first_late_day_from": {"$ref": "#/$defs/date"},
-        "contract_date_from": {"$ref": "#/$defs/date"}
+        "contract_date_from": {"$ref": "#/$defs/date"},
+        "contract_date_before": {
+          "description": "M3b-4: contracts concluded before this day only (exclusive): the pre-CCD2 consumer pack stops on 2026-11-20 (ord. 2025-880 art. 99); a contract on or after it is outside coverage (hors calcul).",
+          "$ref": "#/$defs/date"
+        }
       }
     },
     "legal_references": {

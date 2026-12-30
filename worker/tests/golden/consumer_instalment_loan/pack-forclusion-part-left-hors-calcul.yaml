@@ -1,0 +1,64 @@
+# pack-forclusion-payment-returned-in-part on a file hors calcul by then (the stack's fix round 2,
+# new:part-left-on-a-file-hors-calcul-still-read-as-never-paid): surendettement measures of 2025-10-05. The bank takes 0,01 €
+# of the 288,19 € of 2025-09-20 back on 2025-10-10; the 288,18 € left are allocated again that day, on the file's only
+# debt. The calculation imputes nothing dated from 2025-10-05 (allocation_outside_engine): by hand, 4 300,00 € and #30's
+# interest, 21,23 € (#31's, due that very day, is not posted), the 288,19 € back in them. The forclusion, read on
+# 2025-10-02: the 288,18 € were credited on 2025-09-20, never left our account, and the loan has them: a cent of #30
+# (2025-09-05) is unpaid, 2027-09-05. On 3007952 none was read as kept: #29, 2027-08-05, and « […] qui n'est plus imputée sur
+# ce prêt » was said of all of it. TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-part-left-hors-calcul
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §15 (the stack's fix round 2); COMPLIANCE OQ-118"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4300.00"}
+  cash:
+    - id: AL-1
+      date: 2025-09-20
+      amount: "288.19"
+      payment: VIR-1
+      order: 1
+      returned_on: 2025-10-10
+      ended: 2
+      left: [{date: 2025-09-20, amount: "288.19"}, {date: 2025-10-10, amount: "288.18"}]
+    - id: AL-2
+      date: 2025-10-10
+      amount: "288.18"
+      payment: VIR-1
+      order: 3
+      left: [{date: 2025-09-20, amount: "288.19"}, {date: 2025-10-10, amount: "288.18"}]
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-09-10, details: {sent_on: "2025-09-08", received_on: "2025-09-10", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-10-03, details: {notice_event_id: MED-1}}
+    - {id: MES-1, kind: surendettement_measures, date: 2025-10-05, details: {kind: mesures imposées}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  charges: []
+  totals: {principal: "4300.00", interest: "21.23", indemnity: "0.00", total: "4321.23"}
+  statuses:
+    - {state: hors_calcul, reason: surendettement_measures, since: 2025-10-05}
+  notes:
+    - {code: acceleration_regularised, item: L-2023-001, date: 2025-09-25, detail: "2025-09-10"}
+    - {code: allocation_outside_engine, date: 2025-10-10, detail: "2025-10-05:2025-10-10:payment:AL-2"}
+    - {code: forclusion_restart_after_acceleration, item: L-2023-001, date: 2025-10-05, detail: "surendettement_measures:2025-10-03:not_counted"}
+    - {code: forclusion_returned_payment, item: L-2023-001, date: 2025-09-05, detail: "2025-09-20:2025-10-10::part"}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-09-05, date: 2027-09-05, uninterrupted: 2027-09-05}

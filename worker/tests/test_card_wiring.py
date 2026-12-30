@@ -25,9 +25,10 @@ alone.
 * Which of them a file's mandate claims before our start, by the loader's and the engine's own rules
   (`before-start.fixture.json`, written by hand), is what the file's card says
   (calc-cards-before-start.test.ts reads the same cases; M3b-1 follow-up).
-* The day a rescheduling replaced a loan's imported table, by the loader's and the engine's own
-  rules (`table-replaced.fixture.json`, written by hand), is the one from which « Conditions »
-  announces no instalment (card.ts `tableReplacedOn`; M3b-3, fix round 5 on the stack).
+* The day a rescheduling (or, M3b-4, a consumer loan's surendettement measures) replaced a loan's
+  imported table, and which fact did, by the loader's and the engine's own rules
+  (`table-replaced.fixture.json`, written by hand), are those from which « Conditions » announces no
+  instalment (card.ts `tableReplacedOn`; M3b-3, fix round 5 on the stack).
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
-from engine_helpers import b2b, b2c, notice, pro, tables
+from engine_helpers import b2b, b2c, consumer, notice, tables
 
 from collectoo_worker import engine_db, golden, rule_packs
 from collectoo_worker.engine import rules
@@ -66,6 +67,14 @@ CONSUMER = "b2c_invoice.consumer_b2c"
 B2C_PACK = rule_packs.RULE_PACKS / CONSUMER / "2016-10-01.r1.yaml"
 LOAN = "professional_loan.professional_credit"
 LOAN_PACK = rule_packs.RULE_PACKS / LOAN / "2016-10-01.r2.yaml"
+PRE_CCD2 = "consumer_instalment_loan.consumer_credit_pre_ccd2"
+CCD2 = "consumer_instalment_loan.consumer_credit_ccd2"
+PACKS = {
+    CONSUMER: B2C_PACK,
+    LOAN: LOAN_PACK,
+    PRE_CCD2: rule_packs.RULE_PACKS / PRE_CCD2 / "2016-10-01.r1.yaml",
+    CCD2: rule_packs.RULE_PACKS / CCD2 / "2026-11-20.r1.yaml",
+}
 GOLDEN = Path(__file__).parent / "golden"
 
 #: How a code is written where it is born: `Blocked("x")`, `Block("x")`, `RateBlock("x"`,
@@ -109,6 +118,8 @@ _BY_HAND = {
     "other_notice_nothing_due",
     # on the stack: one dated before a rescheduling put the recorded table in place (`_decide`)
     "acceleration_before_table",
+    # M3b-4: a counted acceleration's notice's delay, never judged (`_decide_day`, `_delay_note`)
+    "notice_delay_not_assessed",
 }
 #: Never on a row: a stream not yet started is no reason (replay `_stream` skips it).
 _NOT_WRITTEN = {"not_started"}
@@ -314,11 +325,84 @@ CASES = (
     "professional_loan/pack-notice-before-rescheduling-table",
     "professional_loan/pack-acceleration-after-rescheduling-old-notice",
     "professional_loan/pack-other-notice-before-rescheduling-table",
+    # M3b-4: the consumer instalment loan's reasons and notes
+    "consumer_instalment_loan/pack-example-1.d1",
+    "consumer_instalment_loan/pack-no-acceleration-notice",
+    "consumer_instalment_loan/pack-before-cutoff",
+    "consumer_instalment_loan/pack-seller-included",
+    "consumer_instalment_loan/pack-clause-false",
+    "consumer_instalment_loan/pack-clause-absent",
+    "consumer_instalment_loan/pack-d312-16-base-nil",
+    "consumer_instalment_loan/pack-forclusion-second-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-plan-after-acceleration",
+    "consumer_instalment_loan/pack-forclusion-acquired",
+    "consumer_instalment_loan/pack-forclusion-replaced-schedule",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start",
+    # M3b-4 review round 1: what each forclusion note and the consumer's chips say (LAW-3, LAW-4,
+    # UI-2, UI-4 to UI-8)
+    "consumer_instalment_loan/pack-forclusion-same-day-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-restart-after-uncounted-acceleration",
+    "consumer_instalment_loan/pack-forclusion-start-unread",
+    "consumer_instalment_loan/pack-forclusion-measures",
+    "consumer_instalment_loan/pack-forclusion-returned-payment",
+    "consumer_instalment_loan/pack-rate-missing",
+    "consumer_instalment_loan/pack-cutoff-ccd2-before",
+    "consumer_instalment_loan/pack-cutoff-pre-on-ccd2-date",
+    # M3b-4 review round 2: a restart while a court claim's instance may run (LAW-2), each returned
+    # payment on the instalment it paid, a restart before our start with a recent contract
+    "consumer_instalment_loan/pack-forclusion-claim-then-rescheduling",
+    "consumer_instalment_loan/pack-forclusion-two-returned-payments",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-recent",
+    # M3b-4 review round 3: no schedule, no forclusion date (new:before-start-note-without-schedule)
+    "consumer_instalment_loan/pack-forclusion-schedule-missing",
+    # M3b-4 review round 4: an unread restart with no incident read before it gives no date
+    # (new:kept-start-is-a-later-acceleration)
+    "consumer_instalment_loan/pack-forclusion-restart-unread-no-incident",
+    # M3b-4 review round 5: the figures stop at a replacement whose table is not recorded
+    # (new:figures-read-a-replaced-table), a restart before our start on the contract's table
+    # (new:pre-start-restart-keeps-opening-estimate)
+    "consumer_instalment_loan/pack-schedule-replaced",
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-unread",
+    # M3b-4 review round 6: the capital held after a replacement, said since when
+    # (new:payment-after-replacement-imputes-capital-not-yet-due); a table whose first due date is
+    # its rescheduling's day, read as the one it put in place (new:same-day-imported-table-read-as-
+    # replaced)
+    "consumer_instalment_loan/pack-schedule-replaced-payment",
+    "consumer_instalment_loan/pack-forclusion-same-day-table",
+    # M3b-4 review round 7: the contract's table replaced on its first due date, read both ways
+    # (new:contract-table-replaced-on-its-first-due-date-read-as-put-in-place); review round 8: the
+    # table rebuilt from the contract's terms, read as replaced only
+    # (new:rebuilt-contract-table-read-both-ways-card-says-data-cannot-tell)
+    "consumer_instalment_loan/pack-schedule-same-day-contract-table",
+    # M3b-4 review round 8: an imported table's pre-start bound is the contract's date
+    # (new:first-instalment-bound-trusts-a-table-after-a-tape-rescheduling), a reading cut before
+    # it reads an incident (new:professional-prescription-start-from-a-cut-reading), a table after a
+    # replacement the tape alone reports
+    "consumer_instalment_loan/pack-forclusion-restart-before-start-imported",
+    "consumer_instalment_loan/pack-forclusion-incident-unread",
+    "consumer_instalment_loan/pack-forclusion-tape-before-table",
+    # M3b-4 review round 10 (new:hors-calcul-day-payment-called-posterieur): the payments a file
+    # hors calcul does not impute, each at its own date
+    "consumer_instalment_loan/pack-payments-hors-calcul",
+    # M3b-4 on M3b-3's verified head: a payment of two bank dates whose refunded part decides, one
+    # whose part come back unpaid does, on the consumer's card
+    "consumer_instalment_loan/pack-payment-part-refunded-two-dates",
+    "consumer_instalment_loan/pack-payment-refund-back-in-the-delay",
+    # on the stack: the note of a payment the bank took back in part
+    "consumer_instalment_loan/pack-forclusion-payment-returned-in-part",
+    # an acceleration dated before the measures that put the recorded table in place; what the bank
+    # left of a payment allocated again once the file is hors calcul
+    "consumer_instalment_loan/pack-notice-before-measures-table",
+    "consumer_instalment_loan/pack-forclusion-part-left-hors-calcul",
 )
 
 
 def _rows() -> list[dict[str, Any]]:
     rows = [_row(GOLDEN / f"{c}.yaml") for c in CASES]
+    names = [r["case"] for r in rows]
+    for n, c in enumerate(CASES):  # a name an earlier case has, in another pack's directory
+        if names[n] in names[:n]:
+            rows[n]["case"] = c
     blocked = _row(
         GOLDEN / "b2b_invoice" / "example-3.d1.yaml", engine_db.Block("legal_date_missing")
     )
@@ -585,6 +669,16 @@ def test_the_pack_components_fixture_is_what_each_pack_computes() -> None:
     assert components == {
         "b2b_invoice.commercial_b2b": ["b2b_flat_indemnity", "late_penalty"],
         "b2c_invoice.consumer_b2c": ["legal_interest"],
+        "consumer_instalment_loan.consumer_credit_ccd2": [
+            "contractual_interest",
+            "late_interest",
+            "statutory_indemnity",
+        ],
+        "consumer_instalment_loan.consumer_credit_pre_ccd2": [
+            "contractual_interest",
+            "late_interest",
+            "statutory_indemnity",
+        ],
         "professional_loan.professional_credit": [
             "capitalised_interest",
             "contractual_indemnity",
@@ -704,25 +798,41 @@ def test_before_our_start_a_consumer_s_claimed_legal_interest_runs_from_a_proven
     assert before(proven, seller_included=tuple(listed)) == {}
 
 
-def test_before_our_start_a_professional_loan_counts_nothing_whatever_is_claimed() -> None:
-    """M3b-3: what the client page says of loans (`beforeStartByKind`: « pour toute autre créance,
-    dont les prêts, seuls les montants déclarés par le cédant ») and the file's card (« ce barème ne
-    compte aucun accessoire avant elle »): of the committed packs only the invoices' declare a
-    `pre_cutoff`, and a loan accelerated before our start (golden `pack-notice-before-start`), every
-    component of its pack claimed from its legal start, gives the lines of one claimed from our
-    start: none before it."""
+@pytest.mark.parametrize(
+    ("code", "path"),
+    [
+        (LOAN, "professional_loan/pack-notice-before-start.yaml"),
+        (PRE_CCD2, "consumer_instalment_loan/pack-before-cutoff.yaml"),
+        (CCD2, "consumer_instalment_loan/pack-before-cutoff.yaml"),
+    ],
+)
+def test_before_our_start_a_loan_counts_nothing_whatever_is_claimed(code: str, path: str) -> None:
+    """M3b-3, M3b-4: what the client page says of loans (`beforeStartByKind`: « pour toute autre
+    créance, dont les prêts, seuls les montants déclarés par le cédant ») and the file's card (« ce
+    barème ne compte aucun accessoire avant elle »): of the committed packs only the invoices'
+    declare a `pre_cutoff`, and a loan accelerated before our start (golden
+    `pack-notice-before-start`; a consumer's, `pack-before-cutoff`, never with D312-16's indemnity),
+    every component of its pack claimed from its legal start, gives the lines of one claimed from
+    our start: none before it."""
     packs = rule_packs.load_dir(rule_packs.RULE_PACKS)
     counting = {p.code for p in packs if p.content.get("pre_cutoff") is not None}
     assert counting == {"b2b_invoice.commercial_b2b", CONSUMER}
-    listed = _pack_components()[LOAN]
-    case = golden.read_case(GOLDEN / "professional_loan" / "pack-notice-before-start.yaml")
-    pack = golden.pack_for(case)
-    assert pack.code == LOAN
+    listed = _pack_components()[code]
+    case = golden.read_case(GOLDEN / path)
+    pack = rule_packs.load_file(PACKS[code])
     start = case.facts.servicing_start
+    regime = str(pack.legal_regime)
+    dated = date(2026, 11, 20) if code == CCD2 else case.facts.contract_date  # the pack's own
 
     def lines(pre_cutoff: str) -> list[tuple[str, date, date | None, int]]:
         claims = ClaimPolicy(date(2025, 1, 1), frozenset(listed), pre_cutoff)
-        facts = replace(case.facts, claim_policies=(claims,))
+        facts = replace(
+            case.facts,
+            claim_policies=(claims,),
+            legal_regime=regime,
+            contract_date=dated,
+            items=tuple(replace(i, issue_date=dated) for i in case.facts.items),
+        )
         r = replay(facts, [pack], tables(), through=case.as_of, conventions=case.conventions)
         assert r.computable
         return [
@@ -770,9 +880,8 @@ def test_the_files_card_says_the_components_the_engine_counts_before_our_start(
     batch = cast(engine_db._Batch, SimpleNamespace(conn=conn, blocks=defaultdict(list)))
     file = ("a", "o", None, "p", None, None, None, None, "m")
     policies = engine_db._Batch._policies(batch, {"a": file})["a"]
-    path = {None: B2B_PACK, CONSUMER: B2C_PACK, LOAN: LOAN_PACK}[case.get("pack")]
-    pack = rule_packs.load_file(path)
-    # none on the loan pack (M3b-3): it counts nothing before our start
+    pack = rule_packs.load_file(PACKS.get(case.get("pack", ""), B2B_PACK))
+    # none on a loan pack (M3b-3, M3b-4): it counts nothing before our start
     claimed = rules.claims(policies, start, pack.content.get("pre_cutoff"), case["seller_included"])
     listed = _pack_components()[pack.code]
     before = [c for c in listed if claimed(c, start - timedelta(days=1))]
@@ -780,44 +889,45 @@ def test_the_files_card_says_the_components_the_engine_counts_before_our_start(
 
 
 TABLE = json.loads(TABLE_FIXTURE.read_text(encoding="utf-8"))
+#: either kind of fact replaces a table alike: each case is read with the two exchanged too
+OTHER = {"rescheduling": "surendettement_measures", "surendettement_measures": "rescheduling"}
 
 
-@pytest.mark.parametrize("case", TABLE["rows"], ids=lambda c: c["case"])
+@pytest.mark.parametrize("other", [{}, OTHER], ids=["as written", "kinds exchanged"])
+@pytest.mark.parametrize("case", TABLE["rows"], ids=[r["case"] for r in TABLE["rows"]])
 def test_conditions_reads_a_table_replaced_from_the_day_the_engine_does(
-    case: Mapping[str, Any],
+    case: Mapping[str, Any], other: Mapping[str, str]
 ) -> None:
     """A table due first on 2026-02-20, imported on 2026-03-05, and the file's facts, each with the
     time it was recorded: what the loader makes of these times (`_Batch._since_import`), then the
-    day the engine reads the table until. One of its first due date recorded before the import may
-    be its own, or the one that replaced it that day (`_same_day`): without it, the next one
-    replaces the table either way."""
+    day the engine reads the table until, and what replaced it that day. One due first on a fact's
+    day is read both ways: replaced when put in place that day too."""
     first = date.fromisoformat(TABLE["first_due_date"])
+    lines = [replace(x, due_date=first) if x.seq == 1 else x for x in consumer().schedule]
     batch = engine_db._Batch(cast("engine_db.Conn", None), [], date(2026, 3, 31))
-    batch.imported["F"] = {"P-1": datetime.fromisoformat(TABLE["imported_at"])}
+    batch.imported["F"] = {"L-1": datetime.fromisoformat(TABLE["imported_at"])}
     events: list[Event] = []
     for n, fact in enumerate(case["facts"]):
         day = date.fromisoformat(fact["event_date"])
-        events.append(Event(f"E{n}", fact["kind"], day, source=fact["source"]))
+        kind = other.get(fact["kind"], fact["kind"])
+        events.append(Event(f"E{n}", kind, day, source=fact["source"]))
         batch.recorded[f"E{n}"] = datetime.fromisoformat(fact["recorded_at"])
         if fact["voided"]:
-            events.append(Event(f"V{n}", fact["kind"], day, voids=f"E{n}"))
+            events.append(Event(f"V{n}", kind, day, voids=f"E{n}"))
             batch.recorded[f"V{n}"] = batch.recorded[f"E{n}"]
-
-    def until(kept: Sequence[Event]) -> date | None:
-        facts = replace(
-            pro(events=kept),
-            schedule=(replace(pro().schedule[0], due_date=first),),
-            since_import=batch._since_import("F", kept),
-        )
-        pack = rule_packs.load_file(LOAN_PACK)
-        run = _Run(facts, [pack], tables(), date(2026, 3, 31), None, None, None)
-        [loan] = run.items
-        if run._same_day(loan):
-            return until([e for e in kept if e.date != first])
-        return run._window(loan)[1]
-
-    replaced = until(events)
-    assert (replaced and replaced.isoformat()) == case["replaced"]
+    facts = replace(
+        consumer(events=events),
+        schedule=tuple(lines[:1]),
+        since_import=batch._since_import("F", events),
+    )
+    pack = rule_packs.load_file(PACKS[PRE_CCD2])
+    run = _Run(facts, [pack], tables(), date(2026, 3, 31), None, None, None)
+    [loan] = run.items
+    with run._reading(loan, put=run._same_day(loan)):
+        until = run._window(loan)[1]
+    kinds = {other.get(e.kind, e.kind) for e in run._replacements(loan) if e.date == until}
+    assert (until and until.isoformat()) == (case["replaced"] and case["replaced"][1])
+    assert not case["replaced"] or case["replaced"][0] in kinds
 
 
 def _returns(function: str, path: Path) -> set[str]:
@@ -899,3 +1009,63 @@ def test_every_note_a_golden_case_writes_is_listed_in_the_card_s_note_codes() ->
     assert "other_notice_regularised" in written  # review round 5
     assert {"acceleration_nothing_due", "other_notice_nothing_due"} <= written  # review round 6
     assert written - listed == set(), sorted(written - listed)
+
+
+def test_every_unread_start_cause_is_worded_on_the_card() -> None:
+    """M3b-4 review round 6: `forclusion_start_unread`'s detail carries the replay's `_Unread`
+    cause (`_acquired`, `_incident`, the stop causes) and `card.ts` words each in its `why` map
+    (`schedule_missing` and `not_a_loan` have sentences of their own): a cause added to the replay
+    without its words (e.g. `incident_before_start`) fails."""
+    replay_src = (SRC / "engine" / "replay.py").read_text(encoding="utf-8")
+    causes = set(re.findall(r'_Unread\(\s*"([a-z_]+)"', replay_src))
+    causes |= {"hors_calcul", "servicing_end", "outside_coverage", "replaced"}  # `_stop`, `binding`
+    assert {"before_start", "incident_before_start", "not_recorded"} <= causes
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index('case "forclusion_start_unread": {') :]
+    body = body[: body.index('case "forclusion_restart_before_start":')]
+    worded = set(re.findall(r"^\s*([a-z_]+): [`\"]", body, re.MULTILINE))
+    worded |= set(re.findall(r'detail === "([a-z_]+)"', body))
+    missing = sorted(causes - worded)
+    assert missing == [], f"no French words in card.ts's forclusion_start_unread for {missing}"
+
+
+def test_every_unread_restart_cause_is_worded_on_the_card() -> None:
+    """M3b-4 review round 8: `forclusion_restart_unread`'s detail carries the cause `_incident`
+    returns for a restart's own reading (`tape` added: a replacement the tape alone reports before
+    the recorded table's first due date) and `card.ts` words each in its `why` map; and
+    `forclusion_incident_unread` (a base reading cut before an incident) words each cut
+    (`replaced`, `hors_calcul`, `servicing_end`, `outside_coverage`): a cause added to the replay
+    without its words fails."""
+    replay_src = (SRC / "engine" / "replay.py").read_text(encoding="utf-8")
+    body = replay_src[replay_src.index("    def _incident(") :]
+    body = body[: body.index("\n    def ", 10)]
+    causes = set(re.findall(r'_Unread\(\s*"([a-z_]+)"', body)) - {"schedule_missing"}
+    causes |= {"hors_calcul", "servicing_end", "outside_coverage", "replaced"}  # `_stop`, `binding`
+    assert {"not_recorded", "tape"} <= causes
+    text = CARD.read_text(encoding="utf-8")
+    card = text[text.index('case "forclusion_restart_unread": {') :]
+    card = card[: card.index('case "forclusion_start_unread":')]
+    worded = set(re.findall(r"^\s*([a-z_]+): [`\"]", card, re.MULTILINE))
+    assert sorted(causes - worded) == [], "no French words in forclusion_restart_unread"
+    cuts = set(re.findall(r'"([a-z_]+)"', replay_src[replay_src.index("CUTS = (") :].split(")")[0]))
+    assert cuts == {"replaced", "hors_calcul", "servicing_end", "outside_coverage"}
+    note = text[text.index('case "forclusion_incident_unread": {') :]
+    note = note[: note.index('case "forclusion_tape_fact":')]
+    assert all(f'"{c}"' in note for c in cuts - {"hors_calcul"}), "a cut not worded"
+
+
+def test_every_note_the_engine_writes_is_in_the_card_s_note_list() -> None:
+    """M3b-4 review round 8 (mutant K9): `card.ts`'s NOTE_CODES, which the vitest « words every note
+    the replay writes in French, never its code » walks, lists every note code the replay, the
+    readings and the loader write: a code left out would escape that check."""
+    # born from a variable or gathered per loan (`_BY_HAND`, its reasons apart)
+    notes = _BY_HAND - {"rate_missing", "public_body", "rate_type", "acceleration_undetermined"}
+    for path in [*(SRC / "engine").glob("*.py"), SRC / "engine_db.py", SRC / "jobs" / "engine.py"]:
+        for m in _BORN.finditer(path.read_text(encoding="utf-8")):
+            notes |= {m[g] for g in ("d", "f") if m[g]}
+    assert {"forclusion_incident_unread", "forclusion_start_unread", "payment_value_date"} <= notes
+    text = CARD.read_text(encoding="utf-8")
+    body = text[text.index("export const NOTE_CODES") :]
+    body = body[: body.index("] as const")]
+    listed = set(re.findall(r'"([a-z_]+)"', body))
+    assert sorted(notes - listed) == [], "a note the engine writes is missing from NOTE_CODES"

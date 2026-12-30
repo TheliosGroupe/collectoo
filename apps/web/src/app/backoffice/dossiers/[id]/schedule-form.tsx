@@ -42,9 +42,9 @@ export function ScheduleImport({
       <input type="hidden" name="expected_version" value={version ?? ""} readOnly />
       <p className="text-xs text-zinc-600 dark:text-zinc-400">
         Après un rééchelonnement, importez le tableau du dernier enregistré : un tableau importé est lu comme celui du dernier
-        rééchelonnement enregistré avant lui et daté avant sa première échéance. Si le calcul du dossier s&apos;arrête avant ce
-        rééchelonnement ou le même jour, à un jugement par exemple, n&apos;importez pas son tableau : le calcul perdrait ce que
-        le tableau précédent y compte.
+        rééchelonnement, plan ou mesures de surendettement enregistré avant lui et daté avant sa première échéance. Si le calcul
+        du dossier s&apos;arrête avant ce rééchelonnement ou le même jour, à un jugement par exemple, n&apos;importez pas son
+        tableau : le calcul perdrait ce que le tableau précédent y compte.
       </p>
       <label className="flex flex-col gap-1">
         Capital emprunté, tel que le tableau du contrat le donne, ou capital dont part celui d&apos;un rééchelonnement (en euros)

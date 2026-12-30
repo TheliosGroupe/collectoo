@@ -214,7 +214,24 @@ describe("the mandate's accessories (R124-3 1°)", () => {
         sellerOnly,
       ],
     },
-  ])("cites every waiver from origin of a professional loan's components: $case", (c) => {
+    // M3b-4: a consumer instalment loan's, D312-16's indemnity among them, its pack counting nothing there either
+    {
+      case: "a-consumer-loan-two-waivers-remove-its-late-interest-and-indemnity",
+      lines: [
+        "Accessoires réclamés selon le mandat, art. 4.2 : contractual_interest.",
+        "Non réclamés depuis l'origine (renonciation, art. 8, art. 9) : late_interest, statutory_indemnity.",
+        sellerOnly,
+      ],
+    },
+    {
+      case: "a-consumer-loan-the-portfolios-waiver-after-the-files-version",
+      lines: [
+        "Accessoires réclamés selon le mandat, art. 4.2 : contractual_interest, late_interest.",
+        "Non réclamés depuis l'origine (renonciation, art. 8) : statutory_indemnity.",
+        sellerOnly,
+      ],
+    },
+  ])("cites every waiver from origin of a loan's components: $case", (c) => {
     expect(mandateLines(c.case)).toEqual(c.lines);
   });
 

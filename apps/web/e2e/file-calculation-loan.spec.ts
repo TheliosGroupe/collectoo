@@ -307,7 +307,7 @@ test("a professional loan: the schedule imported, the notice's delay and the acc
   const panel1 = facts.locator("details").filter({ has: page.getByText("Ajouter un fait") });
   if (!(await panel1.evaluate((d) => (d as HTMLDetailsElement).open))) await facts.getByText("Ajouter un fait").click();
   await form.getByLabel("Fait").selectOption("rescheduling");
-  await form.getByLabel("Date du fait").fill("2025-10-20");
+  await form.getByLabel("Date du réaménagement ou rééchelonnement").fill("2025-10-20");
   await expect(form.getByTestId("fact-effect")).toContainText(
     "importez-le une fois ce fait enregistré, même s'il l'a été avant ; s'il y a eu d'autres réaménagements depuis et avant l'arrêt éventuel du calcul, importez le tableau du dernier seulement (« Importer le tableau d'amortissement », dans « Conditions ») ; d'ici là, rien n'est plus calculé du prêt à partir du 20/10/2025",
   );
@@ -347,7 +347,7 @@ test("a professional loan: the schedule imported, the notice's delay and the acc
   // the one that put it in place
   if (!(await panel1.evaluate((d) => (d as HTMLDetailsElement).open))) await facts.getByText("Ajouter un fait").click();
   await form.getByLabel("Fait").selectOption("rescheduling");
-  await form.getByLabel("Date du fait").fill("2025-11-10");
+  await form.getByLabel("Date du réaménagement ou rééchelonnement").fill("2025-11-10");
   await form.getByLabel("Pièce du dossier").selectOption(tableDoc);
   await form.getByRole("button", { name: "Enregistrer le fait" }).click();
   await expect(card.getByTestId("calc-status")).toContainText(

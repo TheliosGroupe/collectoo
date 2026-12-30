@@ -709,3 +709,346 @@ changed; the statement, allocation and invoice paths are the same, not timed aga
 
 The 242.0 s stand against 227.3 s at a load of 4.9 on fix round 6's code. This file's replay makes 14,779 function calls for
 14,805 on `3ef4f12`; on random files of several debts paid before our start, 0.6 to 1.1 % more.
+
+## M3b-4 consumer instalment loan (2026-12-13, cloud session VM: 4 vCPU x86_64, 15 GB, local Supabase stack, fresh `supabase db reset`)
+
+What changed on the timed paths: the nightly's per-file work only. Every loan file's replay now computes its
+limitation start through `replay._forclusion_start` (C. conso R312-35): the first unregularised incident walked back on
+the oldest instalments at the reading day, then, for each restart before the acceleration, whether the forclusion was
+acquired before it (the incident read at each due date, payment and return between them) and the incident after it.
+The professional loan's prescription reads the same walk-back. No new read in the loader or the nightly, no trigger, no
+table: there is no new query to EXPLAIN; the statement import, matching and allocation are untouched (not re-timed).
+
+| Run (2026-12-13) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 01:51) | **87.7 s** (marking 0.29 s, 27 messages; the world built in 574 s); 50,000 « ok », every acceleration counted with its D312-16 indemnity (270,86 €), 50,000 delay notes, 10,000 restarts read as « unread » (a rescheduling on every fifth file), 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 02:06) | **97.9 s** (marking 0.28 s, 27 messages; the world built in 588 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending — M3b-3 measured 113.9 s and 135.8 s on 2026-12-12 | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-13) | 1.48 ms a file; 1.51 ms with a rescheduling before the acceleration (the acquisition check and the restart's reading) | — |
+
+CI's `scale` job runs every `*scale_integration.py` with `LOAN_FILES=10000`: the consumer world adds about two minutes
+(10,000 openings at ~11 ms each, then the nightly), the 50k figures above being the benchmark.
+
+### M3b-4 review round 1 (2026-12-13, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. The forclusion's walk-back reads each payment at its
+own date (a bank payment's booking date, from the facts already loaded: no new read), the acquisition check before a
+restart also reads the recorded court claims and stops at the first day the recorded table cannot say; payments before
+our start are allocated on it in the order of their own dates (a sort key). No loader read, trigger or table changed:
+nothing new to EXPLAIN; the statement import, matching and allocation are untouched (not re-timed).
+
+| Run (2026-12-13) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 10:19) | **91.7 s** (marking 0.31 s, 27 messages; the world built in 647 s); 50,000 « ok », every acceleration counted with its D312-16 indemnity, 50,000 delay notes, 10,000 restarts noted `rescheduling:not_recorded:kept`, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 10:32) | **104.4 s** (marking 0.34 s, 27 messages; the world built in 645 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-13) | 1.03 ms a file; 1.22 ms with a rescheduling before the acceleration | — |
+
+### M3b-4 review round 2 (2026-12-13, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. Whether a forclusion was acquired before a restart is
+decided on its uninterrupted last day, the recorded court claims read once when it ran out
+(`limitation.interruptions`); a returned payment's note replays the walk-back once or twice per returned payment, only
+when the returns move the incident. No loader read, trigger or table changed: nothing new to EXPLAIN; the statement
+import, matching and allocation are untouched (not re-timed). The VM was shared with other runs (load average 3 to 8 on
+4 CPUs).
+
+| Run (2026-12-13) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 15:14) | **89.7 s** (marking 0.27 s, 27 messages; the world built in 564 s); 50,000 « ok », every acceleration counted with its D312-16 indemnity, 50,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 15:26) | **118.6 s** (marking 0.34 s, 27 messages; the world built in 602 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-13) | 0.99 ms a file; 1.15 ms with a rescheduling before the acceleration | — |
+
+### M3b-4 review round 3 (2026-12-13, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. A loan without any schedule now returns from the
+forclusion before any acquisition check or restart's table is read (one start note; the restarts' notes that read no
+table are written before it: review round 4); a loan with a schedule runs as before. No loader
+read, trigger or table changed: nothing new to EXPLAIN; the statement import, matching and allocation are untouched (not
+re-timed). The VM was shared with other runs (load average 4 to 6 on 4 CPUs).
+
+| Run (2026-12-13) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 21:49) | **88.1 s** (marking 0.26 s, 27 messages; the world built in 633 s); 50,000 « ok », every acceleration counted with its D312-16 indemnity, 50,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 22:02) | **100.5 s** (marking 0.40 s, 27 messages; the world built in 615 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-13) | 1.49 ms a file; 1.34 ms with a rescheduling before the acceleration; 0.43 ms without a schedule (the rescheduling and the acceleration recorded) | — |
+
+### M3b-4 review round 4 (2026-12-14, the same VM, fresh `supabase db reset` before the run)
+
+What changed on the timed paths: the nightly's per-file work only, one condition in the forclusion's restart loop (a
+restart whose table is not read keeps the start only when it is an incident read before it, else no date). No loader
+read, trigger or table changed: nothing new to EXPLAIN; the professional loan's nightly, the statement import, matching
+and allocation are untouched (not re-timed). The world's rescheduled files keep their start (#30 unpaid before the
+rescheduling): the same 10,000 notes `rescheduling:not_recorded:kept`.
+
+| Run (2026-12-14) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 17:52) | **91.1 s** (marking 0.28 s, 27 messages; the world built in 601 s); 50,000 « ok », every acceleration counted with its D312-16 indemnity, 50,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+
+### M3b-4 review round 5 (2026-12-20, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. Each file's replay reads, once, whether a loan's
+recorded table was replaced by a recorded rescheduling or measures whose own table is not recorded
+(`replay._replaced`, from the schedule windows already computed); from that day nothing more of the loan is computed
+(one dictionary lookup in the per-day checks). The forclusion's acquisition check returns at once for a restart on or
+before our start, and a line that is not a loan reads no forclusion. No loader read, trigger or table changed: nothing
+new to EXPLAIN; the statement import, matching and allocation are untouched (not re-timed). Every loan pack reads the
+replacement, the B2B nightly the extra checks only, so the three nightlies were re-timed. The consumer world's
+rescheduled files (every fifth, none with money pending) are now provisional (`schedule_replaced`), their
+accelerations not judged. The VM was shared with other runs (load average 3 to 7 on 4 CPUs).
+
+| Run (2026-12-20) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 11:49) | **87.4 s** (marking 0.31 s, 27 messages; the world built in 631 s); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 12:24) | **109.9 s** (marking 0.31 s, 27 messages; the world built in 640 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| 50k B2B files' nightly (`test_engine_summary_scale_integration.py`, 12:50) | **29.1 s** (marking 0.27 s, 27 messages), the second nightly 28.8 s; 50,000 « ok », 233 files noting a payment read at its value date | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-20) | 1.00 ms a file; 0.94 ms with a rescheduling before the acceleration (nothing more of the loan computed from it) | — |
+
+### M3b-4 review round 6 (2026-12-20, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. After a replacement whose own table is not recorded
+the capital not yet due is read on the replacement's eve (`replay._not_yet_due`, one date comparison at each
+allocation) and noted once (`_held_notes`); a table whose first due date is its replacement's day is read as the one it
+put in place (`_window`, the same schedule windows); a later restart before our start returns at once from the
+forclusion's acquisition check. No loader read, trigger or table changed: nothing new to EXPLAIN; the statement import,
+matching and allocation are untouched (not re-timed). The B2B nightly reads none of it (no schedule): not re-timed. The
+two loan nightlies were re-timed. The VM was shared with other runs (load average 3 to 6 on 4 CPUs).
+
+| Run (2026-12-20) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 20:06) | **87.7 s** (marking 0.39 s, 27 messages; the world built in 517 s); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 20:16) | **97.4 s** (marking 0.26 s, 27 messages; the world built in 759 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-20) | 1.04 ms a file; 0.82 ms with a rescheduling before the acceleration and 1 000,00 € paid after it (the capital not yet due on its eve held) | — |
+
+
+### M3b-4 review round 7 (2026-12-21, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. A loan's schedule windows are read as before
+(`replay._windows`, the same sorted replacements); only a table due first on a replacement's day is read a second way
+(`_reading`): the forclusion's start twice and the prescription's incident twice, for that loan alone; the pre-start
+acquisition check reads the table's first due date instead of the restart's. No loader read, trigger or table changed:
+nothing new to EXPLAIN; the statement import, matching and allocation are untouched (not re-timed). The B2B nightly
+reads none of it (no schedule): not re-timed. The two loan nightlies were re-timed. The VM was shared with other runs.
+
+| Run (2026-12-21) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 02:12) | **72.6 s** (marking 0.23 s, 27 messages; the world built in 493 s); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 02:33) | **84.7 s** (marking 0.25 s, 27 messages; the world built in 506 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| Pure replay of example 1 (`engine_helpers.consumer`, 300 runs, through 2026-12-20) | 0.93 ms a file; 0.74 ms with a rescheduling on the contract table's first due date (read both ways, nothing of the loan computed from it); 0.83 ms with a rescheduling before the acceleration and 1 000,00 € paid after it | — |
+
+
+### M3b-4 review round 8 (2026-12-21, the same VM, fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's per-file work only. The loader marks the lines it rebuilds from a file's
+contract terms (`ScheduleLine.rebuilt`, set in `schedule.from_terms`: no new read); a loan's schedule windows take one
+more test (a rebuilt table: replaced by its first recorded replacement); the reading of the first unregularised incident
+looks for a replacement the tape alone reports before the table's first due date (one pass over the file's live events),
+and a reading cut before an incident looks up the table's next due date; `limitation.dates` sorts its anchors' answers
+into dates and `Unknown`. No loader read, trigger or table changed: nothing new to EXPLAIN; the statement import,
+matching and allocation are untouched (not re-timed). `limitation.dates` serves every pack, so the B2B nightly was
+re-timed with the two loan nightlies. The VM was shared with other runs (load average 3 to 8 on 4 CPUs).
+
+| Run (2026-12-21) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 07:28) | **96.2 s** (marking 0.28 s, 27 messages; the world built in 613 s); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 08:10) | **108.8 s** (marking 0.40 s, 27 messages; the world built in 757 s); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| 50k B2B files' nightly (`test_engine_summary_scale_integration.py`, 08:25) | **30.2 s** (marking 0.28 s, 27 messages), the second nightly 28.8 s; 50,000 « ok », 234 files noting a payment read at its value date | 300 s |
+
+The two loan nightlies ran slower than round 7's (72.6 → 96.2 s, 84.7 → 108.8 s) on the shared VM; building their
+worlds, which runs none of the changed code, slowed by as much (493 → 613 s, 506 → 757 s), and both stay within a third
+of the budget. The pure replay, `ca3c3e8`'s engine and this round's run alternately four times (100 runs each, through
+2026-12-20, load average 4.6 to 5.6; the fastest of the four): example 1 0.99 → 1.12 ms a file; a rescheduling on the
+contract table's first due date 0.78 → 0.88 ms; a tape rescheduling before the table's first due date 0.95 → 1.13 ms;
+our servicing ending before the acceleration 1.05 → 1.08 ms; a rescheduling before the acceleration and a payment after
+it 0.98 → 0.92 ms. The spread between runs of one engine (up to about 1 ms) is wider than any of these gaps; at most about
+0.2 ms a file, 10 s on 50,000.
+
+### M3b-4 review round 9 (2026-12-27, the same VM, a fresh `supabase db reset` before the run)
+
+What changed on the timed paths: the replacements the seller's tape alone reports are listed once
+(`replay._tape_replacements`), for the consumer forclusion only. No loader read, trigger or table changed: nothing new to
+EXPLAIN. The B2B and professional nightlies read none of it (no forclusion in their packs; the professional loan's
+prescription never asks for the tape's replacements), nor do the statement import, matching and allocation: not re-timed.
+
+| Run (2026-12-27) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 09:37) | **76.8 s** (marking 0.23 s, 27 messages; the world built in 469 s; load average 9.2 at the start, 4.2 at the end); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+
+The pure replay, `8bfa406`'s engine and this round's run alternately four times (CPU time, the best of twenty batches of
+20 replays, through 2026-12-20): example 1 1.58 to 1.64 ms a file before, 1.01 to 1.63 ms after; a tape rescheduling
+before the table's first due date 1.01 to 1.03 ms before, 0.60 to 1.02 ms after; the tape's and ops' rescheduling of one
+day 0.86 to 1.35 ms before, 0.81 to 1.34 ms after: no difference beyond the VM's noise.
+
+### M3b-4 review round 10 (2026-12-27, the same VM, a fresh `supabase db reset` before the run)
+
+What changed on the timed paths: the note of a payment a file hors calcul does not impute (`replay.run`: its text and its
+own date, once per such payment) and the date the notice's notes name a payment by; no loader read, trigger or table:
+nothing new to EXPLAIN. No 50k world has a file hors calcul, so none of them runs the first line: the consumer nightly is
+the check, the B2B and professional ones, the statement import, matching and allocation were not re-timed.
+
+| Run (2026-12-27) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 17:22) | **80.4 s** (marking 0.24 s, 27 messages; the world built in 554 s; load average 6.3 at the start, 3.6 at the end); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+
+The pure replay, `cc19bf8`'s engine and this round's run alternately four times (CPU time, the best of twenty batches of
+20 replays): example 1 and five payments 1.21 to 1.86 ms a file before, 1.21 to 2.02 ms after; a file hors calcul and
+five payments it does not impute 0.80 to 1.25 ms before, 0.80 to 1.42 ms after; a professional loan, its notice and three
+payments 1.25 to 2.19 ms before, 1.25 to 2.14 ms after: no difference beyond the VM's noise.
+
+### M3b-4 review round 11 (2026-12-27, the same VM, a fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the readings of a notice's delay (`replay._readings`, `_probe`, `readings.in_time`: each
+payment at its own date, the loan's accelerations left out) and the order a file's payments are imputed in
+(`replay.run`'s sort key); no loader read, trigger or table: nothing new to EXPLAIN. The statement import, matching and
+allocation are untouched, not re-timed.
+
+| Run (UTC) | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly (`test_consumer_loan_scale_integration.py`, 2026-12-27 22:49) | **89.0 s** (marking 0.54 s, 27 messages; the world built in 767 s; load average 9.2 at the start, 5.1 at the end); 40,000 « ok » and 10,000 « provisoire » (the rescheduled files), 40,000 accelerations counted with their D312-16 indemnity, 40,000 delay notes, 10,000 restarts read as unread, 5,000 files noting money pending | 300 s |
+| 50k professional loans' nightly (`test_professional_loan_scale_integration.py`, 2026-12-28 00:27) | **91.2 s** (marking 0.22 s, 27 messages; the world built in 475 s; load average 4.5 at the start, 3.5 at the end); 50,000 « ok », every acceleration counted, 5,000 files noting money pending | 300 s |
+| 50k B2B files' nightly (`test_engine_summary_scale_integration.py`, 2026-12-28 00:25) | **23.7 s** (marking 0.21 s, 27 messages), the second nightly 26.2 s (load average 3.9 at the start, 4.5 at the end); 50,000 « ok », 240 files noting a payment read at its value date | 300 s |
+
+The pure replay, `ae684a5`'s engine and this round's run alternately four times (CPU time, the best of twenty batches of
+20 replays; the first run of `ae684a5`, slower throughout, left out): example 1 and five payments 1.20 to 1.21 ms a file
+before, 1.22 to 1.25 ms after; a file hors calcul and five payments 0.79 to 0.80 ms before, 0.79 to 0.81 ms after; a
+professional loan, its notice and three payments 1.25 to 1.27 ms before, 1.26 to 1.28 ms after; a consumer notice whose
+delay ended before our start and three payments before it 1.11 to 1.12 ms before, 1.07 to 1.09 ms after.
+
+### M3b-4 on M3b-3's final head (2026-12-29, the same VM, stack A, a fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the replay is M3b-3's (its section above, the readings of a delay sharing one replay)
+with the forclusion's own readings; the loader is M3b-3's; `public.import_schedule` reads the file's events by their key
+once per import; and the pending marks' first question, asked at each statement that writes payments, is read through an
+index of its own (`20261213090300`, M3b-3's `20261211090700` since). On the replay alone, one after the other on the same machine, at nine readings: 2.9
+ms of processor time a professional file on `92b16be`, 3.0 to 3.1 here; 3.0 to 3.1 a consumer one.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every file's acceleration at the probe budget (new: `LOAN_PENDING=3`, three payments pending of two dates each) | **260.4 s** (11:38–11:43 UTC, load 3.5 to 5.4, 4.4 on average: stack B's integration step ran beside it; marking 0.59 s, 27 messages); **255.3 s** run again (13:10–13:14 UTC, load 3.3 to 5.0, 3.9 on average; the world built in 1,084 s); 50,000 « ok », every acceleration counted with its D312-16 indemnity, 50,000 delay notes | 300 s |
+| 50k consumer loans' nightly, the test's default (a rescheduling on every fifth file, money pending on every tenth) | **84.3 s** (12:50 UTC, load 4.7 to 5.2; marking 0.34 s; the world built in 562 s); 40,000 accelerations counted, 10,000 files provisional at their rescheduling, 5,000 noting money pending | 300 s |
+| 50k professional loans' nightly, every file's acceleration at the probe budget (`LOAN_PENDING=3`) | **227.8 s** (12:36–12:40 UTC, load 3.0 to 3.7, stack B's integration step beside it; marking 0.38 s); 50,000 « ok », every acceleration counted. `92b16be` had taken 180.1 and 176.4 s | 300 s |
+| 50k B2B nightly (`test_engine_summary_scale_integration.py`, 12:11 UTC, load 3.6 to 4.7) | **35.3 s** (marking 0.48 s), second 32.8 s; 50,000 « ok » | 300 s |
+| 50k-line statement import (`test_statement_scale_integration.py`, 12:13 UTC, load 3.2 to 3.6) | **26.5 s**; the same lines again 6.6 s | 240 s |
+| 50k credits imported and matched, then allocated (`test_allocation_scale_integration.py`, 12:15 UTC, load 2.9 to 3.8) | 33.5 s, **72.3 s** (chunks of 10,000 posted in 9.8–13.4 s); 1,000 returns imported and linked in 25.1 s | 240 s |
+
+The pending marks' first question, `explain (analyze)` on 10,500 loans of one servicer beside 500 invoice files of
+another, for 500 files, with no statistics, analysed (alone or beside 3,000 or 40,000 other files) and each of these then
+taken for empty: before, one entry of `account_pending_reading_idx` in most, but on an `account`
+analysed and taken for empty a bitmap of all the servicer's entries (10,500) or `account_tenant_key` read whole; after,
+an index scan of `account_pending_reading_idx`, no more than one row, in every one.
+
+### M3b-4 fix round 1 on the stack (2026-12-29, the same VM, stack A, a fresh `supabase db reset` before each run)
+
+What changed on the timed paths: M3b-3's fix round 1 (« M3b-3 fix round 1 on the stack » above), and the forclusion's
+arrears, which sum what the loan still has of a payment the bank took back in part (`replay._incident_arrears`: the
+file's payments read once a day of the walk, as before; no read of the database, so nothing new to EXPLAIN).
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 20:34–20:37 UTC, load 3.5 falling to 1.5) | **188.7 s** (marking 0.30 s, 27 messages; the world built in 1,032 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (21:11–21:15 UTC, load 5.0 to 6.9) | **259.7 s** (marking 0.83 s; the world built in 1,404 s); 50,000 « ok », every acceleration counted. M3b-3's own head took 201.1 s at a load of 2.3 to 4.5 | 300 s |
+| 50k B2B nightly (20:44–20:47 UTC, load 4.8) | **33.6 s** (marking 0.63 s), second 42.0 s; 50,000 « ok » | 300 s |
+| 50k credits imported and matched, then allocated (20:39–20:43 UTC, load 3.6) | 34.2 s, **81.2 s** (chunks of 10,000 posted in 10.7–13.7 s); 1,000 returns imported and linked in 53.3 s | 240 s |
+| 50k-line statement import (21:16 UTC, load 5.0 to 5.7) | **35.3 s**; the same lines again 12.3 s | 240 s |
+
+Beside them ran stack B's pgTAP and integration step (all but the first) and another agent's runs.
+
+### M3b-4 fix round 2 on the stack (2026-12-30, the same VM, stack A, a fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the nightly's replay alone — M3b-3's fix round 2 (« M3b-3 fix round 2 on the stack »
+above), and what the bank left of a payment, looked up among the file's payments when the file is hors calcul
+(`replay._outside`). The loader, the triggers, the statement and allocation paths are the same, not timed again; no read
+of the database is new.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 01:29–01:33 UTC, load 5.2 falling to 4.1) | **204.3 s** (marking 0.39 s, 27 messages; the world built in 1,938 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (02:40–02:43 UTC, load 3.5 falling to 1.1) | **202.2 s** (marking 0.34 s; the world built in 1,004 s); 50,000 « ok », every acceleration counted. M3b-3's own head took 213.4 s at a load of 5.1 | 300 s |
+| 50k B2B nightly (03:02–03:03 UTC, load 2.6 to 2.9) | **24.1 s** (marking 0.24 s, 27 messages), second 25.7 s; 50,000 « ok » | 300 s |
+
+Beside them ran another agent's suites and stack B's.
+
+### M3b-4 fix round 3 on the stack (2026-12-30, the same VM, stack A, a fresh `supabase db reset` before each run)
+
+What changed on the timed paths: M3b-3's fix round 3 (« M3b-3 fix round 3 on the stack » above) — `recorded_at` read with
+the schedule's lines and the file's facts, the replaced table's day compared with it —, here for the surendettement
+measures too. No read of the database is new; the triggers, the statement and allocation paths are the same, not timed
+again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 07:26–07:30 UTC, load 5.3 on average, 6.8 at most) | **206.7 s** (marking 0.31 s, 27 messages; the world built in 1,406 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (08:32–08:35 UTC, load 5.0 on average, 6.9 at most) | **220.7 s** (marking 0.49 s, 27 messages; the world built in 891 s); 50,000 « ok », every acceleration counted | 300 s |
+| 50k B2B nightly (08:37–08:38 UTC, load 3.8 to 4.8) | **25.8 s** (marking 0.33 s, 27 messages), second 28.9 s; 50,000 « ok » | 300 s |
+
+Beside them ran another agent's suites and stack B's.
+
+### M3b-4 on M3b-3's final head, `bd60f5b` (2026-12-30, the same VM, stack A, a fresh `supabase db reset` before each run)
+
+What changed on the timed paths: the first unpaid instalment of a loan is read once for the professional prescription and
+the consumers' forclusion (`replay._walk`), our opening by component and as one sum. No read, column or trigger changed
+beside M3b-3's; the statement, allocation and invoice paths are the same, not timed again.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 14:16–14:20 UTC, load 4.4 on average, 5.7 at most) | **227.0 s** (marking 0.37 s, 27 messages; the world built in 1,057 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (15:13–15:16 UTC, load 4.7 on average, 5.7 at most) | **236.8 s** (marking 0.56 s, 27 messages; the world built in 1,165 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+Beside them ran other agents' suites. The replay of the professional world's file (three payments pending, accelerated) makes
+7,524 function calls for 7,680 on `bd60f5b`, counted the same way; on two sets of 250 random files of each kind,
+4,860 and 2,828 for 5,174 and 2,913 there (professional), and 5,758 and 4,604 for 5,549 and 4,273 on `b832969` (consumers).
+
+**Carried on `d03e448`** (2026-12-30, the same VM, stack A, a fresh `supabase db reset` before each run). What changed on the
+timed paths: the first unpaid instalment reads the corrections booked on a loan, when there are any, and the interest the
+run booked once a loan. No read, column or trigger changed.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 19:53–19:56 UTC, load 5.0 on average, 6.8 at most) | **208.5 s** (marking 0.30 s, 27 messages; the world built in 1,180 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (20:38–20:42 UTC, load 4.7 on average, 6.0 at most) | **216.4 s** (marking 0.44 s, 27 messages; the world built in 2,503 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+Our own other jobs were paused while each was timed; another agent's ran on. Both ran before the last edits of the reading,
+which spare a loan without a correction a few calls. Function calls a replay, counted the same way on each head: the file
+of the professional world 7,527, for 7,580 on M3b-3's head and 7,527 on `5c8da88`; of the consumer world 14,737 for 14,746
+there; two sets of 250 random files, 4,891 and 2,823 (professional; 5,048 and 2,867 on M3b-3's head), 5,772 and 4,767
+(consumers; 5,773 and 4,613 on `5c8da88`: the second set is of files with corrections).
+
+**Fix round 1 of the stacking** (2026-12-31, the same VM, stack A, a fresh `supabase db reset` before each run; the slice on
+`3ef4f12`). What changed on the timed paths: the reading of the first unpaid instalment, whose note of a returned payment reads
+more, and what every loan's reading calls hardly moves (62,733 function calls for 62,711 on `259a4d4`, on a consumer file with
+three payments pending). No read, column or trigger changed.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 03:32–03:35 UTC, load 3.2 on average, 3.3 at most) | **202.2 s** (marking 0.33 s, 27 messages; the world built in 1,555 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (03:50–03:54 UTC, load 3.2 on average, 4.0 at most) | **225.9 s** (marking 0.34 s, 27 messages; the world built in 851 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+A first pass of both, beside three to five test runs of ours and of other agents (load 8.0 and 7.9 on average), took 322.3 s and
+313.7 s, over the budget: the machine's four cores were shared, not the code, as the same runs on a quieter machine show.
+
+**Fix round 2 of the stacking** (2026-12-31, the same VM, stack A, a fresh `supabase db reset` before each run; the slice
+still on `3ef4f12`). What changed on the timed paths: the reading of the first unpaid instalment asks one function whether a
+line of a table is an instalment (`_asks`) and keeps one running credit of the contract's interest: 0.4 to 2.7 % more function
+calls a replay than `a2f8f2d`, on ten sets of 120 random files. No read, column or trigger changed.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 07:12–07:15 UTC, load 3.6 on average, 6.1 at most) | **190.9 s** (marking 0.27 s, 27 messages; the world built in 1,098 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (08:14–08:18 UTC, load 4.8 on average, 6.6 at most) | **267.8 s** (marking 0.33 s, 27 messages; the world built in 1,082 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+Our own other jobs were paused while each was timed; other agents' ran on.
+
+**Fix round 3 of the stacking** (2026-12-31, the same VM, stack A, a fresh `supabase db reset` before each run; the slice on
+M3b-3's `bbadaec`). What changed on the timed paths: M3b-3's division of the payments (its own figures above), and what the
+reading of the first unpaid instalment asks of the payments, in one function (`_Run._imputed`): 0.3 to 9 % fewer function
+calls a replay than `6ded88f`, on ten sets of 120 random files. No read, column or trigger changed.
+
+| Run | Result | Budget |
+|---|---|---|
+| 50k consumer loans' nightly, every acceleration at nine readings (`LOAN_PENDING=3`; 14:24–14:28 UTC, load 5.2 on average, 6.0 at most) | **260.9 s** (marking 0.30 s, 27 messages; the world built in 1,586 s); 50,000 « ok », every acceleration counted with D312-16, 50,000 files noting money pending | 300 s |
+| 50k professional loans' nightly, nine readings (17:23–17:28 UTC, load 5.1 on average, 5.8 at most) | **282.0 s** (marking 0.34 s, 27 messages; the world built in 1,099 s); 50,000 « ok », every acceleration counted, 50,000 files noting money pending | 300 s |
+
+Our own other jobs were paused while each was timed; other agents' ran on. The first ran just before the last edits of the
+reading, which only a payment taken back reaches: there is none in that world.
+
+The replay of the professional world's file makes as many function calls as on M3b-3's head (14,758 to 14,815 over two passes,
+for 14,780 to 14,837) in the same 3.0 ms: the code does not explain these 282.0 s beside M3b-3's 242.0 s, timed the same
+day; the machine was shared with other agents' runs.

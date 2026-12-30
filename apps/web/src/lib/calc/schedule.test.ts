@@ -61,10 +61,10 @@ describe("the amortisation table ops import (M3b-3, plan §4)", () => {
       `La première ligne n'est pas la première échéance du tableau : son capital et le capital restant dû après elle font ${money("1698079", "EUR")}, pas le capital indiqué (${money("5000000", "EUR")}). Importez le tableau entier, jamais un extrait.`,
     );
     expect(scheduleRefusal("schedule: the capital lent differs from the contract terms' (5000000)")).toBe(
-      `Le capital emprunté diffère de celui des conditions du contrat (${money("5000000", "EUR")}) : le tableau d'un rééchelonnement s'importe une fois ce fait enregistré, daté au plus tard de sa première échéance.`,
+      `Le capital emprunté diffère de celui des conditions du contrat (${money("5000000", "EUR")}) : le tableau d'un rééchelonnement ou de mesures de surendettement s'importe une fois ce fait enregistré, daté au plus tard de sa première échéance.`,
     );
     expect(scheduleRefusal("schedule: the first due date differs from the contract terms' (2022-07-10)")).toBe(
-      "La première échéance diffère de celle des conditions du contrat (10/07/2022) : le tableau d'un rééchelonnement s'importe une fois ce fait enregistré, daté au plus tard de sa première échéance.",
+      "La première échéance diffère de celle des conditions du contrat (10/07/2022) : le tableau d'un rééchelonnement ou de mesures de surendettement s'importe une fois ce fait enregistré, daté au plus tard de sa première échéance.",
     );
   });
 
