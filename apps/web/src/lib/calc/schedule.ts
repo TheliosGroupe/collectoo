@@ -91,8 +91,9 @@ export function scheduleRefusal(message: string): string | null {
   }
   const terms = /differs from the contract terms' \((.*)\)/.exec(message);
   if (terms) {
-    // on the stack (20261211090600): the table a rescheduling put in place has its own capital and first due date
-    const own = "le tableau d'un rééchelonnement s'importe une fois ce fait enregistré, daté au plus tard de sa première échéance.";
+    // the table a rescheduling (20261211090600) or a plan or measures (20261213090200) put in place has its own capital
+    // and first due date
+    const own = "le tableau d'un rééchelonnement ou de mesures de surendettement s'importe une fois ce fait enregistré, daté au plus tard de sa première échéance.";
     return message.includes("first due date")
       ? `La première échéance diffère de celle des conditions du contrat (${frDate(terms[1])}) : ${own}`
       : `Le capital emprunté diffère de celui des conditions du contrat (${money(terms[1], "EUR")}) : ${own}`;

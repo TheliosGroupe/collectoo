@@ -16,11 +16,12 @@ or before D (design §8.3)."""
 from __future__ import annotations
 
 from bisect import bisect_left
-from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
-from functools import partial
+from functools import cached_property, partial
 from itertools import zip_longest
 from typing import Any, NamedTuple
 
@@ -47,7 +48,13 @@ from collectoo_worker.engine.facts import (
 )
 from collectoo_worker.engine.facts import check as check_facts
 from collectoo_worker.engine.numbers import micro_text, percent_micro, percent_of
-from collectoo_worker.engine.packs import COMPONENTS, NO_CAPITALISATION, REGIME_WHITELIST, Pack
+from collectoo_worker.engine.packs import (
+    COMPONENTS,
+    DELAY_NOT_ASSESSED_REGIMES,
+    NO_CAPITALISATION,
+    REGIME_WHITELIST,
+    Pack,
+)
 from collectoo_worker.engine.rates import RateBook, semester_start
 from collectoo_worker.engine.rating import RateAt, RateBlock, RateGap, Rater, is_index_rate
 from collectoo_worker.engine.timeline import OpenSegment, Value
@@ -164,18 +171,6 @@ class CashResult:
 
 
 @dataclass(frozen=True, slots=True)
-class _Paid:
-    """A line a payment pays, in the balances from `since` until `until` (its return; exclusive),
-    credited on our account from `credited` (`_Run._paid`)."""
-
-    component: str
-    amount_minor: int
-    since: date
-    until: date
-    credited: date
-
-
-@dataclass(frozen=True, slots=True)
 class Status:
     state: str  # blocked | provisional | hors_calcul
     reason: str
@@ -255,7 +250,7 @@ class _Loan:
     justified: list[tuple[date, str]] = field(default_factory=list)
     #: the tape's dated the day of one of ours: that one, recorded with its document as the card
     #: asks (« à enregistrer avec sa pièce »): never read, never said again (review round 3); and
-    #: any dated before a rescheduling put the recorded table in place, said once
+    #: any dated before a replacement put the recorded table in place, said once
     matched: tuple[str, ...] = ()
     tape: dict[str, date] = field(default_factory=dict)  # the tape's not matched: id → date
     final: readings.Outcome | None = None  # counted or undetermined: its later ones are not read
@@ -377,10 +372,24 @@ ARREARS_INTEREST = ("contractual_interest",)
 #: say: an instalment's a notice claims, or none's (review round 9, `_Run._probe` reads both).
 SELLER_INTEREST = "accrued_interest"
 
-#: The facts that replace a loan's schedule, recorded with their document (M3b-4 reads a consumer
-#: loan's surendettement measures too): a table is never read past its replacement, nor before the
-#: one that put it in place.
-REPLACEMENTS = ("rescheduling",)
+#: The first unregularised incident's arrears (M3b-4, plan docs/design/m3b-4-plan.md §5.1): the
+#: capital due by the schedule, the schedule's interest échu and the seller's declared interest,
+#: unpaid — the instalments' own sums, never the late interest or a charge.
+INCIDENT_INTEREST = ("contractual_interest", "accrued_interest")
+#: The interest no instalment carries of its own: owed by our opening, or booked by a correction
+#: since, it is read on the last instalments (`_Run._walk`; COMPLIANCE OQ-121).
+OTHER_INTEREST = tuple(
+    c for c, family in COMPONENTS.items() if family == "interest" and c not in INCIDENT_INTEREST
+)
+#: The facts that replace a loan's schedule, recorded with their document (C. conso R312-35: a
+#: rescheduling, a consumer loan's surendettement plan or measures): a table is never read past its
+#: replacement, nor before the one that put it in place.
+REPLACEMENTS = ("rescheduling", "surendettement_measures")
+#: What cuts a reading of the first unregularised incident before through and the acceleration
+#: (`_reading_ends`): the table replaced by one not recorded, the file hors calcul, our servicing
+#: ended, the loan outside its pack's span — after it nothing is read, so no incident read before it
+#: is no « none » (review round 8).
+CUTS = ("replaced", "hors_calcul", "servicing_end", "outside_coverage")
 
 
 def _first_clear(owed: Callable[[int], int], top: int) -> int:
@@ -745,6 +754,56 @@ class _Arrears:
         return due - min(after, due), sum(balances[c] for c in self.interest) - posted
 
 
+#: What is unpaid of each instalment, by its due date: its capital, its interest.
+type _Unpaid = dict[date, tuple[int, int]]
+
+
+@dataclass(frozen=True, slots=True)
+class _Unread:
+    """What the schedule recorded cannot say, and why (M3b-4 review round 1, UI-4): `not_recorded`
+    (the table in force then is not the one recorded), `replaced` (the recorded table was replaced
+    by one not recorded), `hors_calcul`, `servicing_end` or `outside_coverage` (`_stop`: nothing is
+    computed from then);
+    `before_start` and `incident_before_start` (a restart on or before our start, review rounds 5
+    and 6) carry the first due date of the table in force before it, the earliest incident its
+    walk can date (review round 7); `same_day` (review round 7) a replacement on the recorded
+    table's first due date, recorded before its import, read both ways (`_Run._same_day`). Review
+    round 8: `contract_before_start` (the contract's date the two years run from, the table recorded
+    not known to be the contract's), `tape` (a replacement the tape alone reports, `since` its date
+    and `kind` its kind, by the table's first due date: the table may be the one it put in place),
+    and a reading cut before it reads an incident (`CUTS`, `since` the earliest day the first
+    incident can fall on: the cut's day for a table replaced, else the next due date of the table
+    still in force — never « none »)."""
+
+    cause: str
+    since: date | None = None
+    kind: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class _Read:
+    """A first unregularised incident read (C. conso R312-35): its due date, the day the arrears
+    were read on and the window's floor (the restart it follows, or the replacement that put the
+    table in place). `date.min` for a professional loan's that may be of the table before
+    (`_first_incident`)."""
+
+    incident: date
+    day: date
+    floor: date | None
+
+
+@dataclass(frozen=True, slots=True)
+class _Acquired:
+    """A forclusion whose two years from its incident ran out before a restart: its last day
+    without interruption and, when a recorded court claim interrupted it (C. civ. 2241), that
+    claim's date — then it may be acquired or not, as the instance runs, ended or is void (2242,
+    2243: review round 2, LAW-2), which no event records."""
+
+    read: _Read
+    expiry: date
+    claim: date | None = None
+
+
 class _Run:
     def __init__(  # noqa: PLR0913, PLR0915, PLR0917 - the replay's inputs, from replay() only
         self,
@@ -810,6 +869,15 @@ class _Run:
         self.schedule_stops: dict[tuple[str, str], rules.Stops] = {}
         #: each loan whose recorded table was replaced by one not recorded, from that day (`_loans`)
         self.replaced: dict[str, date] = {}
+        #: the loans whose table, due first on a replacement's day, is being read as the one
+        #: that replacement put in place (review round 7, `_reading`: the forclusion is read both
+        #: ways; the figures and the professional prescription, never: founder question 39)
+        self.put_in_place: set[str] = set()
+        self.opened: dict[str, dict[str, int]] = {}  # `_opened`
+        self.interest: dict[str, dict[int, tuple[int, int]]] = {}  # `_interest_booked`
+        self.read_late = True  # whether `_booked_late` is read (`_as_imputed`)
+        #: the debts a correction was booked on since our start: none, nothing of it is looked for
+        self.corrected = {d.item_id for d in facts.deltas if d.date > facts.servicing_start}
         self.rater = Rater(
             book,
             known_at=known_at,
@@ -868,12 +936,17 @@ class _Run:
         run.cur, run.moves, run.future, run.shares = {}, {}, {}, {}
         return run
 
+    @cached_property
+    def cash_by_id(self) -> dict[str, CashEvent]:
+        """The file's payments, read by the limitation alone: no reading (`reading`) asks for it."""
+        return {c.id: c for c in self.facts.cash}
+
     def _hors_calcul(self, faults: Sequence[rules.InputFault]) -> date | None:
         """The day the file is hors calcul from, if any: the pack's or the universal causes, or
         an input outside the pack's `allowed` values (M3b-1) from the servicing start; the
         earliest, the pack's causes first on a tie."""
         found = rules.hors_calcul(self.content, self.facts, self.events)
-        causes = [(found[0], found[1], "")] if found else []
+        causes = [found] if found else []
         causes += [(self.start, x.reason, x.path) for x in faults if x.state == "hors_calcul"]
         hc = min(causes, key=lambda c: c[0], default=None)
         if hc:
@@ -978,9 +1051,10 @@ class _Run:
         its first due date (the one that put it in place), until the first dated on or after it (its
         own replacement, exclusive). One dated ON the first due date may have put the table in place
         or replaced it on its first day, and nothing recorded tells which (`import_schedule` names
-        no agreement): read as replaced (claims less; `_same_day`). One recorded since the table was
-        imported (`Facts.since_import`) is never read as the one that put it in place, but as its
-        replacement, whatever the first due date — unless older than the one that did —, until a
+        no agreement): read as replaced (claims less; `_same_day`), but in the forclusion's second
+        reading (`_reading`), which reads it as put in place that day. One recorded since the table
+        was imported (`Facts.since_import`) is never read as the one that put it in place, but as
+        its replacement, whatever the first due date — unless older than the one that did —, until a
         table is imported after it (new:loan-rescheduled-again-before-the-recorded-table-s-first-
         instalment-still-computed-on-it). A table rebuilt from the contract's own terms
         (`ScheduleLine.rebuilt`) is the contract's: every replacement replaces it, whatever its day,
@@ -991,6 +1065,9 @@ class _Run:
         events = self._replacements(item)
         if lines[0].rebuilt:
             return None, min((e.date for e in events), default=None)
+        if item.id in self.put_in_place:
+            first = lines[0].due_date
+            return first, min((e.date for e in events if e.date > first), default=None)
         own = [
             e
             for e in events
@@ -1026,6 +1103,13 @@ class _Run:
         own = hi if hi is not None and not lines[0].rebuilt and hi <= lines[0].due_date else None
         return [d for d in (put, own) if d is not None]
 
+    def _put_by(self, item: Item, since: date) -> str:
+        """That day, and what may have put the table in place on it when it is no rescheduling: a
+        consumer loan's surendettement plan or measures (of two facts of one day, the first by its
+        id)."""
+        by = next(e.kind for e in self._replacements(item) if e.date == since)
+        return since.isoformat() + ("" if by == "rescheduling" else f":{by}")
+
     def _before_table(self, item: Item, receipt: date) -> str | None:
         """Why a notice received by that day is not read (new:notice-before-a-rescheduling-read-on-
         its-table-said-nothing-due): the instalments it claimed were another table's. On the day
@@ -1059,6 +1143,22 @@ class _Run:
                 self._status("provisional", "schedule_same_day_replacement", i.id, None, hi, kind)
             else:
                 self._status("provisional", "schedule_replaced", i.id, None, hi, kind)
+
+    def _delay_note(self, item: Item, acc: Event) -> tuple[tuple[str, Day | None, str], ...]:
+        """M3b-4 (Cass. 1re civ. 29 mai 2024; OQ-61): an acceleration the run counts, for a consumer
+        regime, carries its notice's delay — the engine never judges it reasonable. Never where
+        nothing is computed from it (hors calcul or after the servicing end by then, an item outside
+        coverage) nor in a reading's own replay, which decides none. The notice read is the counted
+        acceleration's own, never that of another one of its day not counted (review round 1,
+        UI-1)."""
+        assert self.requires is not None  # noqa: S101 - only for a pack that reads a notice
+        if self.facts.legal_regime not in DELAY_NOT_ASSESSED_REGIMES or self._until(
+            item, max(acc.date, self.start)
+        ):
+            return ()
+        notice = next(e for e in self.events if e.id == acc.details.get("notice_event_id"))
+        days = int(notice.details[self.requires["with"]])
+        return (("notice_delay_not_assessed", acc.date, str(days)),)
 
     # -- the acceleration (M3b-3, brief B2; plan docs/design/m3b-3-plan.md §5.2) -----------------
 
@@ -1101,13 +1201,14 @@ class _Run:
                 if (self.frozen is None or e.date < self.frozen)
                 and max(e.date, self.start) < replaced
             ]
-            # one dated before a rescheduling put the recorded table in place, ours or the tape's:
-            # it ended the table before, whichever way it goes, never the one agreed since
+            # one dated before a replacement put the recorded table in place, ours or the tape's: it
+            # ended the table before, whichever way it goes, never the one agreed since (or decided:
+            # a consumer loan's surendettement plan or measures, named)
             put = self._table_since(i)
             before = [(e, next((d for d in put if e.date < d), None)) for e in recorded]
             st.matched += tuple(e.id for e, since in before if since)
             st.notes += tuple(
-                ("acceleration_before_table", e.date, since.isoformat())
+                ("acceleration_before_table", e.date, self._put_by(i, since))
                 for e, since in before
                 if since
             )
@@ -1171,10 +1272,12 @@ class _Run:
         able to change it; else each is regularised and said (by its own notice, or by another
         complied with: round 5). One regularised beside a counted or undetermined one is not said:
         « le prêt continue selon son tableau » would be false."""
-        counted = [o for _i, o, _w in read if o.state == readings.COUNTED]
+        counted = {i: o for i, o, _w in read if o.state == readings.COUNTED}
         undetermined = [(o, waits) for _i, o, waits in read if o.state == readings.UNDETERMINED]
         if counted:
-            st.final, st.at = counted[0], day
+            st.final, st.at = next(iter(counted.values())), day
+            for acc in self.events:  # each one counted, whatever its id: its own notice's delay
+                st.notes += self._delay_note(item, acc) if acc.id in counted else ()
             return
         if undetermined:
             details = sorted({o.detail for o, _w in undetermined})
@@ -1719,12 +1822,12 @@ class _Run:
     def _booked_order(self, cash: Sequence[CashEvent], *, probe: bool = False) -> list[CashEvent]:
         """`cash` as the replay books it: by day, on our start what came before it, as posted — in a
         reading, in the order of its own dates (review round 10); under a pack whose prescription
-        reads the first unpaid instalment (`_first_incident`), in the file's own figures too, in the
-        order of the days each was credited (its booking date): an older payment pays the older debt
-        whatever was posted first. No value date orders the file's figures (`value_dates.choose`
-        compares its two dates). The allocations of a payment held at once and returned that very
-        day come side by side, where the last one does: they pay what the payment would whole,
-        whatever was posted between them."""
+        or forclusion reads the first unpaid instalment (`_first_incident`, `_walk`), in the file's
+        own figures too, in the order of the days each was credited (its booking date): an older
+        payment pays the older debt whatever was posted first. No value date orders the file's
+        figures (`value_dates.choose` compares its two dates). The allocations of a payment held at
+        once and returned that very day come side by side, where the last one does: they pay what
+        the payment would whole, whatever was posted between them."""
         read = probe or self.probe  # a reading's cash is dated on its own dates
         credited = any(
             "first_unregularised_incident_computed" in x["from"]
@@ -1908,7 +2011,7 @@ class _Run:
     def _coverage(self) -> dict[str, date]:
         """The items outside the pack's coverage, hors calcul from our start: an invoice whose
         first late day is before `first_late_day_from`; a loan whose own contract date — its issue
-        date — is before `contract_date_from`, for a pack applied by contract date (review round
+        date — is outside the pack's span, for a pack applied by contract date (review round
         1, LAW-5: ord. 2016-131 art. 9 « Les contrats conclus avant cette date demeurent soumis à
         la loi ancienne […] »; a file already hors calcul from our start is not split)."""
         out: dict[str, date] = {}
@@ -1924,19 +2027,14 @@ class _Run:
                 ):
                     out[i.id] = self.start
                     self._status("hors_calcul", "outside_coverage", i.id, None, self.start)
-        since = coverage.get("contract_date_from")
         whole = self.frozen is not None and self.frozen <= self.start
-        if since is not None and self.pack is not None and self.pack.applies_by == "contract_date":
-            limit = date.fromisoformat(str(since))
+        if not whole and self.pack is not None and self.pack.applies_by == "contract_date":
             for i in self.items:
-                if (
-                    not whole
-                    and i.kind == "loan_principal"
-                    and i.issue_date is not None
-                    and i.issue_date < limit
-                ):
+                # its span's end too (M3b-4: the pre-CCD2 consumer pack's)
+                outside = rules.outside_contract_dates(self.content, i.issue_date)
+                if i.kind == "loan_principal" and outside is not None:
                     out[i.id] = self.start
-                    self._status("hors_calcul", "outside_coverage", i.id, None, self.start)
+                    self._status("hors_calcul", "outside_coverage", i.id, None, self.start, outside)
         return out
 
     def _move(self, key: Key, day: date, amount: int) -> None:
@@ -2186,8 +2284,8 @@ class _Run:
 
     def _uncovered(self, s: _Stream, day: date) -> int:
         """The principal a notice-started stream on a loan does not bear on `day`: the capital not
-        yet due before the latest notice in force was received (C. civ. 1231-6 « … retard dans le
-        paiement … »; OQ-102 default: a sum due on the receipt day itself is not covered); before
+        yet due before the latest notice in force was received (C. civ. 1231-6 « […] retard dans le
+        paiement […] »; OQ-102 default: a sum due on the receipt day itself is not covered); before
         the acceleration that capital bears the schedule's interest (design §2.2 #17)."""
         assert self.conventions is not None  # noqa: S101
         offset = timedelta(days=self.conventions.first_day_offset)
@@ -2293,7 +2391,7 @@ class _Run:
         nothing (the loan runs on its schedule), nor does one a later acceleration decided on its
         own notice supersedes (review round 2; round 3: dated strictly before it, or the tape's of
         one of ours's day): those that end it are each said (`_Loan.outcome`). Nor one dated before
-        a rescheduling put the recorded table in place (`_decide`)."""
+        a replacement put the recorded table in place (`_decide`)."""
         decided = self.outcomes.get(item_id)
         found: list[date] = []
         for u in rule.get("until", ()):
@@ -2526,7 +2624,7 @@ class _Run:
                 return False
         return True
 
-    def _charge_amount(
+    def _charge_amount(  # noqa: PLR0911 - one exit per reason no amount is charged
         self, rule: Mapping[str, Any], item: Item, day: date
     ) -> tuple[int | None, int | None, int | None]:
         if "amount" in rule:
@@ -2547,7 +2645,16 @@ class _Run:
                 why = dict(self.facts.schedule_missing).get(item.id, "")
                 self._status("blocked", "schedule_missing", item.id, rule["component"], day, why)
                 return None, None, None
-            base = sched.capital_after_last_due(lines, day)
+            # the capital remaining due after the last instalment due (OQ-5, OQ-61): the lower of
+            # the schedule's and the loan's principal then (a prepayment lowers it; M3b-4); none on
+            # 0
+            base = min(
+                sched.capital_after_last_due(lines, day),
+                max(self.cur.get((item.id, "principal"), 0), 0),
+            )
+            if base <= 0:
+                self._note("indemnity_base_nil", item.id, rule["component"], day)
+                return None, None, None
         else:
             bases = list(pct_spec["base"])
             if "term" in pct_spec:
@@ -2570,7 +2677,13 @@ class _Run:
                         return None, None, None
                     bases = [c for c in bases if c in own]
             base = sum(max(self.cur.get((item.id, c), 0), 0) for c in bases)
-        return percent_of(base, pct), base, pct
+        amount = percent_of(base, pct)
+        if amount == 0:
+            # never a line of 0,00 (M3b-4 review round 1, ENG-6): the percentage of a base of a few
+            # minor units (or of none) rounds to nothing
+            self._note("indemnity_rounds_to_nil", item.id, rule["component"], day, str(base))
+            return None, None, None
+        return amount, base, pct
 
     # -- capitalisation (design §8.5, OQ-63) -------------------------------------------------------
 
@@ -2582,8 +2695,8 @@ class _Run:
         clause = cap.get("requires_term", "contract_terms.capitalisation_clause")
         if not term(self.facts.contract_terms, clause):
             # capitalisation only with the clause (C. civ. 1343-2 « […] si le contrat l'a prévu
-            # […] »):
-            # said on the card where interest would bear interest (brief B6: « non » ≠ absent)
+            # […] »): said on the card where interest would bear interest (brief B6: « non » ≠
+            # absent)
             code = (
                 "term_false" if term(self.facts.contract_terms, clause) is False else "term_missing"
             )
@@ -3028,7 +3141,7 @@ class _Run:
                 # round 1, LAW-2; Cass. com. 16 juin 2021, 20-13.989; OQ-58)
                 self._note("margin_not_counted", s.item.id, s.component, s.stops.keep_from)
 
-    # -- limitation (M3-06) ------------------------------------------------------------------------
+    # -- limitation (M3-06; M3b-4: R312-35) -------------------------------------------------------
 
     def _limitation(self) -> list[limitation.LimitationDate]:
         def anchor(name: str, item: Item, after: date | None) -> date | limitation.Unknown | None:
@@ -3037,157 +3150,984 @@ class _Run:
             if name == "item.issue_date":
                 return item.issue_date
             if name in ("acceleration", "non_payment_after_termination"):
-                # the loan's own acceleration, or the file's: never another loan's
-                found = [
-                    e.date
-                    for e in rules.of_kind(self.events, "acceleration", item.id)
-                    if after is None or e.date > after
-                ]
-                return min(found, default=None)
+                return self._termination(item, after)
             if name == "first_unregularised_incident_computed":
                 return self._first_incident(item, after)
             return None  # pragma: no cover - the schema closes the vocabulary
 
         return limitation.dates(
-            self.content.get("limitation", ()), self.items, self.events, anchor, rules.refs
+            self.content.get("limitation", ()),
+            self.items,
+            self.events,
+            anchor,
+            rules.refs,
+            forclusion=self._forclusion_of,
         )
 
     def _first_incident(self, item: Item, after: date | None) -> date | limitation.Unknown | None:
-        """The first unregularised payment incident (C. conso R312-35): of the schedule's due dates
-        (from the event's day on, after one), the first that what the file owes shows unpaid
-        (`_first_unpaid`) the day it owes more than the schedule says — by our start, by our
-        opening —, never brought back to zero since; read again the day a sum is booked since (the
-        last day read, for one booked once nothing is read any more), the earlier kept; a payment
-        paying from the day it was credited (`_paid`). Read on the table recorded, while it is in
-        force and the file is computed; `limitation.Unknown` where one may have come unread: on any
-        day without a table, or on one put in place while we serviced the loan (the instalments of
-        the one before it are not recorded); where nothing says which instalment a sum owed comes
-        from; and, before the acceleration, from the next due date once the file is hors calcul or
-        our servicing ended, or the day the table is replaced by one not recorded, no instalment
-        being read unpaid until then — nor one the opening shows unpaid, due by then."""
-        lines = self.schedule_of.get(item.id, [])
-        put, (_lo, hi) = self._table_since(item), self._window(item)
-        if not lines or max(self.start, after or date.min) < max(put, default=date.min):
+        """The professional loan's prescription anchor (OQ-107): the first unregularised incident
+        read on the loan's table, as the consumers' forclusion reads it (`_incident`).
+        `limitation.Unknown` where one may have come unread: on any day without a table, on one put
+        in place while we serviced the loan (the instalments of the one before it are not recorded),
+        or where our opening owes more than the instalments of a table put in place carry; from the
+        reading's `since`, before the acceleration, when it was cut before it read one (the table
+        replaced by one not recorded — a table due first on a replacement's day is read as replaced,
+        founder question 39 —, the file hors calcul, our servicing ended). One that starts again
+        after an event reads what falls due from that day on."""
+        if max(self.start, after or date.min) < max(self._table_since(item), default=date.min):
             return limitation.Unknown(date.min)
-        acc = [e.date for e in rules.of_kind(self.events, "acceleration", item.id)]
-        stop = min([*acc, self.through + ONE_DAY])
-        ends = (self.frozen, self.facts.servicing_end, self.item_frozen.get(item.id), hi)
-        cut = min((d for d in ends if d is not None), default=stop)
-        interest = [c for c, f in COMPONENTS.items() if f == "interest"]
-        theirs = (*ARREARS_INTEREST, SELLER_INTEREST)  # an instalment's
-        paid, booked = self._paid(item), [d for d in self.facts.deltas if d.item_id == item.id]
-        due = [x.due_date for x in lines if after is None or x.due_date >= after]
-        end = min(stop, cut)
-        first, last = min(self.start, end - ONE_DAY), end - ONE_DAY
-        unread: dict[str, int] = {}  # booked once nothing is read any more: read on the last day
-        for d in booked:
-            if max(last, self.start) < d.date <= self.through:
-                unread[d.component] = unread.get(d.component, 0) + d.amount_minor
+        read = self._incident(item, after, strict=False)
+        if isinstance(read, _Unread):
+            return limitation.Unknown(read.since or date.min)
+        if read is not None and read.incident == date.min:
+            return limitation.Unknown(date.min)
+        return read.incident if read is not None else None
 
-        def owed(component: str, day: date, *, computed: bool = True) -> int:
-            """The loan's, a payment not credited yet not counted; without what the file `computed`
-            since our start, of instalments read here, the payments having paid the rest first."""
-            at = max(day, self.start)  # our opening stands for the days before it
-            of = [p for p in paid if p.component == component and p.since <= at < p.until]
-            if computed:
-                balance = self.balance_at((item.id, component), at)
-            else:
-                sums = (d.amount_minor for d in booked if d.component == component and d.date <= at)
-                balance = sum(sums) - sum(p.amount_minor for p in of)
-            if day == last:
-                balance += max(unread.get(component, 0), 0)
-            return balance + sum(p.amount_minor for p in of if day < p.credited)
+    def _termination(self, item: Item, after: date | None) -> date | None:
+        """The loan's own acceleration, or the file's, any source (it makes a limitation earlier,
+        never later): never another loan's."""
+        return min(
+            (
+                e.date
+                for e in rules.of_kind(self.events, "acceleration", item.id)
+                if after is None or e.date > after
+            ),
+            default=None,
+        )
 
-        def arrears(day: date) -> int:
-            capital = owed("principal", day) - sched.capital_after_last_due(lines, day)
-            return capital + sum(max(owed(c, day), 0) for c in interest)
+    def _tape_replacements(self, item: Item) -> list[Event]:
+        """The replacements the seller's tape alone reports, in date order (noted, never read: brief
+        B8): one on the day of a recorded replacement of its kind is that agreement, recorded with
+        its document (review round 9)."""
+        recorded = {(e.kind, e.date) for e in self._replacements(item)}
+        return sorted(
+            (
+                e
+                for e in self.events
+                if e.source == "tape"
+                and e.kind in REPLACEMENTS
+                and limitation.concerns(e, item)
+                and (e.kind, e.date) not in recorded
+            ),
+            key=lambda e: (e.date, e.id),
+        )
 
-        def unpaid(day: date) -> date | None:
-            """The first instalment unpaid that day; `date.min` when nothing says which."""
-            others = [c for c in interest if c not in theirs]
-            first = self._first_unpaid(
-                [x for x in lines if x.due_date <= day],
-                owed("principal", day),
-                sum(max(owed(c, day), 0) for c in theirs),
-                sum(max(owed(c, day, computed=False), 0) for c in others),
-                put=bool(put),
-            )
-            if after is None or first is None or first == date.min:
-                return first
-            return next((d for d in due if first <= d <= day), None)
+    def _tape_floor(self, item: Item) -> Event | None:
+        """Review round 8 (new:first-instalment-bound-trusts-a-table-after-a-tape-rescheduling): the
+        latest replacement the seller's tape alone reports (never read: brief B8) dated on or before
+        the recorded table's first due date. The table recorded may then be the one it put in place
+        (or, rebuilt from the contract, the one it replaced before its first instalment), so the
+        days before it are on a table our data do not read: under OQ-120's default (the tape
+        restarts nothing) an incident there may have started the forclusion — its start, or whether
+        it ran out, is not read. Asked only on the table in force from the restart read (`lo ==
+        after`): a rescheduling of the tape before it makes it the second, measures of the tape by
+        its day make the file hors calcul, so no floor is needed (review round 9)."""
+        lines = self.schedule_of.get(item.id, [])
+        if not lines:
+            return None
+        found = [e for e in self._tape_replacements(item) if e.date <= lines[0].due_date]
+        return found[-1] if found else None
 
-        incident = unpaid(first) if arrears(first) > 0 else None
-        # nothing is older than the contract's first instalment, or the first since the event
-        oldest = due[:1] if after is not None or not put else []
-        added = {d.date for d in booked} | ({last} if unread else set())
-        checks = {*due, *added}
-        checks |= {d for c in self.facts.cash for d in (c.date, c.booking) if d is not None}
-        for day in sorted(d for d in checks if first < d < end):
-            if arrears(day) <= 0:
-                incident = None
-            elif incident is None or (day in added and incident not in oldest):
-                found = [d for d in (incident, unpaid(day)) if d is not None]
-                incident = min(found, default=None)
-        if incident is None:
-            since = [d for d in (*due, *([hi] if hi else [])) if cut <= d < stop]
-            if since:
-                return limitation.Unknown(min(since))
-        return limitation.Unknown(date.min) if incident == date.min else incident
+    @contextmanager
+    def _reading(self, item: Item, *, put: bool) -> Iterator[None]:
+        """Read the loan's table as put in place by the replacement of its first due date (`put`),
+        or as replaced by it on its first day (review round 7)."""
+        if put:
+            self.put_in_place.add(item.id)
+        try:
+            yield
+        finally:
+            self.put_in_place.discard(item.id)
 
-    def _paid(self, item: Item) -> list[_Paid]:
-        """What the file's payments pay of the loan, for the first unpaid instalment: an earlier
-        start claims less (OQ-121), so each from the day it was credited (its booking date; Cass.
-        1re civ. 23 juin 1993), though the figures may count it from its value date
-        (`value_dates.choose`), or book on our start one made before it; and never for one the bank
-        took back since."""
-        cash = {c.id: c for c in self.facts.cash}
-        out = []
+    def _stop(self, item: Item) -> tuple[date, str] | None:
+        """The day nothing of the loan is computed from, and why: the file hors calcul, our
+        servicing ended, or, from our start, the loan's own contract outside the pack's span
+        (`_coverage`; found on M3b-3's final head, whose loans have each their own: read past our
+        start, where its interest is not posted, its first incident came out later)."""
+        stops = (
+            (self.frozen, "hors_calcul"),
+            (self.facts.servicing_end, "servicing_end"),
+            (self.item_frozen.get(item.id), "outside_coverage"),
+        )
+        return min(((d, why) for d, why in stops if d), key=lambda x: x[0], default=None)
+
+    def _reading_ends(self, item: Item) -> dict[str, date]:
+        """Each bound of the day the incident is read on: through, the day before the loan's first
+        acceleration, before its schedule's replacement, before nothing of it is computed
+        (`_stop`)."""
+        ends = {"through": self.through}
+        first_acc = self._termination(item, None)
+        _lo, hi = self._window(item)
+        if first_acc is not None:
+            ends["acceleration"] = first_acc - ONE_DAY
+        if hi is not None:
+            ends["replaced"] = hi - ONE_DAY
+        stop = self._stop(item)
+        if stop is not None:
+            ends[stop[1]] = stop[0] - ONE_DAY
+        return ends
+
+    def _reading_end(self, item: Item) -> date:
+        return min(self._reading_ends(item).values())
+
+    def _paid_on(self, r: CashResult) -> date:
+        """The day a cash event pays an instalment, for the forclusion (M3b-4 review round 1, ENG-2,
+        ENG-3): a bank payment's booking date, the day it is credited on our account (Cass. 1re
+        civ. 23 juin 1993: « […] le virement ne vaut paiement que lorsqu'il a été effectivement
+        réalisé par l'inscription de son montant au compte du bénéficiaire […] »; the figures read
+        the earlier of its two dates, brief B4), any other's own date — never our start for one
+        made before it (brief B2)."""
+        event = self.cash_by_id.get(r.cash_id)
+        if event is None:
+            return r.date  # pragma: no cover - every result is of a cash event of the facts
+        return self._credited_on(event)
+
+    @staticmethod
+    def _credited_on(c: CashEvent) -> date:
+        """A bank payment's booking date, else the event's (`_paid_on`)."""
+        return c.booking if c.kind == "payment" and c.booking is not None else c.date
+
+    def _never_paid(self, r: CashResult) -> bool:
+        """A payment returned by `through` never paid its instalment (OQ-118; CA Paris 26 oct. 2023:
+        a debit not backed by funds does not « repousser artificiellement le point de départ du
+        délai de forclusion »), but for what the bank left of it (`_incident_arrears`); one returned
+        after it is not returned yet."""
+        return r.returned_on is not None and r.returned_on <= self.through
+
+    def _opened(self, item: Item) -> dict[str, int]:
+        """The loan's balances our opening shows, by component: on our start, an instalment due that
+        day included, before any payment."""
+        if item.id not in self.opened:
+            read = {c: self.balance_at((i, c), self.start) for i, c in self.moves if i == item.id}
+            for r in self.cash:
+                if r.date <= self.start < (r.returned_on or date.max):
+                    for x in r.lines:
+                        if x.item_id == item.id:
+                            read[x.component] += x.amount_minor
+            self.opened[item.id] = read
+        return self.opened[item.id]
+
+    def _interest_booked(self, item: Item) -> dict[int, tuple[int, int]]:
+        """The contract's interest the run booked, by instalment, and what a credit of that interest
+        leaves of it: our opening's, then what a correction takes off it beyond what was owed, or
+        gives back, from that day on."""
+        if item.id in self.interest:
+            return self.interest[item.id]
+        [c] = ARREARS_INTEREST
+        credits = [(self.start, max(-self._opened(item).get(c, 0), 0))]
+        for on, added in self._corrections(item, self.through) if item.id in self.corrected else ():
+            after = self._before_payments(item, c, on)
+            credits.append((on, max(-after, 0) - max(added.get(c, 0) - after, 0)))
+        booked = {}
+        for p in self.points:  # in the order they fell due
+            if p.item_id == item.id:
+                left = p.amount_minor
+                for n, (since, credit) in enumerate(credits):
+                    if credit and since < p.date:
+                        covered = min(credit, left)
+                        credits[n] = (since, credit - covered)
+                        left -= covered
+                booked[p.seq] = (p.amount_minor, left)
+        self.interest[item.id] = booked
+        return booked
+
+    @contextmanager
+    def _as_imputed(self, item: Item, read: _Read, paid: date) -> Iterator[_Read]:
+        """The reading of what a payment made by `paid` was imputed on (`_returned_notes`): before
+        the first correction booked after it, which it paid nothing of."""
+        since = [on for on, _added in self._corrections(item, read.day) if on > paid]
+        self.read_late = False
+        try:
+            yield replace(read, day=since[0] - ONE_DAY) if since else read
+        finally:
+            self.read_late = True
+
+    def _corrections(self, item: Item, day: date) -> list[tuple[date, dict[str, int]]]:
+        """What the corrections booked on the loan since our start sum to, by day until `day`, by
+        component."""
+        by_day: dict[date, dict[str, int]] = {}
+        for d in self.facts.deltas:
+            if d.item_id == item.id and self.start < d.date <= day:
+                of = by_day.setdefault(d.date, {})
+                of[d.component] = of.get(d.component, 0) + d.amount_minor
+        return sorted(by_day.items(), key=lambda x: x[0])
+
+    def _before_payments(self, item: Item, component: str, on: date) -> int:
+        """What the loan owes of a component on `on`, its corrections booked, before that day's
+        payments: one that paid a correction came after it."""
+        return self.balance_at((item.id, component), on) + sum(
+            x.amount_minor
+            for r in self.cash
+            if r.date == on and r.returned_on != on
+            for x in r.lines
+            if (x.item_id, x.component) == (item.id, component)
+        )
+
+    def _due(self, item: Item, floor: date | None, day: date) -> list[ScheduleLine]:
+        """The loan's instalments due by `day`, from `floor` on when there is one, each with the
+        interest it may have unpaid: due from our start on, what the run booked of it
+        (`_interest_booked`: none of an interest the client does not claim, or that an admissibility
+        stopped), whatever our opening owes, which holds none of it; due before, its own."""
+        booked = self._interest_booked(item)
+        return [
+            x if x.due_date < self.start or x.seq in booked else replace(x, interest_minor=0)
+            for x in self.schedule_of[item.id]
+            if x.due_date <= day and (floor is None or x.due_date >= floor)
+        ]
+
+    def _booked_late(self, item: Item, day: date) -> dict[str, int]:
+        """What corrections add to the loan, by component, once nothing of it is read any more: from
+        the acceleration on, or once the file is hors calcul, our servicing ended or the table
+        replaced. Read on the last day read, after its payments (M3b-3's fix round 6 on the stack:
+        left unread, the acceleration started the period, maybe later than the instalment the sum is
+        of), less what was taken back since; none on another `day`."""
+        if not self.read_late or day != self._reading_end(item):
+            return {}
+        late: dict[str, int] = {}
+        for d in self.facts.deltas:
+            if d.item_id == item.id and max(day, self.start) < d.date <= self.through:
+                late[d.component] = late.get(d.component, 0) + d.amount_minor
+        return {c: x for c, x in late.items() if x > 0}
+
+    def _incident_arrears(  # noqa: PLR0913 - the loan, its table, the day and what is read unpaid
+        self,
+        item: Item,
+        lines: Sequence[ScheduleLine],
+        day: date,
+        *,
+        back: Collection[str] | None = None,
+        unpaid: Collection[str] = (),
+        late: bool = False,
+        read: date | None = None,
+        before: bool = False,
+        beside: int = 0,
+    ) -> int:
+        """The instalments' sums unpaid at the end of `day`: the loan's balances (the opening
+        standing in for a day before our start, the estimate), less every payment allocated by
+        then that had not paid on `day` (made after it: ENG-2, ENG-3), that was returned (it never
+        paid its instalment: OQ-118; all those returned, or those `back` names) or that `unpaid`
+        names (which instalments a payment was imputed on, review round 2); `late`, with the late or
+        legal interest our opening owes and what corrections added to it or took off it since, less
+        what the payments paid of such an interest from then on, before what ran since. On the last
+        day read, with what corrections add once nothing is read any more (`_booked_late`). Of a
+        payment the bank took back in part, the ledger returns every allocation, then allocates
+        again what is left: credited on the payment's day and never gone since, what the loan has of
+        it by `through` paid from that day, up to what the loan had of it on `day`
+        (new:forclusion-reads-a-partly-returned-payment-as-never-paid); only the rest never paid.
+        Allocated again once the file is hors calcul, it is in no entry of the run: the file's only
+        debt has it; of several, which one is not read (none of it: claims less). A day before the
+        one the reading ends on, `read`, is read with what that one knows: a payment returned by
+        then never paid, and what is allocated again by then pays from the day it was credited, what
+        was unpaid then `beside` what a correction of `day` adds. `before`: what was unpaid before
+        the payments of `day` itself, and what is booked late."""
+        at, corrected = max(day, self.start), item.id in self.corrected
+        more = self._booked_late(item, day) if corrected and not before else {}
+        last = at if read is None else max(read, at)
+        paid_by = day - ONE_DAY if before else day
+        sums = {c: self.balance_at((item.id, c), at) for c in ("principal", *INCIDENT_INTEREST)}
+        for c in sums.keys() & more.keys() if more else ():
+            sums[c] += more[c]
+        owed = sums["principal"] - sched.capital_after_last_due(lines, day)
+        owed += sum(max(sums[c], 0) for c in INCIDENT_INTEREST)
+        others = [  # by day: what a correction adds, what it or a payment takes off, booked late
+            (d.date, 0 if d.amount_minor > 0 else 1, d.component, d.amount_minor)
+            for d in (self.facts.deltas if late else ())
+            if d.item_id == item.id and d.component in OTHER_INTEREST and self.start < d.date <= at
+        ]
+        others += [(at, 2, c, more[c]) for c in OTHER_INTEREST if c in more]
+        taken: dict[str, int] = {}
+        kept: dict[str, int] = {}
+        since = 0
         for r in self.cash:
-            until = r.returned_on or date.max
-            made = cash[r.cash_id].booking or cash[r.cash_id].date
-            credited = date.max if until <= self.through else made
-            out += [
-                _Paid(x.component, x.amount_minor, r.date, until, credited)
-                for x in r.lines
-                if x.item_id == item.id
-            ]
+            gone, on = self._never_paid(r), [x for x in r.lines if x.item_id == item.id]
+            if gone and (r.date > at or max(r.returned_on or r.date, r.date) <= at):
+                continue  # not allocated yet, or its return is in the balances too
+            paid = sum(
+                x.amount_minor for x in on if x.component in ("principal", *INCIDENT_INTEREST)
+            )
+            if last >= r.date > at:  # allocated since, by the day the reading ends on
+                since += paid if self._paid_on(r) <= paid_by and r.cash_id not in unpaid else 0
+                continue
+            if r.date > at:  # not allocated by then: whichever sum it pays later, the loan has it
+                payment = readings.key(self.cash_by_id[r.cash_id])
+                kept[payment] = kept.get(payment, 0) + sum(x.amount_minor for x in on)
+                continue
+            if self._paid_on(r) > paid_by or r.cash_id in unpaid:
+                owed += paid
+            elif gone and (back is None or r.cash_id in back or (r.returned_on or at) <= last):
+                payment = readings.key(self.cash_by_id[r.cash_id])
+                taken[payment] = taken.get(payment, 0) + paid
+            elif late:
+                others += [
+                    (r.date, 1, x.component, -x.amount_minor)
+                    for x in on
+                    if x.component in OTHER_INTEREST
+                ]
+        if len(self.items) == 1:
+            for p in taken:
+                kept[p] = kept.get(p, 0) + self._outside(p)
+        if late:
+            left = {c: max(self._opened(item).get(c, 0), 0) for c in OTHER_INTEREST}
+            for _day, _order, c, amount in sorted(others):  # each apart
+                left[c] = max(left[c] + amount, 0)
+            owed += sum(left.values())
+        owed += sum(max(x - kept.get(p, 0), 0) for p, x in taken.items())
+        return owed - min(since, max(owed - beside, 0))
+
+    def _outside(self, payment: str) -> int:
+        """What the file has of a payment on `through` that the run does not impute: allocated from
+        the day the file is hors calcul on (`allocation_outside_engine`)."""
+        if self.frozen is None:
+            return 0
+        return sum(
+            c.amount_minor
+            for c in self.facts.cash
+            if readings.key(c) == payment
+            and self.frozen <= c.date <= self.through
+            and (c.returned_on is None or c.returned_on > self.through)
+        )
+
+    def _unpaid_at_most(
+        self,
+        item: Item,
+        lines: Sequence[ScheduleLine],
+        due: Sequence[ScheduleLine],
+        day: date,
+        arrears: Callable[..., int],
+    ) -> list[tuple[date, int]]:
+        """What each instalment of `due` (`_due`) may have unpaid at most, the last due
+        first, those with nothing left out: by component, the sums our opening shows unpaid
+        (`_spread`); each instalment due since, whole; and a sum a correction adds since, read the
+        day it is booked — or the last day read (`_booked_late`) — as our opening would show it,
+        beside what was unpaid by then (`arrears`, the oldest paid first), before that day's
+        payments."""
+        by_then, opened = min(self.start, day), self._opened(item)
+        capital = opened.get("principal", 0) - sched.capital_after_last_due(lines, by_then)
+        interest = sum(max(opened.get(c, 0), 0) for c in INCIDENT_INTEREST)
+        unpaid: _Unpaid = {}
+        self._spread(unpaid, capital, interest, [x for x in due if x.due_date <= by_then])
+        booked = self._interest_booked(item)
+        since = {
+            x.due_date: (x.capital_minor, booked.get(x.seq, (0, 0))[1])
+            for x in due
+            if x.due_date > by_then
+        }
+        corrected = self._added(item, day) if item.id in self.corrected else ()
+        for on, before, more_capital, more_interest in corrected:
+            unpaid = {d: x for d, x in since.items() if d <= on} | unpaid
+            more = more_capital + more_interest
+            left = arrears(on, read=day, before=before, beside=more) - more
+            ahead = max(-left, 0)  # by then, a capital paid ahead of the table
+            for d in sorted(unpaid, reverse=True):
+                kept = min(max(left, 0), sum(unpaid[d]))
+                left -= kept
+                of_capital = min(unpaid[d][0], kept)  # the interest is paid first
+                unpaid[d] = (of_capital, kept - of_capital)
+            by_day = [x for x in due if x.due_date <= on]
+            self._spread(unpaid, more_capital - ahead, more_interest, by_day)
+        unpaid = since | unpaid
+        return [(d, sum(unpaid[d])) for d in sorted(unpaid, reverse=True) if any(unpaid[d])]
+
+    @staticmethod
+    def _spread(unpaid: _Unpaid, capital: int, interest: int, due: Sequence[ScheduleLine]) -> None:
+        """Adds to `unpaid` (by due date: capital, interest) sums that no record gives an
+        instalment, as the payments made pay the oldest first: the capital is of the last
+        instalments' capital, the interest of the last ones' own — the contract's or the seller's
+        declared one, read as instalments' —, as far as neither is unpaid yet. A capital below
+        nothing is paid ahead of the table: it covers what is owed of the last ones first."""
+        ahead, capital = max(-capital, 0), max(capital, 0)
+        for x in reversed(due):
+            if not capital and not interest:
+                return
+            c, i = unpaid.get(x.due_date, (0, 0))
+            of_capital = min(x.capital_minor - c, capital)
+            of_interest = min(max(x.interest_minor - i, 0), interest)
+            capital, interest = capital - of_capital, interest - of_interest
+            covered = min(ahead, of_interest)
+            ahead -= covered
+            unpaid[x.due_date] = (c + of_capital, i + of_interest - covered)
+
+    def _added(self, item: Item, day: date) -> list[tuple[date, bool, int, int]]:
+        """What the corrections booked since our start add to the loan's instalments' sums, by day
+        until `day`, before that day's payments; then what those booked late do, after them
+        (`_booked_late`): of its capital, of its interest (beyond a credit of the same interest)."""
+        out = []
+        for on, added in self._corrections(item, day):
+            interest = 0
+            for c in INCIDENT_INTEREST:
+                after = self._before_payments(item, c, on)
+                interest += max(after, 0) - max(after - added.get(c, 0), 0)
+            out.append((on, True, max(added.get("principal", 0), 0), max(interest, 0)))
+        if late := self._booked_late(item, day):
+            at, interest = max(day, self.start), 0
+            for c in late.keys() & {*INCIDENT_INTEREST}:
+                owed = self.balance_at((item.id, c), at)
+                interest += max(owed + late[c], 0) - max(owed, 0)
+            out.append((day, False, late.get("principal", 0), interest))
         return out
 
     @staticmethod
-    def _first_unpaid(
-        due: Sequence[ScheduleLine], capital: int, interest: int, others: int, *, put: bool
+    def _oldest_unpaid(owed: int, most: Iterable[tuple[date, int]]) -> date | None:
+        """The oldest of the instalments `most` (the last due first, with what each may have unpaid)
+        that `owed` still covers in part, the payments having paid the oldest first; `date.min` when
+        it is more than they carry; None when nothing is owed."""
+        if owed <= 0:
+            return None
+        for due_date, unpaid in most:
+            owed -= unpaid
+            if owed <= 0:
+                return due_date
+        return date.min
+
+    def _walk(  # noqa: PLR0913 - the loan, its table, the floor, the day and what is read unpaid
+        self,
+        item: Item,
+        lines: Sequence[ScheduleLine],
+        floor: date | None,
+        day: date,
+        *,
+        back: Collection[str] | None = None,
+        unpaid: Collection[str] = (),
+        beyond: date | None = None,
     ) -> date | None:
-        """The first of the instalments `due` that what is owed shows unpaid (fix round 5 on the
-        stack, new:prescription-start-ignores-interest-unpaid-at-our-opening; since fix round 6 on
-        any day, not our start alone), the oldest paid first: the first whose capital is short, or
-        the first of the last ones whose interest makes up the interest owed — the contract's or the
-        seller's declared one, read as instalments' —, whichever is due first; none when none is.
-        Nothing says which instalment a late or legal interest declared (`others`) comes from, nor
-        an interest they do not carry, maybe one paid since: `date.min`, no date (OQ-121), unless it
-        can be no older than the contract's first, itself short of capital or the only one due. Of a
-        table `put` in place by a rescheduling, it may be the one before's, as may a capital beyond
-        the table's whole."""
-        if not due:
-            return date.min if put else None
-        if put and capital > due[0].crd_after_minor + due[0].capital_minor:
-            return date.min
-        short = [x.due_date for x in due if x.crd_after_minor < capital][:1]
-        first = list(short)
-        for x in reversed(due):
-            if interest > 0:
-                first.append(x.due_date)
-                interest -= x.interest_minor
-        if max(interest, 0) + others > 0:
-            if put or (len(due) > 1 and short != [due[0].due_date]):
-                return date.min
-            first.append(due[0].due_date)
-        return min(first, default=None)
+        """The first instalment unpaid at the end of `day`, the consumers' forclusion's first
+        unregularised incident (C. conso R312-35) and the professional prescription's (OQ-107)
+        alike (ADR-0015 « on M3b-3's final head »): always a due date of the schedule, on or
+        after `floor` (the restart that put the table in place: every instalment of that table comes
+        after the agreement, its first too when it falls on the agreement's day — review round 6,
+        the earlier start, claims less, OQ-113; since review round 7 only in the reading that the
+        replacement of the table's first due date put it in place, `_reading`), never a cash date.
+
+        The payments received since our start are imputed on the oldest instalments (CA Paris 26
+        oct. 2023 « […] les règlements qui sont effectués s'imputent sur les échéances les plus
+        anciennes […] »), each from the day it was credited, never when the bank took it back
+        (`_incident_arrears`): the oldest instalment the sums unpaid still cover, walking back from
+        the last due. What our opening owes is read both ways, the earlier date kept (it claims
+        less; OQ-121): by component (`_unpaid_at_most`: a capital short on eight instalments and one
+        month's interest start on the eighth); and as one sum, its late or legal interest included,
+        unpaid on the last instalments, each whole — with no such interest, never the earlier of the
+        two, so not walked. A sum a correction adds since is read as our opening's, the day it is
+        booked, or the last day read when nothing is read any more by then (`_booked_late`). When
+        the sums unpaid are more than the instalments carry: `beyond`, or the window's first
+        instalment (none due: `beyond`, or None)."""
+        due = self._due(item, floor, day)
+        arrears = partial(self._incident_arrears, item, lines, back=back, unpaid=unpaid)
+        most = self._unpaid_at_most(item, lines, due, day, arrears)
+        first = self._oldest_unpaid(arrears(day), most)
+        if any(d.item_id == item.id and d.component in OTHER_INTEREST for d in self.facts.deltas):
+            booked, by_part = self._interest_booked(item), dict(most)
+            whole = [  # what a correction adds takes the place of a credit of its interest too
+                (
+                    x.due_date,
+                    max(
+                        x.capital_minor + booked.get(x.seq, (0, x.interest_minor))[1],
+                        by_part.get(x.due_date, 0),
+                    ),
+                )
+                for x in reversed(due)
+            ]
+            as_one = self._oldest_unpaid(arrears(day, late=True), whole)
+            first = min(as_one, first or as_one) if as_one is not None else first
+        if first is None or first > date.min:
+            return first
+        return beyond or (due[0].due_date if due else None)
+
+    def _incident(  # noqa: PLR0911 - one exit per outcome
+        self, item: Item, after: date | None, *, strict: bool = True
+    ) -> _Read | _Unread | None:
+        """The first unregularised incident after `after` (a restart; None: the contract's), read
+        on its last day (through, or before the acceleration, the schedule's replacement, hors
+        calcul). `strict` (a forclusion): the schedule recorded must be the one in force after
+        `after`; and a reading after a restart that ends before through and the acceleration (the
+        file hors calcul or the table replaced) without an incident cannot say there was none; and
+        without a schedule nothing is read (review round 3: `schedule_missing`, never « no
+        incident »). Review round 8: a reading cut before through without an incident (the table
+        replaced, the file hors calcul, our servicing ended) says so in every reading — the base
+        reading, the professional prescription's (new:professional-prescription-start-from-a-cut-
+        reading) —, with the earliest day its incident can fall on (`since`: the cut's day for a
+        table replaced, else the table's next due date), the acceleration after it possibly later;
+        none when no instalment falls due after the cut or the acceleration comes on or before that
+        day; and a forclusion's table after a replacement the tape alone reports is not read
+        (`_tape_floor`)."""
+        lines = self.schedule_of.get(item.id, [])
+        if not lines:
+            return _Unread("schedule_missing")
+        lo, hi = self._window(item)
+        stop = self._stop(item)
+        if strict and after is not None and stop is not None and stop[0] <= after:
+            return _Unread(stop[1])
+        if strict and lo != after:
+            return _Unread("not_recorded")
+        tape = self._tape_floor(item) if strict else None
+        if tape is not None:
+            return _Unread("tape", tape.date, tape.kind)
+        ends = self._reading_ends(item)
+        end = min(ends.values())
+        floor = max((d for d in (lo, after) if d is not None), default=None)
+        # the professional prescription's: of a table a replacement put in place, what our opening
+        # owes beyond its instalments may be the one before's (OQ-121: no date); a forclusion that a
+        # restart starts again (R312-35) never starts before that table's first
+        beyond = date.min if not strict and after is None and self._table_since(item) else None
+        found = self._walk(item, lines, floor, end, beyond=beyond)
+        if found is not None:
+            return _Read(found, end, floor)
+        binding = [k for k, d in ends.items() if d == end]
+        if hi is not None and hi in self._table_since(item):
+            # fix round 3 on the stack: the table may be its replacement's own, imported before that
+            # fact was recorded or due first on its day — the days before it on a table not
+            # recorded: never « none », which would let the acceleration before it start the
+            # forclusion, maybe later (a prescription's start: `_first_incident`)
+            return _Unread(next((k for k in binding if k in CUTS), "replaced"), hi)
+        if "through" in binding:
+            return None
+        # review round 8: cut before through — the first incident, if any, falls on or after
+        # `since`: the cut's day for a table replaced (the new table's first instalment may fall
+        # on it), else the next due date of the table still in force; none when no instalment
+        # falls due after the cut, or when the acceleration comes on or before `since` (it then
+        # starts the period whatever follows: a reading cut by the acceleration itself too)
+        cause = binding[0]
+        since = self._next_due(item, lines, end, floor)
+        first_acc = self._termination(item, None)
+        if since is None or (first_acc is not None and first_acc <= since):
+            return None
+        return _Unread(cause, since)
+
+    def _next_due(
+        self, item: Item, lines: Sequence[ScheduleLine], end: date, floor: date | None
+    ) -> date | None:
+        """The earliest day an incident on or after `floor` can be dated after `end` on the table in
+        force: its next due date, never past its replacement (the new table's may fall on that
+        day)."""
+        _lo, hi = self._window(item)
+        since = max(end + ONE_DAY, floor or date.min)
+        later = [x.due_date for x in lines if x.due_date >= since]
+        return min([*later, *([hi] if hi is not None else [])], default=None)
+
+    def _acquired(  # noqa: PLR0911, PLR0912 - one exit per outcome
+        self, rule: Mapping[str, Any], item: Item, after: date | None, before: date
+    ) -> _Acquired | _Unread | None:
+        """The forclusion running before `before` (a restart), if its two years ran out by then, on
+        the days our records cover (the incident read at each day a payment, a return, an opening or
+        a due date may move it): a restart never revives it (OQ-112, conservative). When a recorded
+        court claim interrupted it (C. civ. 2241), whether it was acquired depends on the instance's
+        end and outcome (2242, 2243), which no event records: the claim is returned with it, never
+        « acquired » (review round 2, LAW-2). Never acquired before two years from the contract's
+        date (no instalment falls due before it). What the schedule recorded cannot say is said
+        (review round 1, LAW-3; review round 2: a restart before our start whose own table is the
+        one recorded too; review round 5: any restart on or before our start, no day of ours
+        preceding it), never read as « no incident ». Review round 7
+        (new:pre-start-bound-counts-from-the-restart-not-its-first-instalment): before our start,
+        the two years run from the first
+        instalment of the table in force after `after` (`lo == after`: every line of it on or
+        after `after`), the earliest incident `_walk` can date — never from `after` itself. Review
+        round 8 (new:first-instalment-bound-trusts-a-table-after-a-tape-rescheduling): from the
+        first instalment only when the table is known to be the one in force from `after` — a
+        restart's, read on its own table, or, before any restart, the contract's own, rebuilt from
+        its terms —, and never after a replacement the tape alone reports by its first due date
+        (`tape`); an imported table names no agreement (founder question 19): before any restart,
+        from the contract's date (`contract_before_start`)."""
+        period = rule["period"]
+        contract = self.facts.contract_date
+        if contract is not None and before <= limitation.add_period(contract, period):
+            return None
+        lines = self.schedule_of[item.id]  # `_forclusion_start` reads none without a schedule
+        lo, hi = self._window(item)
+        if lo != after:
+            return _Unread("not_recorded")
+        tape = self._tape_floor(item)
+        if tape is not None:
+            return _Unread("tape", tape.date, tape.kind)
+        if before <= self.start:
+            # review round 5 (new:pre-start-restart-keeps-opening-estimate): no day of ours precedes
+            # the restart — the opening (after it) read on the table before it is no reading of
+            # those days (brief C: the opening estimate only when no restart precedes our start),
+            # and the contract more than two years old at it, the forclusion may have run out.
+            # Review round 6 (new:second-pre-start-restart-reason-wrong): after a restart read on
+            # its own table, the forclusion cannot have run out within two years, only the first
+            # incident after that restart is unread. Review round 7: the two years run from the
+            # first instalment of the table in force (the contract's, or that restart's), the
+            # earliest incident the walk dates, never from the restart's own day; within them, a
+            # first restart is read as one of a contract at most two years old (the top bound).
+            # Review round 8: the contract's table only when rebuilt from its terms — an imported
+            # one may be another agreement's: the two years run from the contract's date, more
+            # than two years before `before` here (the top bound), or unknown when not recorded
+            if after is None and not lines[0].rebuilt:
+                return _Unread("contract_before_start", contract)
+            earliest = lines[0].due_date
+            if before <= limitation.add_period(earliest, period):
+                return None if after is None else _Unread("incident_before_start", earliest)
+            return _Unread("before_start", earliest)
+        first = max(self.start, after + ONE_DAY) if after is not None else self.start
+        if first >= before:
+            return None  # nothing between two restarts
+        days = {first}
+        days.update(x.due_date for x in lines if first <= x.due_date < before)
+        for r in self.cash:
+            days.update(
+                d
+                for d in (r.date, self._paid_on(r), r.returned_on)
+                if d is not None and first <= d < before
+            )
+        days.update(d.date for d in self.facts.deltas if first <= d.date < before)
+        end = self._reading_end(item)
+        if first <= end < before and self._booked_late(item, end):
+            days.add(end)
+        stop, why = self._stop(item) or (date.max, "")
+        days.update(d for d in (hi, stop) if d is not None and first <= d < before)
+        ordered = sorted(days)
+        interrupts = rule.get("interrupted_by", ())
+        for k, day in enumerate(ordered):
+            if hi is not None and day >= hi:
+                return _Unread("replaced")
+            if day >= stop:
+                return _Unread(why)
+            following = ordered[k + 1] if k + 1 < len(ordered) else before
+            found = self._walk(item, lines, after, day)
+            if found is None:
+                continue
+            expiry = limitation.add_period(found, period)
+            # running at the end of its last day (CPC 641, 642 al. 1): acquired from the next,
+            # unless a recorded court claim interrupted it (2241-2243: then our records cannot say)
+            if following - ONE_DAY >= expiry:
+                claims = limitation.interruptions(found, period, self.events, interrupts, item)
+                return _Acquired(_Read(found, day, after), expiry, claims[0] if claims else None)
+        return None
+
+    def _acceleration_state(self, item: Item, day: date) -> str:
+        """Whether the loan's first acceleration (dated `day`) is the one the run counts, one known
+        from the tape only, or one it does not count (review round 1, UI-2)."""
+        out = self.outcomes.get(item.id)
+        if out is not None and out.state == readings.COUNTED and out.date == day:
+            return "counted"
+        on_day = [e for e in rules.of_kind(self.events, "acceleration", item.id) if e.date == day]
+        return "tape" if all(e.source == "tape" for e in on_day) else "not_counted"
+
+    def _restarts(self, rule: Mapping[str, Any], item: Item) -> list[Event]:
+        """R312-35's restarts of the loan, each noted when it has none: the first rescheduling
+        only (CA Paris 1er déc. 2022: never one after another, the seller's included — ENG-4) and
+        each plan or measures decision, recorded with their document, before the first
+        acceleration (Cass. 1re civ. 1er oct. 2014). The tape's are noted, never read (brief B8,
+        OQ-113)."""
+        named = set(rule.get("restart_after", ()))
+        first_acc = self._termination(item, None)
+        taped = [e for e in self._tape_replacements(item) if e.kind in named]
+        for e in taped:
+            self._note("forclusion_tape_fact", item.id, None, e.date, e.kind)
+        tape_rescheduling = next((e.date for e in taped if e.kind == "rescheduling"), None)
+        restarts: list[Event] = []
+        rescheduled = False
+        for e in self._replacements(item):
+            if e.kind not in named:
+                continue
+            if e.kind == "rescheduling":
+                if rescheduled:
+                    self._note("forclusion_second_rescheduling", item.id, None, e.date, e.kind)
+                    continue
+                rescheduled = True
+                if tape_rescheduling is not None and tape_rescheduling < e.date:
+                    detail = f"{e.kind}:tape"
+                    self._note("forclusion_second_rescheduling", item.id, None, e.date, detail)
+                    continue
+            if first_acc is not None and e.date >= first_acc:
+                state = self._acceleration_state(item, first_acc)
+                detail = f"{e.kind}:{first_acc.isoformat()}:{state}"
+                self._note("forclusion_restart_after_acceleration", item.id, None, e.date, detail)
+                continue
+            restarts.append(e)
+        return restarts
+
+    def _forclusion_start(self, rule: Mapping[str, Any], item: Item) -> date | None:
+        """A forclusion's start with R312-35's restarts (M3b-4, plan docs/design/m3b-4-plan.md
+        §5.1, §11): the earlier of the first unregularised incident and the acceleration; then, in
+        date order, the first rescheduling and each plan or measures decision (« […] le premier
+        incident non régularisé intervenu après le premier aménagement ou rééchelonnement conclu
+        entre les intéressés ou après adoption du plan conventionnel de redressement […] »),
+        recorded with their document, only before the loan's first acceleration (Cass. 1re civ.
+        1er oct. 2014), until the forclusion is acquired (OQ-112) or may be (a court claim's
+        instance: review round 2, founder question 17): each moves the start to the first incident
+        after it, read on the schedule it put in place — when that is not the schedule recorded,
+        the earlier start stays only when it is an incident read before the restart (the first
+        after it is later: claims less, founder question 12 a), and the card says so; else (no
+        incident read before it, the acceleration after it: claims more) no date (review round 4);
+        when the start itself cannot be read, no date is given (founder question 13), never a later
+        one — without a schedule too (review round 3), whatever the restarts. Review round 7
+        (new:contract-table-replaced-on-its-first-due-date-read-as-put-in-place): a replacement
+        dated on the recorded table's first due date, recorded before its import, may have put it in
+        place or replaced it on its first day (`_same_day`): the start is read both ways, and a date
+        given only when both readings give it — never as they stand (read as replaced, no instalment
+        of the table precedes its replacement, so no incident after it is dated; read as put in
+        place, the days before it are on a table not recorded) —, else none, the note naming the
+        date conflict (`same_day`)."""
+        restarts = self._restarts(rule, item)
+        if item.id not in self.schedule_of or not self._same_day(item):
+            return self._start_read(rule, item, restarts)
+        readings_: list[tuple[date | None, list[Note]]] = []
+        for put in (False, True):
+            kept, self.notes = self.notes, []
+            try:
+                with self._reading(item, put=put):
+                    start = self._start_read(rule, item, restarts)
+            finally:
+                written, self.notes = self.notes, kept
+            readings_.append((start, written))
+        (start, written), (other, also) = readings_
+        if start is not None and start == other:
+            self.notes.extend(n for n in written if n in also)
+            return start
+        _lo, day = self._window(item)
+        kind = next(e.kind for e in self._replacements(item) if e.date == day)
+        detail = self._unread_detail(kind, _Unread("same_day"), None)
+        self._note("forclusion_start_unread", item.id, None, day, detail)
+        return None
+
+    def _start_read(
+        self, rule: Mapping[str, Any], item: Item, restarts: Sequence[Event]
+    ) -> date | None:
+        """`_forclusion_start` on the window of the reading being made (`_window`)."""
+        first_acc = self._termination(item, None)
+        base = self._incident(item, None)
+        if isinstance(base, _Unread) and base.cause == "schedule_missing":
+            # review round 3 (new:before-start-note-without-schedule): no table, no incident read
+            # before or after any restart — no date, never the acceleration's, nor a restart's note
+            # saying its table was read (founder question 13 a); review round 4: `_restarts` above
+            # still notes what reads no table (the tape's, a second rescheduling, one after the
+            # acceleration), each true without a schedule too
+            self._note("forclusion_start_unread", item.id, None, None, base.cause)
+            return None
+        unread = base if isinstance(base, _Unread) else None
+        read = base if isinstance(base, _Read) else None
+        start = (
+            None
+            if unread
+            else min(
+                (d for d in (read.incident if read else None, first_acc) if d is not None),
+                default=None,
+            )
+        )
+        after: date | None = None
+        prev: Event | None = None
+        for e in restarts:
+            acquired = self._acquired(rule, item, after, e.date)
+            if isinstance(acquired, _Unread):
+                detail = self._unread_detail(e.kind, acquired, prev)
+                self._note("forclusion_start_unread", item.id, None, e.date, detail)
+                return None
+            if acquired is not None:
+                detail = f"{e.kind}:{acquired.expiry.isoformat()}"
+                if acquired.claim is None:
+                    self._note("forclusion_restart_after_acquired", item.id, None, e.date, detail)
+                else:
+                    # review round 2 (LAW-2; founder question 17 a): maybe acquired, maybe not
+                    detail += f":{acquired.claim.isoformat()}"
+                    self._note("forclusion_restart_during_instance", item.id, None, e.date, detail)
+                # the forclusion acquired, or maybe acquired, runs from its own incident: the
+                # earlier start, never a later one (claims less)
+                read, start, unread = acquired.read, acquired.read.incident, None
+                break
+            found = self._incident(item, e.date)
+            if isinstance(found, _Unread):
+                # review round 4 (new:kept-start-is-a-later-acceleration): R312-35 al. 2 starts
+                # it at the first incident after the restart, unread; an incident read before the
+                # restart is earlier (kept: claims less), the acceleration after it may be later
+                # (claims more), a start not read is none: no date then, the note says so
+                kept = read is not None
+                detail = f"{e.kind}:{found.cause}:{'kept' if kept else 'none'}"
+                if found.cause == "tape" and found.since is not None:
+                    # review round 8: which fact of the tape, after the restart, may have put the
+                    # table recorded in place
+                    detail += f":{found.since.isoformat()}:{found.kind}"
+                self._note("forclusion_restart_unread", item.id, None, e.date, detail)
+                if not kept:
+                    return None
+                break
+            if e.date < self.start:
+                # review round 2: only a contract at most two years old at the restart gets here
+                # (`_acquired`), so the forclusion cannot have been acquired before it; review round
+                # 3: and only with the restart's own table read (`found`: a schedule, `lo` the
+                # restart)
+                contract = self.facts.contract_date
+                detail = f"{e.kind}:{contract.isoformat() if contract else ''}"
+                self._note("forclusion_restart_before_start", item.id, None, e.date, detail)
+            read = found if isinstance(found, _Read) else None
+            unread = None
+            start = min(
+                (
+                    d
+                    for d in (read.incident if read else None, self._termination(item, e.date))
+                    if d is not None
+                ),
+                default=None,
+            )
+            after, prev = e.date, e
+        if unread is not None:
+            self._base_unread_note(item, unread)
+            return None
+        if read is not None and start == read.incident:
+            self._returned_notes(item, read)
+        return start
+
+    def _base_unread_note(self, item: Item, unread: _Unread) -> None:
+        """The note of a start before any restart that cannot be read: the table recorded put in
+        place by a recorded replacement (`not_recorded`, dated on it) or maybe by one the tape alone
+        reports (`tape`, review round 8, dated on it); or the reading cut before it read an incident
+        (review round 8, new:professional-prescription-start-from-a-cut-reading: the table replaced
+        by one not imported, the file hors calcul, our servicing ended —
+        `forclusion_incident_unread` dated on the cut, never the acceleration after it, which may
+        come later than that incident)."""
+        if unread.cause == "tape":
+            detail = self._unread_detail(str(unread.kind), unread, None)
+            self._note("forclusion_start_unread", item.id, None, unread.since, detail)
+            return
+        if unread.cause in CUTS:
+            _lo, hi = self._window(item)
+            day = hi if unread.cause == "replaced" else (self._stop(item) or (None,))[0]
+            detail = unread.cause
+            if unread.cause == "replaced":
+                cut = next(e for e in self._replacements(item) if e.date == hi)
+                detail += f":{cut.kind}"
+            self._note("forclusion_incident_unread", item.id, None, day, detail)
+            return
+        lo, _hi = self._window(item)
+        put = next((e for e in self._replacements(item) if e.date == lo), None)
+        kind = put.kind if put is not None else "rescheduling"
+        self._note("forclusion_start_unread", item.id, None, lo, f"{kind}:{unread.cause}")
+
+    def _unread_detail(self, kind: str, unread: _Unread, prev: Event | None) -> str:
+        """`forclusion_start_unread`'s detail for a restart: its kind and the cause; a restart on or
+        before our start (`before_start`, review round 5; `incident_before_start`, review round 6)
+        adds the date the two years run from — the first instalment of the table in force before it
+        (review round 7, never the earlier restart's own day), on the contract's own table or a
+        restart's — and, after an earlier restart read on its own table, that restart's date and
+        kind. Review round 8: `contract_before_start` (an imported table, before any restart) adds
+        the contract's date (none when not recorded); `tape` the tape's replacement's date and
+        kind."""
+        detail = f"{kind}:{unread.cause}"
+        if unread.cause == "tape":
+            return f"{detail}:{unread.since.isoformat() if unread.since else ''}:{unread.kind}"
+        if unread.since is not None:
+            detail += f":{unread.since.isoformat()}"
+            if prev is not None:
+                detail += f":{prev.date.isoformat()}:{prev.kind}"
+        return detail
+
+    def _forclusion_of(self, rule: Mapping[str, Any], item: Item) -> date | None:
+        """The forclusion's start of a loan (`_forclusion_start`); review round 5
+        (new:forclusion-note-on-non-loan-items): R312-35's first unregularised incident is read on a
+        loan's table, so a line the replay does not read as a loan (`_loans`: neither a loan
+        principal nor a line with a table of its own — a judgment head, an instalment line) gets no
+        date, and its note says so — never « le tableau d'amortissement du prêt manque », whose
+        import (loan principals only) it cannot take."""
+        if item.kind != "loan_principal" and item.id not in self.schedule_of:
+            self._note("forclusion_start_unread", item.id, None, None, "not_a_loan")
+            return None
+        return self._forclusion_start(rule, item)
+
+    def _returned_notes(self, item: Item, read: _Read) -> None:
+        """OQ-118 on the card (review round 1, UI-6), when the returns move the date: each payment
+        returned after the reading day, noted on the instalments it was imputed on (review round 2)
+        — from the oldest unpaid when it paid, the payments counted by the reading day taken in
+        the order of the days they paid (CA Paris 26 oct. 2023 « […] les règlements qui sont
+        effectués s'imputent sur les échéances les plus anciennes […] »): its first instalment is
+        the note's date, its last one (when another) comes third in the detail. A payment allocated
+        in steps is one, where the first is (M3b-3 review round 12). Of one the bank took back in
+        part, the instalments what the loan no longer has was imputed on: the last it paid. A
+        correction booked after it was none of what it paid (`_as_imputed`)."""
+        lines = self.schedule_of[item.id]
+        if self._walk(item, lines, read.floor, read.day, back=()) == read.incident:
+            return
+        at = max(read.day, self.start)
+        gone = {  # taken back by the reading day
+            r.cash_id
+            for r in self.cash
+            if self._never_paid(r) and max(r.returned_on or r.date, r.date) <= at
+        }
+        # what had paid by the reading day, a later return not read yet (the world it was read in)
+        paid = sorted(
+            (
+                (self._paid_on(r), k, r)
+                for k, r in enumerate(self.cash)
+                if r.date <= at
+                and r.cash_id not in gone
+                and self._paid_on(r) <= read.day
+                and any(x.item_id == item.id for x in r.lines)
+            ),
+            key=lambda t: (t[0], t[1]),
+        )
+        whole: dict[str, list[tuple[date, CashResult]]] = {}
+        for paid_on, _k, r in paid:
+            whole.setdefault(readings.key(self.cash_by_id[r.cash_id]), []).append((paid_on, r))
+        payments = list(whole.values())
+        for n, entries in enumerate(payments):
+            paid_on, r = entries[0]
+            if r.returned_on is None or not self._never_paid(r):
+                continue
+            ours = {q.cash_id for _d, q in entries}
+            later = {q.cash_id for x in payments[n + 1 :] for _d, q in x}
+            arrears = partial(self._incident_arrears, item, lines, read.day)
+            if arrears(back=ours) == arrears(back=()):
+                continue  # it paid no instalment, or the loan has again all it had of it
+            with self._as_imputed(
+                item, read, max(d for on, q in entries for d in (on, q.date))
+            ) as a:
+                first = self._walk(item, lines, a.floor, a.day, back=ours | gone, unpaid=later)
+                if first is None:
+                    continue  # it paid nothing due by the reading day
+                last = self._last_reached(item, lines, a, (ours, later, gone), first)
+            on, how = self._taken_back(r, r.returned_on)
+            detail = f"{paid_on.isoformat()}:{on.isoformat()}"
+            if last != first or how:
+                detail += f":{last.isoformat() if last != first else ''}"
+            self._note(
+                "forclusion_returned_payment", item.id, None, first, detail + (how and f":{how}")
+            )
+
+    def _taken_back(self, r: CashResult, back: date) -> tuple[date, str]:
+        """How the payment of `r`, returned on `back`, left our account by `through`, for the card:
+        whole that day (no word); in part, some of it left (`part`; `unread` when the run does not
+        say which of the file's debts has it, `_outside`); or in several times (`steps`), from the
+        first day."""
+        payment = readings.key(self.cash_by_id[r.cash_id])
+        entries = [c for c in self.facts.cash if readings.key(c) == payment]
+        waits = next((p for p in self.facts.pending if p.id == payment), None)
+        left = [x for x in readings.left(entries, waits) if x[0] <= self.through]
+        if left[-1][1] > 0:
+            return back, "unread" if len(self.items) > 1 and self._outside(payment) else "part"
+        return (left[1][0], "steps") if len(left) > 2 else (back, "")
+
+    def _last_reached(
+        self,
+        item: Item,
+        lines: Sequence[ScheduleLine],
+        read: _Read,
+        paid: tuple[set[str], set[str], set[str]],
+        first: date,
+    ) -> date:
+        """The last instalment due by the reading day a payment was imputed on, its first being
+        `first` (the oldest unpaid before it) and `paid` its allocations, those of the payments
+        after it and those the bank took back by the reading day: the oldest unpaid after it if it
+        paid part of that one, else the instalment before, of those unpaid before it; every one due
+        if nothing stayed unpaid."""
+        ours, later, gone = paid
+        due = self._due(item, read.floor, read.day)
+        after = self._walk(item, lines, read.floor, read.day, back=gone, unpaid=later)
+        if after is None:
+            return due[-1].due_date
+        if after == first:
+            return first
+        arrears = partial(self._incident_arrears, item, lines, back=gone)
+        before = partial(arrears, unpaid=ours | later)
+        most = self._unpaid_at_most(item, lines, due, read.day, before)
+        if arrears(read.day, unpaid=later) < sum(unpaid for d, unpaid in most if d >= after):
+            return after  # it paid part of it
+        return max((d for d, _unpaid in most if d < after), default=first)
 
     # -- the result --------------------------------------------------------------------------------
 
     def result(self) -> Replay:
         if not self.blocked:
             self.run()
+        # the limitation's own notes (M3b-4) before the notes are taken
+        dated = tuple(self._limitation()) if not self.blocked else ()
         posting = self._posting_dates()
         balances = {k: v for k, v in sorted(self.cur.items()) if v != 0}
         if self.blocked:
@@ -3227,7 +4167,7 @@ class _Run:
                     ),
                 )
             ),
-            limitation=tuple(self._limitation()) if not self.blocked else (),
+            limitation=dated,
             balances=balances,
             posting_dates=posting,
             inputs_hash=hashing.inputs_hash(

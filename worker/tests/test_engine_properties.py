@@ -737,19 +737,38 @@ def test_before_an_acceleration_no_payment_prepays_capital_not_yet_due(
 ) -> None:
     """Design §8.6 step 1, §2.2 #17, for every loan: before an effective acceleration a payment
     never takes principal beyond the capital already due (the schedule's capital after the last
-    due instalment is held)."""
+    due instalment is held). Review round 6 (new:payment-after-replacement-imputes-capital-not-yet-
+    due): from a recorded rescheduling or measures replacing the table (dated after its first due
+    date, `_window`), whose own table is not recorded, the table is read on its eve only — the
+    capital not yet due then stays held — and an acceleration on or after it is never judged, so
+    it releases nothing (`_decide`)."""
     code = CONSUMER if facts.legal_regime == "consumer_credit_pre_ccd2" else PRO
     through = data.draw(days(facts.servicing_start, date(2027, 6, 30)))
     r = _run(code, facts, through)
     events = f.live_events(facts.events)
     acc = rules.acceleration(events, rules.acceleration_requires(fixture_pack(code).content))
     lines = [x for x in facts.schedule if x.item_id == facts.items[0].id]
+    replaced = min(
+        (
+            e.date
+            for e in events
+            if e.kind in ("rescheduling", "surendettement_measures")
+            and e.source != "tape"
+            and e.date > lines[0].due_date
+            and e.date <= through
+        ),
+        default=None,
+    )
     principal = facts.deltas[0].amount_minor
     for c in r.cash:
-        if isinstance(acc, f.Event) and acc.date <= c.date:
+        released = isinstance(acc, f.Event) and (
+            replaced is None or max(acc.date, facts.servicing_start) < replaced
+        )
+        if released and isinstance(acc, f.Event) and acc.date <= c.date:
             break
+        read = c.date if replaced is None or c.date < replaced else replaced - ONE
         paid = sum(x.amount_minor for x in c.lines if x.component == "principal")
-        assert paid <= max(principal - sched.capital_after_last_due(lines, c.date), 0)
+        assert paid <= max(principal - sched.capital_after_last_due(lines, read), 0)
         principal -= paid
 
 

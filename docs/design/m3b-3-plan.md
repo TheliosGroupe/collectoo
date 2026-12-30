@@ -860,8 +860,11 @@ dispatched before merge.
 37. (on the stack; found on M3b-4, its founder question 20) **A prescription's start our records stop reading before
     it**: the file hors calcul or our servicing ended before the first unpaid instalment is read, no date is given unless
     the acceleration came first (OQ-121; claims less); (b) the acceleration's date, a possibly later start (claims more).
-    Default a. Fix round 5: the same where our opening owes a late interest, which it dates to no instalment; fix round 6:
-    or a capital beyond the table a rescheduling put in place, or where a correction adds such a sum.
+    Default a. What our opening owes, which it gives by component, never by instalment (M3b-4, one rule for this
+    prescription and the consumers' forclusion): read by component and as one sum, a late interest included, the earlier
+    date (claims less), as is a sum a correction adds since, the day it is booked; on a table a rescheduling put in place, no
+    date while more is owed than its instalments carry; (b) the seller's ledger as it stands, asked of him, or no date while
+    a late interest is owed (this slice's own default in its fix rounds 5 and 6). Default a.
 38. (on the stack) **A refund of ours the debtor's bank sent back unpaid**: while it was away from our account, was the
     debtor's payment undone (the bank had less of it) or not (he was never credited, so never paid back: Cass. 1re civ.
     23 juin 1993)? Read both ways for an acceleration's delay, undetermined where they differ (OQ-108; claims less);

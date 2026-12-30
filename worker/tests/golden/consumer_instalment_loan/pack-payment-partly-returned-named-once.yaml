@@ -1,0 +1,53 @@
+# A payment whose two bank dates fall on either side of the delay's last day, returned in part and its rest allocated
+# again (M3b-4 review round 11's verifier, new:partly-returned-payment-counted-twice-among-the-uncertain-payments): one
+# payment, named once. Our start 2025-08-20 with 4 300,00 €; the notice received 2025-09-10 (15 days, last day 2025-09-25)
+# claims 288,19 € (53,34 of capital due at our start and #30, 234,85). 288,19 € booked on 2025-09-27 and valued on
+# 2025-09-24; the bank took 100,00 € back on 2025-10-10, the 188,19 € left were allocated again that day. In time by its
+# value date, late by its booking: undetermined, « paiement comptabilisé le 27/09/2025, valeur le 24/09/2025 » said once
+# (in the loader's shape, each allocation with the payment's two dates, ada067f said it twice: test_consumer_payments).
+# By hand: 4 300,00 + 21,23 (#30's interest) - 188,19 = 4 133,04 €. Forclusion, read on 2025-10-02: the 188,19 € left were
+# credited on 2025-09-27 and paid #29's 53,34 and 134,85 of #30; the 100,00 € taken back leave #30 (2025-09-05) unpaid:
+# 2027-09-05 (OQ-118; until the stack's fix round 1, none of it had paid: #29, 2027-08-05). TO VALIDATE.
+schema: golden-case/1
+case: pack-payment-partly-returned-named-once
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §12 (on M3b-3's final head); M3b-3 review round 12"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4300.00"}
+  cash:
+    - {id: AL-1, date: 2025-09-27, value_date: 2025-09-24, amount: "288.19", payment: VIR-1, order: 1, returned_on: 2025-10-10, ended: 2}
+    - {id: AL-2, date: 2025-10-10, amount: "188.19", payment: VIR-1, order: 3}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-09-10, details: {sent_on: "2025-09-08", received_on: "2025-09-10", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-10-03, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  charges: []
+  totals: {principal: "4133.04", interest: "0.00", indemnity: "0.00", total: "4133.04"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: L-2023-001, component: late_interest, detail: "payment_date:2025-09-27:2025-09-24"}
+    - {state: blocked, reason: acceleration_undetermined, item: L-2023-001, component: statutory_indemnity, detail: "payment_date:2025-09-27:2025-09-24"}
+  notes:
+    - {code: forclusion_returned_payment, item: L-2023-001, date: 2025-09-05, detail: "2025-09-27:2025-10-10::part"}
+    - {code: not_yet_due_capital, item: L-2023-001, component: principal, date: 2026-03-10, detail: "272872"}
+    - {code: payment_value_date, date: 2025-09-24, detail: "2025-09-27:2025-09-24:value"}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-09-05, date: 2027-09-05, uninterrupted: 2027-09-05}

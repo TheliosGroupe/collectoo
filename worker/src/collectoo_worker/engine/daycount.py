@@ -8,8 +8,8 @@ defaults):
 * D2 — the calendar year (`year: calendar`: 365 days, 366 in a leap year, a line split only where
   the year length changes) and each line rounded half-up to the cent (`rounding: half_up_per_line`).
 
-Month and year arithmetic follows CPC 641 al. 2 as quoted in design §3.1 (« … ce délai expire le
-jour du dernier mois … qui porte le même quantième … A défaut d'un quantième identique, le délai
+Month and year arithmetic follows CPC 641 al. 2 as quoted in design §3.1 (« […] ce délai expire le
+jour du dernier mois […] qui porte le même quantième […] A défaut d'un quantième identique, le délai
 expire le dernier jour du mois. »)."""
 
 from __future__ import annotations
@@ -117,9 +117,9 @@ def add_years(day: date, years: int) -> date:
 
 
 def a_year_after(day: date) -> date:
-    """The day a whole year from `day` is over (C. civ. 1343-2 « … dus au moins pour une année
-    entière … »): the same day and month a year later. From 29 February, in a year without one, 1
-    March: CPC 641 ends that year on the last day of February (« … le dernier jour du mois »), so
+    """The day a whole year from `day` is over (C. civ. 1343-2 « […] dus au moins pour une année
+    entière […] »): the same day and month a year later. From 29 February, in a year without one, 1
+    March: CPC 641 ends that year on the last day of February (« […] le dernier jour du mois »), so
     28 February is still inside it. This is the later of the two counts (from the first day, or
     from the trigger the day before it): it claims less (founder question, ADR-0015 « Verifier
     lows »)."""

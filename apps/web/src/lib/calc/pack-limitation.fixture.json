@@ -35,6 +35,26 @@
    "scope_fr": "des prestations de communications électroniques d'un opérateur"
   }
  ],
+ "consumer_instalment_loan.consumer_credit_ccd2": [
+  {
+   "basis": ["C. conso art. R312-35 al. 1"],
+   "interrupted_by": ["court_claim_filed"],
+   "kind": "forclusion",
+   "open_questions": ["OQ-67"],
+   "period": "P2Y",
+   "scope_fr": null
+  }
+ ],
+ "consumer_instalment_loan.consumer_credit_pre_ccd2": [
+  {
+   "basis": ["C. conso art. R312-35 al. 1"],
+   "interrupted_by": ["court_claim_filed"],
+   "kind": "forclusion",
+   "open_questions": ["OQ-67"],
+   "period": "P2Y",
+   "scope_fr": null
+  }
+ ],
  "professional_loan.professional_credit": [
   {
    "basis": ["C. com. art. L110-4 I"],

@@ -1,0 +1,37 @@
+# Measures restart the forclusion from the first unregularised incident after them (R312-35), but the file is hors calcul
+# from their day (L733-1), so that incident is not read: the earlier start is kept (OQ-115, founder question 12 a), the
+# note says why (« à vérifier »; review round 1, UI-5): example 1's table, nothing paid from our start (2025-08-20, the
+# CRD after #29), measures imposed on 2025-09-20. Before them #30 (2025-09-05) is unpaid: 2027-09-05. TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-measures
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5, §8, §11 (review round 1)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-06-30
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4246.66"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: MES-1, kind: surendettement_measures, date: 2025-09-20, details: {kind: mesures imposées}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest]}
+expected:
+  notes:
+    - {code: forclusion_restart_unread, item: L-2023-001, date: 2025-09-20, detail: "surendettement_measures:hors_calcul:kept"}
+    - {code: not_claimed, item: L-2023-001, component: late_interest}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-09-05, date: 2027-09-05, uninterrupted: 2027-09-05}

@@ -1,0 +1,51 @@
+# A restart before our start whose table is not recorded, on an imported table (review round 8,
+# new:first-instalment-bound-trusts-a-table-after-a-tape-rescheduling): pack-forclusion-restart-before-start-unread with
+# example 1's lines imported (`schedule: rebuild`, as public.import_schedule records a table), not rebuilt from the
+# contract's terms. An imported table names no agreement (founder question 19): it may be one a rescheduling put in
+# place, the contract's own table, before it, not recorded — so the walk's earliest instalment (2023-04-05) bounds
+# nothing, and the two years run from the contract's date (2023-03-01), more than two years before the rescheduling of
+# 2025-06-20: whether the forclusion was acquired before it is not ours to read (round 7 read the table's first
+# instalment as the contract's). No forclusion date, the note naming the contract's date (contract_before_start,
+# « à vérifier »; founder question 13 a). Figures as pack-forclusion-restart-before-start-unread: 4 700,00 €, nothing
+# computed from the rescheduling (provisional, schedule_replaced), the capital after #27 (2025-06-05), 4 670,71 €, held.
+# TO VALIDATE.
+schema: golden-case/1
+case: pack-forclusion-restart-before-start-imported
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §5.1, §11 (review round 8)"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4700.00"}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: RES-1, kind: rescheduling, date: 2025-06-20, details: {}}
+    - {id: MED-1, kind: formal_notice, date: 2025-11-20, details: {sent_on: "2025-11-17", received_on: "2025-11-20", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-12-10, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  schedule_interest: []
+  lines: []
+  charges: []
+  totals: {principal: "4700.00", interest: "0", indemnity: "0", total: "4700.00"}
+  statuses:
+    - {state: provisional, reason: schedule_replaced, item: L-2023-001, since: 2025-06-20, detail: rescheduling}
+  notes:
+    - {code: not_yet_due_capital, item: L-2023-001, component: principal, date: 2025-06-20, detail: "467071:rescheduling"}
+    - {code: forclusion_start_unread, item: L-2023-001, date: 2025-06-20, detail: "rescheduling:contract_before_start:2023-03-01"}
+  limitation: []

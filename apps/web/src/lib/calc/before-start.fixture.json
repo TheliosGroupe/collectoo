@@ -197,5 +197,20 @@
   {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 7"},
   {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
   {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "legal_interest", "capitalised_interest", "contractual_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-consumer-loan-claimed-from-its-legal-start", "pack": "consumer_instalment_loan.consumer_credit_ccd2", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "statutory_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-consumer-loan-two-waivers-remove-its-late-interest-and-indemnity", "pack": "consumer_instalment_loan.consumer_credit_pre_ccd2", "seller_included": [], "counted": [], "rows": [
+  {"scope": "mandate", "version": 3, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "statutory_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
+ ]},
+ {"case": "a-consumer-loan-the-portfolios-waiver-after-the-files-version", "pack": "consumer_instalment_loan.consumer_credit_pre_ccd2", "seller_included": [], "counted": [], "rows": [
+  {"scope": "portfolio", "version": 2, "effective_from": "2026-07-01", "claimed_components": ["contractual_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 9"},
+  {"scope": "portfolio", "version": 1, "effective_from": "2026-07-01", "claimed_components": ["contractual_interest", "late_interest", "statutory_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 6"},
+  {"scope": "account", "version": 1, "effective_from": "2026-06-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 7"},
+  {"scope": "mandate", "version": 2, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest"], "pre_cutoff": "from_legal_start", "waiver_scope": "from_origin", "mandate_clause_ref": "art. 8"},
+  {"scope": "mandate", "version": 1, "effective_from": "2026-01-01", "claimed_components": ["contractual_interest", "late_interest", "statutory_indemnity"], "pre_cutoff": "from_legal_start", "waiver_scope": null, "mandate_clause_ref": "art. 4.2"}
  ]}
 ]

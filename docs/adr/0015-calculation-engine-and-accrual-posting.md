@@ -4146,8 +4146,1185 @@ figure, date or word of the card).
   imported, the judgment the only reason both times
   (`test_a_file_judged_by_the_rescheduling_s_day_keeps_the_table_it_replaced`). They now say « avant ce rééchelonnement ou
   le même jour » and « ce jour-là ou avant ».
+## Decision — Consumer instalment loan (M3b-4)
+
+Plan `docs/design/m3b-4-plan.md` (its §1 the reading table, every text and decision read on LibreJustice on
+2026-12-12; its §10 the founder questions 1–12 with their defaults, each built). Two generated migrations
+(`make rule-packs`): `20261213090000_rule_pack_consumer_instalment_loan_consumer_credit_ccd2_20261120_r1.sql` and
+`20261213090100_rule_pack_consumer_instalment_loan_consumer_credit_pre_ccd2_20161001_r1.sql`; no hand-written
+migration then (one since, `20261213090200`: « on M3b-3's final head » below; M3b-3's
+`private.pack_reads_pending`, the loader's schedules and money pending, and M3a-3's whitelist and capitalisation guard
+already name both consumer regimes). The M3b-3 readings of an acceleration's notice (brief B2),
+money pending (B3), the card (B6) and the loan fact form (B7) apply unchanged.
+
+### The committed packs — TO VALIDATE
+
+`consumer_instalment_loan.consumer_credit_pre_ccd2` 2016-10-01 r1 and `consumer_instalment_loan.consumer_credit_ccd2`
+2026-11-20 r1. No `rule_pack_validation` row, `SIGNOFF.yaml` unsigned: every figure is « Calcul indicatif — barème à
+valider ».
+
+- **The regime by contract date** (ord. 2025-880 art. 99, read 2026-12-12: « I. - La présente ordonnance entre en
+  vigueur le 20 novembre 2026. » · « Les contrats de crédit en cours au 20 novembre 2026 restent régis par les
+  dispositions […] dans leur rédaction antérieure […] »): the pre-CCD2 pack covers contracts from 2016-10-01 (ord.
+  2016-131 art. 9) **before** 2026-11-20 — the schema's new `coverage.contract_date_before`, read by
+  `rules.hors_calcul` —, the CCD2 pack those from 2026-11-20; outside, hors calcul `outside_coverage` from our start.
+  Boarding already assigns the regime by the same day (`ccd2_from`, `>=`): a contract of 20 November 2026 is CCD2,
+  whether it was « en cours » that day being for counsel (OQ-10 updated; the packs compute alike, so nothing turns on
+  it).
+- **The CCD2 pack is a copy** (OQ-10's default): L312-38, L312-39, L312-40, D312-16 and R312-35 have no CCD2 version on
+  LibreJustice; its interest forfeiture cites L341-4 (from 2026-11-20), L341-8 being the overdraft's from that day.
+  `test_consumer_pack` checks the two packs' `compute_view` equal but for their coverage.
+- **What it computes** (design §7.5): the schedule's interest until a counted acceleration or an admissibility; late
+  interest at the loan's rate on the capital only from the day after a counted acceleration (L312-39; OQ-4, OQ-62);
+  D312-16, 8 % of the capital remaining due after the last instalment due at the acceleration, once, after a notice, by
+  the contract's clause, never for an acceleration before our servicing start, never twice; nothing else (L312-38); no
+  capitalisation (Cass. 1re civ. 9 févr. 2012); hors calcul: measures (L733-1), an interest forfeiture, a judgment, a
+  judge's reduced rate or capital first, a variable rate (`rate_type` required, `allowed: [fixed]`).
+
+### Validators (each with its named error and a failing fixture)
+
+| Rule | Error | Fixtures |
+|---|---|---|
+| R312-35's two restarts exactly; a court claim interrupts a forclusion (C. civ. 2241), never restarts it — `FORCLUSION_RESTARTS` loses `court_claim_filed` for every pack | `forclusion_restart` | `r11_consumer_forclusion_court_claim_restart`, `r11_consumer_forclusion_one_restart` |
+| R312-35's two anchors exactly (the first unregularised incident, the non-payment after termination) | `forclusion_anchors` (new) | `r11_consumer_forclusion_one_anchor`, `r11_consumer_forclusion_three_anchors` |
+| two years citing R312-35 | `statutory_constant` | `r07_consumer_forclusion_five_years`, `r07_consumer_forclusion_without_r312_35` |
+| the contract-date cut of ord. 2025-880 art. 99 | `ccd2_cut_off` (new) | `r14_consumer_pre_without_cut`, `r14_consumer_ccd2_before_cut` |
+| a charge's seller skip names its own indemnity; D312-16 has one | `seller_skip` (new) | `r06_consumer_d312_16_skip_names_another`, `r06_consumer_d312_16_without_its_skip` |
+| (review round 1) exactly one R312-35 forclusion | `forclusion_required` (new) | `r11_consumer_forclusion_missing` |
+| (review round 1) D312-16 by the contract's clause; never for an acceleration before our start (D8) | `statutory_indemnity_amount`, `indemnity_frequency` | `r06_consumer_d312_16_without_its_clause`, `r06_consumer_d312_16_before_our_start` |
+| (review round 1) measures and a variable rate hors calcul; `rate_type` never allows `variable` | `consumer_hors_calcul` (new) | `r03_consumer_measures_computed`, `r03_consumer_variable_rate_computed`, `r03_consumer_variable_rate_allowed` |
+| (review round 1) the pre-CCD2 pack from 2016-10-01 (ord. 2016-131 art. 9) | `ccd2_cut_off` | `r14_consumer_pre_from_2015`, `r14_consumer_pre_without_its_start` |
+
+The M3a-2 consumer fixture gains the cut (`coverage`); `test_rule_pack_format`'s case that loaded a forclusion
+restarted by a court claim now expects it refused (the deliberate change).
+
+### The forclusion (C. conso R312-35; `limitation.dates` takes the replay's `forclusion` start)
+
+- **The first unregularised incident** (`replay._walk`): a schedule due date, never a cash date; the arrears at the
+  end of the day read (the capital due by the schedule, the schedule's interest échu and the seller's declared
+  interest, unpaid) imputed on the oldest instalments (CA Paris 26 oct. 2023; CA Paris 1er déc. 2022 counting whole
+  instalments): the oldest instalment they still cover, walking back from the last due — before our start too (the
+  opening estimate), never before the restart or replacement that put the table in place. A payment pays its instalment
+  from its own date — a bank payment's booking date, the credit on our account (Cass. 1re civ. 23 juin 1993), whatever
+  earlier value date the figures read (B4); a payment before our start from its own date, never our start (B2) — and a
+  payment later returned never did (OQ-118, the card says so: `forclusion_returned_payment`); an instalment due on the
+  day read counts. What our opening owes is read both ways, the earlier date kept: by component and as one sum (OQ-121;
+  « on M3b-3's final head » of 2026-12-30 below). Hypothesis properties check the walk-back against brute-force
+  oldest-first imputations, with both bank dates, on a day before our start and from any opening. The anchor is the same
+  for the professional loan's prescription (OQ-107): the M3b-3 golden cases are unchanged.
+- **The schedule's window**: the latest version, read only after the replacement (a recorded rescheduling, plan or
+  measures) dated before its first due date and before the first dated on or after it — a replaced schedule is never
+  read past its replacement; the base incident is read the day before the loan's first acceleration, the schedule's
+  replacement, hors calcul or the servicing end. The figures too (review round 5, `replay._replaced`): from a
+  replacement whose own table is not recorded, nothing more of the loan is computed — its schedule's interest, late
+  interest, charges, capitalisation, its accelerations (not judged: their readings would read the replaced table's
+  arrears), the capital not yet due (none held: every payment imputes, claims less) — and the file is provisional
+  (`schedule_replaced`, since the replacement, its kind in the detail), on every loan pack; nothing is said where the
+  file is hors calcul or our servicing ended by then (measures always make it hors calcul). A replacement dated on the
+  recorded table's first due date may have put it in place or replaced it on its first day (review round 7, founder
+  question 19; round 6 read it as put in place): both readings are made, the figures read it as replaced
+  (`schedule_same_day_replacement`), the forclusion gives a date only when both readings give it (none as they stand:
+  `forclusion_start_unread` `<kind>:same_day`), the professional prescription reads it as replaced, as the figures do
+  (M3b-3's founder question 39; the earliest incident either dated, until its final head). A table rebuilt from the contract's own terms
+  (`ScheduleLine.rebuilt`, the loader's rebuild when none is imported) is the contract's: every recorded replacement
+  replaces it, whatever its day, never read both ways (review round 8). A reading cut before through without an
+  incident — the table replaced, the file hors calcul, our servicing ended — is no « none »: unread from the earliest day
+  its incident could fall on, unless the acceleration comes first (review round 8: `forclusion_incident_unread` for the
+  base reading, `limitation.Unknown` for the prescription, OQ-121). A replacement the tape alone reports on or
+  before the recorded table's first due date leaves the forclusion's start before it unread (review round 8,
+  `_tape_floor`, OQ-120); one on a recorded replacement's day and of its kind is that agreement, not the tape's alone
+  (`_tape_replacements`, review round 9).
+- **Restarts**, in date order: the first recorded rescheduling (a second, or one after a rescheduling known from the
+  tape: note `forclusion_second_rescheduling`) and each plan or measures decision, dated before the loan's first
+  acceleration of any source (Cass. 1re civ. 1er oct. 2014; on its very day or after one the run does not count, the
+  default « à vérifier », OQ-112; note `forclusion_restart_after_acceleration` with the acceleration's date and state);
+  none once the forclusion is acquired (OQ-112; CA Rennes 26 janv. 2024, CA Lyon 26 juin 2025; note
+  `forclusion_restart_after_acquired`, stopping the later ones) — acquired once the incident still runs at the end of
+  the forclusion's uninterrupted last day, and never before two years from the contract's date (no instalment falls
+  due before it); when a recorded court claim interrupted it (C. civ. 2241) before its uninterrupted last day and the
+  restart comes after that day, its acquisition depends on the instance's end and outcome (2242, 2243), which no event
+  records: never called acquired, the earlier start kept (note `forclusion_restart_during_instance`, founder question
+  17; review round 2, LAW-2) — on the table in force before the restart only: on any other, no date whatever the claim
+  (review round 3). « Tout délai expire le dernier jour à vingt-quatre heures. »
+  (CPC [642](https://librejustice.fr/norm/fr/code-de-procedure-civile/642) al. 1, version of 1976-01-01, read
+  2026-12-13): a restart on that day still counts, one the next day does not, on a Sunday as on a weekday — CPC 642 al. 2 (« Le
+  délai qui expirerait normalement un samedi, un dimanche ou un jour férié ou chômé est prorogé jusqu'au premier jour
+  ouvrable suivant. ») is not applied to the forclusion (claims less; TJ Poitiers 13 janv. 2026 by analogy with Cass. 2e
+  civ. 7 avril 2016, 15-12.960, read 2026-12-13; OQ-119, « à vérifier »), as L313-3's step applies it (§ « Rates »)
+  but no prescription or forclusion does. Whether it was acquired is read on the table in force before the restart; when
+  the table recorded is not that one (or was replaced, or the file was hors calcul by then), no forclusion date is
+  given (note `forclusion_start_unread`, founder question 13), never « no incident » nor the acceleration in its place.
+  A restart whose own table is not the one recorded (or after which the file is hors calcul, as measures make it, or
+  whose table was replaced before an incident is read) keeps the earlier start only when it is an incident read before
+  the restart (the first incident after it is later: claims less), else gives none — never the acceleration after the
+  restart, which may come later than that incident (review round 4) — (note `forclusion_restart_unread` with its cause
+  and `kept`/`none`, « à vérifier »); a restart before our start is read on
+  the table it put in place, from it, only when the contract is at most two years old at it (note
+  `forclusion_restart_before_start` with the contract's date); otherwise the days before it, on the contract's table,
+  cannot be read and no date is given (`forclusion_start_unread`, founder question 13; review round 2). A restart on or
+  before our start whose own table is not read gives no date either unless the contract is at most two years old at it
+  (review round 5) or the first instalment of the contract's own table, rebuilt from its terms, is at most two years
+  before it (review round 7: the walk dates no incident before it; review round 8: an imported table names no
+  agreement, the two years from the contract's date, `contract_before_start`): no day of ours precedes it, and the opening, after it, read on the
+  table before it is no reading of those days — the opening estimate is used only when no restart precedes our start
+  (note `forclusion_start_unread` `<kind>:before_start:<that first due date>`; after a first restart read on its own
+  table, the two years run from the first instalment of the table it put in place, `<kind>:<cause>:<that first due
+  date>:<its date>:<its kind>`, review rounds 6 and 7). A line that is not a loan (a judgment head, an instalment line without a
+  table of its own) gets no date, its note saying so (`forclusion_start_unread` `not_a_loan`; review round 5). A loan without
+  any schedule (none imported, none the terms rebuild) gives no date either, whatever its restarts (note
+  `forclusion_start_unread` with `schedule_missing`, never the acceleration's date nor a restart's table said read;
+  review round 3; the restarts' notes that read no table — the tape's, a second rescheduling, one after the
+  acceleration — are still written: review round 4). Tape events never restart (brief B8; note `forclusion_tape_fact`). Prescriptions
+  keep the latest restart.
+- **Interruption**: a recorded court claim only (C. civ. 2241; the end a lower bound while the instance lasts, 2242);
+  an acknowledgement never (2220).
+
+### `notice_delay_not_assessed`, D312-16's base
+
+- For the consumer regimes (`packs.DELAY_NOT_ASSESSED_REGIMES`: Cass. 1re civ. 29 mai 2024 applies the unfair-terms rule
+  of consumer contracts) each acceleration **the run counts** carries its notice's delay, never judged (OQ-61); never
+  hors calcul, after the servicing end, outside coverage, in a probe. The card hides it when the same summary no longer
+  counts that acceleration (an `acceleration_*` reason for the loan), the file is hors calcul, or the note is after
+  `as_of` (`cardLines`).
+- D312-16 bears on the lower of the schedule's capital after the last due instalment and the loan's principal then (a
+  prepayment lowers it); a base of 0 gives no line (note `indemnity_base_nil`), nor does a percentage that rounds to
+  0,00 € (note `indemnity_rounds_to_nil`, every pack; the posting plan never writes an entry without lines).
+
+### The card and the fact form
+
+- New notes worded (`card.ts`, `test_card_wiring`): the delay, the D312-16 base and rounding, the forclusion notes
+  (each with what the facts are: the acceleration's date and state, the cause and whether a date is kept, the tape, a
+  returned payment); the seller skip, the L722-14 bar and a clause « non » / not recorded worded for the D312-16
+  indemnity, never the €40's; a missing contract rate or rate type worded as what to record; a contract outside a
+  pack's span with its date.
+- Fact form (OQ-113, OQ-115; review round 1, UI-9): « Rééchelonnement », shown whole in the select (fact rows too: the tape's are
+  never « conclu entre les intéressés »); on a consumer loan only, dated « Date de conclusion de l'avenant entre les
+  intéressés », its pièce « Avenant signé entre les intéressés (pièce du dossier) » (required, as every fact's), and
+  measures dated « Date à laquelle les mesures s'imposent (adoption du plan, mesures imposées ou décision du juge leur
+  conférant force exécutoire) »; the effects say only the first rescheduling, before any acceleration, moves the
+  forclusion, read on the table it puts in place (« importez ce tableau »), and never the commission's recommendation
+  (Cass. 2e civ. 8 juin 2023).
+
+### M3b-4 « consumer instalment loan » review round 1 (2026-12-13)
+
+Thirty findings (13 medium, 17 low), each fixed tests first (each new test red on `469bfd4`, green after), each fix's mutant
+re-planted and killed (`test_engine_forclusion`, the golden cases, `test_rule_pack_format`, `card.test.ts`):
+
+- **LAW-1** (medium): the packs' notes and PROGRESS described three texts falsely; Cass. 1re civ. 29 mai 2024 now gives
+  the notice of 30 March 2018 and the acceleration of 5 June 2018; ord. 2016-131 art. 9's note names old art. 1152 (the
+  penalty clause) and 1154 (capitalisation); PROGRESS says what Cass. 2e civ. 8 juin 2023 holds. r1 fixed in place
+  (unmerged), migrations regenerated; `test_the_packs_notes_describe_each_decision_as_it_holds`.
+- **LAW-2** (medium): whether the forclusion was acquired before a restart now counts the recorded court claims (C. civ.
+  2241, `limitation.interrupted_end`, shared with the lines); the note's date is the interrupted end, as the line's.
+- **LAW-3** (medium): a day the recorded table cannot say before a restart, or a base start it cannot read, gives no
+  forclusion date (`forclusion_start_unread`, founder question 13), never « no incident » nor the acceleration; a
+  restart within two years of the contract's date needs no reading (no instalment precedes the contract).
+- **LAW-4** (medium): a restart on the acceleration's own day is never called « postérieur » (« du même jour », « à
+  vérifier »).
+- **LAW-5** (low): CA Rennes 26 janv. 2024 and CA Lyon 26 juin 2025 cited on OQ-112 (plan §1, COMPLIANCE, the packs'
+  forclusion).
+- **LAW-6** (low): CPC 642 al. 2 set aside for the forclusion, with its reason (OQ-119; the card names it when the last
+  day is a Saturday or a Sunday); a weekday boundary test.
+- **LAW-7** (low): validators `forclusion_required`, `consumer_hors_calcul`; `statutory_indemnity_amount` (the clause),
+  `indemnity_frequency` (before our start) and `ccd2_cut_off` (from 2016-10-01) extended; nine failing fixtures.
+- **LAW-8** (low): L733-1 read in its 2016-07-01 → 2017-12-31 version too (pre-CCD2 pack, plan §1).
+- **LAW-9** (low): every cut an ellipsis alone marked in the engine's sources is « […] »; guard `test_quote_cuts.py` (red on 469bfd4).
+- **ENG-1** (medium): the opening estimate always applies, bounded by the restart: a restart before our start no
+  longer moves the start later (golden `pack-forclusion-restart-before-start`: 2025-07-20).
+- **ENG-2** (medium): a bank payment pays its instalment, for the forclusion, from its booking date (golden
+  `pack-forclusion-booked-after-acceleration`, a property with both dates).
+- **ENG-3** (medium): a day before our start reads the payments made by then only (goldens
+  `pack-forclusion-start-day-payment`, `pack-forclusion-pre-start-payment`, a property); payments before our start
+  are allocated on it in the order of their own dates.
+- **ENG-4** (low): a rescheduling known from the tape makes a later recorded one the second (no restart, note; OQ-120).
+- **ENG-5** (low): a reading after a restart that ends before it is unread, never « no incident ».
+- **ENG-6** (low): never a charge line of 0,00 (`indemnity_rounds_to_nil`), never a posting entry without lines.
+- **UI-1** (medium): the delay note reads the counted acceleration's own notice (`Outcome.event_id`; golden
+  `pack-notice-two-accelerations-same-day`).
+- **UI-2** (medium): `forclusion_restart_after_acceleration` carries the acceleration's date and state; after one the
+  run does not count, or the tape's, « tenu sans effet par défaut, à vérifier ».
+- **UI-3** (medium): the rescheduling's effect says the table must be imported, and what happens until then and after.
+- **UI-4** (medium): `forclusion_restart_unread` names its cause and whether a date is kept; no « n'en tient pas
+  compte » of a date that does not exist (DB test with two imported versions).
+- **UI-5** (medium): measures (hors calcul from their day) read as unread (goldens `pack-forclusion-measures`,
+  `pack-forclusion-measures-table`).
+- **UI-6** (medium): a returned payment and a tape rescheduling or measures are said on the card (OQ-118, OQ-113).
+- **UI-7** (low): a missing contract rate or rate type is worded as what to record (golden `pack-rate-missing`).
+- **UI-8** (low): `outside_coverage` names the contract's date and the pack's span.
+- **UI-9** (low): R312-35's words on consumer packs only, never on a fact row; the kind label « Rééchelonnement »,
+  shown whole in the select on a phone and a desktop (« Réaménagement ou rééchelonnement » was still cut there).
+- **UI-10** (low): the capitalisation property draws a principal above the capital not yet due (an `@example` of the
+  falsifying case); its 1343-2 quote cut « […] ».
+- **UI-11** (low): the card's 1343-2 quote cut « […] »; a vitest guard on the card's strings.
+- **UI-12** (low): vitest cases kill the card mutants C2, C4, C5, C6, C11.
+- **UI-13** (low): tests kill the engine mutants E6, E11, E15, E16 (and E3, E4 through UI-1, UI-2).
+- **UI-14** (low): an anchor listed twice is refused by the schema and `forclusion_anchors` (a test pins both).
+- **UI-15** (low): the summary's reasons order pinned by a pure test (S3); `engine_db.pending_reading` compared with
+  `private.pack_reads_pending` for every committed pack (L1).
+
+### M3b-4 « consumer instalment loan » review round 2 (2026-12-13)
+
+Eight findings (4 medium, 4 low) on `0055568`, each fixed tests first (each fix's new test red on `0055568`, green
+after; the tests written only to kill a mutant — the reviewer's survivors, the imputation order of returned payments —
+green on both, red on their mutant), each fix's mutant re-planted and killed (`test_engine_forclusion`, the golden
+cases, `test_rule_pack_format`, `card.test.ts`):
+
+- **LAW-2** (medium, not fixed in round 1): C. civ. 2242 and 2243 read (version from 2008-06-19): whether the
+  forclusion was acquired before a restart is decided on its uninterrupted last day, and when a recorded court claim
+  interrupted it, never « acquired » (the instance's end and outcome not recorded): the earlier start kept, note
+  `forclusion_restart_during_instance` with the claim and that day (founder question 17 a; golden
+  `pack-forclusion-claim-then-rescheduling`, `pack-forclusion-court-claim` changed; `limitation.interruptions`).
+- **Returned-payment note misattributed** (medium): each payment returned after the reading day is noted on the
+  instalment it was imputed on (oldest first, the payments in the order of the days they paid), the last one in the
+  detail when it reached several (golden `pack-forclusion-two-returned-payments`; the card « sur laquelle
+  s'imputait »).
+- **Pre-start restart acquisition** (medium): a restart before our start whose own table is the one recorded gives no
+  date (founder question 13 a), unless the contract is at most two years old at it (`_acquired` reads the window before
+  the « nothing to read » shortcut); golden `pack-forclusion-restart-before-start` changed,
+  `pack-forclusion-restart-before-start-recent` new; the note carries the contract's date.
+- **OQ-115's default stale** (medium): COMPLIANCE OQ-115 states both outcomes (the earlier start kept on the contract's
+  table, no date on the measures' own); plan §1 and §5.1 marked superseded by §11.
+- **Validator gaps** (low): `consumer_hors_calcul` refuses a measures cause with a `kind` or `any`
+  (`r03_consumer_measures_only_with_a_flag`); new `forclusion_interruption` (`r11_consumer_forclusion_not_interrupted`,
+  `r11_consumer_forclusion_interruption_missing`).
+- **OQ-119 and holidays** (low): the card names OQ-119 for a last day on a Saturday, a Sunday or a holiday (C. trav.
+  L3133-1, and L3134-13's Good Friday and 26 December, read 2026-12-13; Easter by the Gregorian computus).
+- **Card mutant survivors** (low): vitest cases kill CM1 (a Saturday), CM10 (a missing rate type as a reason), CM11
+  (measures after an acquired forclusion).
+- **Engine mutant survivors** (low): tests kill V2, V4, V5, V6, V7, V8, V9, V10, V12, V13, V15, V20, V25, V26 (one
+  test each in `test_engine_forclusion`, « review round 2 »).
+- Found while fixing (low): eleven golden cases cited the plan's « §12 », which does not exist: now « §11 ».
+
+### M3b-4 « consumer instalment loan » review round 3 (2026-12-13)
+
+Three findings (2 medium, 1 low) on `a51729d`, each fixed tests first (the engine finding's new tests red on `a51729d`,
+green after; the docs finding's test pins what the corrected sentence states, green on both; the tests written only to
+kill a mutant green on both, red on their mutant), each fix's mutant re-planted and killed (`test_engine_forclusion`,
+the golden cases, `test_rule_pack_format`, `card.test.ts`):
+
+- **A table said read without a schedule** (medium, new:before-start-note-without-schedule): a loan with no schedule
+  (none imported, none rebuilt) gave the forclusion from the acceleration and, after a rescheduling before our start,
+  the note « antérieur à la reprise et au plus deux ans après le contrat […] lu sur le tableau d'amortissement qu'il met
+  en place » for a contract more than two years old and no table. `_incident` now reads nothing without a schedule
+  (`schedule_missing`), and `_forclusion_start` gives no date and one start note, `forclusion_start_unread`
+  `schedule_missing` (« le tableau d'amortissement du prêt manque […] ; aucune date de forclusion indicative n'est
+  calculée »; founder question 13 a; the restarts' notes that read no table still written before it: review round 4); `forclusion_restart_before_start` is written only once the restart's own table was read. Golden
+  `pack-forclusion-schedule-missing` (in the card's fixture), `test_without_a_schedule_no_forclusion_date_and_no_table_said_read`,
+  a vitest.
+- **OQ-115's court-claim sentence** (medium, new:oq115-court-claim-sentence): COMPLIANCE OQ-115 said a court claim
+  before the measures keeps the earlier start; it does only when the table recorded is the one in force before them and
+  the measures come after the forclusion's uninterrupted last day. On the measures' own table no date is given whatever
+  the claim. OQ-115, INT-14, CALCULATION_RULES, this ADR's restart bullet and plan §5.1's superseded note now say so;
+  `test_measures_on_their_own_table_give_no_date_whatever_the_claim` pins both outcomes.
+- **Mutant survivors** (low, new:verifier-mutant-survivors): one test each kills E2 (the instance note names the first
+  claim), E4 (same-day payments in the figures' order), E5 (a return after `through` not noted), E6 (a payment booked
+  after the reading day not noted), E8 (the last instalment read with the payment counted), E17 (a partial payment of
+  its first instalment named alone), and the fixture `r03_consumer_measures_only_of_a_kind` kills E14 (a measures cause
+  with a `kind`). C6 is equivalent (`NOTE_CODES` is read by tests only): not a bug.
+
+### M3b-4 « consumer instalment loan » review round 4 (2026-12-14)
+
+Five findings (1 medium, 4 low) on `e47df9f`, each fixed tests first (the medium's new tests red on `e47df9f`, pushed
+red as `b8b8bc8`, green after; the tests pinning a corrected sentence or written only to kill a mutant green on both,
+red on their mutant), each fix's mutant re-planted and killed (`test_engine_forclusion`, the golden cases,
+`card.test.ts`: K1-K4 of the fix, C1-C3 of the card, the reviewer's O1 and O15):
+
+- **A later acceleration kept as the start** (medium, new:kept-start-is-a-later-acceleration): with no incident read
+  before a restart whose table is not recorded (#30 paid on its day, a rescheduling of 2025-09-20, the acceleration of
+  2025-12-10), the « earlier start » kept was the acceleration, dated after the restart: 2025-12-10 → 2027-12-10 and
+  « garde le point de départ précédent ». R312-35 al. 2 (read 2026-12-14, version from 2020-01-01) starts it at « le
+  premier incident non régularisé intervenu après le premier aménagement ou rééchelonnement […] », unread: the start,
+  the earlier of that incident and the acceleration, is never later than the acceleration, so the acceleration's date
+  claims more unless they coincide. `_forclusion_start` keeps the start only when it is an incident read before the restart, else
+  no date (`forclusion_restart_unread` `<kind>:<cause>:none`), measures too. Golden
+  `pack-forclusion-restart-unread-no-incident` (in the card's fixture), `test_an_unread_restart_keeps_only_an_incident_read_before_it`,
+  a vitest; the rescheduling's effect on the fact form now says the date keeps only an incident before it (« s'il en
+  est un, sinon aucune n'est calculée »); plan §5.1 and founder question 12's premise, COMPLIANCE OQ-115 and INT-14,
+  CALCULATION_RULES corrected.
+- **OQ-115's « matters in the first outcome only »** (low, new:oq115-claim-matters-only): a recorded court claim
+  matters only in the first outcome, after the forclusion's uninterrupted last day — there it changes whether the
+  forclusion is called acquired (the note), never the start (review round 5) —; whenever a date is given it interrupts
+  it (C. civ. 2241, read 2026-12-14: « La demande en justice, même en référé, interrompt le délai de
+  prescription ainsi que le délai de forclusion. »): measures of 2026-06-01, a claim of 2026-01-15, 2028-01-15 instead
+  of 2027-09-05. OQ-115 reworded; `test_a_court_claim_interrupts_the_start_kept_before_unread_measures`.
+- **The schedule-missing note's remedy** (low, new:schedule-missing-note-remedy): « importez celui du contrat ou
+  enregistrez le capital emprunté » named neither the table in force nor what the rebuild needs (`schedule.from_terms`:
+  the capital lent, the rate, the term and the first due date, monthly, no deferral; `engine_db._schedules`: a file's
+  only loan). The note now says « importez le tableau en vigueur ; à défaut, celui du contrat n'est reconstitué de ses
+  conditions que pour un prêt seul au dossier, à échéances mensuelles sans différé, avec le capital emprunté, le taux du
+  contrat, la durée et la première échéance »; a vitest. The M3b-3 reason `schedule_missing` on this branch's base
+  carries the same words; M3b-3's branch words it by cause since (its `SCHEDULE_MISSING`), taken at this branch's rebase.
+- **Mutant survivors O1 and O15** (low, new:r3-mutant-survivors): O1 — the code is kept (without a schedule the
+  restarts' notes that read no table, `forclusion_tape_fact`, `forclusion_second_rescheduling`,
+  `forclusion_restart_after_acceleration`, are true and still written); the docs that said « one note » (plan §11, this
+  ADR's round-3 line, `docs/benchmarks/engine.md`) corrected; `test_without_a_schedule_the_restarts_notes_that_read_no_table_are_written`.
+  O15 — a restart on our start's day is not « antérieur à la reprise »: `test_a_restart_on_our_start_s_day_is_not_before_it`
+  (the day before is). O6 equivalent, as the reviewer showed.
+- **PROGRESS's note count** (low, new:progress-forclusion-note-count): « Eight forclusion notes » now « Nine »
+  (`grep -o '_note("forclusion_[a-z_]*"' worker/src/collectoo_worker/engine/replay.py | sort -u` lists nine).
+
+### M3b-4 « consumer instalment loan » review round 5 (2026-12-14)
+
+Seven findings (2 medium, 5 low) on `98086d1`, each fixed tests first (the new tests red on `98086d1`, pushed red as
+`1d6c03c`, green after; the tests written only to kill a mutant green on both, red on their mutant), each fix's mutant
+re-planted and killed (`test_engine_forclusion`, `test_engine_schedule_replaced`, the golden cases, `card.test.ts`: M1-M16
+of the engine fixes, C1-C7 of the card, the reviewer's V2, V3, V9 and V11):
+
+- **A restart before our start kept the opening estimate** (medium, new:pre-start-restart-keeps-opening-estimate): the
+  contract's table recorded, a rescheduling of 2025-06-20 before our start (2025-08-20) whose table is not recorded, an
+  opening of 4 700,00 € after it: the base reading took the opening on the contract's table (4 700,00 − 4 670,71 =
+  29,29 €: #27, 2025-06-05 → 2027-06-05) and `_acquired` read no day (« both before our start (kept: unread) »),
+  whereas, nothing paid from 2023, the forclusion ran from 2023-04-05 and was acquired on 2025-04-05 (claims more).
+  `_acquired` now says it cannot read a restart on or before our start (`before_start`) once the contract is more than
+  two years old at it: no date, note `forclusion_start_unread` `<kind>:before_start:<the contract's date>`; at most two
+  years old, the incident read before it is kept (claims less). A restart on our start's day too (the reviewer's V7
+  case: 2023-12-05 → 2025-12-05 from a 9 000,00 € opening, now no date; the day after, our start read and the date
+  kept). Golden `pack-forclusion-restart-before-start-unread` (in the card's fixture),
+  `test_a_restart_before_our_start_on_the_contract_s_table_gives_no_date`,
+  `test_a_restart_on_our_start_s_day_on_the_contract_s_table_gives_no_date`, a vitest; the card's and the fact form's
+  words (« Quand nos données ne permettent pas d'écarter une forclusion acquise avant le réaménagement (antérieur à la
+  reprise, […]) »); plan §5.1 step 1 and founder questions 12 and 13 corrected; COMPLIANCE OQ-112 and INT-14,
+  CALCULATION_RULES.
+- **The figures read a replaced table** (medium, new:figures-read-a-replaced-table): a recorded rescheduling whose
+  table is not imported left the schedule's interest reading the replaced table, unflagged (the reviewer's case: #31-#33's
+  20,17 + 19,09 + 18,01 = 57,27 € after the rescheduling of 2025-09-20; the table in force, imported, 20,17 + 19,37 =
+  39,54 €). `replay._replaced`: from the replacement's day nothing more of the loan is computed (its schedule's
+  interest, late interest, charges, capitalisation; its accelerations not judged; no capital not yet due held, every
+  payment imputing), the file provisional, reason `schedule_replaced` (since the replacement, its kind), worded « […]
+  le tableau d'amortissement qu'il met en place n'est pas importé ; rien n'est plus calculé du prêt à partir de cette
+  date : importez ce tableau […] ». Every loan pack (a rescheduling is a generic fact kind: the professional loan's
+  figures stop too); measures make the file hors calcul anyway (no status). Golden `pack-schedule-replaced` (4 288,06 €
+  where the replaced table read through 2026-03-10 gives example 1's 4 658,15 €), `test_engine_schedule_replaced`
+  (nine tests), the card's fixture; six forclusion cases follow (no capital not yet due noted after the replacement;
+  on `pack-forclusion-same-day-rescheduling` the acceleration of the replacement's day is no longer counted, so its
+  note reads `not_counted` and no delay note), their statuses now stated; the fact form's rescheduling effect says so on
+  both loan packs; the E2E's chip.
+- **OQ-115's « changes the start »** (low, new:oq115-claim-never-changes-the-start): a recorded court claim never
+  changes the start — it changes only whether the forclusion is called acquired before the restart (the note:
+  `forclusion_restart_during_instance` instead of `forclusion_restart_after_acquired`), and interrupts any date given
+  (the reviewer's eight runs all start on 2025-09-05; 2027-09-05 becomes 2028-01-15). COMPLIANCE OQ-115, the round-4
+  line below, PROGRESS and `test_a_court_claim_interrupts_the_start_kept_before_unread_measures`'s docstring reworded.
+- **A forclusion note on a line that is not a loan** (low, new:forclusion-note-on-non-loan-items): a judgment head or an
+  instalment line without a table of its own got `schedule_missing` (« importez le tableau en vigueur […] »), a remedy
+  `import_schedule` (loan principals only) cannot take. R312-35's first incident is read on a loan's table: such a line
+  gets no date and its own note, `forclusion_start_unread` `not_a_loan` (« cette ligne n'est pas un prêt, et seul le
+  tableau d'amortissement d'un prêt le date »); a line with a table of its own is read as a loan, as `_loans` reads it.
+  `test_no_forclusion_is_read_on_a_line_that_is_not_a_loan`, `test_a_line_with_a_table_of_its_own_is_read_as_a_loan`,
+  a vitest.
+- **The rescheduling's effect** (low, new:rescheduling-effect-incident-unread): « la date indicative part du premier
+  incident non régularisé avant lui s'il en est un » now « […] que nos données datent avant lui […] » (no schedule, a
+  reading cut by hors calcul, the servicing end or a replacement, or a restart before our start date none); the vitest
+  and the E2E.
+- **PROGRESS's golden counts** (low, new:progress-golden-counts-stale): 23 golden `pack-*` cases and 105 cases in all were
+  the build's, now marked so; this round's are given with their commands.
+- **Mutant survivors** (low, new:r4-mutant-survivors): V2 (`test_an_unread_restart_after_a_read_one_keeps_the_start_read_after_it`),
+  V3 (the recent contract in the pre-start test above), V9
+  (`test_a_returned_payment_is_noted_on_a_forclusion_acquired_before_a_restart`) and V11
+  (`test_a_payment_returned_on_the_through_day_never_paid`) each killed by its new test. V7's line (`first >= before`)
+  now holds only consecutive restarts, `before <= self.start` returning first: the forclusion cannot run out between
+  them, so `>` is equivalent there; the case it hid is killed as M1 (`before < self.start`). V4 and W1 equivalent, as
+  the reviewer showed.
+- **Resumed after the pause** (2026-12-20, on `ded8b37`): every new test re-run red on `98086d1` (20 worker tests: ten
+  engine tests, eight golden cases, the runner's count and the card's fixture; three vitests) and green on `ded8b37`;
+  M1-M16, V2, V3, V9, V11 and C1-C7 re-planted and killed again, and twelve more planted: M17-M22 (`before_start`'s
+  detail for every cause, its contract's date dropped, the hors-calcul bound strict, an acceleration on the
+  replacement's day judged, the replacement's day not recorded, `_replaced`'s status written in a probe replay too) and
+  C8-C11 (the reason's date, the two contract wordings swapped, the professional loan's effect date, the plural), all
+  killed but M21 — a probe replay's statuses are never read (`_probe` reads its arrears and payments only):
+  equivalent. The plan's round-4 « As built » line on OQ-115 still said the claim « changes the start »: corrected as
+  the others. Red only because of the day: `test_the_regime_by_contract_date_through_the_database` fixed the CCD2
+  file's first due date at 2026-12-20, which fell due on the final runs' day (36,00 € of interest: 6 036,00 € against
+  6 000,00 €); its first due date is now the 20th of the month after today on the business calendar
+  (`private.paris_today()`), so the instalment is never due on the day it runs.
+
+### M3b-4 « consumer instalment loan » review round 6 (2026-12-20)
+
+Four findings (2 medium, 2 low) on `baa03b2`, each fixed tests first (the new tests red on `baa03b2`'s engine and card,
+green after; the tests written only to kill a mutant green on both, red on their mutant), each fix's mutant re-planted
+and killed (`test_engine_schedule_replaced`, `test_engine_forclusion`, the prepayment property, the golden cases,
+`test_card_wiring`, `card.test.ts`):
+
+- **A payment after a replacement took capital not yet due** (medium, new:payment-after-replacement-imputes-capital-not-
+  yet-due): review round 5 held no capital from a replacement whose own table is not imported (« none held: every
+  payment imputes »), against the packs' `not_yet_due_capital: held_until_acceleration`, design §8.6 step 1 and the
+  property `test_before_an_acceleration_no_payment_prepays_capital_not_yet_due` (red on some draws: the reviewer's
+  shrunk case, 0,01 € on principal against a bound of 0). The reviewer's file: 6 000,00 € opened on 2024-03-01, a
+  rescheduling of 2024-06-20 not imported, 500,00 € paid on 2024-07-10: 152,43 € of interest and 347,57 € on principal
+  (5 652,43 €). `replay._not_yet_due` now reads the replaced table on the replacement's eve only — the capital not yet
+  due then stays held, no payment imputes it while the table in force is not imported (an acceleration on or after
+  the replacement is never judged, so nothing releases it): 152,43 € of interest, 347,57 € held, 6 000,00 €. The note
+  `not_yet_due_capital` is dated on the replacement, `<amount>:<kind>` (« dont capital non échu la veille du
+  réaménagement ou rééchelonnement du […] : retenu, aucun paiement ne l'impute tant que le tableau d'amortissement qu'il
+  met en place n'est pas importé »); the reason `schedule_replaced` and the fact form's rescheduling effect say « rien
+  n'est plus calculé du prêt à partir de cette date, sinon l'imputation des paiements sur ce qui était échu la veille ».
+  The property's oracle bounds a payment after a replacement by the capital due on its eve and keeps checking past an
+  acceleration that comes after it; `test_an_instalment_due_on_the_replacement_s_day_is_not_read` now asserts the hold
+  (the two tests no longer contradict). Golden `pack-schedule-replaced-payment` (1 000,00 € on 2025-10-10 after the
+  rescheduling of 2025-09-20: 21,23 € of interest, 213,62 € of capital, 765,15 € held, 4 033,04 €); seven cases'
+  notes follow (the capital after the eve's last instalment, each checked by hand: 2 948,83, 3 818,36, 3 167,84,
+  4 670,71, 4 033,04, 3 385,76, 3 743,22 €); `test_engine_schedule_replaced` (five new or changed tests, the
+  professional loan's included).
+- **A table imported on its rescheduling's day read as replaced** (medium, new:same-day-imported-table-read-as-
+  replaced): `_window` read a replacement dated on the table's first due date as replacing it (review round 1, UI-13's
+  E11 reading), which round 5 made drive the figures: the table the rescheduling of 2025-10-20 put in place, its first
+  instalment on 2025-10-20, gave no interest, « provisoire » and « n'est pas importé ». A table replaced on its own
+  first day was never in force: such a replacement now put the table in place (`lo` on or before the first due date,
+  `hi` after it); the forclusion reads every instalment of it, its first too (`_walk`, `_last_reached`: on or after
+  the restart) — that instalment, unpaid, is the first incident after the agreement (the earlier start, claims less;
+  OQ-113 « à vérifier » on the rescheduling's effect, founder question 18). Golden `pack-forclusion-same-day-table`
+  (97,78 € of interest; 2025-10-20 → 2027-10-20, where #2 would give 2027-11-20);
+  `test_a_replacement_on_a_table_s_first_due_date_put_it_in_place` (formerly `test_a_replacement_on_a_table_s_first_due_date_replaces_it`),
+  `test_the_instalment_due_on_the_restart_s_day_is_an_incident_after_it`,
+  `test_a_returned_payment_on_a_table_put_in_place_on_its_first_due_date_is_noted`,
+  `test_a_table_whose_first_due_date_is_the_replacement_s_day_is_the_one_it_put_in_place` (92,86 € and 75,89 €).
+- **A second restart before our start said the contract's age** (low, new:second-pre-start-restart-reason-wrong): the
+  contract of 2023-03-01, a rescheduling of 2024-06-01 read on its own table, measures of 2025-06-01, both before our
+  start: no date (right), but « le contrat du 01/03/2023 avait alors plus de deux ans : nos données ne disent pas si la
+  forclusion était acquise avant eux », false — the rescheduling restarted the period less than two years before the
+  measures. `_acquired` now counts the two years from the previous restart read on its own table:
+  `incident_before_start` at most two years after it (« la forclusion ne pouvait être acquise avant eux, mais nos
+  données ne lisent aucun jour avant la reprise »), `before_start` beyond, the detail carrying that restart's date and
+  kind (`<kind>:<cause>:<its date>:<its kind>`), the card wording both from it. The reviewer's O4 (`before_start` for
+  the first restart only: 2025-01-01 → 2027-01-01, the opening read across the measures) killed by
+  `test_measures_within_two_years_of_a_read_rescheduling_before_our_start_say_why`; the two-year bound by
+  `test_measures_more_than_two_years_after_a_read_rescheduling_before_our_start_say_why`; a guard that every
+  `_Unread` cause is worded on the card (`test_every_unread_start_cause_is_worded_on_the_card`).
+- **Mutant survivors** (low, new:r5-own-mutant-survivors): O4 above; K1 (the plural with a contract date, « ils
+  précèdent la reprise et le contrat du […] ») killed by a vitest; O9 (`_replaced` iterating every item, not the
+  loans) equivalent on reachable data — it differs only for an item frozen by coverage that has a table of its own,
+  and `import_schedule` takes loan principals only.
+
+### M3b-4 « consumer instalment loan » review round 7 (2026-12-20)
+
+Three findings (1 medium, 2 low) on `172122f`, each fixed tests first (the new tests red on `172122f`'s engine and card:
+thirteen engine tests, three golden cases with the runner's count, the card's fixture and five vitests; the tests written
+only to kill a mutant green on both, red on their mutant), each fix's mutant re-planted and killed
+(`test_engine_forclusion`, `test_engine_schedule_replaced`, the golden cases, `test_card_wiring`, `card.test.ts`: M2-M9,
+M11-M16 of the engine, K1-K9 of the card; M1 and M10 equivalent, below):
+
+- **A replacement on the recorded table's first due date read as put in place** (medium, new:contract-table-replaced-on-
+  its-first-due-date-read-as-put-in-place): round 6's premise, « a table replaced on its own first day was never in
+  force », is false for a contract's table, in force from the contract's date (the reviewer's file: the contract's table
+  recorded, its first instalment 2023-04-05, a rescheduling of 2023-04-05 whose table is not imported — « Calcul à
+  jour », 126,01 € of interest, 4 372,67 €, a forclusion 2025-09-05 → 2027-09-05 « lu sur le tableau d'amortissement
+  qu'il met en place »), and nothing recorded tells the two readings apart (`import_schedule` names no agreement).
+  `replay._windows` gives both (replaced on its first day; put in place by it), `_same_day` names the replacement,
+  `_reading` makes the second: the figures read the first (claims less: nothing more of the loan computed from that day
+  but the imputation of payments on what was due the day before, the capital not yet due on its eve held, note
+  `<amount>:<kind>:same_day`), provisional `schedule_same_day_replacement` (« […] nos données ne disent pas si ce
+  tableau est celui qu'il met en place ou celui qu'il remplace […] », never « n'est pas importé »); the forclusion gives
+  a date only when both readings give it — none as they stand: read as replaced, no instalment of the table precedes
+  its replacement; read as put in place, the days before it are on a table not recorded — note
+  `forclusion_start_unread` `<kind>:same_day`; the professional prescription takes the earliest incident either reading
+  dates (its table's first instalment counted, as before). Founder question 19 (b: let ops say which agreement a table
+  belongs to) supersedes 18; COMPLIANCE OQ-113 and INT-14, CALCULATION_RULES, DOMAIN, plan §5.1 and question 18, the
+  `_windows` and `_walk` docstrings corrected; the rescheduling's effect on both loan packs says such a table keeps the
+  calculation provisional (the consumer facts screenshots follow). Goldens `pack-forclusion-same-day-table` (changed:
+  4 246,66 €, no interest, no date) and `pack-schedule-same-day-contract-table` (new, in the card's fixture); round 6's
+  tests renamed to what they now assert (`test_a_table_due_first_on_its_rescheduling_s_day_gives_no_forclusion_date`,
+  `test_a_returned_payment_on_a_table_due_first_on_its_rescheduling_s_day_is_not_noted`,
+  `test_a_table_whose_first_due_date_is_the_replacement_s_day_is_read_both_ways`; `test_the_instalment_due_on_the_
+  restart_s_day_is_an_incident_after_it` folded into the professional prescription's test), new
+  `test_a_rescheduling_on_the_contract_table_s_first_due_date_gives_no_forclusion_date`,
+  `test_a_rescheduling_on_the_contract_table_s_first_due_date_stops_the_figures`,
+  `test_a_date_only_one_reading_gives_is_never_given` (an acceleration before the replacement: the replaced reading
+  alone would give its date), `test_a_professional_loan_s_table_due_first_on_its_rescheduling_s_day`.
+- **The pre-start bound counted from the restart, not from its table's first instalment** (low, new:pre-start-bound-
+  counts-from-the-restart-not-its-first-instalment): `_walk` dates an incident only on a due date of the table in force,
+  so before our start the two years run from that table's first instalment: `_acquired` reads `lines[0].due_date` (`lo
+  == after`), `incident_before_start` for measures from 2025-06-02 to 2025-07-01 after a rescheduling of 2023-06-01 whose
+  table starts on 2023-07-01, `before_start` from 2025-07-02; round 5's contract branch alike (a rescheduling from
+  2025-03-02 to 2025-04-05 on a contract of 2023-03-01 whose table starts on 2023-04-05 is read as one of a contract at
+  most two years old: the start read before it kept, `not_recorded:kept` or `:none`). The note's detail names that first
+  due date (`<kind>:<cause>:<first due date>[:<restart>:<kind>]`), the card words it (« la première échéance du tableau
+  d'amortissement […], le […], les précède de plus de deux ans »). Round 6's test docstring (« A day later it may have
+  been ») corrected; `test_measures_more_than_two_years_after_a_read_table_s_first_instalment_say_why` (2025-06-01,
+  2025-06-02, 2025-07-01, 2025-07-02), `test_a_pre_start_restart_within_two_years_of_the_contract_table_s_first_instalment`
+  (2025-03-02, 2025-04-05, 2025-04-06), `test_a_pre_start_restart_within_two_years_of_the_first_instalment_keeps_the_start`
+  (an opening of 9 000,00 €: #9, 2023-12-05 → 2025-12-05, by hand); golden `pack-forclusion-restart-before-start-unread`
+  and two round-5 tests' details follow.
+- **Round 6's own mutant survivors** (low, new:r6-own-mutant-survivors): V4 killed by
+  `test_the_capital_held_on_the_replacement_s_own_day_is_dated_on_it` (through on 2025-10-20: `381836:rescheduling`),
+  V22 by `test_an_instalment_due_on_the_replacement_s_eve_is_due_for_a_later_payment` (a rescheduling of 2025-10-06, 1
+  000,00 € paid on 2025-10-10: 41,40 € of interest, 428,30 € of capital, 530,30 € held, 3 818,36 €, by hand), V26 (now a
+  same-day test widened to the next day) by `test_a_rescheduling_on_the_contract_table_s_first_due_date_stops_the_figures`
+  and `test_a_rescheduling_the_day_before_or_after_the_first_due_date_is_read_one_way`. The reviewer's V3, V5 and V29
+  stay equivalent. This round's M1 (the replaced reading's lower bound on the replacement) and M10 (`_last_reached`'s
+  floor strict) are equivalent: read as replaced on its first day, the table dates no incident whatever its lower bound,
+  and the put-in-place reading's notes are written only when both readings give the same date, which they never do as
+  they stand.
+
+### M3b-4 « consumer instalment loan » review round 8 (2026-12-21)
+
+Four findings (3 medium, 1 low) on `ca3c3e8`, each fixed at the root tests first (red on `ca3c3e8`'s engine and card:
+thirteen new engine tests and five changed, a harness test, two wiring guards, three new golden cases and six made
+`from_terms` with the card's fixture, six vitests; the DB-path test asserts against the reason the reviewer's probe read
+on `ca3c3e8`; the three tests written only to kill a mutant green on both, red on their mutant), each fix's mutant
+re-planted and killed (M1-M28 of the engine, K1-K10 of the card; the round-7 reviewer's W2, W10 and W14). M2 (`max`
+replacement of a rebuilt table), M12 (the tape read for the prescription), M13 (a recorded replacement read as the
+tape's), M21 (a cut's bound past a later replacement), K9 (a note left out of the card's NOTE_CODES) and K10 (the tape
+fact worded by the restart's kind) were killed by tests added for them (`test_the_first_replacement_of_a_rebuilt_table_
+replaces_it`, the tape line of `test_a_professional_loan_s_prescription_is_not_dated_from_a_cut_reading`,
+`test_only_the_tape_s_facts_are_read_as_the_tape_s`, `test_a_cut_s_bound_never_passes_a_later_replacement`,
+`test_every_note_the_engine_writes_is_in_the_card_s_note_list`, a vitest); `"acceleration"` in the cut's binding set,
+equivalent to the acceleration's bound, was removed rather than left as dead code:
+
+- **A table rebuilt from the contract's terms was read both ways** (medium, new:rebuilt-contract-table-read-both-ways-
+  card-says-data-cannot-tell): round 7 read any replacement dated on the table's first due date both ways, since
+  `ScheduleLine` carried no source — a table the loader rebuilt from the contract's own terms (`engine_db._schedules` →
+  `schedule.from_terms`) included, which can only be the contract's (the reviewer's DB probe: no `schedule_line` row, a
+  rescheduling recorded on 2023-04-05, the summary's `schedule_same_day_replacement` and the card's « nos données ne
+  disent pas si ce tableau est celui qu'il met en place ou celui qu'il remplace », while the page's Conditions say «
+  reconstitué à partir des conditions du contrat »). `ScheduleLine.rebuilt` (set by `from_terms` alone; `facts.check`
+  refuses a table partly rebuilt) and `replay._windows`: a rebuilt table is the contract's, every recorded replacement
+  replaces it whatever its day — on its first due date, before it (a rescheduling of 2023-03-20 read it as put in place
+  too) or after —, never one that put it in place: `schedule_replaced` (« le tableau d'amortissement qu'il met en place
+  n'est pas importé »), the forclusion `not_recorded:none`. The harness gains `schedule: {from_terms: <item>}` (the
+  loader's rebuild from the case's terms); `rebuild` stays a table recorded with those lines, as an import records one
+  (an imported table names no agreement: still read both ways, founder question 19). Golden
+  `pack-schedule-same-day-contract-table` (« rebuilt from the contract » in its own words) now rebuilt from its terms
+  and read as replaced; `pack-forclusion-restart-before-start-unread` and four other cases whose comments said so made
+  `from_terms` (their results unchanged); `test_a_rescheduling_on_the_rebuilt_contract_table_s_first_due_date_replaces_it`
+  (DB path, the reviewer's file, and the same lines imported read both ways); the card's fixture and vitests; the
+  rescheduling's effect on the fact form, both loan packs, says « Un tableau importé dont la première échéance tombe le
+  jour même […] » (never « enregistré »: the consumer facts screenshots follow); COMPLIANCE
+  OQ-113 and INT-14, CALCULATION_RULES §3.5 and §3.6, the plan's §5.1 and question 19 corrected (« no record names the
+  agreement a table belongs to » is false for a rebuilt table).
+- **The pre-start bound trusted a table a tape rescheduling may have put in place** (medium, new:first-instalment-
+  bound-trusts-a-table-after-a-tape-rescheduling): round 7's `_acquired` counted the two years before our start from
+  the recorded table's first instalment whenever no recorded replacement preceded it, but a rescheduling the tape alone
+  reports (never read, brief B8) may have put that table in place, the contract's own table before it not recorded —
+  under OQ-120's default (the tape restarts nothing) an incident there may have made the forclusion acquired long before
+  (the reviewer's probe: a 2020 contract, a tape rescheduling of 2023-06-01, a table from 2023-07-05, measures before our
+  start on 2025-05-01 or 2025-07-05: 2025-01-05 → 2027-01-05 « garde le point de départ précédent », where round 6 gave
+  none). Now from that first instalment only when the table is known to be the one in force from the restart before
+  (`after`): a restart's own table read on it, or, before any restart, the contract's own, rebuilt from its terms; an
+  imported table names no agreement, so the two years run from the contract's date (`contract_before_start`, the
+  contract's date in the detail). And a replacement the tape alone reports after the window's floor and on or before the
+  recorded table's first due date (`replay._tape_floor`) leaves the forclusion's start unread — the base reading, a
+  restart's own reading (`forclusion_restart_unread` `<kind>:tape:<kept|none>:<its date>:<its kind>`) and `_acquired`
+  (`forclusion_start_unread` `<kind>:tape:<its date>:<its kind>`): no date, never the recorded table read as the
+  contract's (the reviewer's file without the measures gave 2025-01-05 → 2027-01-05 too); a tape fact on the recorded
+  replacement's own day is that agreement, one after the table's first due date is not read (brief B8). The tape fact's
+  note no longer says « sans effet sur la forclusion indicative » but « il ne reporte pas le point de départ ». Goldens
+  `pack-forclusion-restart-before-start-imported`, `pack-forclusion-tape-before-table` (new, in the card's fixture);
+  round 5's and round 7's pre-start tests split between the contract's own table and an imported one; founder question
+  21, COMPLIANCE OQ-120.
+- **A reading cut before it read an incident was read as « none »** (medium, new:professional-prescription-start-from-
+  a-cut-reading): the reading of the first unregularised incident ends before through at a replacement whose table is
+  not imported, the file hors calcul or our servicing end (`_reading_ends`); without an incident by then, the
+  professional loan's prescription (OQ-107: the earlier of the first unpaid instalment and the acceleration) took the
+  acceleration, a later start (pro() and a rescheduling on 2025-09-01, 09-09 or 09-10: 2025-09-30 → 2030-09-30, where
+  M3b-3's base gave 2025-09-10 → 2030-09-10), and round 7's same-day reading took the put-in-place reading's incident
+  alone. The forclusion's base reading had the same gap (round 4 covered only a restart's): #30 paid, the reading cut on
+  2025-09-20 by our servicing end, an interest forfeiture or a second rescheduling (made so by a tape one), 2025-12-10 →
+  2027-12-10 from the acceleration. `replay._incident` now says a cut reading is unread in every reading, with the
+  earliest day its incident can fall on (`since`: the cut's day for a table replaced, else the next due date of the table
+  still in force, never past its replacement), and none when no instalment falls due after the cut or the acceleration
+  comes first (it then starts the period whatever follows); `limitation.Unknown`: an anchor not read gives no date
+  unless another dates the start on or before that day (the same-day file with nothing paid: the table's first
+  instalment, 2022-07-10, on the cut's day — 2022-07-10 → 2027-07-10 kept). The forclusion's base reading notes
+  `forclusion_incident_unread` (`replaced:<kind>`, `hors_calcul`, `servicing_end`, dated on the cut), worded on the card;
+  golden `pack-forclusion-incident-unread`; COMPLIANCE OQ-121 (new), INT-14 (both), founder question 20.
+- **Round 7's own mutant survivors** (low, new:r7-own-mutant-survivors): W2 (`first in days and before is None`) and
+  W10 (`_same_day` returning the first replacement) killed by `test_a_replacement_before_the_first_due_date_and_one_on_it`
+  (a first rescheduling before the recorded table's first due date, a second on it: read both ways, 4 246,66 €, no
+  interest, no date, the conflict named on the second's day), W14 (`before = min(...)`) by
+  `test_of_two_replacements_before_the_first_due_date_the_later_put_the_table_in_place` (no date, `not_recorded:none` on
+  the first).
+
+### M3b-4 « consumer instalment loan » review round 9 (2026-12-27)
+
+Four findings (1 medium, 3 low) on `8bfa406`, each checked against the code first (all confirmed; the first two
+by 6,000 random files replayed, every date a forclusion note claims compared with the facts — `before_start` 69 times
+and `contract_before_start` 3 times on our start's own day, the tape's notes on the first due date's own day 98 times, a
+rebuilt table called « enregistré » 15 times —, the survivors by planting them), each fixed at the root tests first (red on `8bfa406`: one new engine
+test, the packs' new test on both consumer packs, one new vitest and six changed; six new engine tests written only to
+kill a surviving mutant, green on both and red on their mutant), each fix's mutant re-planted and killed (N1-N3, N5, N6,
+O2, O2b, O3, O4, O5, O12, O27 and M13 of the engine, N4, the packs' list without OQ-121, Q2, Q2b, Q2c and K1-K14 of the
+card). The same fuzz on the new tree (17,000 files, two generators, one of restarts before or on our start) finds no
+false date; 6,000 files replayed by both engines give the same dates, statuses and notes but the tape's note of an
+agreement ops recorded on the same day, no longer written:
+
+- **The card said a restart on our start's own day precedes the reprise** (medium, new:card-says-a-restart-on-our-
+  start-s-day-precedes-the-reprise): `before_start`, `incident_before_start` and `contract_before_start` hold for a
+  restart on or before our start (`_acquired`: `before <= self.start`), the card worded each « il précède la reprise »
+  (« Reprise au 20/08/2025 », a rescheduling of 20/08/2025). Now « il date au plus tard du jour de la reprise, et […] »
+  (« ils datent » for measures), true on both; the rescheduling's effect on the fact form, « antérieur à la reprise »,
+  says « daté au plus tard du jour de la reprise » (the consumer facts screenshots follow).
+- **The tape's note said « précède » on the first due date's own day, and named a recorded table where none is** (low,
+  new:tape-note-says-precede-on-the-same-day-and-names-a-recorded-table-when-rebuilt): `_tape_floor` keeps a tape fact on
+  that very day (it may have put the table in place), the card said it « précède la première échéance du tableau
+  d'amortissement enregistré », also for a table rebuilt from the contract's terms. Now « date au plus tard du jour de la
+  première échéance »; `forclusion_start_unread`'s `tape` and `replaced` name « le tableau d'amortissement lu par le
+  calcul » (`forclusion_restart_unread`'s table is always an import: « enregistré » stays true there).
+- **Seven mutants of round 8's fixes survived its reviewer** (low, new:r8-own-mutant-survivors): O2 (the earliest of
+  two tape replacements named), O3 (any fact of the tape read as a replacement), O4 (another loan's), O5 (a cut on
+  through's own day read as a cut), O12 (the tape read only before our start), O27 (the tape's measures named a
+  rescheduling) and Q2 (the plural of the card's tape sentence), one test per case (`test_engine_forclusion`, « review
+  round 9 »; a vitest).
+- **OQ-121 missing from the consumer packs' open questions** (low, new:oq-121-missing-from-the-consumer-packs-open-
+  questions): added to both forclusion lines (their migrations regenerated in place: nothing but the list and the
+  document's hash changes); a test asks the line to list every question CALCULATION_RULES' « Forclusion (indicative) »
+  row and the card's forclusion notes name.
+- **The same defects in the same texts, found by the fuzz** (fixed in the round): `forclusion_restart_unread` said « le
+  dossier est hors calcul depuis » and « la gestion du dossier a pris fin depuis » when either came before the restart
+  or on its day — « depuis » dropped; `forclusion_restart_after_acquired` said « sans effet sur lui » (the restart
+  without effect on itself) — « tenu sans effet sur la forclusion par défaut », as its neighbours;
+  `forclusion_restart_before_start` said « elle part du premier incident non régularisé qui le suit », false when the
+  acceleration comes first or a later restart moves it — « le premier incident non régularisé qui le suit est lu sur le
+  tableau d'amortissement qu'il met en place »; `forclusion_tape_fact` said « connu du seul fichier du cédant […] tant
+  qu'il n'est pas enregistré avec l'avenant signé » of a rescheduling ops recorded the same day — not written then
+  (`_tape_replacements`, one list for the note and `_tape_floor`, whose lower bound it makes redundant: removed).
+
+### M3b-4 « consumer instalment loan » review round 10 (2026-12-27)
+
+Two findings (1 medium, 1 low) on `cc19bf8`, both confirmed on the code first and fixed tests first (red on `cc19bf8`:
+eleven engine tests, two of the readings, the new golden case, one vitest; five engine tests written only to kill a
+surviving mutant, green on both and red on their mutant), each fix's mutant re-planted and killed (A1, A2, A5, A6 and
+A13 of the reviewer; P1-P9, D1-D4 and M1-M3 of the engine, V2-V8 of the card). 9,300 random files of three packs
+replayed by both engines (payments booked, valued, taken back and returned around our start and the day the file is hors
+calcul from) give the same figures, dates, statuses and notes: only the two notes and the two reading names below differ,
+by their dates:
+
+- **The card called « postérieur » a payment on, or before, the day the file is hors calcul from** (medium,
+  new:hors-calcul-day-payment-called-posterieur, every pack): the engine leaves out of the calculation the money it
+  counts on that very day or after it, never before our start, and dated the note on the day it counts it from. Measures
+  of 20/10/2025 and a payment of that day: « postérieur à la date hors calcul »; measures of 15/08/2025, a payment of
+  05/08/2025, before them and our start (20/08/2025): « paiement du 20/08/2025 postérieur […] », a day no payment was
+  made on. `allocation_outside_engine` is now dated on the payment's own date (`CashEvent.days`: a bank payment's
+  earlier date, as money pending; any other's its date), its detail `<hors calcul from>:<counted from>:<kind>:<id>`; the
+  card says « paiement du 20/10/2025 : non imputé par le calcul (dossier hors calcul depuis le 20/10/2025). », « paiement
+  du 05/08/2025, que le calcul date du 20/08/2025 : […] » when the two days differ (made before our start, or allocated
+  again on a bank return's day), and « avoir appliqué le […] » of a credit note, never a payment. A row written before
+  says only the day the calculation dates it, until the next run. No figure changes. The reviewer's « le jour de la date
+  hors calcul ou après » would be false of the payment of 05/08/2025: not used. `test_engine_hors_calcul_cash` (one test
+  per case, a property: every payment read is imputed or noted, once, with true dates), golden
+  `pack-payments-hors-calcul` (in the card's fixture), a database-path test (the ledger dates on our start a payment
+  booked before it).
+- **The same defect in the notice's notes** (found in the round): `payment_moved`, `payment_taken_back:<date>` and
+  `payment_moves_beyond_three:<date>` named a payment booked before our start « du 20/08/2025 », our start: now by its
+  own earlier date (`CashEvent.days`). What decides a reading does not change.
+- **Five mutants of the reviewer's in `_tape_replacements` and `_restarts` survived** (low,
+  new:r9-own-mutant-survivors), the engine right, one test each (`test_engine_forclusion`, « review round 10 »): A1 (a
+  recorded replacement of another loan hides a tape one's note), A2 (only the first recorded replacement hides it), A5
+  (the tape's last rescheduling read instead of its first), A6 (the tape's measures making a recorded rescheduling the
+  second), A13 (the tape's replacements ordered by id). A4, A7 and A9 are equivalent and B6-B8 plant a branch the engine
+  never reaches, as the reviewer said.
+- **Found, left to M3b-3's branch** (its code, on this slice's base and on `d51f10e`): a payment booked before our start
+  within the notice's delay is allocated on our start in the ledger, and `replay._probe` compares that day, not its own
+  date, with a delay that ended before our start: the payment is read as late and the acceleration counted, where its
+  own date leaves the reading undetermined (brief B2 « a pre-start payment is read at its own date »). `CashEvent.days`
+  gives the date it needs. Fixed on this branch in review round 11.
+
+### M3b-4 « consumer instalment loan » review round 11 (2026-12-27)
+
+Two findings (1 medium, 1 low) on `ae684a5`, both confirmed on the code first. The first is fixed tests first (red on
+`ae684a5`: thirty-one of the engine tests of the new `test_engine_pre_start_payments`, two new golden cases); the
+second is tests only, the engine right (green on both, red on their mutant). Every mutant re-planted and killed (O4, O5,
+O6 and O8 of the reviewer; thirty-eight of this round's lines; round 10's twenty-one again).
+
+- **A payment made inside a notice's delay that ended before our start was read as made on our start, hence late**
+  (medium, new:pre-start-payment-in-a-delay-ended-before-our-start-read-at-our-start, every pack that reads a notice;
+  round 10 had found it and left it to M3b-3's branch). The ledger dates on our start the allocation of a payment booked
+  before it (`engine_db.allocation_day` leaves it there), and the reading compared that date with the delay's last day.
+  An opening of 4 700,00 €, a notice received on 10/07/2025 giving 15 days (last day 25/07/2025), our start on
+  20/08/2025, the acceleration on 01/09/2025, 1 000,00 € booked on 15/07/2025: counted, late interest 131,94 € and
+  D312-16 339,73 € claimed (4 718,33 €), where the file does not show the notice left without effect. Now « déchéance du
+  terme indéterminée », 4 246,66 € and nothing computed from it (brief B2). `CashEvent.made_on(start)` gives the day a
+  payment is read at when a delay before our start decides: its ledger date, but the earlier of its own two dates when
+  that is our start; `replay._readings` reads every payment at it, so its two dates around the last day, a payment taken
+  back or moved (its note, its bound) are read as those of any other. A payment made after the delay still counts
+  against the debtor: the same file, 1 000,00 € booked on 05/08/2025, is counted, 4 718,33 €. A database-path test has
+  both files.
+- **The same defect elsewhere in that reading** (found in the round, same tests): (a) a payment made after the delay was
+  added back whole, the capital an acceleration before our start releases included, so an opening showing nothing of the
+  notice's unpaid was « counted » because 500,00 € came later (golden `pack-notice-before-start-late-payment`): it is
+  not there when the delay is read (`readings.in_time`); (b) a payment made inside the delay and returned by the bank
+  after it was read as never made when the return was before, or on, our start (golden
+  `pack-notice-before-start-returned-payment`): there on the last day, as any payment returned later, whole, and once
+  when what was left of it is allocated again; (c) payments before our start were allocated in the order of their
+  posting, the ledger giving them one date: now the order of their own dates, as CALCULATION_RULES says; (d) on a file
+  hors calcul by our start since a day after the acceleration, the reading skipped the payments: it has them, its delay
+  having ended before that day (the figures still leave them out, with their note); (e) the reading kept the loan's own
+  accelerations: one dated on our start, being decided, was there when its delay was read, so its indemnity took the
+  payment made inside the delay and it was counted by itself (the first file above accelerated on 20/08/2025, the
+  218,49 € of its notice paid on 15/07/2025); so was an earlier one found not to count (regularised), its indemnity
+  taking the payment made inside a later one's delay. None of the loan's accelerations is there when a delay is read,
+  nor another loan's after its last day.
+- **Four mutants of the reviewer's survived** (low, new:r10-own-mutant-survivors), the engine right, one test each
+  (`test_engine_hors_calcul_cash`, « review round 11 »): O4 (a payment valued before its booking and allocated again on
+  that booking day named by the later date), O5 and O6 (our servicing ended on 15/10/2025, the measures of 20/10/2025: a
+  payment of 18/10/2025 is imputed, one of 25/10/2025 is not and its note says « hors calcul depuis le 20/10/2025 »,
+  never since the end of our servicing), O8 (a payment not imputed and returned since is still noted). O17 and K5 are
+  equivalent, as the reviewer said.
+- **Checked:** 24,000 random consumer files whose delay ends before our start agree with an oracle written apart (what
+  the opening shows due, less the payments made by the last day at each of their dates), one of its forms kept as a
+  property; 10,000 random consumer and professional files, their payments before our start dated on it (the loader)
+  or on their own date (the golden cases), give the same statuses, notes, lines, allocations, balances and dates (776 of
+  1,500 differ on `ae684a5`); 2,421 of one acceleration, its delay ending on or after our start, are what they were. The
+  card's words do not change and stay true (« paiements reçus par le cédant avant la reprise, délai jusqu'au
+  25/07/2025 »: the opening nets those, undated). M3b-3's branch reads the ledger's date too (`216aa1f`): `made_on` and
+  `in_time` are written to be reused there. No new founder question: 7, 8, 13, 16 and 19 of
+  `docs/design/m3b-3-plan.md` hold the defaults.
+
+### M3b-4 « consumer instalment loan »: on M3b-3's final head (2026-12-29)
+
+The slice, as reviewed at `ada067f`, moved from an old M3b-3 head (`e145e0f`) to its final one, `92b16be` (its review
+rounds 5 to 12 since and their independent verification, on the M3b-1 follow-up's and M3b-2's final heads), by way of
+its rebased `d9fcb54` (this slice's `b4cc8d2`). The two had fixed the same readings of a payment made before our start:
+M3b-3's stand (`readings.py`, `debts.py` and `hashing.py` are its own, to the byte), and what those heads hold has left
+the slice: `CashEvent.days`, `made_on`, the note of a payment a file hors calcul does not impute
+and its tests, the readings' tests, the validators' and the harness's shared lines.
+
+- **Behaviour by behaviour** (round 11's (a) to (e) above): (a) a payment made after a delay ended before our start is
+  not there when it is read, (b) one returned after it is, whole, once: the same in M3b-3's `readings.in_time`, for any
+  history of a payment. (c) **Kept in `replay._booked_order`, narrower:** under
+  a pack that reads a forclusion, the file's figures too impute the payments made before our start in the order of the
+  days they were credited (a bank payment's booking date, as CALCULATION_RULES says), then as posted — M3b-3 did so in a
+  reading only; its fix round 1 on the stack does it too, wherever a pack reads the first unpaid instalment. The
+  forclusion reads what each payment had paid on that day: imputed as posted, one made later takes the
+  older sums, and the incident of a day before it is read too early
+  (`test_payments_before_our_start_are_allocated_in_the_order_of_their_dates`). `ada067f` did it on every pack and by the
+  earlier of a payment's two dates; on M3b-1's final head that gave a payment booked on our start and valued before it a
+  second order, never compared with the ledger's (medium, found here by
+  `test_the_reading_used_never_claims_more_whatever_is_taken_back` on an invoice file): the invoices' files keep the
+  ledger's order (the professional loan's did until that round), and no value date orders the figures
+  (`test_a_value_date_never_orders_the_file_s_figures`,
+  `test_an_invoice_file_books_the_payments_before_our_start_as_posted`). (d) On a file hors calcul by our start M3b-3 reads no acceleration (its round 1, ENG-5):
+  round 11 read it and said it « indéterminée » where nothing is computed; the forclusion's note says « que le calcul ne
+  retient pas » as before. (e) No acceleration of the loan is there when its delay is read, nor another loan's found not
+  to count: M3b-3's `_so_far`.
+- **What a notice claims.** Of the instalments due after its receipt and before our start, M3b-3 takes off the capital
+  (the opening is capital; the interest échu the seller declares is its own line), where the slice took off their
+  capital and interest: round 11's file claims 240,79 € (453,34 - 212,55), not 218,49 €. 10,79 € of older capital unpaid
+  in an opening of 4 470,00 € was read as nothing: « indéterminée », now counted.
+- **A replaced table and M3b-3's accelerations.** Those dated once the table was replaced by one not imported are never
+  read (`_decide`), so none supersedes another nor ends the schedule; a delay read ends before the replacement. The
+  note of the delay (OQ-61) is the counted acceleration's own notice's; where two of one day count, each one's, never
+  the first by its random id (`_decide_day`; `test_two_accelerations_counted_the_same_day_carry_each_delay`).
+- **The four findings left open on `ada067f`** (its verifier's round 11; closed by M3b-3's review round 12, each held
+  here on the consumer pack, `test_consumer_payments`):
+  - a payment in two allocations returned after the delay read in part: 4 300,00 € at our start, 288,19 € of 2025-09-20
+    allocated as 200,00 then 88,19 €, returned on 2025-10-10: 4 754,58 € claimed, 322,64 € of indemnity in it; now
+    regularised, 4 426,01 €, in one allocation or two (golden `pack-payment-in-two-allocations-returned`; the database
+    path in `test_consumer_loan_integration`);
+  - a payment partly returned counted twice among the uncertain ones: named once, and two of 1,00 € decide nothing
+    (golden `pack-payment-partly-returned-named-once`);
+  - another loan's acceleration found not to count kept in a reading: L-1's no longer counts because L-2's was recorded;
+  - the mutants N4 (two payments of a day booked as posted), N6 (one moved on the delay's last day) and N9 (what was
+    left of a payment allocated after the last day is not what was there on it): killed.
+- **A returned payment is noted once** (low, found here with M3b-3's reading of a payment as one): allocated in steps,
+  it gave a `forclusion_returned_payment` note an allocation, « […] sur laquelle s'imputait le paiement du […] » twice,
+  each on some of the instalments it had paid. `replay._returned_notes` takes a payment whole
+  (`test_a_returned_payment_allocated_in_steps_is_noted_once`).
+- **A loan of its own contract's date** (medium, two sides of the same rule). M3b-3 puts hors calcul the one loan of a
+  file concluded before its pack's span; the pre-CCD2 pack's span also ends (`coverage.contract_date_before`), and a
+  loan concluded from 2026-11-20 in a file of that pack was computed with the earlier texts: now hors calcul, its dates
+  named on the card (`rules.outside_contract_dates`, for the file and for each loan). And of such a loan nothing is
+  posted from our start, yet its first unregularised incident was read past it, without the interest of its
+  instalments: 2025-09-05 where the same loan in the span gives 2025-08-05, a forclusion a month later. It is read to
+  our start only (`replay._stop`, cause `outside_coverage`), and gives no date when no incident is read by then.
+- **The table of a rescheduling could not be imported** (medium): since M3b-3's review round 1 `public.import_schedule`
+  refuses, in a file of one loan, a table whose capital or first due date is not the contract terms' — so it refused the
+  one a rescheduling put in place, which the card asks for (« importez ce tableau »), and the loan stayed « provisoire ».
+  With a rescheduling or measures recorded with their document on or before the table's first due date, the terms are not
+  compared (migration `20261213090200`: M3b-3's function and that condition); the capital typed still is, against the
+  first line. The form asks for the capital the table starts from, and the refusal says to record the rescheduling
+  first. pgTAP 056, `test_a_rescheduling_s_own_table_is_imported_beside_the_contract_s_terms`.
+- **The open questions.** The professional pack's prescription line names OQ-121 beside OQ-107 (r2 and its migration
+  `20261211090200` regenerated in place, neither slice being merged; `compute_sha256` unchanged); the consumer packs'
+  forclusion lines already named it.
+- **The client's page and the waivers.** What it says of loans before our start holds for both consumer packs
+  (`test_before_our_start_a_loan_counts_nothing_whatever_is_claimed`); the lines citing the clauses of waivers « depuis
+  l'origine » have consumer cases with two waivers, on the file's page and the client's.
+- **Goldens.** Of the slice's 52 `pack-*` cases, 48 are unchanged. `pack-forclusion-two-reschedulings` gains the note of
+  a delay ending on a Sunday (OQ-109); `pack-notice-before-start-late-payment` and `-returned-payment` stay undetermined
+  with the same amounts, « nothing due at the receipt » named among what is possible;
+  `pack-notice-two-accelerations-same-day` rests its second acceleration on a notice of the tape: one of ours still
+  running that day would defeat the first too (M3b-3 review round 5). No case of the stack below changes.
+- **M3b-3's verified findings, on the consumer pack** (`b4cc8d2` still had them; D312-16's indemnity is what they
+  claimed). What waited beside a part allocated here may have been here on the delay's last day, whatever the bank took
+  back since: 0,01 € of 300,00 € allocated, 100,00 € returned after the delay, the 200,00 € left allocated here:
+  4 554,85 € counted, now undetermined, 4 121,23 € (golden `pack-payment-rest-beside-a-part-returned`). A refund the
+  debtor's bank sent back is there from the day it came back: 300,00 € of 2025-09-01 and as much come back on 2025-09-18,
+  4 459,77 € counted, now undetermined, 4 033,04 € (`pack-payment-refund-back-in-the-delay`); come back after the delay,
+  « réglé », 4 137,82 €, now undetermined, 4 033,04 € (`pack-payment-refund-back-after-the-delay`). A payment of two bank
+  dates whose refunded part decides is said so on the consumer's card (`pack-payment-part-refunded-two-dates`). The
+  amounts recomputed in exact fractions.
+- **The readings of a delay share one replay** (M3b-3's `_Run.reading`). What this slice adds to a replay is read of the
+  file, no payment changes it: the replaced tables, the loans outside their pack's span, the regime. The payments by
+  their id, which the limitation alone asks for, are read on demand (`_Run.cash_by_id`), never copied from another
+  reading's; a loan's capital not yet due after its table was replaced is M3b-3's sum of the day before
+  (`capital_after`).
+- **The pending marks' first question could read every loan of the servicer** (medium: M3b-3's « keyed whatever the
+  statistics » not held; found by the integration step here, `test_pending_reads_integration` red once in it).
+  `private.engine_mark_pending_files` asks, at each statement that writes a payment, a candidate or a direct payment,
+  whether the servicer has a file of a pack that reads pending money: one probe of `account_pending_reading_idx`, if the
+  planner takes that index entry by entry. On an `account` analysed, then taken for empty (vacuumed after a rolled-back
+  import), every index holding the servicer costs the same: it built a bitmap of the index, 10,501 entries for one
+  answer, or read `account_tenant_key` whole, every servicer's files, for one that has no loan. The index is now on an
+  expression no other index holds, and the function builds no bitmap (then migration `20261213090300`): one entry, in the five
+  states of statistics the test plants, the new one (« analysed, emptied ») red before; pgTAP 054 and 056 hold its
+  settings and that no other index can answer it. No other read of that test
+  changes in it: the loader's are by a key's own index. M3b-3 took the migration over (`20261211090700`).
+- **The consumer loan's E2E test** still chose the notice and read its row by the words M3b-3's review rounds replaced
+  (« 20/11/2025 — reçue, délai 15 j ») — the page was right, the test was not run since: its two strings are M3b-3's.
+- **What M3b-3 holds since its fix round 1 on the stack** (`f0e8b38`): OQ-121 on the professional pack's prescription line,
+  the import of a rescheduling's table (`20261211090600`; `20261213090200` adds the measures'), the pending marks' index,
+  and the professional loan's payments before our start in the order they were credited.
+- **Checked:** 12,000 random consumer files (reschedulings, measures, court claims, the tape's facts, payments before our
+  start, returned, taken back or in steps, imported and rebuilt tables) on `ada067f` and here: the same forclusion dates;
+  its notes differ on 30, a returned payment named once or an acceleration no longer read hors calcul from our start. On
+  M3b-3's verified head, 30,000 others, with two bank dates, parts returned, money pending and files of two loans: the
+  whole replay — lines, notes, their order, inputs hash — is the same with the readings sharing one replay as with one
+  each; against `b4cc8d2`, 58 differ by those corrections alone (two more undetermined, the others naming a payment or
+  its part), none by a forclusion date or note.
+
+**Fix round 1 on the stack** (2026-12-29, on `3486aae`: four findings of its independent verification, two medium, two
+low; each reproduced first, all fixed, tests first; no founder question). M3b-3's own fix round 1 (`f0e8b38`) is in this
+slice's commit until it is put on that head — the same files, as they are there wherever this slice adds nothing —, so
+that nothing below is still wrong on this base; it leaves the diff at that rebase.
+
+- **new:slice-stands-on-an-m3b-3-head-whose-fix-round-it-lacks** (medium): a refund of ours the debtor's bank sent back
+  unpaid was read as if it had never left. 4 300,00 € at our start, 288,19 € of 16/09 waiting, 100,00 € of them refunded on
+  20/09 and back on 27/09, the 288,19 € the notice claims paid on 18/09, the delay ending on 25/09: « réglé », 4 137,82 €;
+  now undetermined, 4 033,04 € (golden `pack-payment-refund-away-on-the-last-day`), and the card says « dont une partie,
+  remboursée, est revenue impayée » of a refund come back whole (`pack-payment-refund-back-*`, in the loader's shape).
+  `public.import_schedule` is M3b-3's text and the surendettement measures; the slice's `20261213090300` and its edit of
+  r2 are gone. One of M3b-3's tests changes: a prescription that would start again after a rescheduling gets no date, the
+  table being replaced by one not imported (no pack has one).
+- **new:imported-rescheduling-table-called-the-contract-s** (medium): « Conditions » says « importé », whatever the table;
+  the refusals name a rescheduling's table and that of measures, the import form M3b-3's words (« ou du rééchelonnement »,
+  the fact's own label). COMPLIANCE OQ-113 quotes the form as it is, CALCULATION_RULES names the tables imported.
+- **new:forclusion-reads-a-partly-returned-payment-as-never-paid** (low): when the bank takes a part of a payment back, the
+  ledger returns every allocation and dates the rest, allocated again, on that day; read before it, none of the payment had
+  paid. What is left was credited on the payment's day — « […] le virement ne vaut paiement que lorsqu'il a été
+  effectivement réalisé par l'inscription de son montant au compte du bénéficiaire […] » (Cass. 1re civ. 23 juin 1993,
+  91-14.472) — and never left our account: it paid the instalments from that day, for as much as the loan has of it, up to
+  what the loan had of it on the day read; only the rest never paid (`replay._incident_arrears`; OQ-118, its default for a
+  part). 288,19 € of 20/09, 0,01 € taken back on 10/10, accelerated on 03/10: from 2025-09-05, no longer 2025-08-05
+  (golden `pack-forclusion-payment-returned-in-part`; the database path in `test_consumer_loan_integration`; the start is
+  the one of what the bank left, whenever and however often it took some,
+  `test_the_start_is_the_one_of_what_the_bank_left`). The note names the instalments the part gone bore on and says a part
+  (`…:part`: « la part du paiement du […], repris en partie par la banque le […], qui n'est plus imputée sur ce prêt »),
+  or several times (`…:steps`) where the payment left whole in more than one — « rejeté ou repris le […] » was said of the
+  first day alone; a payment whose loan has again all it had of it is no longer noted. Golden
+  `pack-payment-partly-returned-named-once` starts on 2025-09-05.
+- **new:mutant-survivors-that-change-an-output** (low): V24, X03, P1 and W07 killed
+  (`test_a_payment_returned_on_the_reading_day_is_not_noted_beside_another`,
+  `test_an_acceleration_ops_recorded_on_the_tape_s_day_is_not_the_tape_s_alone`, pgTAP 056 on a servicer that has consumer
+  loans alone, `schedule-form.test.ts`); S6 by pgTAP 054 and 056, whose facts name a claim. Of 48 planted on this
+  round's lines and beside them (34 engine, 7 card and form, 7 SQL) one lived, equivalent: its code is gone.
+- **Checked:** 30,000 random consumer files (seeds 5101 to 5103, none with a refund come back) on `3486aae` and here: no
+  amount differs; the forclusion's start and notes differ on files with a payment partly returned alone, the start always
+  later; a few statuses no longer say that nothing may have been due (M3b-3's). Without a restart, the start is the one a
+  reading of the rule written apart gives, on every loan of them (234 with a part left).
+
+**Fix round 2 on the stack** (2026-12-30, on `3007952`: three findings of its second independent verification, one medium,
+two low; each reproduced first, all fixed, tests first; no migration, no founder question). M3b-3's own fix round 2
+(`38dd832`) is in this slice's commit, as its first is, until it is put on that head, where it leaves the diff.
+
+- **new:slice-lacks-m3b-3-s-second-fix-round** (medium): a notice received before the rescheduling that put the recorded
+  table in place was read on that table. 4 300,00 € at our start, #30 (05/09) unpaid when the notice of 10/09 came,
+  accelerated on 03/10, a rescheduling of 20/10 and its table imported: « aucune échéance n'était impayée à la
+  réception », false. M3b-3's six fixes are here, on the consumer packs too: the acceleration is not read, a note names
+  what put the table in place (`acceleration_before_table`, `:surendettement_measures` after its date for a plan or
+  measures), same figure, 4 342,15 € (goldens `pack-notice-before-rescheduling-table`,
+  `pack-notice-before-measures-table`); in a file of several debts « rien n'était dû » is no longer left possible by
+  money that named another debt first (M3b-3's reserve holds: one file in 1,250 of those that say it still does); a loan
+  without a table, or on one put in place while we serviced it, gets no prescription date; V27, W9 and W12 are killed.
+  What this slice had built for a table replaced (its review rounds 5 to 8) is M3b-3's text since; kept here: the
+  measures as a replacement, and the second reading of a table due first on a replacement's day (`_window` inside
+  `_reading`, `_windows` gone). The rescheduling's effect on the fact form says what its table, once imported, leaves
+  uncounted. Found in the same sentence of « Conditions »: a table that surendettement measures replaced still announced
+  its next instalments; it says that it was replaced, and by what, and announces none after them
+  (`calc-cards-schedule.test.ts`).
+- **new:part-left-on-a-file-hors-calcul-still-read-as-never-paid** (low): a file hors calcul by the time ops allocate again
+  what the bank left of a payment has it in no figure, so the forclusion read it as gone. 288,19 € of 20/09, measures of
+  05/10, 0,01 € taken back on 10/10, 288,18 € allocated again to the file's only debt: from 2025-08-05, « […] qui n'est plus
+  imputée sur ce prêt » of all of it; now from 2025-09-05, a cent short, as on a file still computed
+  (`replay._Run._outside`; golden `pack-forclusion-part-left-hors-calcul`; through the database, in
+  `test_a_payment_the_bank_took_back_in_part_paid_what_it_left`; the same for every cause of hors calcul and from the
+  return's own day, `test_what_the_bank_left_is_read_on_a_file_hors_calcul_by_then`). Beside another debt of the file, a
+  loan or not, which one it pays is not read: the earlier date stays (claims less) and the note says that, never that the
+  part left the loan (`…:unread`; `test_the_debt_a_part_left_pays_on_a_file_hors_calcul_is_not_read_among_several`). OQ-118.
+- **new:mutant-survivors-of-the-part-returned-code** (low): each killed by a test of its own in `test_engine_forclusion`:
+  what a returned payment paid on another loan (`test_a_returned_payment_moves_the_start_of_the_loan_it_paid_alone`), a rest
+  allocated again in two steps (`test_a_part_left_allocated_again_in_two_steps_is_one`), two returned payments that move the
+  start only together (`test_two_returned_payments_that_move_the_start_only_together_are_both_noted`), a direct payment
+  returned beside another waiting (`test_a_direct_payment_returned_whole_beside_another_waiting_is_no_part`).
+- **Checked:** 40,000 random consumer files (seeds 5201 to 5204: fix round 1's, with causes of hors calcul and a fee
+  beside the loan) on `3007952` and here. The forclusion's start differs on 68, each with a part left allocated once the
+  file is hors calcul: later on 66, and on two no incident is read before the file is hors calcul any more, so no date.
+  Without a restart it is the one a reading of the rule written apart gives, on every loan (30,052, of which 308 with a
+  part left, 98 of these allocated once hors calcul). The other differences are M3b-3's: the accelerations and notices
+  before the recorded table, and what a payment gone before the notice, or naming another debt, no longer leaves
+  undetermined.
+
+**Fix round 3 on the stack** (2026-12-30, on `61fa7ef`: five findings of its third independent verification, one medium, four
+low; each reproduced first, all fixed, tests first; no migration, no founder question). M3b-3's own fix rounds 3 and 4
+(`b57e5e2`, `8a3d0ae`: the second, tests alone) are in this slice's commit, as the first two are, until it is put on that
+head, where they leave the diff.
+
+- **new:loan-rescheduled-again-before-the-recorded-table-s-first-instalment-still-computed-on-it** (medium): M3b-3's, on
+  the consumer packs. A loan of 4 300,00 € rescheduled on 20/10/2025, that agreement's table imported, due first on
+  20/02/2026, then rescheduled again on 15/01/2026: 4 342,15 €, « à jour », at 2026-03-31 through the database, and
+  4 666,10 € with an acceleration of 20/03/2026, 316,88 € of D312-16 on the replaced table in it. Now 4 300,00 €,
+  provisional, until a table is imported after that fact (`Facts.since_import`; golden
+  `pack-rescheduled-again-before-first-instalment`;
+  `test_a_table_imported_before_a_fact_is_recorded_is_never_read_as_the_one_it_put_in_place`). Surendettement measures
+  recorded since the import replace the table too: on its first due date the card no longer says that it may be theirs
+  (`test_measures_recorded_since_the_table_never_put_it_in_place`). That window alone would start a forclusion at an
+  acceleration when no instalment of the recorded table fell due before it, though that table may be the one a later fact
+  put in place, imported before the fact was recorded — an instalment of the table before it may have been unpaid earlier,
+  so the start may be too late (claims more). No date there, as on `61fa7ef`, which read that table as put in place after
+  the acceleration (`not_recorded`) or both ways (`same_day`); the note now says that it was replaced
+  (`replay._Run._incident`; OQ-121;
+  `test_a_forclusion_never_starts_at_an_acceleration_a_table_not_recorded_precedes`). The words are M3b-3's (« à importer »),
+  and the forclusion's notes say that no table is read as the one the agreement put in place, never that it « n'est pas
+  enregistré » or « n'est pas importé ».
+- **new:nothing-due-left-out-when-another-loan-s-instalment-falls-due-on-our-start** (low, brought in with M3b-3's fix round
+  2) and **new:card-says-days-counted-to-today-when-figures-stopped-at-the-rescheduling** (low): M3b-3's fixes and their
+  tests, on this slice's code.
+- **new:replaced-table-still-announced-when-the-file-was-hors-calcul-before** (low): « Conditions » reads the replaced table
+  from the file's facts, no longer from the reasons (M3b-3's `tableReplacedOn`, which adds here the surendettement measures
+  and says which fact it was). The new table is asked for only where the reasons ask for it: imported on a file judged
+  before its loan was rescheduled, it takes from the figures what the replaced one gives before the judgment (4 267,89 €
+  become 4 246,66 €, the 21,23 € due on 05/09/2025 lost). A table due first on a fact's day, that may be its own, is
+  replaced by the next one either way. The page's rule and the engine's are held to each other by one list of cases,
+  written by hand (`table-replaced.fixture.json`, read by `test_card_wiring` through the loader and by `card.test.ts`).
+- **new:mutant-survivors-of-this-round-s-code** (low): Y17 killed by a file of two loans, one rescheduled
+  (`test_a_loan_s_replaced_table_stops_that_loan_alone`: 8 767,41 €), Y01, Y03 and Y04 by a row each
+  (`test_what_is_left_before_and_after_a_file_is_hors_calcul_is_added`,
+  `test_what_the_bank_left_is_read_on_a_file_hors_calcul_by_then`), M3b-3's X09, X17, X26, X34 and X35 by its tests.
+  Planted again on this round's lines and beside them, two more lived, each killed by a test since: a second acceleration
+  before the table left without its note, and the first of two facts named for the one that put the table in place
+  (`test_a_start_not_read_names_the_fact_that_put_the_table_in_place`).
+- **Checked:** 30,000 random consumer files of an imported table due first around its replacements, half of these recorded
+  since the import (seeds 5301, 5303), against the rule written apart: nothing computed from the day the table is replaced,
+  the reason named when and only when it is, no forclusion date on a table that may not have been in force. 14,000 others
+  without such a fact (seeds 5301, 5302): the same results as on `61fa7ef`. 5,000 professional files (seed 2): the figures,
+  reasons and notes of M3b-3's head, the prescription's start as on `61fa7ef` where this slice's reading differs from it
+  (payments imputed on the oldest instalments).
+
+**Fix round 4 on the stack** (2026-12-30, on `559fe95`: two findings of its fourth independent verification, both low;
+tests, comments and docs alone: no product code, figure, date or word of the card changes; no migration, no founder
+question).
+
+- **new:mutant-survivors-of-the-replaced-table-rules** (low): mutants of the replaced table's rules passed every test; no
+  wrong behaviour was found. Each has its row. `table-replaced.fixture.json` gains a case of the two kinds of fact
+  (surendettement measures put the table in place, an older rescheduling recorded since), and the engine's test and the
+  page's read every case again with the two kinds exchanged. A forclusion's start not read names the table's replacement,
+  not our servicing ended or the file hors calcul that very day or after it
+  (`test_a_forclusion_never_starts_at_an_acceleration_a_table_not_recorded_precedes`). « Les jours avant le […] sont
+  comptés » is not said of a file judged, the judgment naming no loan as the engine writes it; « Conditions » reads
+  every fact of the file, not the last dated alone (`calc-cards-schedule.test.ts`). Found beside them, with rows too: a
+  table put in place on its first due date is read until the first of two later replacements
+  (`test_a_table_put_in_place_that_day_is_read_until_its_own_replacement`); a rule that starts again after our servicing
+  ended is not dated from a later acceleration (`test_a_rule_that_starts_again_after_an_event_reads_what_falls_due_after_it`;
+  no pack has one); on the page, each loan's table by its own import, a replaced table before the first calculation, a
+  reason without a date, one reason among several. Of 273 mutants of these functions (199 of the engine, 5 of the
+  loader, 69 of the page), 258 are killed; the 15 left change nothing, or name the other of two facts of one day.
+- **new:texts-of-this-round-not-true** (low): « Fix round 3 on the stack » above, PROGRESS and the commit message said
+  that the forclusion started at such an acceleration on `61fa7ef`. It did not: of 6,000 random consumer files
+  accelerated around such facts, none starts there on `61fa7ef` nor since; with fix round 3's window and without
+  `_incident`'s guard, 584 do. The comments that spoke of reschedulings alone, or of any replacement of the table's first
+  due date, say what the code reads: the surendettement measures too, and one recorded before the import.
+
+### M3b-4 « consumer instalment loan »: on M3b-3's final head, `bd60f5b` (2026-12-30; carried on `d03e448`, its last)
+
+The slice of `b832969` put on M3b-3's final head: whatever it carried or had fixed early for M3b-3 leaves it — the
+import of a rescheduling's table (`20261213090200` is now `20261211090600`'s function with the surendettement measures
+added, compared line by line), the replaced table's window, `ScheduleLine.rebuilt`, the rows of
+`test_engine_readings.py`, whose text is M3b-3's again. What the two share is written once, in M3b-3's shape, with this
+slice's additions.
+
+- **One rule for the first unpaid instalment** (`replay._Run._walk`), the professional prescription's (OQ-107) and the
+  consumers' forclusion's (C. conso R312-35) alike; M3b-3's `_paid` and `_unpaid_at_our_start` go. (a) What is paid since
+  our start pays the oldest instalments, each payment from the day it was credited, never when the bank took it back since
+  (CA Paris 26 oct. 2023, OQ-118): an instalment paid since is no longer the first unpaid one, where M3b-3 kept it while
+  the loan owed anything due (`test_the_first_unpaid_instalment_stays_so_while_the_loan_owes_anything_due`, now
+  `test_an_instalment_paid_since_our_start_is_no_longer_the_first_unpaid`). (b) What our opening owes is read twice and
+  the earlier date is the start, which claims less: by component, M3b-3's reading (the first instalment short of capital,
+  or the first of the last ones whose own interest makes up the interest owed), and as one sum on the last instalments,
+  this slice's. (c) A late or legal interest owed at our opening is in that one sum — « Le paiement partiel s'impute
+  d'abord sur les intérêts. » (C. civ. 1343-1 al. 1): what the payments left short is the last instalment's — where M3b-3
+  gave no date. No file has one today: an opening is boarded as capital, the seller's interest échu (EU 3.10) and two
+  unclassified balances (`boarding/opening.py`). More than the instalments due by our start carry goes back to the
+  contract's first; on a table a rescheduling put in place before our start, the prescription has no date until it is paid
+  (maybe the table before's), when the forclusion that agreement restarted starts at that table's first instalment at the
+  earliest (R312-35). (d) A rule that starts again after an event reads what falls due from that day on: no date where an
+  instalment may have fallen unpaid unread, #39 due on the event's own day, and the acceleration where the table in force
+  proves that none did (`test_a_rule_that_starts_again_after_an_event_reads_what_falls_due_after_it`).
+- **Found while writing it**, in this slice's reading, a start too late (claims more): an instalment due since our start
+  whose interest the run did not book (the client does not claim it, or an admissibility stopped it) counted for its whole
+  sum, so that three unpaid instalments of 10,00 € of capital and 100,00 € of interest were read as the last one
+  (`test_an_interest_not_booked_since_our_start_is_no_part_of_an_instalment_unpaid`).
+- **A sum a correction adds since our start** is read as our opening's would be, the day it is booked, beside what was
+  unpaid by then, never given to the last instalment due whatever it is worth: 71,45 € of interest booked on 20/10/2025,
+  everything paid, are #40's 65,46 € and #39's (`test_a_sum_a_correction_adds_since_our_start_is_read_as_our_opening_s`,
+  `test_a_correction_is_read_beside_what_was_left_unpaid_the_day_it_is_booked`). No screen books one on a loan today.
+  That, a capital owed beyond a rescheduling's own table (no date, were it one cent) and a rule that starts again after
+  an event before our start (the first instalment unpaid due from that day on) are the three starts M3b-3's sixth
+  verification found too late in the function this one replaces; the rows of its four mutants are here too.
+- **A table due first on a replacement's own day** (question 39 of the stack, this slice's 19): the professional
+  prescription reads it as replaced, as the figures do and as M3b-3 does: no date. This slice read it both ways and gave
+  the table's first instalment. The forclusion is still read both ways, and gives none.
+- **Held by** `test_the_start_is_the_earlier_of_the_two_readings_of_our_opening` (Hypothesis, both kinds, an imputation
+  day by day written apart) and by a campaign with fixed seeds, 24,000 professional and 28,000 consumer files, of which
+  21,076 and 21,560 are compared (no replacement; no correction taking a sum below nothing, nor beside a credit or a
+  payment of its day). On these files no start is later than either reading, nor than the imputation day by day of
+  either; every one is that imputation's, but for 3 consumer files, earlier, where a correction takes an interest off.
+  (Files drawn since gave later ones: « Carried on M3b-3's last head » below.) Where our opening owes no late interest
+  and at most one month's, the start is `b832969`'s unless the capital short is of more instalments than the whole makes
+  as one sum: the capital of 14, 11 687,32 €, and a month's interest are 12.7 instalments of 925,35 €. The earlier date
+  is taken there too.
+- **What moves.** Of the 319 golden cases, one: `pack-notice-before-start-returned-payment`, 453,34 € of capital due,
+  #29's 212,55 €, #28's 211,50 € and part of #27's: 2025-06-05 for 2025-07-05. Of 5,000 random consumer files made to be
+  behind at our start, 1,202 give another start than on `b832969`: 1,187 an earlier one, 15 a date where none was given (a
+  late interest alone owed); of 5,000 others, of payments, returns and restarts, 1,272, all earlier. No figure moves on
+  any. Three by hand, in exact fractions: 6 122,02 € of capital on 20 August 2025 is short from #21 (2024-12-05), 1 875,36
+  € due being eight instalments of 234,85 € as one sum (#22); 238,29 € of interest is that of #21 to #29 (2024-12-05),
+  seven instalments with the capital as one sum (#23); 3,75 € of interest is that of #27 to #30 (2025-05-20), #30's alone
+  as one sum. Of M3b-3's 5,000 professional files, 164 start later than there, each after a payment since (a), and 183
+  have no date where this slice gave one, on a table due first on a replacement's day; three by hand, one of them: 619,52
+  € of #1's capital (22 July 2025) owed at our start, the 925,35 € paid on 22 October leave part of #2 (22 August). The
+  prescription's date is displayed and stored nowhere: the golden cases and the tests alone read it (`Replay.limitation`).
+- **« Conditions »**: `tableReplacedOn` is M3b-3's with the second kind of fact and its name; the new table is asked for
+  only where the calculation asks for it. The import form's hint and the consumer loan's effect of a rescheduling now
+  warn, as M3b-3's do, against importing the new table on a file whose calculation stops before it: a consumer file judged
+  on 01/10/2025 and rescheduled on 20/10/2025 would lose 21,23 €. `table-replaced.fixture.json` keeps this slice's shape
+  (a kind and a day), read twice with the two kinds exchanged, and gains M3b-3's three cases it lacked.
+- **new:test-comment-names-the-wrong-instalment** (low): the instalment not read is #39 of 2025-09-10, due on the event's
+  own day. **new:mutant-count-off-by-one-in-the-docs** (low): of fix round 4's 273 mutants, 258 were killed and 15 left.
+- **Mutants**: 527 systematic ones of the merged functions and those beside them in the engine, 505 killed; the 22 left
+  were read as changing nothing, but for three that name the other of two facts of one day; the independent
+  verification's own sweep left nine that change a date, killed below. The page's 69, 67 killed; one names the other of
+  two facts of one day, one differs only for two times within a millisecond. Among the engine's, by hand: reschedulings
+  alone read as replacements, killed; the kind a reason or a note names taken from the file's first replacement, no
+  change on 5,000 files of both kinds of fact, surendettement measures stopping the file.
+- **Cost**: on the file of the professional 50k world, the replay makes 7,524 calls for 7,680 on `bd60f5b`; on two sets of
+  250 random files of each kind, 4,860 and 2,828 for 5,174 and 2,913 there (professional), and 5,758 and 4,604 for 5,549
+  and 4,273 on `b832969` (consumers).
+
+**Carried on M3b-3's last head, `d03e448`** (2026-12-30, on `5c8da88`: M3b-3's fix rounds 6 and 7, and the four findings
+of the independent verification of `5c8da88`; no migration, no founder question). M3b-3's function for the first unpaid
+instalment is not brought back beside `_walk`: its behaviour and its rows are. Fourteen of its tests fail on `5c8da88`.
+Thirteen hold a value that the rule above changes: (a), an instalment paid since our start is no longer the first unpaid
+one; (c), a late or legal interest is of the last instalments, as one sum, where M3b-3 gives no date. The fourteenth
+held a defect, the second below. Each keeps its name, but the two renamed on `bd60f5b`, with the value of this rule, by
+hand.
+
+- **new:opening-interest-read-on-an-instalment-whose-interest-is-not-booked** (medium; a wrong date on the card). Our
+  start on the day an instalment falls due, whose interest the run does not book (the client does not claim it, or an
+  admissibility came before): the seller's interest our opening owes was read as that instalment's, which our opening
+  holds nothing of. Example 1's loan, our start on 2024-06-05, #15's day, 36,00 € of interest owed: #14's 37,62 €,
+  2024-05-05, was read as 2024-06-05, and a rescheduling of 2026-06-20 « ayant expiré le 05/06/2026 » for 05/05/2026;
+  one of 2026-05-20 did not see the forclusion acquired. An instalment due from our start on may owe the interest the
+  run booked of it, in both readings (`replay._Run._due`;
+  `test_an_interest_our_opening_owes_is_never_of_an_instalment_due_that_day`, both loans).
+- **new:a-sum-booked-after-the-acceleration-is-not-read-for-the-forclusion** (medium; found on M3b-3's fix round 6). A
+  sum a correction adds from the acceleration on, or once the file is hors calcul, our servicing ended or the table
+  replaced, was left out, and the acceleration, or a later instalment, started the period. It is read on the last day
+  read, after that day's payments, less what was taken back since: example 1's loan paid on time until its acceleration
+  of 2025-12-10, 500,00 € of capital booked on 2025-12-15 are of 2025-10-05, as booked on 2025-11-20 or owed by our
+  opening; with nothing paid, 2025-06-05 for 2025-09-05
+  (`test_a_sum_booked_after_the_acceleration_is_read_on_the_last_day_read`). A legal interest the file computes itself
+  is no such sum. Read so, a forclusion may turn out acquired before a rescheduling
+  (`test_a_sum_booked_since_the_table_was_replaced_may_show_the_forclusion_acquired`).
+- **new:correction-and-payment-of-one-day-misread** (low; no screen books a correction on a loan today). One day's
+  corrections are read before its payments: a payment that paid one came after it. 12,00 € of late interest booked and
+  paid the same day dated a start where nothing is unpaid; 71,45 € of interest booked, paid that day and taken back by
+  the bank since, a month too late (`test_a_correction_and_a_payment_of_one_day_are_read_in_that_order`).
+- **Found with them**, in the same reading of a correction, each with its test:
+  - what the bank leaves of a payment, allocated again after a correction, was not counted the same on the correction's
+    day and at the end: 12,00 € of it on a late interest made the sums unpaid more than the instalments may owe, and the
+    start the contract's first instalment, 2023-04-05 for 2025-09-05
+    (`test_what_the_bank_left_of_a_payment_is_read_the_same_on_a_correction_s_day`). It pays from the day it was
+    credited, what was unpaid then
+    (`test_what_is_allocated_again_since_a_correction_pays_from_the_day_it_was_credited`);
+  - an interest booked and paid, or booked and taken back, the same day was read as a credit given back, which the next
+    instalment owed again: 2025-10-05 for 2025-09-05
+    (`test_an_interest_corrected_and_paid_the_same_day_credits_no_instalment_since`);
+  - a credit on the legal interest made up for a late interest; each is counted apart, as in M3b-3's row;
+  - an interest booked since takes the place a credit of our opening left on an instalment, in the reading as one sum
+    too (`test_a_correction_takes_the_place_a_credit_of_the_interest_left`);
+  - the note of a returned payment read a correction booked after it as one of the sums it had paid, and lost the last
+    instalment it was imputed on: it names those unpaid when it was made
+    (`test_a_returned_payment_names_the_instalments_it_paid_beside_a_correction`,
+    `test_a_returned_payment_s_note_reads_the_others_as_the_start_does`).
+- **new:mutant-survivors-of-the-merged-function** (low) and the four of M3b-3's sixth verification: a row each
+  (`test_corrections_are_read_whatever_their_number_and_their_order`,
+  `test_the_first_unpaid_instalment_is_read_each_day_a_payment_or_a_credit_moves_it`).
+- **new:same-day-reason-asks-for-the-superseded-table-here-too** (low) and M3b-3's fix round 7: both reasons,
+  « Conditions » and the consumer loan's effect of a rescheduling ask for the table of the last rescheduling dated
+  before the day the file's figures stop, surendettement measures', which stop them, included: a table those measures
+  replaced is asked for no more (`calc-cards-schedule.test.ts`, `card.test.ts`).
+- **new:texts-of-the-rebase-not-true** (low): two amounts in comments of `test_professional_loan_rescheduled.py`, and
+  PROGRESS, which counted one migration of this slice for three.
+- **Checked**, on 21,000 professional and 22,000 consumer random files with fixed seeds (corrections of every component,
+  a payment taken back whole or in part, a file judged, rescheduled or accelerated before our start, our start on a due
+  date, the contract's interest not claimed), against `5c8da88` and M3b-3's head: no total moves. On 14,000 of them the
+  start is compared with an imputation day by day written apart by the verification of `5c8da88`, completed here with
+  the sums booked late: 13,968 are its start, 32 are earlier, none is later, none given or left out against it. The
+  earlier ones hold a capital ahead of its table on the day read, or a credit on an interest, which covers what is owed
+  of the last instalments first (claims less). The Hypothesis property draws our start on a due date, an interest not
+  claimed, corrections of any day and an acceleration
+  (`test_the_start_is_the_earlier_of_the_two_readings_of_our_opening`). The 319 golden cases, and M3b-3's 255 on this
+  code: 0 differences.
+- **What moves**: only files with a correction, or with an instalment due on our start whose interest is not booked. Of
+  the professional ones, against `5c8da88`, 533 starts are earlier, 65 dated where none was, 29 no longer dated and 11
+  later; of the consumer ones, 727, 69, 12 and 23. The later ones are the imputation's own on the 25 that were compared
+  with it, each of the others a correction and a payment of one day. Against M3b-3's head, the starts later there are
+  (a)'s, what is paid since our start, a credit or a capital paid ahead on the oldest instalments: of the 839 of the
+  6,000 compared, 838 are the imputation's own, one earlier than it. Three by hand: 1 052,25 € of capital and 0,01 € of
+  late interest owed by our opening (#25 to #29), #30 to #33 paid on their days, 200,00 € of late interest booked and
+  paid on 5 December 2025 with #33, leave 1 252,26 € of instalments, five of 234,85 € and 78,01 € of #28, 2025-07-05,
+  for 2025-06-05 on `5c8da88`, which counted the 200,00 € again; 500,00 € booked after the acceleration are #33's
+  216,84 €, #32's 215,76 € and 67,40 € of #31's, 2025-10-05; 36,00 € of interest owed on 2024-06-05 are of #14's
+  37,62 €, 2024-05-05.
+- **Mutants**: 470 systematic ones of the functions of this reading and of the returned payment's note, 434 killed; the
+  36 left change no date, note or total on 3,500 random files drawn for it, half of them with corrections that add or
+  take off, some on a payment's day. Two that did were alive until the last sweep and have their row
+  (`test_a_correction_after_a_capital_paid_ahead_is_of_the_last_instalments`,
+  `test_a_partly_returned_payment_s_note_reads_no_correction_booked_after_it`). Twenty-seven by hand, M3b-3's of its fix
+  round 6 said again on this reading, V13, V15, V21 and V25 among them: 23 killed. Four change nothing: the reading as
+  one sum always made, which gives the same dates, as `_walk` says; and three on the last day read of a forclusion that
+  may have run out before a restart (read when nothing is booked late: the day before gave the same; left out when it is
+  the first day, read already; read when it is the restart's own day, which it never is). On the page 20, all killed.
+- **Cost**: the file of each 50k world makes 7,527 function calls a replay (professional) for 7,580 on M3b-3's head and
+  7,527 on `5c8da88`, and 14,737 (consumer) for 14,746 there; two sets of 250 random professional files, 4,891 and 2,823
+  for 5,048 and 2,867 on M3b-3's head. The interest the run booked is read once a loan, no longer once a day read, and a
+  loan without a correction looks for none: the same dates, notes and totals on 23,000 files with and without that.
 
 ## Left open
+- M3b-4 (OQ-112, OQ-113, OQ-115, OQ-118, OQ-119, OQ-120): a restart after the forclusion is acquired, on or after an
+  acceleration (its very day, or one the run does not count), what makes a rescheduling « conclu entre les intéressés »
+  (and one known from the tape only; whether an instalment due on the agreement's very day is an incident after it,
+  review round 6 — no date turns on it while no record says a table is the agreement's, review round 7), which surendettement decision moves the start, an instalment paid by a payment
+  later returned, CPC 642 al. 2 — each the conservative default, « à vérifier » on the card, for counsel. A restart
+  after the forclusion's uninterrupted last day while a recorded court claim's instance may run (its end and outcome
+  not recorded, C. civ. 2242, 2243): the earlier start kept when the table recorded is the one in force before the
+  restart (on any other, no date whatever the claim: review round 3), « à vérifier » (founder question 17, on OQ-112).
+- M3b-4: the replay reads a loan's latest schedule (M3b-3); before a rescheduling during our servicing, the replaced
+  table's instalments are not read (their interest, the capital not yet due); after a recorded replacement whose own
+  table is not recorded, nothing more of the loan is computed but the imputation of payments on what was due the day
+  before, the capital not yet due then held, the file provisional (review rounds 5 and 6, `schedule_replaced`); an
+  imported table whose first instalment falls on a replacement's day is read both ways — an import names no agreement
+  (a table rebuilt from the contract's terms is the contract's: review round 8) —, the figures as replaced on its first
+  day (provisional, `schedule_same_day_replacement`) and a forclusion date only when both readings give it, none as they
+  stand (review round 7, founder question 19, superseding 18: b, a way for ops to say which agreement an imported table
+  belongs to, is a later slice). A reading of the first unregularised incident cut before it reads one (a table
+  replaced by one not imported, the file hors calcul, our servicing ended) gives no forclusion or professional
+  prescription date (review round 8, founder question 20, OQ-121), and a replacement the tape alone reports before the
+  recorded table's first due date no forclusion date (founder question 21, OQ-120): each the conservative default, « à
+  vérifier ». The forclusion
+  reads each schedule only in its window and says when it cannot (`forclusion_restart_unread`, `forclusion_start_unread`:
+  no date, founder question 13); reading every imported version and the table the terms rebuild waits for the replay's
+  figures to follow each version (a later slice).
+- M3b-4: the forclusion dates are computed for the golden cases and the replay; nothing displays them yet (the M3-06
+  alerts will, design §17).
 - M3b-2 (OQ-104, counsel): L218-2's start is « la date de la connaissance des faits qui permet au professionnel
   d'exercer son action », which the completion of the works or the performance of the services can characterise (Cass.
   1re civ. 19 mai 2021, pt 7); the file holds neither, so the pack starts the two years at the invoice's issue date when

@@ -34,7 +34,7 @@ from collectoo_worker.engine import facts as f
 from collectoo_worker.engine import l313_3, limitation, packs, rules
 from collectoo_worker.engine.daycount import Conventions
 from collectoo_worker.engine.numbers import segment_amount as seg
-from collectoo_worker.engine.packs import Pack
+from collectoo_worker.engine.packs import Pack, RulePackInvalid
 from collectoo_worker.engine.replay import Replay, replay
 from collectoo_worker.engine.schedule import rebuild
 
@@ -372,15 +372,19 @@ def test_a_variable_rate_consumer_loan_is_hors_calcul() -> None:
 
 def test_a_loan_signed_before_its_packs_coverage_is_hors_calcul() -> None:
     """applies_by contract_date (ord. 2016-131 art. 9): the professional pack says a 2015 contract
-    is outside its coverage (`coverage.contract_date_from`, M3b-3), hors calcul; a pack that does
-    not declare its coverage (the consumer fixture, from 2016-10-10) still blocks
-    (`pack_version_missing`)."""
+    is outside its coverage (`coverage.contract_date_from`, M3b-3), hors calcul; so does the
+    consumer fixture since M3b-4 (from 2016-10-10); a consumer pack that does not declare where its
+    coverage starts is refused by the validator (`ccd2_cut_off`, ord. 2016-131 art. 9; M3b-4
+    review round 1, LAW-7: it would compute an older contract with the reformed civil code)."""
     r = run(pro(contract_date=date(2015, 6, 1)), PRO, date(2026, 3, 10))
     assert r.lines == () and r.charges == ()
     assert ("hors_calcul", "outside_coverage", None, None) in statuses(r)
-    r = run(with_(consumer(), contract_date=date(2015, 6, 1)), CONSUMER, date(2026, 3, 10))
+    old = with_(consumer(), contract_date=date(2015, 6, 1))
+    r = run(old, CONSUMER, date(2026, 3, 10))
     assert r.lines == () and r.charges == ()
-    assert ("blocked", "pack_version_missing", None, None) in statuses(r)
+    assert ("hors_calcul", "outside_coverage", None, None) in statuses(r)
+    with pytest.raises(RulePackInvalid, match="ccd2_cut_off"):
+        edited_pack(CONSUMER, ("contract_date_from: 2016-10-10, ", ""))
 
 
 def test_an_invoice_late_before_the_pack_coverage_is_hors_calcul() -> None:
@@ -769,10 +773,15 @@ def test_the_limitation_table_forclusion() -> None:
         ("forclusion", date(2025, 9, 5), date(2028, 6, 1), date(2027, 9, 5))
     ]
     resched = with_(base, events=(f.Event("R", "rescheduling", date(2025, 10, 20)), *base.events))
-    # after the rescheduling, on the table it put in place: not recorded, the first incident is not
-    # read on the one it replaced (#32, 2025-11-05, until M3b-3's fix round 2 on the stack), nor is
-    # the acceleration of 2025-12-10 given in its place (`limitation.Unknown`)
-    assert _limits(run(resched, CONSUMER, date(2026, 3, 10))) == []
+    # M3b-4 (plan §5.1): the rescheduling put a schedule in place that is not recorded, so the
+    # first unregularised incident after it cannot be read on the old one: the earlier start
+    # stays (claims less) and the card says so, naming the cause (review round 1, UI-4: the
+    # table it put in place not recorded, the earlier start kept; the restart read:
+    # test_engine_forclusion.py)
+    r = run(resched, CONSUMER, date(2026, 3, 10))
+    assert _limits(r)[0][1] == date(2025, 9, 5)
+    notes = {(n.code, n.detail) for n in r.notes}
+    assert ("forclusion_restart_unread", "rescheduling:not_recorded:kept") in notes
     table = tuple(
         rebuild(
             "L-1",
@@ -782,8 +791,12 @@ def test_the_limitation_table_forclusion() -> None:
             first_due=date(2025, 11, 20),
         )
     )
-    own = with_(resched, schedule=table)
-    assert _limits(run(own, CONSUMER, date(2026, 3, 10)))[0][1] == date(2025, 11, 20)
+    # its own table recorded, the days before it were on the contract's, no longer read: whether the
+    # forclusion was acquired by then is not known, no date (founder question 13)
+    r = run(with_(resched, schedule=table), CONSUMER, date(2026, 3, 10))
+    assert _limits(r) == []
+    notes = {(n.code, n.detail) for n in r.notes}
+    assert ("forclusion_start_unread", "rescheduling:not_recorded") in notes
 
 
 def test_an_anchor_not_read_never_gives_way_to_a_later_one() -> None:
@@ -965,11 +978,11 @@ def test_a_tape_fact_never_interrupts_or_restarts_a_limitation() -> None:
 def test_a_tape_acceleration_starts_the_same_line_as_a_recorded_one() -> None:
     """M3b-2 review round 1 (ENG-2): only a recorded fact interrupts or restarts a line, but a
     line's start is the pack's anchor, and the replay's `acceleration` anchor reads the tape's
-    acceleration too (`replay._limitation`): pinned here as built, so a change is a decision
-    (M3b-4), never a silent one. Nothing unpaid at our start, 2025-08-20 (4 246,66 €, the capital
-    not yet due), nor by the acceleration of 2025-08-25: no incident before it, the forclusion runs
-    from it, two years (C. conso R312-35), whoever reported it. Without a schedule no incident can
-    be read: no date, whoever reported it (decided on the stack; before, the acceleration's)."""
+    acceleration too (`replay._termination`: an earlier start, or the only one, never a later one),
+    which M3b-4 keeps. Nothing unpaid at our start, 2025-08-20 (4 246,66 €, the capital not yet
+    due), nor by the acceleration of 2025-08-25: no incident before it, the forclusion runs from
+    it, two years (C. conso R312-35), whoever reported it. Without a schedule no incident can be
+    read: no date, whoever reported it (M3b-4 review round 3, founder question 13)."""
     lines: list[tuple[str, date, date, date, str]] = []
     for source in ("ops", "tape"):
         facts = consumer(

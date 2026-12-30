@@ -1,0 +1,58 @@
+# M3b-3's verified rule on the consumer pack: a refund the debtor's bank sent back unpaid is there from the day it came
+# back at the least, and the bank had the money at the most. Our start 2025-08-20 with 4 300,00 €; the notice received
+# 2025-09-10 (15 days, last day 2025-09-25) claims 288,19 € (53,34 of capital due at our start and #30, 234,85). 288,19 €
+# of 2025-09-20: 100,00 € allocated here, 188,19 € refunded on 2025-09-21, back on 2025-09-29, after the last day, then
+# allocated here. 100,00 € on the last day never pay what it claims, 288,19 € would have: undetermined. On b4cc8d2 all of
+# it was read on 2025-09-20: « réglé », the loan on its schedule, 4 137,82 €. By hand: 100,00 € pay #30's 21,23 € of
+# interest and 78,77 € of capital, 188,19 € the capital left due: 4 300,00 − 78,77 − 188,19 = 4 033,04 €. Forclusion:
+# nothing unpaid on the eve of the acceleration, so from it, 2025-10-03. TO VALIDATE.
+schema: golden-case/1
+case: pack-payment-refund-back-after-the-delay
+status: TO_VALIDATE
+source: "docs/design/m3b-4-plan.md §13 (on M3b-3's verified head); brief B2, B3"
+pack: {code: consumer_instalment_loan.consumer_credit_pre_ccd2, effective_from: 2016-10-01, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-03-10
+inputs:
+  account: {id: L-9, legal_regime: consumer_credit_pre_ccd2, currency: EUR, servicing_start: 2025-08-20, contract_date: 2023-03-01}
+  owners: [{from: 2025-08-20, category: other}]
+  items:
+    - {id: L-2023-001, kind: loan_principal, issue_date: 2023-03-01}
+  openings:
+    - {item: L-2023-001, component: principal, date: 2025-08-20, amount: "4300.00"}
+  cash:
+    - {id: AL-1, date: 2025-09-20, amount: "100.00", payment: VIR-1, order: 1, left: [{date: 2025-09-20, amount: "288.19"}], away: [{date: 2025-09-21, back: 2025-09-29, amount: "188.19"}]}
+    - {id: AL-2, date: 2025-09-29, amount: "188.19", payment: VIR-1, order: 3, left: [{date: 2025-09-20, amount: "288.19"}], away: [{date: 2025-09-21, back: 2025-09-29, amount: "188.19"}], came: 2025-09-29}
+  contract_terms:
+    contract_rate_percent: "6"
+    rate_type: fixed
+    term_months: 48
+    first_due_date: "2023-04-05"
+    instalment_minor: 23485
+    payment_frequency: monthly
+    statutory_indemnity_clause: true
+  schedule: {rebuild: {item: L-2023-001, principal: "10000.00", rate_percent: "6", months: 48, first_due_date: 2023-04-05}}
+  events:
+    - {id: MED-1, kind: formal_notice, date: 2025-09-10, details: {sent_on: "2025-09-08", received_on: "2025-09-10", method: lrar, regularisation_days: 15}}
+    - {id: DT-1, kind: acceleration, date: 2025-10-03, details: {notice_event_id: MED-1}}
+  claim_policy:
+    - {from: 2025-08-20, claimed: [contractual_interest, late_interest, statutory_indemnity]}
+expected:
+  charges: []
+  lines: []
+  allocations:
+    - cash: AL-1
+      lines:
+        - {item: L-2023-001, component: contractual_interest, amount: "21.23"}
+        - {item: L-2023-001, component: principal, amount: "78.77"}
+    - cash: AL-2
+      lines:
+        - {item: L-2023-001, component: principal, amount: "188.19"}
+  totals: {principal: "4033.04", interest: "0.00", indemnity: "0.00", total: "4033.04"}
+  statuses:
+    - {state: blocked, reason: acceleration_undetermined, item: L-2023-001, component: late_interest, since: 2025-10-03, detail: "payment_date:2025-09-20:2025-09-20:sent_back"}
+    - {state: blocked, reason: acceleration_undetermined, item: L-2023-001, component: statutory_indemnity, since: 2025-10-03, detail: "payment_date:2025-09-20:2025-09-20:sent_back"}
+  notes:
+    - {code: not_yet_due_capital, item: L-2023-001, component: principal, date: 2026-03-10, detail: "272872"}
+  limitation:
+    - {item: L-2023-001, kind: forclusion, from: 2025-10-03, date: 2027-10-03, uninterrupted: 2027-10-03}

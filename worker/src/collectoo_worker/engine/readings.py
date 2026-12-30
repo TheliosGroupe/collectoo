@@ -267,6 +267,12 @@ class _Money:
         return [d for d in came if d < gone]
 
 
+def left(entries: Sequence[CashEvent], waits: PendingMoney | None) -> tuple[tuple[date, int], ...]:
+    """What the bank had left of a payment from each day on, the first the day it was made: as the
+    loader gives it, else as its allocations and what of it waits show."""
+    return _Money(entries, waits, (date.max, None)).left
+
+
 def uncertain(  # noqa: PLR0913 - the file's money, the delay and what the notice found
     cash: Sequence[CashEvent],
     pending: Sequence[PendingMoney],

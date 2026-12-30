@@ -4,7 +4,12 @@ modules, its docs (the plan, its ADR-0015 blocks, its COMPLIANCE lines, PROGRESS
 professional pack and its golden comments, its invalid fixtures.
 
 A span between guillemets holding « … » once its « […] » are taken out fails, unless it is a UI
-label ending in an ellipsis (« Choisissez… », « Calcul en cours… »): no quote, a control's words."""
+label ending in an ellipsis (« Choisissez… », « Calcul en cours… »): no quote, a control's words.
+
+M3b-4 review round 1 (LAW-9): every engine source too, the loader's and the job's, whatever slice
+wrote them — a docstring, a comment or a validator's message (`cuts`: the ellipsis standing alone).
+The card's strings have their own guard (`apps/web/src/lib/calc/card.test.ts`, UI-11); the packs'
+quotes theirs (`test_*_pack.py`)."""
 
 from __future__ import annotations
 
@@ -212,3 +217,31 @@ def test_the_cut_guard_finds_a_quote_without_its_cuts() -> None:
         _uncut("« Attendu que la prorogation prévue à l'article 642 du code, la cour »", quotes)
         == []
     )
+
+
+#: A quote: from « to », across lines.
+SPAN = re.compile(r"«[^»]*»", re.S)
+#: A cut: an ellipsis standing alone (after a space, a line break or the opening guillemet).
+CUT = re.compile(r"(?:(?<=\s)|(?<=«))…(?=\s|»|$)")
+
+
+def cuts(text: str) -> list[str]:
+    """The quotes of `text` that cut with « … »."""
+    return [m.group(0) for m in SPAN.finditer(text) if CUT.search(m.group(0))]
+
+
+def test_the_guard_tells_a_cut_from_a_ui_ellipsis() -> None:
+    assert cuts("C. civ. 1343-2 « … si le contrat l'a prévu … »") != []
+    assert cuts("« La reconnaissance par le débiteur …\n interrompt »") != []
+    assert cuts("C. civ. 1343-2 « […] si le contrat l'a prévu […] »") == []
+    assert cuts("the select starts again from « Choisissez… »") == []
+
+
+def test_the_engine_s_quotes_cut_with_brackets() -> None:
+    files = [
+        *sorted(ENGINE.glob("*.py")),
+        ENGINE.parent / "engine_db.py",
+        ENGINE.parent / "jobs" / "engine.py",
+    ]
+    found = {p.name: cuts(p.read_text(encoding="utf-8")) for p in files}
+    assert {name: quotes for name, quotes in found.items() if quotes} == {}

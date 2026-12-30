@@ -131,6 +131,26 @@ describe("« Conditions »: the claim policy as it applies", () => {
     ]);
   });
 
+  // M3b-4: the same on a consumer instalment loan's components, D312-16's indemnity among them, on both packs
+  it.each(["consumer_instalment_loan.consumer_credit_pre_ccd2", "consumer_instalment_loan.consumer_credit_ccd2"])(
+    "cites every waiver from origin that removed a component of a consumer loan: %s",
+    (code) => {
+      const loan = (packComponents as Record<string, string[]>)[code];
+      const rows = [
+        version(4, "2026-01-01", ["contractual_interest"], "art. 9", "from_origin"),
+        version(3, "2027-01-15", loan, "art. 5"),
+        version(2, "2026-01-01", ["contractual_interest", "statutory_indemnity"], "art. 8", "from_origin"),
+        version(1, "2026-01-01", loan, "art. 4.2"),
+      ];
+      expect(lines(rows, "calc-policy", "2026-11-30", code, loan)).toEqual([
+        "Accessoires réclamés depuis le 01/01/2026 : intérêts conventionnels échus (mandat, art. 4.2) ; non réclamés depuis l'origine (renonciation, mandat, art. 8, art. 9) : intérêts de retard, indemnité légale de défaillance.",
+      ]);
+      expect(lines(rows, "calc-policy-next", "2026-11-30", code, loan)).toEqual([
+        "À partir du 15/01/2027 : intérêts conventionnels échus (mandat, art. 5) ; non réclamés depuis l'origine (renonciation, mandat, art. 9) : intérêts de retard, indemnité légale de défaillance.",
+      ]);
+    },
+  );
+
   it("says of each version to come what it says of it once in force, never what the waivers did to another one", () => {
     const all = [...BOTH, "contractual_indemnity"];
     const waiver = (v: number, claimed: string[]) => version(v, "2026-01-01", claimed, `art. ${v}`, "from_origin");

@@ -55,7 +55,8 @@ The mapping (plan §5):
 * (M3b-3, plan docs/design/m3b-3-plan.md §4, §5.3, §5.4) each loan's schedule: its latest imported
   version (`schedule_line`), else, for a file of one loan, the schedule its contract terms rebuild
   (`engine.schedule.from_terms`; a recorded instalment the rebuild does not give blocks the file,
-  `schedule_mismatch`); which reschedulings were recorded since it was imported
+  `schedule_mismatch`); which facts that may replace it (`replay.REPLACEMENTS`: a rescheduling, a
+  consumer loan's surendettement plan or measures) were recorded since it was imported
   (`Facts.since_import`). The money pending on the files of the packs whose acceleration reads a
   notice (`private.pack_reads_pending`): one keyed read for the batch (`_pending`). A bank
   payment's allocations carry the payment, its two dates and the Paris day a « désimputation » took

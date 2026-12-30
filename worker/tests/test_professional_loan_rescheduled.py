@@ -561,6 +561,10 @@ def test_the_prescription_is_not_dated_from_a_table_not_in_force() -> None:
         result = _run(pro(events=(*accelerated, _resched(date(2025, 9, day)))))
         assert _starts(result) == starts, day
     assert _starts(_run(_imported(accelerated))) == []
+    # nor on one due first that very day, which may be the one it put in place
+    that_day = _table((date(2025, 10, 20), 900_000, 6_846), (date(2026, 6, 20), 1_056_047, 10_000))
+    facts = pro(events=(*accelerated, _resched(date(2025, 10, 20))))
+    assert _starts(_run(replace(facts, schedule=that_day))) == []
     # nor from the instalments of the new one alone: those before it are not recorded
     assert _starts(_run(_imported(()))) == []
     # put in place by our start, the new table is read: its first instalment, unpaid
@@ -571,6 +575,9 @@ def test_the_prescription_is_not_dated_from_a_table_not_in_force() -> None:
     paid = f.CashEvent("VIR", date(2025, 9, 10), 92_535)
     result = _run(pro(events=(*accelerated, _resched(date(2025, 10, 20))), cash=(paid,)))
     assert _starts(result) == [date(2025, 9, 30)]
+    # or the very day it was: none of the new table's falls due before the acceleration
+    same = (f.Event("DT", "acceleration", date(2025, 10, 20)), _resched(date(2025, 10, 20)))
+    assert _starts(_run(pro(events=same, cash=ON_TIME[:2]))) == [date(2025, 10, 20)]
     # after it: an instalment of the new table may have fallen unpaid in between
     result = _run(pro(events=(*accelerated, _resched(date(2025, 9, 20))), cash=(paid,)))
     assert _starts(result) == []
@@ -591,6 +598,10 @@ def test_the_prescription_is_not_dated_from_a_table_not_in_force() -> None:
     # one dated before it was replaced starts it: nothing was unpaid earlier
     before = f.Event("DT", "acceleration", date(2025, 8, 5))
     replaced = replace(owing, events=(before, _resched(date(2025, 8, 10))))
+    assert _starts(_run(replaced)) == [date(2025, 8, 5)]
+    # the same of a table due first the very day it was replaced
+    due_then = _table((date(2025, 8, 10), 85_689, 7_000), (date(2025, 9, 10), 1_870_358, 6_846))
+    replaced = replace(pro(events=(before, _resched(date(2025, 8, 10)))), schedule=due_then)
     assert _starts(_run(replaced)) == [date(2025, 8, 5)]
     # put in place before our start, or since by a rescheduling recorded after its import
     twice = replace(_again(date(2025, 8, 1), date(2025, 10, 20), table=NEW), since_import=())
@@ -637,25 +648,315 @@ ON_TIME = tuple(
         ({"principal": 1_956_048}, date(2025, 8, 10)),
         ({"principal": 1_956_048, "accrued_interest": 14_588}, date(2025, 7, 10)),
         ({"principal": 2_041_438, "accrued_interest": 1}, date(2025, 7, 10)),
+        # M3b-4, both ways: #25 to #38 short of capital, 11 687,32 €, one month's interest owed: as
+        # one sum with it, 11 758,77 €, thirteen instalments of 925,35 €, #26's (2024-08-10)
+        ({"principal": 3_124_779, "accrued_interest": 7_145}, date(2024, 7, 10)),
+        # a late or legal interest is no instalment's own: as one sum, on the last instalments
+        ({"late_interest": 1_200}, date(2025, 8, 10)),
+        ({"legal_interest": 1}, date(2025, 8, 10)),
+        ({"late_interest": 92_535}, date(2025, 8, 10)),
+        ({"late_interest": 92_535 - 7_145, "accrued_interest": 7_146}, date(2025, 7, 10)),
+        ({"late_interest": 1_200, "accrued_interest": 7_146}, date(2025, 7, 10)),
+        ({"late_interest": 1_200, "principal": 3_124_779}, date(2024, 7, 10)),
+        ({"late_interest": 92_535 + 1}, date(2025, 7, 10)),
+        ({"late_interest": 1_200, "legal_interest": -1_200}, date(2025, 8, 10)),
     ],
 )
 def test_the_prescription_starts_at_the_first_instalment_our_opening_shows_unpaid(
     owed: dict[str, int], start: date
 ) -> None:
     """Fix round 5, new:prescription-start-ignores-interest-unpaid-at-our-opening: #38's interest
-    owed and no capital due gave #39 (2025-09-10), due after our start, on 8a3d0ae."""
+    owed and no capital due gave #39 (2025-09-10), due after our start, on 8a3d0ae. Since M3b-4 the
+    earlier of the two readings of the opening: by component, and as one sum (OQ-121)."""
     assert _starts(_run(_opened(BARE, **owed))) == [start]
 
 
-def test_the_first_unpaid_instalment_stays_so_while_the_loan_owes_anything_due() -> None:
-    """The earlier start (claims less): #38's interest never caught up with, whatever is paid since
-    on its day. Read on the oldest instalment left unpaid, the payments paying the oldest first
-    (Cass. 1re civ. 17 mars 1993, OQ-108; M3b-4's reading), it would be the last one due. Paid
-    whole, it is none."""
-    facts = _opened(BARE, accrued_interest=7_145)
-    assert _starts(_run(replace(facts, cash=ON_TIME))) == [date(2025, 8, 10)]
-    paid = _transfer(date(2025, 9, 1), 7_145)
-    assert _starts(_run(replace(facts, cash=(paid, *ON_TIME)))) == []
+def test_an_instalment_paid_since_our_start_is_no_longer_the_first_unpaid() -> None:
+    """What is paid since pays the oldest instalments (OQ-108; CA Paris 26 oct. 2023, 21/17617, as
+    the consumers' forclusion): #38's interest owed at our opening, never caught up with, each
+    instalment since paid on its day, the last one due is the one left short. M3b-3 alone kept #38
+    (2025-08-10) while the loan owed anything due, a start on an instalment paid since. Paid whole,
+    it is none."""
+    last = date(2026, 3, 10)
+    for owed in ({"accrued_interest": 7_145}, {"late_interest": 7_145}):
+        facts = _opened(BARE, **owed)
+        assert _starts(_run(replace(facts, cash=ON_TIME))) == [last], owed
+        assert _starts(_run(replace(facts, cash=ON_TIME[:1]))) == [date(2025, 9, 10)], owed
+        paid = _transfer(date(2025, 9, 1), 7_145)
+        assert _starts(_run(replace(facts, cash=(paid, *ON_TIME)))) == [], owed
+    # #37 and #38 owed, 1 850,70 €: one paid, then both; the third pays #39
+    facts = _opened(BARE, principal=2_126_529, accrued_interest=14_588)
+    days = [date(2025, 9, 1), date(2025, 9, 2), date(2025, 9, 11)]
+    dues = [date(2025, 7, 10), date(2025, 8, 10), date(2025, 9, 10), date(2025, 10, 10)]
+    for n, start in enumerate(dues):
+        cash = tuple(_transfer(day) for day in days[:n])
+        assert _starts(_run(replace(facts, cash=cash))) == [start], n
+
+
+def test_our_opening_is_read_before_any_payment_of_our_start_s_own_day() -> None:
+    """#37 and #38 short of their capital, #36 of 10,00 €, #38 of its interest: by component, #36
+    (2025-06-10). A payment booked on our start's day pays the interest first and is none of the
+    opening's, the bank taking it back that day, the next or never."""
+    start = date(2025, 8, 20)
+    facts = _opened(BARE, principal=2_126_529 + 1_000, accrued_interest=7_145)
+    for returned in (None, start, date(2025, 8, 21)):
+        paid = _transfer(start, 900 if returned is None else 5_000, returned_on=returned)
+        for cash in ((), (paid,)):
+            result = _run(replace(facts, cash=cash), date(2025, 9, 1))
+            assert _starts(result) == [date(2025, 6, 10)], returned
+    # 50,00 € kept: #36 is paid, of #37's 850,92 € 40,00 € too
+    paid = _transfer(start, 5_000)
+    assert _starts(_run(replace(facts, cash=(paid,)), date(2025, 9, 1))) == [date(2025, 7, 10)]
+    # one that pays the file's other loan says nothing of this one
+    [loan] = facts.items
+    two = replace(
+        facts,
+        items=(loan, replace(loan, id="P-2")),
+        deltas=(*facts.deltas, *(replace(d, item_id="P-2") for d in facts.deltas)),
+        schedule=(*facts.schedule, *(replace(x, item_id="P-2") for x in facts.schedule)),
+        cash=(replace(paid, designation=("P-2",)),),
+    )
+    starts = {x.item_id: x.start for x in _run(two, date(2025, 9, 1)).limitation}
+    assert starts == {"P-1": date(2025, 6, 10), "P-2": date(2025, 7, 10)}
+
+
+def test_a_payment_pays_the_late_interest_our_opening_owes_before_what_ran_since() -> None:
+    """12,00 € of late interest owed at our opening are #38's (2025-08-10). Paid from the day the
+    payment was credited, never by one the bank took back, nor once a correction wrote them off: no
+    instalment is unpaid then, whatever late interest ran since on the way."""
+    facts = _opened(BARE, late_interest=1_200)
+    before, start = date(2025, 9, 5), [date(2025, 8, 10)]
+    assert _starts(_run(facts, before)) == start
+    paid = _transfer(date(2025, 9, 1), 1_200)
+    assert _starts(_run(replace(facts, cash=(paid,)), before)) == []
+    later = replace(paid, booking=date(2025, 9, 6))
+    assert _starts(_run(replace(facts, cash=(later,)), before)) == start
+    back = replace(paid, returned_on=date(2025, 9, 3))
+    assert _starts(_run(replace(facts, cash=(back,)), before)) == start
+    again = _transfer(date(2025, 9, 4), 1_200)
+    assert _starts(_run(replace(facts, cash=(back, again)), before)) == []
+    off = f.Delta("P-1", "late_interest", date(2025, 9, 3), -1_200)
+    written = replace(facts, deltas=(*facts.deltas, off))
+    assert _starts(_run(written, before)) == []
+    assert _starts(_run(written, date(2025, 9, 2))) == start
+
+
+def test_a_sum_a_correction_adds_since_our_start_is_read_as_our_opening_s() -> None:
+    """The day it is booked, never of the last instalment due whatever it is worth (COMPLIANCE
+    OQ-121): beside what was unpaid by then, by component, or as one sum for a late interest."""
+    day, on = date(2025, 8, 25), date(2025, 9, 5)
+    capital, short = {"principal": 1_956_047}, {"principal": 2_041_437}
+    owed: dict[str, int]
+    for owed, component, extra, start in (
+        (capital, "principal", 85_390, date(2025, 8, 10)),
+        (capital, "principal", 85_391, date(2025, 7, 10)),
+        (capital, "principal", 200_000, date(2025, 6, 10)),
+        (capital, "contractual_interest", 7_145, date(2025, 8, 10)),
+        (capital, "accrued_interest", 7_146, date(2025, 7, 10)),
+        (capital, "late_interest", 1_200, date(2025, 8, 10)),
+        (capital, "legal_interest", 92_536, date(2025, 7, 10)),
+        # beside what our opening owes: #38's capital, or part of its interest
+        (short, "accrued_interest", 7_146, date(2025, 7, 10)),
+        (short, "principal", 1, date(2025, 7, 10)),
+        ({**capital, "accrued_interest": 7_100}, "accrued_interest", 45, date(2025, 8, 10)),
+        ({**capital, "accrued_interest": 7_100}, "accrued_interest", 46, date(2025, 7, 10)),
+        ({**capital, "late_interest": 92_500}, "late_interest", 35, date(2025, 8, 10)),
+        ({**capital, "late_interest": 92_500}, "late_interest", 36, date(2025, 7, 10)),
+        # 1,00 € of capital paid ahead, or of interest credited, first
+        ({"principal": 1_955_947}, "principal", 100, None),
+        ({"principal": 1_955_947}, "principal", 85_490, date(2025, 8, 10)),
+        ({"principal": 1_955_947}, "principal", 85_491, date(2025, 7, 10)),
+        ({"principal": 1_955_947}, "accrued_interest", 100, None),
+        ({"principal": 1_955_947}, "accrued_interest", 101, date(2025, 8, 10)),
+        ({"principal": 1_955_947}, "accrued_interest", 7_145, date(2025, 8, 10)),
+        ({"principal": 1_955_947}, "accrued_interest", 7_146, date(2025, 7, 10)),
+        ({"principal": 1_955_947}, "accrued_interest", 14_588, date(2025, 7, 10)),
+        ({**capital, "accrued_interest": -100}, "accrued_interest", 100, None),
+        ({**capital, "accrued_interest": -100}, "accrued_interest", 7_245, date(2025, 8, 10)),
+        ({**capital, "accrued_interest": -100}, "accrued_interest", 7_246, date(2025, 7, 10)),
+        # the table's first when they carry less: #1 to #38's 30 439,53 € of capital and one cent
+        (capital, "principal", 3_043_954, date(2022, 7, 10)),
+    ):
+        facts = _opened(BARE, **owed)
+        for booked in (day, on):  # the day calculated too
+            fixed = f.Delta("P-1", component, booked, extra)
+            result = _run(replace(facts, deltas=(*facts.deltas, fixed)), on)
+            assert _starts(result) == ([start] if start else []), (owed, component, extra)
+    # both booked the same day, 1,00 € of capital paid ahead: #38's capital, #38's to #36's interest
+    facts = _opened(BARE, principal=1_955_947)
+    sums = (("principal", 85_490), ("accrued_interest", 14_589))
+    both = tuple(f.Delta("P-1", c, day, x) for c, x in sums)
+    result = _run(replace(facts, deltas=(*facts.deltas, *both)), on)
+    assert _starts(result) == [date(2025, 6, 10)]
+    # taken off since: 0,01 € of #37's interest still unpaid
+    facts = _opened(BARE, accrued_interest=7_146)
+    there = f.Delta("P-1", "accrued_interest", day, 100)
+    off = replace(there, date=date(2025, 8, 30), amount_minor=-100)
+    assert _starts(_run(replace(facts, deltas=(*facts.deltas, there, off)), on)) == [
+        date(2025, 7, 10)
+    ]
+    # on the file's other loan: this one's as our opening shows it
+    [loan] = facts.items
+    two = replace(
+        facts,
+        items=(loan, replace(loan, id="P-2")),
+        deltas=(
+            *_opened(BARE, accrued_interest=7_146, late_interest=1_200).deltas,
+            f.Delta("P-2", "principal", date(2025, 8, 20), 1_956_047),
+            *(f.Delta("P-2", c, day, 200_000) for c in ("principal", "late_interest")),
+        ),
+        schedule=(*facts.schedule, *(replace(x, item_id="P-2") for x in facts.schedule)),
+    )
+    starts = {x.item_id: x.start for x in _run(two, on).limitation}
+    assert starts == {"P-1": date(2025, 7, 10), "P-2": date(2025, 4, 10)}
+
+
+def test_a_correction_is_read_beside_what_was_left_unpaid_the_day_it_is_booked() -> None:
+    """#39 to #45 paid on their day: 2 000,00 € of capital booked on 2025-10-20 are #40's and #39's
+    and 283,22 € of #38's; the payments since pay the oldest. #39 paid 500,00 € short, its interest
+    first: 356,89 € of its capital are paid, and 356,90 € more of capital are of that and #38's."""
+    fixed = f.Delta("P-1", "principal", date(2025, 10, 20), 200_000)
+    facts = replace(BARE, cash=ON_TIME, deltas=(*BARE.deltas, fixed))
+    for through, start in (
+        (date(2025, 10, 19), []),
+        (date(2025, 10, 20), [date(2025, 8, 10)]),
+        # #41's payment of 10 November pays #38 and 642,13 € of #39
+        (date(2025, 11, 10), [date(2025, 9, 10)]),
+        (date(2025, 12, 10), [date(2025, 10, 10)]),
+    ):
+        assert _starts(_run(facts, through)) == start, through
+    part = _transfer(date(2025, 9, 10), 42_535)
+    for amount, first in ((35_689, date(2025, 9, 10)), (35_690, date(2025, 8, 10))):
+        more = f.Delta("P-1", "principal", date(2025, 9, 20), amount)
+        facts = replace(BARE, cash=(part,), deltas=(*BARE.deltas, more))
+        assert _starts(_run(facts, date(2025, 9, 30))) == [first], amount
+    # 1,00 € more of #39's, paid: never of #40, not due that day and unpaid since
+    more = f.Delta("P-1", "principal", date(2025, 9, 20), 100)
+    facts = replace(BARE, cash=ON_TIME[:1], deltas=(*BARE.deltas, more))
+    for through in (date(2025, 9, 30), date(2025, 10, 15)):
+        assert _starts(_run(facts, through)) == [date(2025, 9, 10)]
+    # booked the day #39 falls due: of its capital when it is paid that day, else beside it
+    more = replace(more, date=date(2025, 9, 10))
+    for cash, first in ((ON_TIME[:1], date(2025, 9, 10)), ((), date(2025, 8, 10))):
+        facts = replace(BARE, cash=cash, deltas=(*BARE.deltas, more))
+        assert _starts(_run(facts, date(2025, 9, 30))) == [first]
+    # two corrections: the second beside what the first left, component by component
+    both = (
+        f.Delta("P-1", "accrued_interest", date(2025, 9, 12), 6_846),
+        f.Delta("P-1", "principal", date(2025, 9, 13), 85_689),
+    )
+    facts = replace(BARE, cash=ON_TIME, deltas=(*BARE.deltas, *both))
+    assert _starts(_run(facts, date(2025, 9, 30))) == [date(2025, 9, 10)]
+    sums = ((12, 85_689), (13, 85_390))  # #39's capital, then #38's
+    twice = tuple(f.Delta("P-1", "principal", date(2025, 9, d), x) for d, x in sums)
+    facts = replace(BARE, cash=ON_TIME, deltas=(*BARE.deltas, *twice))
+    assert _starts(_run(facts, date(2025, 9, 30))) == [date(2025, 8, 10)]
+    assert _starts(_run(replace(facts, deltas=facts.deltas[:-1]), date(2025, 9, 30))) == [
+        date(2025, 9, 10)
+    ]
+
+
+def test_corrections_are_read_whatever_their_number_and_their_order() -> None:
+    """new:mutant-survivors-of-the-merged-function. 1,00 € of the contract's interest credited by
+    our opening pays none of the 71,46 € of the seller's interest booked since, #38's and one cent
+    of #37's. A credit of #39's and #40's interest, 133,92 €, is taken off each: the 1 716,78 € of
+    their capital paid since, #41 is the first unpaid. Two corrections of the capital, #39's then
+    #38's, in whichever order the file gives them; two of one day, one cent more than #38's."""
+    credited = _opened(BARE, contractual_interest=-100)
+    result = _run(_booked(credited, date(2025, 8, 25), accrued_interest=7_146), date(2025, 9, 5))
+    assert _starts(result) == [date(2025, 7, 10)]
+    credited = _opened(BARE, contractual_interest=-13_392)
+    paid = replace(credited, cash=(_transfer(date(2025, 11, 15), 171_678),))
+    assert _starts(_run(paid, date(2025, 11, 20))) == [date(2025, 11, 10)]
+    sums = ((12, 85_689), (13, 85_390))
+    twice = tuple(f.Delta("P-1", "principal", date(2025, 9, d), x) for d, x in sums)
+    cent = tuple(f.Delta("P-1", "principal", date(2025, 8, 25), x) for x in (85_390, 1))
+    for more, cash, through, start in (
+        (twice, ON_TIME, date(2025, 9, 30), date(2025, 8, 10)),
+        (cent, (), date(2025, 9, 5), date(2025, 7, 10)),
+    ):
+        for given in (more, more[::-1]):
+            facts = replace(BARE, cash=cash, deltas=(*BARE.deltas, *given))
+            assert _starts(_run(facts, through)) == [start]
+
+
+def test_an_interest_not_booked_since_our_start_is_no_part_of_an_instalment_unpaid() -> None:
+    """The contract's interest the client does not claim is in no balance of the loan: an instalment
+    due since our start leaves its capital unpaid alone. Three of 10,00 € of capital and 100,00 € of
+    interest, none paid: the first, 2025-09-20; each taken whole, 30,00 € were the last one's."""
+    dues = [date(2025, 9, 20), date(2025, 10, 20), date(2025, 11, 20), date(2026, 5, 20)]
+    lines = _table(*((day, 1_000, 10_000) for day in dues[:3]), (dues[3], 1_953_047, 10_000))
+    policies = tuple(replace(x, claimed=frozenset()) for x in BARE.claim_policies)
+    for claims, owed in ((BARE.claim_policies, 33_000), (policies, 3_000)):
+        facts = replace(BARE, schedule=lines, claim_policies=claims)
+        result = _run(facts, date(2025, 12, 31))
+        assert result.totals()["total"] - 1_953_047 == owed
+        assert _starts(result) == [dues[0]]
+        paid = replace(facts, cash=(_transfer(date(2025, 12, 1), owed // 3),))
+        assert _starts(_run(paid, date(2025, 12, 31))) == [dues[1]]
+    # nor in the reading as one sum: 12,00 € of late interest beside their 30,00 € are of the one
+    # due before our start, or the 10,00 € of its day and 2,00 € of the one before
+    for by_start, first in ((date(2025, 8, 10), 10), (date(2025, 8, 20), 9)):
+        older = _table(
+            (date(2025, 8, first), 1_000, 10_000),
+            *([(by_start, 1_000, 10_000)] if by_start.day != first else []),
+            *((x.due_date, x.capital_minor, x.interest_minor) for x in lines),
+        )
+        owing = {"principal": 1_956_047, "late_interest": 1_200}
+        facts = _opened(replace(BARE, schedule=older, claim_policies=policies), **owing)
+        assert _starts(_run(facts, date(2025, 12, 31))) == [date(2025, 8, first)]
+    # an interest our opening credits, 10,00 € beyond that of the instalment due on our start's day,
+    # is taken off the next one's: the 0,50 € of interest the seller declares are still owed
+    dues = [date(2025, 7, 20), date(2025, 8, 20), date(2025, 9, 20)]
+    table = _table((dues[0], 1_000, 10_000), (dues[1], 1_000, 10_000), (dues[2], 1_954_047, 10_000))
+    credits = {"principal": 1_954_047, "contractual_interest": -11_000, "accrued_interest": 50}
+    facts = _opened(replace(BARE, schedule=table), **credits)
+    assert _starts(_run(facts, date(2025, 9, 25))) == [dues[1]]
+    # one a correction takes off beyond what was owed, of the interest booked from then on: #37's
+    # 0,01 € still owed; taken off #39's, 50,00 € pay it and part of #38's, and what is beyond,
+    # 31,54 €, is of #40's
+    facts, credited = (
+        _opened(BARE, contractual_interest=-x, accrued_interest=7_146) for x in (0, 100)
+    )
+    for file, booked, amount, through, start in (
+        (facts, date(2025, 9, 1), -5_000, date(2025, 9, 15), date(2025, 7, 10)),
+        (credited, date(2025, 9, 1), -100, date(2025, 9, 15), date(2025, 7, 10)),
+        (facts, date(2025, 9, 20), -5_000, date(2025, 9, 30), date(2025, 8, 10)),
+        (facts, date(2025, 9, 20), -10_000, date(2025, 10, 15), date(2025, 8, 10)),
+        # nothing owed by our opening: #39's capital paid but one cent, then whole
+        (
+            replace(BARE, cash=(_transfer(date(2025, 10, 14), 85_688),)),
+            *(date(2025, 9, 20), -10_000, date(2025, 10, 15), date(2025, 9, 10)),
+        ),
+        (
+            replace(BARE, cash=(_transfer(date(2025, 10, 14), 85_689),)),
+            *(date(2025, 9, 20), -10_000, date(2025, 10, 15), date(2025, 10, 10)),
+        ),
+    ):
+        less = f.Delta("P-1", "contractual_interest", booked, amount)
+        result = _run(replace(file, deltas=(*file.deltas, less)), through)
+        assert _starts(result) == [start], (booked, amount)
+    # given back since: #38's interest is owed, and #39 whole
+    even = _opened(BARE, contractual_interest=-100, accrued_interest=7_145)
+    for amount, start in ((100, date(2025, 8, 10)), (101, date(2025, 7, 10))):
+        more = f.Delta("P-1", "contractual_interest", date(2025, 9, 1), amount)
+        result = _run(replace(even, deltas=(*even.deltas, more)), date(2025, 9, 15))
+        assert _starts(result) == [start], amount
+    # one of its capital pays #37's 0,01 €, and credits no interest
+    less = f.Delta("P-1", "principal", date(2025, 9, 1), -1)
+    result = _run(replace(credited, deltas=(*credited.deltas, less)), date(2025, 9, 15))
+    assert _starts(result) == [date(2025, 8, 10)]
+    # each loan's own interest: the file's other loan bears a hundred times P-1's
+    dues = [x.due_date for x in lines]
+    cheap = _table(*((day, 1_000, 1_000) for day in dues[:3]), (dues[3], 1_953_047, 1_000))
+    [loan] = BARE.items
+    two = replace(
+        BARE,
+        items=(loan, replace(loan, id="P-2")),
+        deltas=(*BARE.deltas, *(replace(d, item_id="P-2") for d in BARE.deltas)),
+        schedule=(*cheap, *(replace(x, item_id="P-2", interest_minor=100_000) for x in lines)),
+    )
+    assert _starts(_run(two, date(2025, 12, 31))) == [dues[0], dues[0]]
 
 
 def test_a_table_ended_before_our_start_is_read_to_its_last_instalments() -> None:
@@ -669,45 +970,54 @@ def test_a_table_ended_before_our_start_is_read_to_its_last_instalments() -> Non
     ):
         result = _run(_opened(ended, principal=0, contractual_interest=interest))
         assert [(x.start, x.date) for x in result.limitation] == [(start, end)]
+    # nothing left to fall due unread once our servicing ended: the acceleration after it starts it
+    accelerated = replace(
+        _opened(ended, principal=0, late_interest=0),
+        events=(f.Event("DT", "acceleration", date(2025, 9, 30)),),
+        servicing_end=date(2025, 9, 5),
+    )
+    assert _starts(_run(accelerated)) == [date(2025, 9, 30)]
 
 
-def test_an_interest_no_instalment_carries_dates_no_prescription() -> None:
-    """Late interest owed at our opening, every instalment since paid on its day: 2025-09-10 on
-    8a3d0ae, an instalment that was paid. The opening does not say which one it comes from, maybe
-    an older one than any it shows unpaid: no date (OQ-121, founder question 37), nor the
-    acceleration's, until it is paid — unless it can be no older than the contract's first."""
+def test_an_interest_no_instalment_carries_is_the_contract_s_first_s_or_dates_nothing() -> None:
+    """More interest owed at our opening than the instalments due by our start carry: on the
+    contract's own table, none is older than its first (OQ-121, founder question 37); on one a
+    rescheduling put in place before our start, it may be the table before's: no date, nor the
+    acceleration's, until what the instalments do not carry is paid. A late interest, on either:
+    of the last instalments, as one sum (M3b-3 alone gave no date)."""
     beyond = sum(x.interest_minor for x in pro().schedule[:38]) + 1
-    owing: dict[str, int]
-    for owing in (
-        {"late_interest": 1_200},
-        {"legal_interest": 1},
-        {"legal_interest": 1, "accrued_interest": 1},
-        {"late_interest": 1_200, "accrued_interest": 7_145},
-        {"late_interest": 1_200, "principal": 2_041_437},
-        {"accrued_interest": beyond},
-    ):
-        for facts in (_opened(BARE, **owing), _opened(pro(), **owing)):
-            assert _starts(_run(facts)) == [], owing
-            assert _starts(_run(replace(facts, cash=ON_TIME))) == [], owing
+    first, last = pro().schedule[0].due_date, pro().schedule[37].due_date
+    for facts in (BARE, pro()):
+        assert _starts(_run(_opened(facts, accrued_interest=beyond))) == [first]
+        assert _starts(_run(_opened(facts, late_interest=1_200))) == [last]
     # paid with #39, on its day: #40 is the first unpaid
     paid = _transfer(date(2025, 9, 10), 92_535 + 1_200)
-    assert _starts(_run(replace(_opened(BARE, late_interest=1_200), cash=(paid,)))) == [
-        date(2025, 10, 10)
-    ]
-    # the contract's first instalment short of capital, or the only one due by our start
+    facts = replace(_opened(BARE, late_interest=1_200), cash=(paid,))
+    assert _starts(_run(facts)) == [date(2025, 10, 10)]
     young = _table((date(2025, 7, 20), 85_689, 7_000), (date(2025, 8, 20), 1_870_358, 6_846))
-    first = replace(pro(events=()), schedule=young)
-    for principal, starts in ((1_956_047, [date(2025, 7, 20)]), (1_870_358, [])):
-        assert _starts(_run(_opened(first, principal=principal, late_interest=1_200))) == starts
-    alone = _table((date(2025, 8, 10), 85_689, 7_000), (date(2025, 9, 10), 1_870_358, 6_846))
-    only = _opened(replace(first, schedule=alone), principal=1_870_358, late_interest=1_200)
-    assert _starts(_run(only)) == [date(2025, 8, 10)]
-    accelerated = replace(only, events=(f.Event("DT", "acceleration", date(2025, 8, 12)),))
-    assert _starts(_run(accelerated)) == [date(2025, 8, 10)]
-    # a table a rescheduling put in place before our start: maybe the one before's, whichever
-    put = _resched(date(2025, 7, 1))
-    for facts in (only, _opened(first, late_interest=1_200)):
-        assert _starts(_run(replace(facts, events=(put,)))) == []
+    owing = replace(BARE, schedule=young)
+    whole = 1_956_047 + 7_000  # #2, due on our start's own day, has its 68,46 € booked by the run
+    late: dict[str, int]
+    for late, own, put in (
+        ({"principal": 1_956_047}, date(2025, 7, 20), date(2025, 7, 20)),
+        ({"principal": 1_870_358}, date(2025, 8, 20), date(2025, 8, 20)),
+        ({"principal": 0, "accrued_interest": 7_000}, date(2025, 7, 20), date(2025, 7, 20)),
+        ({"principal": 0, "accrued_interest": 7_001}, date(2025, 7, 20), None),
+        ({"principal": 0, "late_interest": whole}, date(2025, 7, 20), date(2025, 7, 20)),
+        ({"principal": 0, "late_interest": whole + 1}, date(2025, 7, 20), None),
+        ({"principal": 1_956_048}, date(2025, 7, 20), None),
+    ):
+        facts = _opened(owing, **late)
+        assert _starts(_run(facts, date(2025, 8, 25))) == [own], late
+        accelerated = f.Event("DT", "acceleration", date(2025, 8, 25))
+        since = replace(facts, events=(_resched(date(2025, 7, 1)), accelerated))
+        assert _starts(_run(since, date(2025, 8, 30))) == ([put] if put else []), late
+    # what they do not carry paid since: of the table's own instalments from then on
+    facts = replace(_opened(owing, principal=1_956_048), events=(_resched(date(2025, 7, 1)),))
+    for amount, day in ((1, 7), (85_689, 7), (85_690, 8)):
+        cash = (_transfer(date(2025, 8, 22), amount),)
+        read = _starts(_run(replace(facts, cash=cash), date(2025, 8, 25)))
+        assert read == [date(2025, day, 20)], amount
 
 
 def test_a_capital_owed_beyond_a_rescheduling_s_table_may_be_the_one_before_s() -> None:
@@ -732,11 +1042,12 @@ def test_an_interest_owed_before_any_instalment_is_due_is_none_s() -> None:
     facts = _opened(replace(pro(events=()), schedule=later), accrued_interest=5_000)
     assert _starts(_run(facts)) == [date(2025, 9, 20)]
     assert _starts(_run(facts, date(2025, 9, 15))) == []
-    # the first instalment paid whole on its day too: the interest is still owed
+    # the first instalment's 926,89 € paid on its day pay that interest first, the older: 50,00 € of
+    # the instalment are left (M3b-3 alone, which kept the interest owed, gave no date)
     paid = _transfer(date(2025, 9, 20), 85_689 + 7_000)
-    for cash in ((), (paid,)):
+    for cash, starts in (((), []), ((paid,), [date(2025, 9, 20)])):
         put = replace(facts, events=(_resched(date(2025, 7, 1)),), cash=cash)
-        assert _starts(_run(put, date(2025, 10, 5))) == []
+        assert _starts(_run(put, date(2025, 10, 5))) == starts
 
 
 def test_our_opening_is_read_at_the_day_the_reading_ends_before_our_start() -> None:
@@ -758,6 +1069,9 @@ def test_our_opening_is_read_at_the_day_the_reading_ends_before_our_start() -> N
         # #37 paid, 1,00 € of capital ahead of its schedule and 1,00 € of interest behind
         even = _opened(ended, principal=2_041_437 - 100, accrued_interest=100)
         assert _starts(_run(even)) == paid, end.kind
+    # judged that day, #38 not due: what falls due from then on is not read
+    judged = _opened(pro(events=(f.Event("J", "judgment", date(2025, 8, 5)),)), principal=2_041_437)
+    assert _starts(_run(judged)) == []
     # accelerated the day after #38 fell due, unpaid; #37 too, the interest owed being of the two
     ended = pro(events=(f.Event("DT", "acceleration", date(2025, 8, 11)),))
     assert _starts(_run(_opened(ended, principal=2_041_437))) == [date(2025, 8, 10)]
@@ -770,10 +1084,13 @@ def test_our_opening_is_read_at_the_day_the_reading_ends_before_our_start() -> N
 
 
 def test_a_capital_paid_ahead_makes_up_for_an_interest_owed() -> None:
-    """All in, the debtor owes nothing due: no instalment is unpaid, until one cent more is. A
-    credit on one interest makes up for no other."""
+    """All in, the debtor owes nothing due: no instalment is unpaid, until one cent more is; the
+    interest owed is then its instalments' own (71,45 € of #38, 74,43 € of #37), whatever of it the
+    capital ahead covers. A credit on one interest makes up for no other."""
     ahead = {"principal": 1_956_047 - 100}
-    for interest, starts in ((100, []), (101, [date(2025, 8, 10)])):
+    rows = ((100, 8, 0), (101, 8, 1), (7_145, 8, 1), (7_146, 7, 1), (14_588, 7, 1), (14_589, 6, 1))
+    for interest, month, unpaid in rows:
+        starts = [date(2025, month, 10)] * unpaid
         facts = _opened(BARE, **ahead, accrued_interest=interest)
         assert _starts(_run(facts, date(2025, 9, 1))) == starts
     facts = _opened(BARE, contractual_interest=-100, accrued_interest=100)
@@ -797,6 +1114,11 @@ def test_an_instalment_is_paid_from_the_day_its_payment_was_credited_and_not_ret
         cash = replace(taken, date=max(facts.servicing_start, date(2025, 8, 20)))
         cash = cash if facts.deltas[0].amount_minor == 2_041_437 else taken
         assert _starts(_run(replace(facts, cash=(cash,)), through)) == [start], through
+    # an interest our opening owes, paid then taken back
+    facts = _opened(BARE, accrued_interest=7_145)
+    for returned, start in ((None, date(2025, 9, 10)), (date(2025, 9, 20), date(2025, 8, 10))):
+        interest = _transfer(date(2025, 9, 1), 7_145, returned_on=returned)
+        assert _starts(_run(replace(facts, cash=(interest,)))) == [start]
     # paid again the very day the bank took it back: #39 is paid, #40 the first unpaid
     back = replace(taken, returned_on=date(2025, 9, 20))
     again = _transfer(date(2025, 9, 20))
@@ -839,16 +1161,24 @@ def _booked(facts: f.Facts, day: date, **sums: int) -> f.Facts:
         ({"accrued_interest": 6_547}, date(2025, 10, 20), date(2025, 9, 10), date(2025, 8, 10)),
         ({"accrued_interest": 7_145}, date(2025, 10, 20), date(2025, 9, 10), date(2025, 8, 10)),
         # 2 000,00 € of capital: 859,89 € are #40's, 856,89 € #39's, the rest #38's; unpaid too, #39
-        # and #40 leave them to #38 (853,90 €), #37 (850,92 €) and #36
+        # and #40 leave them to #38 (853,90 €), #37 (850,92 €) and #36. Booked on 2025-09-01, what
+        # is paid since pays the oldest: of 2 000,00 €, 149,30 € are left of #38
         ({"principal": 200_000}, date(2025, 10, 20), date(2025, 8, 10), date(2025, 6, 10)),
-        ({"principal": 200_000}, date(2025, 9, 1), date(2025, 6, 10), date(2025, 6, 10)),
+        ({"principal": 200_000}, date(2025, 9, 1), date(2025, 8, 10), date(2025, 6, 10)),
         ({"principal": 1}, date(2025, 10, 20), date(2025, 10, 10), date(2025, 8, 10)),
         ({"principal": -1}, date(2025, 10, 20), None, date(2025, 9, 10)),
-        ({"late_interest": 1_200}, date(2025, 10, 20), None, None),
-        ({"late_interest": 1_200}, date(2025, 9, 1), None, None),
-        ({"legal_interest": 1, "principal": 1}, date(2025, 10, 20), None, None),
+        # a late or legal interest is of the last instalments, as one sum
+        ({"late_interest": 1_200}, date(2025, 10, 20), date(2025, 10, 10), date(2025, 8, 10)),
+        ({"late_interest": 1_200}, date(2025, 9, 1), date(2025, 10, 10), date(2025, 8, 10)),
+        (
+            {"legal_interest": 1, "principal": 1},
+            *(date(2025, 10, 20), date(2025, 10, 10), date(2025, 8, 10)),
+        ),
         # a credit on one interest makes up for none of the other
-        ({"late_interest": 1_200, "legal_interest": -1_200}, date(2025, 10, 20), None, None),
+        (
+            {"late_interest": 1_200, "legal_interest": -1_200},
+            *(date(2025, 10, 20), date(2025, 10, 10), date(2025, 8, 10)),
+        ),
     ],
 )
 def test_a_sum_booked_since_our_start_is_read_as_our_opening_would_show_it(
@@ -857,7 +1187,8 @@ def test_a_sum_booked_since_our_start_is_read_as_our_opening_would_show_it(
     """Fix round 6, new:first-unpaid-instalment-still-dated-too-late-in-three-cases: a correction
     of the capital or of the interest owed, #39 and #40 paid on their day or unpaid by then, was
     given to the last instalment due whatever it is worth, or read of none when one was unpaid
-    already (2025-10-10 and 2025-09-10 on bd60f5b)."""
+    already (2025-10-10 and 2025-09-10 on bd60f5b). M3b-3 alone gave no date for a late or legal
+    interest, and kept an instalment paid since (OQ-121)."""
     for cash, start in ((ON_TIME, paid), ((), unpaid)):
         facts = _booked(replace(BARE, cash=cash), day, **sums)
         assert _starts(_run(facts, date(2025, 11, 5))) == ([start] if start else [])
@@ -871,14 +1202,22 @@ def test_a_sum_booked_since_our_start_is_read_as_our_opening_would_show_it(
 
 
 def test_a_sum_booked_since_our_start_never_dates_the_first_unpaid_instalment_later() -> None:
-    """What was unpaid before the correction stays so: #38's interest, whatever the payments since
-    left of it; an interest our opening owes that no instalment carries, no date."""
-    for owed, starts in (
-        ({"accrued_interest": 7_145}, [date(2025, 8, 10)]),
-        ({"legal_interest": 7_145}, []),
-    ):
-        facts = replace(_opened(BARE, **owed), cash=ON_TIME)
-        assert _starts(_run(_booked(facts, date(2025, 10, 20), principal=1))) == starts, owed
+    """What was unpaid before the correction stays so: #38's interest, or a legal interest, owed by
+    our opening. Paid nothing, #38 is the first unpaid; each instalment since paid on its day, the
+    last one due is short of it (what is paid since pays the oldest: M3b-3 alone kept #38), and a
+    correction reaches those before from the 65,46 € of interest #40 carries."""
+    on, last = date(2025, 10, 20), date(2026, 3, 10)
+    for owed in ({"accrued_interest": 7_145}, {"legal_interest": 7_145}):
+        facts = _opened(BARE, **owed)
+        assert _starts(_run(_booked(facts, on, principal=1))) == [date(2025, 8, 10)], owed
+        facts = replace(facts, cash=ON_TIME)
+        for sums, then in (
+            ({}, date(2025, 10, 10)),
+            ({"principal": 1}, date(2025, 10, 10)),
+            ({"accrued_interest": 6_547}, date(2025, 9, 10)),
+        ):
+            assert _starts(_run(_booked(facts, on, **sums), on)) == [then], (owed, sums)
+        assert _starts(_run(_booked(facts, on, principal=1))) == [last], owed
 
 
 def test_a_sum_booked_once_nothing_is_read_any_more_is_read_on_the_last_day_read() -> None:
@@ -903,7 +1242,7 @@ def test_a_sum_booked_once_nothing_is_read_any_more_is_read_on_the_last_day_read
             ({"principal": 200_000}, [date(2025, 7, 10)]),
             ({"accrued_interest": 6_846}, [date(2025, 9, 10)]),
             ({"accrued_interest": 6_847}, [date(2025, 8, 10)]),
-            ({"late_interest": 1_200}, []),
+            ({"late_interest": 1_200}, [date(2025, 9, 10)]),  # as one sum, of #39
             ({"procedure_cost": 5_000}, unread),
         ):
             booked = _booked(facts, date(2025, 10, 1), **sums)
@@ -940,13 +1279,23 @@ def test_a_sum_booked_once_nothing_is_read_any_more_is_read_on_the_last_day_read
 
 def test_nothing_booked_since_our_start_is_older_than_the_contract_s_first_instalment() -> None:
     """The contract's first instalment, unpaid by our opening, then paid, the second one unpaid: the
-    start stays, whatever interest is booked. Of a table a rescheduling put in place, the interest
-    may be the one before's: no date. The second alone unpaid, a cent of capital is of the first."""
+    second (M3b-3 alone kept the first), whatever interest it carries is booked; one cent more goes
+    back to the first, or, of a table a rescheduling put in place, may be the one before's: no date.
+    The second alone unpaid, a cent of capital is of the first."""
     young = _table((date(2025, 7, 20), 85_689, 7_000), (date(2025, 8, 20), 1_870_358, 6_846))
-    facts = _opened(replace(BARE, schedule=young, cash=(_transfer(date(2025, 9, 1)),)))
-    facts = _booked(facts, date(2025, 10, 20), legal_interest=1)
-    assert _starts(_run(facts)) == [date(2025, 7, 20)]
-    assert _starts(_run(replace(facts, events=(_resched(date(2025, 7, 1)),)))) == []
+    both = _opened(replace(BARE, schedule=young, cash=(_transfer(date(2025, 9, 1)),)))
+    resched = _resched(date(2025, 7, 1))
+    # 18 703,58 € left of #2, its interest paid: 68,46 € of legal interest, or #1's 926,89 € too
+    for legal, starts, put in (
+        (1, [date(2025, 8, 20)], [date(2025, 8, 20)]),
+        (6_846, [date(2025, 8, 20)], [date(2025, 8, 20)]),
+        (6_847, [date(2025, 7, 20)], [date(2025, 7, 20)]),
+        (6_846 + 92_689, [date(2025, 7, 20)], [date(2025, 7, 20)]),
+        (6_846 + 92_689 + 1, [date(2025, 7, 20)], []),
+    ):
+        facts = _booked(both, date(2025, 10, 20), legal_interest=legal)
+        assert _starts(_run(facts)) == starts, legal
+        assert _starts(_run(replace(facts, events=(resched,)))) == put, legal
     second = replace(_opened(replace(BARE, schedule=young), principal=1_870_358), cash=())
     assert _starts(_run(second)) == [date(2025, 8, 20)]
     second = _booked(second, date(2025, 10, 20), principal=1)
@@ -973,12 +1322,18 @@ def test_a_legal_interest_the_file_computes_is_an_instalment_s_read_unpaid() -> 
 
 def test_the_first_unpaid_instalment_is_read_each_day_a_payment_or_a_credit_moves_it() -> None:
     """Fix round 6, new:mutant-survivors-of-the-first-unpaid-instalment."""
-    # #38's interest alone, paid on 2025-09-01, taken back by the bank on 2025-09-20: never paid,
-    # #39 and the next ones paid on their day or not
+    # #38's interest alone, paid on 2025-09-01, taken back by the bank on 2025-09-20: never paid;
+    # #39 and the next ones paid on their day, the last one due is short of it (what is paid since
+    # pays the oldest)
     taken = _transfer(date(2025, 9, 1), 7_145, returned_on=date(2025, 9, 20))
-    for cash in ((taken,), (taken, *ON_TIME)):
+    for cash, through, start in (
+        ((taken,), THROUGH, [date(2025, 8, 10)]),
+        ((taken, *ON_TIME), date(2025, 9, 19), []),  # not returned yet
+        ((taken, *ON_TIME), date(2025, 9, 20), [date(2025, 9, 10)]),
+        ((taken, *ON_TIME), THROUGH, [date(2026, 3, 10)]),
+    ):
         facts = replace(_opened(BARE, accrued_interest=7_145), cash=cash)
-        assert _starts(_run(facts)) == [date(2025, 8, 10)]
+        assert _starts(_run(facts, through)) == start, through
     # #39 paid on its day, taken back on 2025-09-20 and allocated again that day: #40 is unpaid
     back = _transfer(date(2025, 9, 10), returned_on=date(2025, 9, 20))
     again = f.CashEvent("AGAIN", date(2025, 9, 20), 92_535, booking=date(2025, 9, 10), again=True)
@@ -997,7 +1352,7 @@ def test_the_first_unpaid_instalment_is_read_each_day_a_payment_or_a_credit_move
 def test_a_loan_s_first_unpaid_instalment_reads_its_own_payments_alone() -> None:
     """Two loans, each paid its #39 on its day, the bank taking back P-2's payment: P-2's start, not
     P-1's, whose #40 is the first unpaid. A late interest P-2 owes, at our opening or booked since,
-    dates nothing of P-2, and P-1's #39, unpaid, as it is."""
+    is of its #38, #39 and the next unpaid; P-1's #39, unpaid, as it is."""
     facts = pro(events=())
     [loan] = facts.items
     two = replace(
@@ -1015,7 +1370,20 @@ def test_a_loan_s_first_unpaid_instalment_reads_its_own_payments_alone() -> None
     for day in (date(2025, 8, 20), date(2025, 10, 20)):
         late = f.Delta("P-2", "late_interest", day, 1_200)
         result = _run(replace(two, deltas=(*two.deltas, late), cash=()))
-        assert {x.item_id: x.start for x in result.limitation} == {"P-1": date(2025, 9, 10)}
+        starts = {x.item_id: x.start for x in result.limitation}
+        assert starts == {"P-1": date(2025, 9, 10), "P-2": date(2025, 8, 10)}, day
+    # accelerated, a sum booked on P-2 since, or one on each: 0,01 € of P-1's #38, 853,91 € of P-2's
+    # #38 and #37
+    accelerated = (f.Event("DT", "acceleration", date(2025, 9, 30)),)
+    for sums, p1, p2 in (((0, 1), 9, 8), ((1, 85_391), 8, 7)):
+        since = tuple(
+            f.Delta(loan.id, "principal", date(2025, 10, 20), x)
+            for loan, x in zip(two.items, sums, strict=True)
+            if x
+        )
+        result = _run(replace(two, events=accelerated, deltas=(*two.deltas, *since), cash=()))
+        starts = {x.item_id: x.start for x in result.limitation}
+        assert starts == {"P-1": date(2025, p1, 10), "P-2": date(2025, p2, 10)}
 
 
 def test_a_rule_that_starts_again_after_an_event_reads_what_falls_due_after_it() -> None:
@@ -1033,13 +1401,16 @@ def test_a_rule_that_starts_again_after_an_event_reads_what_falls_due_after_it()
     accelerated = f.Event("DT", "acceleration", date(2025, 9, 30))
     ended = replace(pro(events=(accelerated,)), servicing_end=date(2025, 9, 5))
     on_start = _table((date(2025, 8, 20), 85_689, 6_846), (date(2025, 9, 20), 1_870_358, 6_000))
-    # a table put in place on 2025-07-01, its first instalment unpaid until 2025-09-01; an interest
-    # booked since, that no instalment carries, is none before the event's
+    # a table put in place on 2025-07-01, its first instalment paid on 2025-09-01, the second not;
+    # an interest booked since that no instalment carries is none before the event's
     young = _table((date(2025, 7, 20), 85_689, 7_000), (date(2025, 8, 20), 1_870_358, 6_846))
     put = pro(events=(_resched(date(2025, 7, 1)),), cash=(_transfer(date(2025, 9, 1)),))
     put = _booked(replace(put, schedule=young), date(2025, 10, 20), legal_interest=1)
     early = _opened(BARE, accrued_interest=5_000)
     later = _table((date(2025, 9, 20), 85_689, 7_000), (date(2025, 10, 20), 1_870_358, 6_846))
+    young_first = date(2025, 7, 20)
+    # our opening owing one cent more than the table put in place carries
+    beyond = _opened(replace(put, cash=(), schedule=young), principal=1_956_048)
     for facts, on, starts in (
         (_imported(()), date(2025, 10, 19), []),
         (_imported(()), date(2025, 10, 20), [date(2025, 11, 20)]),
@@ -1053,11 +1424,13 @@ def test_a_rule_that_starts_again_after_an_event_reads_what_falls_due_after_it()
         # our servicing ended before #39 fell due
         (replace(both, servicing_end=date(2025, 9, 5)), date(2025, 7, 1), [date(2025, 7, 10)]),
         (replace(both, servicing_end=date(2025, 9, 5)), date(2025, 8, 12), []),
-        (put, date(2025, 7, 1), [date(2025, 7, 20)]),
+        (put, date(2025, 7, 1), [date(2025, 8, 20)]),
+        (_booked(put, date(2025, 10, 21), legal_interest=99_535), date(2025, 7, 1), [young_first]),
+        (beyond, date(2025, 7, 10), [date(2025, 7, 20)]),
         # an interest owed before the first instalment falls due
         (replace(early, schedule=later), date(2025, 8, 1), [date(2025, 9, 20)]),
         (owing, date(2025, 7, 1), [date(2025, 8, 10)]),
-        (_opened(BARE, late_interest=1_200), date(2025, 7, 1), []),
+        (_opened(BARE, late_interest=1_200), date(2025, 7, 1), [date(2025, 8, 10)]),
         (ended, date(2025, 9, 10), []),
         (ended, date(2025, 9, 11), [date(2025, 9, 30)]),
         (replace(pro(events=()), schedule=on_start), date(2025, 8, 1), [date(2025, 8, 20)]),
