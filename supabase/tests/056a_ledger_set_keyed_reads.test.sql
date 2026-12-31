@@ -7,7 +7,7 @@
 -- * everything else as it was, message by message: the owner and the servicing start of a file with several ownership
 --   periods, each clause of the three statement guards (LG002, LG003), the cover check of an engine entry's reversal.
 begin;
-select plan(45);
+select plan(51);
 
 -- Catalogue -----------------------------------------------------------------------------------------------------
 select is((select jsonb_object_agg(p.proname, jsonb_build_array(p.prosecdef, coalesce((select jsonb_agg(c order by c)
@@ -15,15 +15,20 @@ select is((select jsonb_object_agg(p.proname, jsonb_build_array(p.prosecdef, coa
            from pg_proc p where p.pronamespace = 'private'::regnamespace
              and p.proname in ('ledger_entry_verify', 'ledger_post_set', 'ledger_account_guard', 'ledger_posting_guard',
                                'ledger_entry_guard', 'remitted_cover_check', 'check_allocation_lines')),
-  '{"check_allocation_lines": [false, ["search_path=\"\""]],
+  '{"check_allocation_lines": [false, ["enable_seqscan=off", "search_path=\"\""]],
     "ledger_entry_verify": [false, ["enable_seqscan=off", "search_path=\"\""]],
-    "ledger_post_set": [true, ["search_path=\"\""]],
+    "ledger_post_set": [true, ["enable_seqscan=off", "search_path=\"\""]],
     "ledger_account_guard": [false, ["enable_seqscan=off", "search_path=\"\""]],
     "ledger_posting_guard": [false, ["enable_seqscan=off", "search_path=\"\""]],
     "ledger_entry_guard": [false, ["enable_seqscan=off", "search_path=\"\""]],
     "remitted_cover_check": [true, ["enable_seqscan=off", "search_path=\"\""]]}'::jsonb,
-  'the three statement guards read by key whatever plan a small post left (enable_seqscan off); never enable_nestloop off: '
-  'a one-entry post would read the whole ledger');
+  'the set''s functions read by key whatever the statistics and whatever plan a small post left (enable_seqscan off); '
+  'never enable_nestloop off: a one-entry post would read the whole ledger');
+select is((select array_agg(p.oid::regprocedure::text order by 1) from pg_proc p
+           where p.prosrc ~ 'insert into public\.ledger_(entry|posting|account)\M'
+             and not coalesce('enable_seqscan=off' = any (p.proconfig), false)), null,
+  'and so does every function that writes to the ledger: PostgreSQL plans its own foreign-key checks under the settings of '
+  'the function that inserts, and keeps their plan for the session');
 select is((select array_agg(r || ' ' || p.proname order by r, p.proname)
            from pg_proc p cross join unnest(array['anon', 'authenticated', 'service_role']) r
            where p.pronamespace = 'private'::regnamespace and p.proname in ('ledger_post_set', 'check_allocation_lines')
@@ -152,11 +157,33 @@ select matches(pg_temp.err($$select pg_temp.adj(1, '2026-10-01', -30001, 'k1-low
 select lives_ok($$select pg_temp.adj(1, '2026-10-06', -30000, 'k1-zero-001')$$,
   'a correction down to exactly zero passes: the payment and nothing more');
 select is(pg_temp.bal(1, 'principal'), 0::bigint, 'and leaves zero');
+-- « from the payment on » is every day from it, not today alone: file 8 owes 100,00, its debtor pays 60,00 on 05/10, and
+-- 30,00 are added on 10/10. A correction of -60,00 dated 06/10 would leave it at -20,00 until then, and at 10,00 today
+select pg_temp.adj(8, '2026-09-30', 10000, 'k8-open-01');
+select pg_temp.adj(8, '2026-10-05', -6000, 'k8-direct-1', 'direct_payment');
+select pg_temp.adj(8, '2026-10-10', 3000, 'k8-more-01');
+select matches(pg_temp.err($$select pg_temp.adj(8, '2026-10-06', -6000, 'k8-low-0001')$$), '^LG007 ',
+  'a correction that takes the receivable below zero for some days after the payment is refused, though it is owed money '
+  'again today');
+-- the same correction booked before this rule (the check off meanwhile). What raises the receivable is never refused, even
+-- when it stays below zero; what lowers it more is
+alter table public.ledger_entry disable trigger ledger_entry_balanced;
+select pg_temp.adj(8, '2026-10-06', -6000, 'k8-before-1');
+alter table public.ledger_entry enable always trigger ledger_entry_balanced;
+select lives_ok($$select pg_temp.adj(8, '2026-10-06', 400, 'k8-raised-1')$$,
+  'a receivable the old rule let below zero can be brought back up, by a part of the gap');
+select matches(pg_temp.err($$select pg_temp.adj(8, '2026-10-06', -1, 'k8-lower-01')$$), '^LG007 ', 'and goes no lower');
 -- file 2: the same without a payment — a correction is no payment, whatever its size (as before)
 select pg_temp.adj(2, '2026-09-30', 50000, 'k2-open-01');
 select pg_temp.adj(2, '2026-10-05', -20000, 'k2-plain-01');
 select lives_ok($$select pg_temp.adj(2, '2026-10-06', -30001, 'k2-low-0001', 'manual_correction')$$,
   'a correction of another source credits nothing that must be kept: a receivable nobody paid may go below zero');
+-- ... and what it was before the payment does not count: at -0,01 from 06/10, 1,00 added on 10/10
+select pg_temp.adj(2, '2026-10-10', 100, 'k2-more-01');
+select matches(pg_temp.err($$select pg_temp.adj(2, '2026-10-09', -99, 'k2-direct-1', 'direct_payment')$$), '^LG007 ',
+  'a payment dated while it is below zero is refused');
+select lives_ok($$select pg_temp.adj(2, '2026-10-10', -99, 'k2-direct-2', 'direct_payment')$$,
+  'the same dated once it is owed again is booked: the days before it are not looked at');
 -- file 3: a payment above what is owed is refused as such
 select pg_temp.adj(3, '2026-09-30', 50000, 'k3-open-01');
 select matches(pg_temp.err($$select pg_temp.adj(3, '2026-10-05', -50001, 'k3-direct-1', 'direct_payment')$$), '^LG007 ',

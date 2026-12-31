@@ -3,24 +3,28 @@
 -- Forward-only.
 --
 -- A monthly close posts an entry per file, a rate correction twelve: `private.ledger_post_set` is called with thousands
--- of rows, and each entry is then verified on its own. Two traps, both met on executed plans
+-- of rows, and each entry is then verified on its own. Three traps, all met on executed plans
 -- (worker/tests/test_ledger_post_set_reads_integration.py):
 --   * a table whose pages are kept while no row is counted (relpages > 0, reltuples = 0: a vacuum that found no live row
 --     and could not give the pages back). The planner expects one row whatever the table holds, prices every index alike,
 --     and may read one whole, or compare every row of the set with every row of the table;
---   * a trigger's statement keeps its plan for the session. The one a one-entry post made on a nearly empty table serves
---     the next set of thousands.
+--   * the same table counted at two or three rows: an index is priced at its pages over its rows, so one probe seems to
+--     cost half the index, more than reading the whole table — once per entry;
+--   * a plan kept for the session: a trigger's statement, and PostgreSQL's own check of a foreign key from its sixth run
+--     on. The one made by small posts on a nearly empty table serves the next set of thousands.
 -- The rule (docs/ARCHITECTURE.md §4): each looked-up row by its key ALONE, in a lateral kept by `offset 0`; every other
--- condition, grouping or order outside it; `enable_seqscan = off` where a plan may be kept.
+-- condition, grouping or order outside it; and `enable_seqscan = off` in every function of the set and in every function
+-- that writes to the ledger (a foreign key's check is planned under the settings of the function that inserts).
 --
 -- Signatures, owners, grants, search_path, request hashes, messages and SQLSTATEs are the same. One refusal is new:
 -- LG007 for an entry that would take below zero a receivable a direct payment credited (I6).
 
 -- private.ledger_entry_verify, redefined from 20261207090000_calc_facts.sql (line 1387; same signature and settings —
 -- set search_path '', set enable_seqscan off —; a trigger's function, no grant). M3c-1: I6 reads the entry's lines by
--- its key before it groups them, and each receivable's history twice (its balances, and the first credit or debit
--- that binds the side the entry moves), not five to seven times as the plan went; and a direct payment is a payment
--- for I6 (its credit holds the receivable at or above zero from its date on). Nothing else changes.
+-- its key before it groups them, and each receivable's history once (its balances), not five to seven times as the plan
+-- went; the payment that forbids a balance below zero, and the netting that forbids one above, are looked for only when
+-- there is such a balance; and a direct payment is a payment for I6 (its credit holds the receivable at or above zero
+-- from its date on). Nothing else changes.
 create or replace function private.ledger_entry_verify()
 returns trigger
 language plpgsql
@@ -275,19 +279,18 @@ begin
   if new.entry_type in ('allocation', 'netting', 'adjustment', 'reversal', 'capitalisation') then
     select min(x.ledger_account_id::text) into v_bad
     from (
-      select a.ledger_account_id, a.has_cr, a.has_dr,
-             -- (M3c-1) each date only for the side the entry moves (the test below asks for no other): the reversal of an
-             -- accrual looked up the entry of every accrual the receivable ever had, for a netting it cannot raise
-             case when a.has_cr then
+      -- (M3c-1) the date only for the side the entry moves, and only when the receivable is on the wrong side of zero some
+      -- day (b): else there is nothing to refuse, and the entry of every accrual and reversal it ever had was looked up
+      select a.ledger_account_id,
+             case when a.has_cr and b.low < 0 then
              (select min(q.effective_date) from public.ledger_posting q
               where q.ledger_account_id = a.ledger_account_id and q.amount_minor < 0
                 -- (M3c-1) and a direct payment, booked as a correction (source_type direct_payment): money the client
-                -- received is money paid, so nothing posted later takes it back below zero either (the nightly's
-                -- receivable_negative already counts it)
+                -- received is money paid, so nothing posted later takes it back below zero either
                 and (select e.entry_type in ('allocation', 'netting', 'capitalisation')
                             or (e.entry_type = 'adjustment' and e.source_type = 'direct_payment')
                      from public.ledger_entry e where e.id = q.entry_id)) end as d_cr,
-             case when a.has_dr then
+             case when a.has_dr and b.high > 0 then
              (select min(q.effective_date) from public.ledger_posting q
               where q.ledger_account_id = a.ledger_account_id and q.amount_minor > 0
                 and (select e.entry_type from public.ledger_entry e where e.id = q.entry_id) = 'netting') end as d_dr
@@ -299,6 +302,12 @@ begin
                   where lp.entry_id = new.id offset 0) p
             where (select la.book from public.ledger_account la where la.id = p.ledger_account_id) = 'debtor_receivable'
             group by p.ledger_account_id) a
+      -- (M3c-1) its lowest and its highest balance at the end of a day, from one read of its postings
+      cross join lateral (
+        select min(r.bal) as low, max(r.bal) as high
+        from (select sum(g.s) over (order by g.d) as bal
+              from (select q.effective_date as d, sum(q.amount_minor) as s from public.ledger_posting q
+                    where q.ledger_account_id = a.ledger_account_id group by q.effective_date) g) r) b
       offset 0  -- (M3c-1) the two dates once per receivable: pulled up, its history was read again at each mention of them
     ) x
     cross join lateral (
@@ -307,8 +316,8 @@ begin
             from (select q.effective_date as d, sum(q.amount_minor) as s from public.ledger_posting q
                   where q.ledger_account_id = x.ledger_account_id group by q.effective_date) g) r
     ) w
-    where (x.has_cr and x.d_cr is not null and w.low < 0)
-       or (x.has_dr and x.d_dr is not null and w.high > 0);
+    where (x.d_cr is not null or x.d_dr is not null)  -- (M3c-1) else its history is not read a second time
+      and (w.low < 0 or w.high > 0);
     if v_bad is not null then
       raise exception 'ledger: entry % would overdraw receivable %', new.id, v_bad using errcode = 'LG007';
     end if;
@@ -318,7 +327,8 @@ end;
 $$;
 
 -- private.ledger_post_set, redefined from 20261207090000_calc_facts.sql (line 2023; same signature and settings —
--- SECURITY DEFINER, search_path '' —, its grants restated below). M3c-1: every stored row the set names is read by
+-- SECURITY DEFINER, search_path '' —, its grants restated below). M3c-1: `set enable_seqscan = off` (it holds for the
+-- triggers and the foreign keys' checks of its inserts too), and every stored row the set names is read by
 -- its key, once per entry or line — the file, its ownership periods (one read gives the servicing start and the owner
 -- on the date), the payment, the client, the item, and, for an entry whose key was used already, that entry —, where
 -- joins read whole tables or, for the periods, compared every one of them with every row of the set. The requests,
@@ -328,6 +338,7 @@ returns table (entry_no integer, entry_id uuid, created boolean)
 language plpgsql
 security definer
 set search_path = ''
+set enable_seqscan = off
 as $$
 #variable_conflict use_column
 declare
@@ -355,14 +366,14 @@ begin
   left join lateral (select y.organization_id, y.client_organization_id, y.portfolio_id, y.status, y.currency
                      from public.account y where y.id = e.account_id offset 0) a on true
   -- (M3c-1) the file's ownership periods once per entry, by the file's key alone (a handful; they never overlap, so at
-  -- most one holds the date): the servicing start and the owner on the date read from them. Before, the first was a
-  -- semi-join on _lps_entry, which has no index on the file: every row of the set once per ownership period
+  -- most one holds the date): the servicing start and the owner on the date read from them (an aggregate is never
+  -- pulled up: no `offset 0` needed). Before, the first was a semi-join on _lps_entry, which has no index on the file:
+  -- every row of the set once per ownership period
   left join lateral (
-    select min(v.valid_from) as servicing_start,
-           (array_agg(v.owner_organization_id) filter (where v.valid_from <= e.effective_date
-              and (v.valid_to is null or v.valid_to > e.effective_date)))[1] as owner_organization_id
-    from (select y.valid_from, y.valid_to, y.owner_organization_id from public.claim_ownership_period y
-          where y.account_id = e.account_id offset 0) v) o on true
+    select min(y.valid_from) as servicing_start,
+           (array_agg(y.owner_organization_id) filter (where y.valid_from <= e.effective_date
+              and (y.valid_to is null or y.valid_to > e.effective_date)))[1] as owner_organization_id
+    from public.claim_ownership_period y where y.account_id = e.account_id) o on true
   left join public.ledger_entry_type t on t.code = e.entry_type
   left join lateral (select y.organization_id, y.currency from public.payment y where y.id = e.payment_id offset 0) p on true;
   analyze pg_temp._lps_e;
@@ -934,14 +945,16 @@ end;
 $$;
 
 -- private.check_allocation_lines, redefined from 20261207090000_calc_facts.sql (line 2445; same signature and
--- settings — set search_path '' —, its grants restated below). M3c-1: the ledger accounts of each line's item, then
--- their postings, by their keys alone. On a ledger counted empty it read every receivable account and every posting
--- for each line (known since M3a-3, whose reads test analysed the tables first). The checks, their order and their
+-- settings — set search_path '' —, its grants restated below). M3c-1: `set enable_seqscan = off`, and the ledger
+-- accounts of each line's item, then their postings, by their keys alone. On a ledger counted empty it read every
+-- receivable account and every posting for each line (known since M3a-3, whose reads test analysed the tables first); on
+-- one counted at two rows, every posting still, through the lateral. The checks, their order and their
 -- messages are the same. Nothing else changes.
 create or replace function private.check_allocation_lines()
 returns void
 language plpgsql
 set search_path = ''
+set enable_seqscan = off
 as $$
 declare
   v_bad text;
@@ -1031,6 +1044,15 @@ begin
 end;
 $$;
 revoke execute on function private.check_allocation_lines() from public, anon, authenticated, service_role;
+
+-- The three other functions that write to the ledger: their settings only, their bodies unchanged. PostgreSQL plans its own
+-- check of each foreign key under the settings of the function that inserts, and keeps that plan for the session from the
+-- sixth run on: made on a ledger of one page by six small reversals, whichever function posted them, the check of
+-- ledger_entry_reverses_entry_id_fkey read the whole ledger for each reversal of the next set. (A later redefinition of one
+-- of them must restate the setting: 056a reads the catalogue.)
+alter function private.ledger_post(uuid, text, date, text, jsonb, jsonb) set enable_seqscan = off;
+alter function private.ledger_reverse(uuid, text, text, date) set enable_seqscan = off;
+alter function private.post_opening_balances(uuid) set enable_seqscan = off;
 
 -- claim_ownership_period_owner_idx, replaced (20261209090000_engine_dirty_nestloop.sql, line 45: (owner_organization_id,
 -- account_id)). It was the only btree with the file as a key column, its second: for a table counted empty a read by file

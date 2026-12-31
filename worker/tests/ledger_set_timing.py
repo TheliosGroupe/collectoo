@@ -13,7 +13,9 @@ migration has: reset the stack afterwards):
 Each line is one transaction as `engine_post_plan` will run it: the set prepared (its rows written to the working
 tables), posted, its parts written, the checks a commit would run (`private.ledger_check_now`), then the commit. « lock »
 is the time from the allocation lock (the first statement of the post) to the end of the commit. Each is repeated
-`--runs` times on new dates; the best and the median are given, with the machine's load average at each run.
+`--runs` times (any number: the days are used again); the best, the median and the longest are given, with the number of
+calls that held the lock longer than the 1,5 s of the plan's §7, and the machine's load average. The table is printed even
+when a run fails or is stopped.
 
 The draft parts: `accrual_segment` as §4.2 describes it, its key and checks, append-only, one part a receivable line; its
 stop guard (§4.3) reading the file's events by key; the sum of an entry's parts checked against its lines either entry by
@@ -22,6 +24,7 @@ entry, by a deferred trigger, or by one statement for the set (lever 2 of §7)."
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import os
 import statistics
@@ -137,6 +140,10 @@ where l.s is distinct from s.s
 """
 
 
+FIRST_DAY, LAST_DAY = "2026-10-01", "2026-12-30"
+LOCK_BUDGET = 1.5  # seconds: the plan's §7, « Lock held by one batch »
+
+
 class Timer:
     """The runs of each line, printed as they end; the table at the end."""
 
@@ -151,13 +158,14 @@ class Timer:
         )
 
     def table(self) -> list[str]:
-        out = ["| Set | Entries | Lines | Lock: best | median | ms an entry | Post | Parts | Checks | Load |",
-               "|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
+        out = ["| Set | Entries | Lines | Lock: best | median | longest | over 1.5 s | ms an entry | Post | Parts | Checks | Load |",
+               "|---|---|---|---|---|---|---|---|---|---|---|---|"]  # fmt: skip
         for name, runs in self.rows.items():
             lock = [r["lock"] for r in runs]
             m = statistics.median
             out.append(
                 f"| {name} | {runs[0]['entries']:.0f} | {runs[0]['lines']:.0f} | {min(lock):.2f} s | {m(lock):.2f} s"
+                f" | {max(lock):.2f} s | {sum(s > LOCK_BUDGET for s in lock)} of {len(lock)}"
                 f" | {1000 * m(lock) / runs[0]['entries']:.2f} | {m([r['post'] for r in runs]):.2f}"
                 f" | {m([r['parts'] for r in runs]):.2f} | {m([r['checks'] for r in runs]):.2f}"
                 f" | {min(r['load'] for r in runs):.1f}-{max(r['load'] for r in runs):.1f} |"
@@ -210,13 +218,17 @@ def posted(
     }
 
 
-def days(first: str) -> Callable[[], str]:
-    """The next day at each call (every run posts on days of its own)."""
-    d = [date.fromisoformat(first) - timedelta(days=1)]
+def days(first: str = FIRST_DAY, last: str = LAST_DAY) -> Callable[[], str]:
+    """The next day at each call, from `first` to `last`, then the same days again with a running number (« 2026-10-01#2 »:
+    ledger_set_helpers.booked). A date in the future is refused, so the days cannot go on; the number goes into the
+    idempotency keys, so every run posts entries of its own."""
+    start, n = date.fromisoformat(first), itertools.count()
+    span = (date.fromisoformat(last) - start).days + 1
 
     def following() -> str:
-        d[0] += timedelta(days=1)
-        return d[0].isoformat()
+        again, k = divmod(next(n), span)
+        day = (start + timedelta(days=k)).isoformat()
+        return f"{day}#{again + 1}" if again else day
 
     return following
 
@@ -238,9 +250,9 @@ def corrected(
     conn.execute(
         """insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
              reverses_entry_id, reason)
-           select row_number() over ()::integer, %s, 'reversal', d.day, 'engrev:' || d.day || ':' || g || ':' || %s,
-                  e.id, 'taux corrigé'
-           from generate_series(%s::integer, %s::integer) g cross join unnest(%s::date[]) d (day)
+           select row_number() over ()::integer, %s, 'reversal', left(d.day, 10)::date,
+                  'engrev:' || d.day || ':' || g || ':' || %s, e.id, 'taux corrigé'
+           from generate_series(%s::integer, %s::integer) g cross join unnest(%s::text[]) d (day)
            cross join lateral (select x.id from public.ledger_entry x
                                where x.organization_id = %s
                                  and x.idempotency_key = 'acc:' || d.day || ':' || g || ':' || %s offset 0) e""",
@@ -249,9 +261,10 @@ def corrected(
     conn.execute(
         """insert into pg_temp._lps_entry (entry_no, organization_id, entry_type, effective_date, idempotency_key,
              account_id, source_type, source_id, engine_version, inputs_hash, rule_pack_version_id)
-           select %s + row_number() over ()::integer, %s, 'accrual', d.day, 'eng2:' || d.day || ':' || g || ':' || %s,
-                  md5(%s || g)::uuid, 'engine', 'rule:lots', 'engine-1', repeat('b', 64), %s
-           from generate_series(%s::integer, %s::integer) g cross join unnest(%s::date[]) d (day)""",
+           select %s + row_number() over ()::integer, %s, 'accrual', left(d.day, 10)::date,
+                  'eng2:' || d.day || ':' || g || ':' || %s, md5(%s || g)::uuid, 'engine', 'rule:lots', 'engine-1',
+                  repeat('b', 64), %s
+           from generate_series(%s::integer, %s::integer) g cross join unnest(%s::text[]) d (day)""",
         (files * len(of), w.org, w.org, str(w.portfolio), w.version, first, first + files - 1, of),
     )
     conn.execute(
@@ -305,12 +318,31 @@ def large_files(
         )
 
 
+def large_files_corrected(conn: psycopg.Connection[Any], timer: Timer) -> None:
+    """The largest files of the plan (§7: 14 of 200 lines an entry, 36 closes, 50 payments), one a call: the reversals of
+    their last closes, then the accruals again. A call cannot hold less than one file."""
+    for corrections in (12, 24, 36):
+        w, day, paid = planted(conn, 14, 199), days(), days("2026-10-02")
+        closes = [day() for _ in range(36)]
+        for d in closes:
+            posted(conn, sets.accruals, w, d)
+        for _ in range(50):
+            posted(conn, sets.allocations, w, paid(), w.files)
+        for table in ("ledger_entry", "ledger_posting", "ledger_account"):
+            conn.execute(f"vacuum analyze public.{table}")
+        for file in range(1, w.files + 1):
+            timer.add(
+                f"one file of 200 lines an entry, 36 closes, 50 payments, corrected over its last {corrections} closes",
+                **posted(conn, corrected, w, closes[-corrections:], file, 1),
+            )
+
+
 def rate_corrected(
     conn: psycopg.Connection[Any], timer: Timer, day: Callable[[], str], runs: int
 ) -> None:
-    """2,000 files with six closes each: the reversals of one close, then the six corrected, reversals and new accruals
+    """2,200 files with six closes each: the reversals of one close, then the six corrected, reversals and new accruals
     in the same calls."""
-    c = planted(conn, 2000, 2)
+    c = planted(conn, 2200, 2)
     six = [day() for _ in range(6)]
     for d in six:
         posted(conn, sets.accruals, c, d)
@@ -323,40 +355,39 @@ def rate_corrected(
                 f"{n} reversals of 3 lines ({n} files)",
                 **posted(conn, sets.reversals, c, f"acc:{d}", d, n),
             )
-    for files, numbers in ((83, range(1, 1001, 83)), (416, range(1001, 2001, 416))):
+    first = 1
+    for files, calls in (
+        (41, 17),
+        (83, 8),
+        (416, 2),
+    ):  # calls of about 500, 1,000 and 5,000 entries
         whole = time.monotonic()
-        for first in numbers:
+        for _ in range(calls):
             timer.add(
                 f"a correction of {files} files (6 closes each: reversals, then accruals)",
-                **posted(conn, corrected, c, six, first, min(files, numbers.stop - first)),
+                **posted(conn, corrected, c, six, first, files),
             )
+            first += files
         print(
-            f"1,000 files corrected (12,000 entries), {files} files a call:"
+            f"{files * calls} files corrected ({12 * files * calls} entries), {files} files a call:"
             f" {time.monotonic() - whole:.1f} s, load {os.getloadavg()}",
             flush=True,
         )
 
 
-def main() -> None:
-    p = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n", maxsplit=1)[0])
-    p.add_argument("--world", type=int, default=0, help="files of a ledger planted first")
-    p.add_argument("--runs", type=int, default=3)
-    p.add_argument("--sizes", type=int, nargs="*", default=[500, 1000, 2000, 5000])
-    p.add_argument("--close-batches", type=int, nargs="*", default=[1000], help="with --world")
-    p.add_argument("--out", type=Path, help="the raw times (JSON)")
-    a = p.parse_args()
-    timer, day = Timer(), days("2026-10-01")
-    with psycopg.connect(ADMIN, autocommit=True) as conn:
-        if one(conn, "select to_regclass('private.accrual_segment') is null"):
-            conn.execute(DRAFT)
-            conn.execute("alter table private.accrual_segment owner to postgres")
-        t = time.monotonic()
-        w = planted(conn, a.world or max(*a.sizes, 5000), 2)
-        for batch in (5000, *(a.close_batches if a.world else ())):
-            close_of(conn, timer, w, day(), batch)
-        for table in ("ledger_entry", "ledger_posting", "ledger_account"):
-            conn.execute(f"vacuum analyze public.{table}")
-        print(f"the world: {time.monotonic() - t:.0f} s", flush=True)
+def measured(conn: psycopg.Connection[Any], timer: Timer, a: argparse.Namespace) -> None:
+    day, parts = days(), a.only or ["sizes", "large", "correction"]
+    if one(conn, "select to_regclass('private.accrual_segment') is null"):
+        conn.execute(DRAFT)
+        conn.execute("alter table private.accrual_segment owner to postgres")
+    t = time.monotonic()
+    w = planted(conn, a.world or max(*a.sizes, 5000), 2)
+    for batch in (5000, *(a.close_batches if a.world else ())):
+        close_of(conn, timer, w, day(), batch)
+    for table in ("ledger_entry", "ledger_posting", "ledger_account"):
+        conn.execute(f"vacuum analyze public.{table}")
+    print(f"the world: {time.monotonic() - t:.0f} s", flush=True)
+    if "sizes" in parts:
         for n in a.sizes:
             name = f"{n} accruals of 3 lines"
             for _ in range(a.runs):
@@ -365,16 +396,38 @@ def main() -> None:
                     f"{name}, parts summed by one statement",
                     **posted(conn, sets.accruals, w, day(), n, by_entry=False),
                 )
+    if "large" in parts:
         large_files(conn, timer, day, a.runs)
+        large_files_corrected(conn, timer)
+    if "correction" in parts:
         rate_corrected(conn, timer, day, a.runs)
-        sizes = conn.execute(
-            """select relname, pg_size_pretty(pg_total_relation_size(oid)), reltuples::bigint from pg_class
-               where oid = any(array['public.ledger_entry', 'public.ledger_posting', 'public.ledger_account',
-                                     'private.accrual_segment']::regclass[]) order by 1"""
-        ).fetchall()
-    print("\n".join(["", *timer.table(), "", f"sizes: {sizes}"]))
-    if a.out:
-        a.out.write_text(json.dumps(timer.rows, indent=1), encoding="utf-8")
+    sizes = conn.execute(
+        """select relname, pg_size_pretty(pg_total_relation_size(oid)), reltuples::bigint from pg_class
+           where oid = any(array['public.ledger_entry', 'public.ledger_posting', 'public.ledger_account',
+                                 'private.accrual_segment']::regclass[]) order by 1"""
+    ).fetchall()
+    print(f"sizes: {sizes}", flush=True)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n", maxsplit=1)[0])
+    p.add_argument("--world", type=int, default=0, help="files of a ledger planted first")
+    p.add_argument("--runs", type=int, default=3)
+    p.add_argument("--sizes", type=int, nargs="*", default=[500, 1000, 2000, 5000])
+    p.add_argument("--close-batches", type=int, nargs="*", default=[500, 1000], help="with --world")
+    p.add_argument(
+        "--only", choices=["sizes", "large", "correction"], nargs="*", help="these parts"
+    )
+    p.add_argument("--out", type=Path, help="the raw times (JSON)")
+    a = p.parse_args()
+    timer = Timer()
+    try:
+        with psycopg.connect(ADMIN, autocommit=True) as conn:
+            measured(conn, timer, a)
+    finally:
+        print("\n".join(["", *timer.table()]), flush=True)
+        if a.out:
+            a.out.write_text(json.dumps(timer.rows, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

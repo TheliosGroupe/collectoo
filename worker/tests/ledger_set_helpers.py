@@ -105,6 +105,12 @@ def world(conn: psycopg.Connection[Any], files: int, items: int = 2, others: int
     return World(org, client, portfolio, version, files, items)
 
 
+def booked(day: str) -> str:
+    """The date of a set's day: « 2026-10-01 », or « 2026-10-01#3 » when the same day is posted again (the third time
+    more): the whole of it goes into the idempotency keys and names the set (« acc:2026-10-01#3 »)."""
+    return day.split("#", maxsplit=1)[0]
+
+
 def _begin(conn: psycopg.Connection[Any]) -> None:
     conn.execute("select private.ledger_post_set_begin()")
 
@@ -124,7 +130,7 @@ def _entries(  # noqa: PLR0913, PLR0917 - one set of entries
             first,
             w.org,
             kind,
-            day,
+            booked(day),
             key,
             w.org,
             str(w.portfolio),
@@ -203,7 +209,16 @@ def allocations(
                   now()
            from generate_series(%s::integer, %s::integer) g
            cross join lateral (select md5(%s || g)::uuid as id) a""",
-        (day, w.org, day, w.client, w.portfolio, first, first + files - 1, str(w.portfolio)),
+        (
+            day,
+            w.org,
+            booked(day),
+            w.client,
+            w.portfolio,
+            first,
+            first + files - 1,
+            str(w.portfolio),
+        ),
     )
     _begin(conn)
     conn.execute(
@@ -213,7 +228,17 @@ def allocations(
                   md5('pay' || %s || a.id)::uuid, 'allocation_run', 'lots', 'alloc-1', repeat('a', 64)
            from generate_series(%s::integer, %s::integer) g
            cross join lateral (select md5(%s || g)::uuid as id) a""",
-        (first, w.org, day, day, w.org, day, first, first + files - 1, str(w.portfolio)),
+        (
+            first,
+            w.org,
+            booked(day),
+            day,
+            w.org,
+            day,
+            first,
+            first + files - 1,
+            str(w.portfolio),
+        ),
     )
     _on_first_item(
         conn,
@@ -239,7 +264,7 @@ def reversals(  # noqa: PLR0913, PLR0917 - one set of entries
            cross join lateral (select x.id from public.ledger_entry x
                                where x.organization_id = %s and x.idempotency_key = %s || ':' || g || ':' || %s
                                offset 0) e""",
-        (first, w.org, day, of, w.org, first, first + files - 1, w.org, of, w.org),
+        (first, w.org, booked(day), of, w.org, first, first + files - 1, w.org, of, w.org),
     )
 
 
@@ -284,6 +309,10 @@ def reads_by_caller(
 
 # -- statistics ----------------------------------------------------------------------------------------------------------
 STATES = ("vacuumed empty", "zero density", "analysed")
+# One row more than « zero density »: an index is priced at its pages over its rows, so at two rows a probe costs half the
+# index, and reading the table whole seems cheaper than one probe. Autovacuum leaves it after rolled-back tests or a purge
+# (73 pages for 3 organizations on a local stack). Planted table by table: the others analysed.
+TWO_ROWS = "two rows counted"
 
 
 def plant_statistics(
@@ -294,6 +323,7 @@ def plant_statistics(
       indexes keep the pages they had, with no entry counted;
     « zero density »: vacuumed when no row was live, the pages kept (another transaction held the lock the truncation
       needs) — the planner expects one row whatever they hold;
+    « two rows counted »: the same with two rows still live when it passed;
     « analysed »: as autovacuum leaves a ledger in use."""
     for t in tables:
         table = f"public.{t}"
@@ -302,11 +332,11 @@ def plant_statistics(
             continue
         conn.execute("delete from pg_statistic where starelid = %s::regclass", (table,))
         conn.execute(
-            """update pg_class set reltuples = 0, relallvisible = 0,
+            """update pg_class set reltuples = %s, relallvisible = 0,
                  relpages = case when oid = %s::regclass and %s then 0
                                  else greatest(2, pg_relation_size(oid) / 8192) end
                where oid = %s::regclass or oid in (select indexrelid from pg_index where indrelid = %s::regclass)""",
-            (table, state == "vacuumed empty", table, table),
+            (2 if state == TWO_ROWS else 0, table, state == "vacuumed empty", table, table),
         )
 
 
