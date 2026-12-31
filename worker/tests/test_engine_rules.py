@@ -6,6 +6,7 @@ worked examples in the golden cases."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -725,6 +726,39 @@ def test_l313_3_on_a_legal_rate_stream_reduced_by_the_jex_and_suspended_in_a_del
     ]
     with pytest.raises(ValueError, match="working-day calendar"):
         run(facts, B2C, date(2026, 9, 30), pack=stepped)
+
+
+def test_the_working_days_of_the_l313_3_step_are_in_the_inputs_hash() -> None:
+    """M3c-1 (ADR-0015 « Left open »): the days the step's expiry reads change its first day, so a
+    calendar that says otherwise gives another hash, as a notice's delay does; a day it never reads
+    changes nothing, nor does any calendar for a pack without the step."""
+    stepped = edited_pack(
+        B2C,
+        (
+            "    rate: {index: legal_rate, category: creditor, per: semester}\n",
+            "    rate: {index: legal_rate, category: creditor, per: semester}\n"
+            "    steps: [{kind: l313_3, ref: l313_3}]\n",
+        ),
+    )
+    enforceable = f.Event(
+        "EX", "judgment_enforceable", date(2026, 3, 31), details={"basis": "signification"}
+    )
+    facts = b2c(events=(notice(date(2026, 3, 20)), enforceable))
+
+    def hash_of(working: Callable[[date], bool], pack: Pack | None = None) -> str:
+        return run(facts, B2C, date(2026, 9, 30), pack=pack, working_day=working).inputs_hash
+
+    # the expiry, Sunday 31 May, is extended to Monday 1 June: the two days read
+    weekdays = hash_of(_weekdays, stepped)
+    for day, read in (
+        (date(2026, 5, 31), True),
+        (date(2026, 6, 1), True),
+        (date(2026, 6, 2), False),
+        (date(2026, 5, 30), False),
+    ):
+        other = hash_of(lambda d, day=day: _weekdays(d) != (d == day), stepped)  # type: ignore[misc]
+        assert (other != weekdays) == read, day
+    assert hash_of(_weekdays) == hash_of(lambda _d: True)
 
 
 # -- limitation (M3-06; design §3.1, OQ-67) -------------------------------------------------------

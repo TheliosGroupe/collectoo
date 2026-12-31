@@ -50,10 +50,52 @@ class Book(StrEnum):
 
 
 class Component(StrEnum):
+    # the seller's, at boarding (EU 3.09 to 3.12)
     PRINCIPAL = "principal"
     ACCRUED_INTEREST = "accrued_interest"
     OTHER_BALANCES = "other_balances"
     BALANCING_LINE = "balancing_line"
+    # the engine's (M3a-3, design m3-calculation §5.3): raised by its own entries only (LG010)
+    CONTRACTUAL_INTEREST = "contractual_interest"
+    LATE_INTEREST = "late_interest"
+    LEGAL_INTEREST = "legal_interest"
+    LATE_PENALTY = "late_penalty"
+    CAPITALISED_INTEREST = "capitalised_interest"
+    STATUTORY_INDEMNITY = "statutory_indemnity"
+    B2B_FLAT_INDEMNITY = "b2b_flat_indemnity"
+    CONTRACTUAL_INDEMNITY = "contractual_indemnity"
+    PROCEDURE_COST = "procedure_cost"
+    ENFORCEMENT_COST = "enforcement_cost"
+
+
+#: The components the opening gives; every other one is the engine's.
+SELLER_COMPONENTS = frozenset(
+    {
+        Component.PRINCIPAL,
+        Component.ACCRUED_INTEREST,
+        Component.OTHER_BALANCES,
+        Component.BALANCING_LINE,
+    }
+)
+#: What an accrual debits: the interest a stream accrues.
+ACCRUED_COMPONENTS = frozenset(
+    {
+        Component.CONTRACTUAL_INTEREST,
+        Component.LATE_INTEREST,
+        Component.LEGAL_INTEREST,
+        Component.LATE_PENALTY,
+    }
+)
+#: What a charge debits: an indemnity or a cost.
+CHARGED_COMPONENTS = frozenset(
+    {
+        Component.STATUTORY_INDEMNITY,
+        Component.B2B_FLAT_INDEMNITY,
+        Component.CONTRACTUAL_INDEMNITY,
+        Component.PROCEDURE_COST,
+        Component.ENFORCEMENT_COST,
+    }
+)
 
 
 class EntryType(StrEnum):
@@ -250,9 +292,9 @@ FUND_ENTRY_TYPES = frozenset(
     }
 )
 # M3a-3: the engine's entries, posted only by private.ledger_post_set with the engine's metadata
-# (engine version, rule-pack version, inputs hash) and checked by its guard (SQLSTATE LG010); their
-# Python checks come with the accrual pass (M3c-1): neither `validate` nor `validate_set` accepts
-# them before that.
+# (engine version, rule-pack version, inputs hash) and checked by its guard (SQLSTATE LG010);
+# `validate_set` checks their metadata and their shape (M3c-1), never what needs the file (its
+# regime's components, its stops, the €40's rules).
 ENGINE_ENTRY_TYPES = frozenset({EntryType.ACCRUAL, EntryType.CHARGE, EntryType.CAPITALISATION})
 # Each M2c entry names its document (C. com. R123-174): the source types each may name.
 FUND_SOURCE_TYPES: Mapping[EntryType, frozenset[str]] = {
@@ -697,6 +739,29 @@ def has_payment_shape(entry_type: EntryType, lines: Iterable[Line]) -> bool:
     return True
 
 
+def has_engine_shape(entry_type: EntryType, lines: Iterable[Line]) -> bool:
+    """The shape of an engine entry on the receivables, as the database's guard checks it (LG010):
+    an accrual debits the interest a stream accrues, a charge an indemnity or a cost; a
+    capitalisation moves interest of an item to its capitalised interest, nothing added."""
+    receivable = [x for x in lines if x.book is Book.DEBTOR_RECEIVABLE]
+    if entry_type is EntryType.CAPITALISATION:
+        per_item: dict[UUID | None, int] = defaultdict(int)
+        for x in receivable:
+            per_item[x.claim_item_id] += x.amount_minor
+        interest = {
+            Component.ACCRUED_INTEREST,
+            Component.CAPITALISED_INTEREST,
+            *ACCRUED_COMPONENTS,
+        }
+        return not any(per_item.values()) and all(
+            x.component in interest
+            and (x.amount_minor > 0) == (x.component is Component.CAPITALISED_INTEREST)
+            for x in receivable
+        )
+    allowed = ACCRUED_COMPONENTS if entry_type is EntryType.ACCRUAL else CHARGED_COMPONENTS
+    return all(x.amount_minor > 0 and x.component in allowed for x in receivable)
+
+
 def mirror(lines: Iterable[Line]) -> tuple[Line, ...]:
     """The lines of a reversal: same order, amounts negated."""
     return tuple(line.negated() for line in lines)
@@ -767,11 +832,12 @@ class EntryDraft:
             raise InvalidRequestError("inputs_hash is a sha-256 in lowercase hex")
 
     def validate_set(self) -> None:  # noqa: PLR0912 - one rule per line, as in SQL
-        """Rules of private.ledger_post_set for a payment entry, before any ledger state (the
-        payment and receivable checks, I4 and I6, need the ledger: see tests/ledger_machine.py)."""
+        """Rules of private.ledger_post_set for a payment, a fund's or an engine entry, before any
+        ledger state (the payment and receivable checks, I4 and I6, need the ledger: see
+        tests/ledger_machine.py)."""
         t = self.entry_type
-        if t not in PAYMENT_ENTRY_TYPES | FUND_ENTRY_TYPES:
-            raise InvalidRequestError(f"{t} entries are not posted as payment entries")
+        if t not in PAYMENT_ENTRY_TYPES | FUND_ENTRY_TYPES | ENGINE_ENTRY_TYPES:
+            raise InvalidRequestError(f"{t} entries are not posted by a set")
         if not 2 <= len(self.lines) <= MAX_LINES:
             raise InvalidRequestError(f"an entry has 2 to {MAX_LINES} lines, got {len(self.lines)}")
         check_key(self.idempotency_key)
@@ -779,17 +845,19 @@ class EntryDraft:
             check_reason(self.reason)
         if (t in PAYMENT_TAGGED) != (self.payment_id is not None):
             raise InvalidRequestError("allocation, forward and cash_out (only) name their payment")
-        if (self.account_id is not None) != (t in (EntryType.ALLOCATION, EntryType.NETTING)):
-            raise InvalidRequestError("allocation and netting (only) name their account")
+        on_a_file = t in (EntryType.ALLOCATION, EntryType.NETTING) or t in ENGINE_ENTRY_TYPES
+        if (self.account_id is not None) != on_a_file:
+            raise InvalidRequestError(
+                "allocation, netting and the engine's entries (only) name their account"
+            )
+        self._check_engine_metadata()
         # (M2c-7c-1) a client's payment names its client whatever it settles (a recovery alone posts
         # only 7714, a pooled book)
         client_lines = any(x.book in CLIENT_BOOKS for x in self.lines) or t in (
             EntryType.CLIENT_PAYMENT_OWN,
             EntryType.CLIENT_PAYMENT_DEDICATED,
         )
-        if self.client_organization_id is not None and (
-            t in (EntryType.ALLOCATION, EntryType.NETTING) or not client_lines
-        ):
+        if self.client_organization_id is not None and (on_a_file or not client_lines):
             raise InvalidRequestError("only entries with client lines and no account name a client")
         if t in FUND_ENTRY_TYPES and (
             self.source_type not in FUND_SOURCE_TYPES[t] or not self.source_id
@@ -820,8 +888,29 @@ class EntryDraft:
         if t in FUND_ENTRY_TYPES:
             if not has_fund_shape(t, self.lines):
                 raise UnbalancedEntryError(f"not the shape of a {t} entry")
+        elif t in ENGINE_ENTRY_TYPES:
+            if not has_engine_shape(t, self.lines):
+                raise EngineGuardError(f"not the shape of a {t} entry")
         elif not has_payment_shape(t, self.lines):
             raise UnbalancedEntryError(f"not the shape of a {t} entry")
+
+    def _check_engine_metadata(self) -> None:
+        """An engine entry carries the engine's metadata and is the only one that is its own."""
+        if self.entry_type not in ENGINE_ENTRY_TYPES:
+            if self.source_type == "engine":
+                raise InvalidRequestError("only an engine entry is the engine's")
+            return
+        if (
+            self.source_type != "engine"
+            or not self.engine_version
+            or self.rule_pack_version_id is None
+            or self.inputs_hash is None
+        ):
+            raise InvalidRequestError(
+                "an engine entry needs its engine version, inputs hash and rule-pack version"
+            )
+        if not HASH_RE.fullmatch(self.inputs_hash):
+            raise InvalidRequestError("inputs_hash is a sha-256 in lowercase hex")
 
     def meta_json(self) -> dict[str, str]:
         out: dict[str, str] = {}

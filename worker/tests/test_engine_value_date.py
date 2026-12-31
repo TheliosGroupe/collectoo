@@ -1434,8 +1434,7 @@ def test_a_payment_read_before_its_booking_claims_no_more_and_no_item_goes_below
 ) -> None:
     """Rounds 1, 2 and 5: N between the two dates, posted before or after the allocation, taken
     back on any day or never, on a history the ledger allows (no invoice below zero on ANY day at
-    the booking dates — round 4 looked at `as_of` only and kept a history where N, posted after the
-    allocation on P's booking day, took F-0 to -36,60 € until its return:
+    the booking dates — round 4 looked at `as_of` only:
     `test_the_ledger_refuses_a_netting_that_takes_an_item_below_zero_before_as_of`): on the
     calculation date the reading used claims the lower of the two readings' claims, exactly (round
     6), and no invoice goes below zero on any day in it."""
@@ -1457,14 +1456,10 @@ def test_a_netting_dated_after_both_dates_keeps_its_lines(doc: dict[str, Any]) -
     assert all(low >= 0 for low in _lowest(chosen.result, facts).values())
 
 
-def test_the_ledger_refuses_a_netting_that_takes_an_item_below_zero_before_as_of() -> None:
-    """Review round 5 (new:netting-property-filter-misses-mid-history-overdraw): N (36,60 € on
-    F-0, dated on P's booking day 06-15, posted after P's allocation, taken back on 07-07) and P
-    (128,73 €, valued 06-14): at the booking dates P pays F-0 first and N takes it to -36,60 € from
-    06-15 to 07-07 — a history the ledger refuses (I6), though every item is at or above zero on
-    12-31, which is all round 4's filter read (and there the earlier date's 191,24 € against
-    191,17 € failed the property)."""
-    doc = yaml.safe_load(NETTING_CASE.read_text(encoding="utf-8"))
+def _netted_on_the_booking_day() -> dict[str, Any]:
+    """N (36,60 € on F-0, dated on P's booking day 06-15, posted after P's allocation, taken back
+    on 07-07) and P (128,73 €, valued 06-14)."""
+    doc: dict[str, Any] = yaml.safe_load(NETTING_CASE.read_text(encoding="utf-8"))
     doc["as_of"], doc["expected"] = "2026-12-31", {}
     inputs = doc["inputs"]
     inputs["items"] = [
@@ -1485,12 +1480,48 @@ def test_the_ledger_refuses_a_netting_that_takes_an_item_below_zero_before_as_of
         {"id": "P", "date": "2026-06-15", "value_date": "2026-06-14", "order": 1,
          "amount": "128.73"},
     ]  # fmt: skip
+    return doc
+
+
+def test_a_netting_of_the_booking_day_is_reserved_from_the_payment() -> None:
+    """At the booking dates P paid the whole of F-0 and N took it to -36,60 € from 06-15 to 07-07
+    (review round 5, a history the ledger refuses). Since M3c-1 P leaves N its 36,60 € that day too
+    (golden `netting-on-the-value-date`): 0,11 € of penalties, the 40,00 € and 4,15 € of principal
+    on F-0, 40,00 and 19,28 on F-2, the last 25,19 on F-1. The two readings differ by a cent."""
+    doc = _netted_on_the_booking_day()
+    booked, earlier = _run_doc(_at(doc), NETTING), _run_doc(_literal(doc), NETTING)
+    case = harness.parse_case(_at(doc), name=NETTING, claim_type="b2b_invoice")
+    assert _lowest(booked, case.facts) == {"F-0": 0, "F-1": 0, "F-2": 0}
+    [paid] = [c for c in booked.cash if c.cash_id == "P"]
+    assert [(x.item_id, x.component, x.amount_minor) for x in paid.lines] == [
+        ("F-0", "late_penalty", 11),
+        ("F-0", "b2b_flat_indemnity", 4_000),
+        ("F-0", "principal", 415),
+        ("F-2", "b2b_flat_indemnity", 4_000),
+        ("F-2", "principal", 1_928),
+        ("F-1", "principal", 2_519),
+    ]
+    assert (booked.totals()["total"], earlier.totals()["total"]) == (19_123, 19_124)
+    # the booking dates, which claim less
+    chosen = golden.replay_case(harness.parse_case(doc, name=NETTING, claim_type="b2b_invoice"))
+    assert not chosen.earlier and chosen.result.totals() == booked.totals()
+
+
+def test_the_ledger_refuses_a_netting_that_takes_an_item_below_zero_before_as_of() -> None:
+    """Review round 5 (new:netting-property-filter-misses-mid-history-overdraw): with 20,00 € of
+    F-0 credited on 06-20 and charged again on 07-01, N and the credit take its 40,75 € to -15,85 €
+    until then, whatever P leaves — a history the ledger refuses (I6), though every item is at or
+    above zero on 12-31, which is all round 4's filter read."""
+    doc = _netted_on_the_booking_day()
+    doc["inputs"]["openings"] += [
+        {"item": "F-0", "component": "principal", "date": day, "amount": amount,
+         "kind": "adjustment"}
+        for day, amount in (("2026-06-20", "-20.00"), ("2026-07-01", "20.00"))
+    ]  # fmt: skip
     booked = _run_doc(_at(doc), NETTING)
     case = harness.parse_case(_at(doc), name=NETTING, claim_type="b2b_invoice")
     assert {k: v for k, v in booked.balances.items() if v < 0} == {("AV-C", "principal"): -3_660}
-    assert _lowest(booked, case.facts) == {"F-0": -3_660, "F-1": 0, "F-2": 0}
-    assert _run_doc(_literal(doc), NETTING).totals()["total"] == 19_124
-    assert booked.totals()["total"] == 19_117
+    assert _lowest(booked, case.facts) == {"F-0": -1_585, "F-1": 0, "F-2": 0}
 
 
 # several bank payments, direct payments, corrections, returns

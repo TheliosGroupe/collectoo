@@ -1,10 +1,12 @@
 """The plan (design §9.1, §9.3, §9.4 (d), §10.2; plan docs/design/m3a-4-plan.md §3). Pure: it
-compares a replay's target with the live entries and says what to reverse and what to post; posting
-is M3c-1's.
+compares a replay's target with the live entries and says what to reverse and what to post. Its
+restatements of allocations are M3c-2's: M3c-1 posts the engine's own entries (`engine.posting`),
+whose lines and parts come from here (`accruals`, `engine_entries`).
 
 * **Target entries**, keyed by what they are: an `accrual` at each posting date p holding, per
   (item, interest component), the engine's amount for the days before p less what the previous
-  posting date held (a segment still open at p counts `round(exact[a, p))`, design §8.4); a `charge`
+  posting date held (a segment still open at p counts `round(exact[a, p))`, design §8.4), with the
+  parts of the engine's lines it books (`Part`, plan docs/design/m3c-1-plan.md §4.2); a `charge`
   per charge (its rule and item) at its date; a `capitalisation` per item at its date; an
   `allocation` per cash event at its date and a `return` at a return's date.
 * **Compare**: an entry whose lines equal the target's stays (even when an earlier one changed,
@@ -20,6 +22,7 @@ is M3c-1's.
 
 from __future__ import annotations
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
@@ -27,7 +30,7 @@ from datetime import date
 from collectoo_worker.engine.daycount import day_count
 from collectoo_worker.engine.facts import Day
 from collectoo_worker.engine.numbers import segment_amount
-from collectoo_worker.engine.replay import Replay
+from collectoo_worker.engine.replay import Replay, SegmentLine
 
 _KIND_RANK = {"accrual": 0, "charge": 1, "capitalisation": 2, "allocation": 3, "return": 4}
 
@@ -39,6 +42,44 @@ class EntryLine:
     amount_minor: int
 
 
+INTEREST, SCHEDULE = "interest", "schedule"
+
+
+@dataclass(frozen=True, slots=True)
+class Part:
+    """What one accrual books of one of the engine's lines (`private.accrual_segment`; plan
+    docs/design/m3c-1-plan.md §4.2). An `interest` part: the days [`posted_from`, `posted_to`) of
+    the segment that starts on `seg_from`, `days` of them by its `day_count`; `cum_minor` is what
+    the segment holds once the part is booked, rounded once from its first day, so the parts of a
+    segment add up to it. `seg_to` is None while the segment runs at the entry's date, or ends on
+    the calculation date (the replay cuts it there every day). A `schedule` part: the interest of
+    the instalment `seq` due on `due_on`, and no day. Never worth 0,00: what rounds to nothing waits
+    for the next entry, whose part goes back to its first day. `carried_from`: the reversed entry
+    the part was booked by, when it is carried on as it was (`engine.posting`)."""
+
+    item_id: str
+    component: str
+    kind: str
+    rule_id: str
+    amount_minor: int
+    kept: bool
+    refs: tuple[str, ...]
+    seg_from: Day | None = None
+    seg_to: Day | None = None
+    posted_from: Day | None = None
+    posted_to: Day | None = None
+    base_minor: int | None = None
+    rate_micro: int | None = None
+    rate_rows: tuple[str, ...] = ()
+    day_count: str | None = None
+    basis: int | None = None
+    days: int | None = None
+    cum_minor: int | None = None
+    due_on: Day | None = None
+    seq: int | None = None
+    carried_from: str = ""
+
+
 @dataclass(frozen=True, slots=True)
 class Entry:
     kind: str
@@ -46,6 +87,7 @@ class Entry:
     key: str
     lines: tuple[EntryLine, ...]
     id: str = ""
+    parts: tuple[Part, ...] = ()  # an accrual's
 
     @property
     def ident(self) -> tuple[str, Day, str]:
@@ -74,44 +116,113 @@ def _lines(pairs: Iterable[tuple[str, str, int]]) -> tuple[EntryLine, ...]:
     return tuple(EntryLine(i, c, a) for (i, c), a in sorted(total.items()) if a != 0)
 
 
-def _accrued(r: Replay, p: date) -> dict[tuple[str, str], int]:
-    """Per (item, component): the engine's interest for the days before p, and the schedule interest
-    due on or before p."""
-    out: dict[tuple[str, str], int] = {}
+def _segment_to(x: SegmentLine, day: date) -> int:
+    """round(exact[start, day)) of the engine's line `x`, its whole amount once it ended."""
+    if day >= x.end:
+        return x.amount_minor
+    return segment_amount(x.base_minor, x.rate_micro, day_count(x.start, day, x.day_count), x.basis)
+
+
+def accruals(r: Replay, dates: Sequence[date]) -> dict[date, list[Part]]:
+    """What an accrual dated on each of `dates` (sorted, no duplicate) books: of each of the
+    engine's lines, its interest for the days before that date less what the earlier dates hold; and
+    the schedule interest due since the date before, on that date included."""
+    out: dict[date, list[Part]] = {p: [] for p in dates}
     for x in r.lines:
-        if x.start >= p:
-            continue
-        amount = x.amount_minor
-        if x.end > p:
-            amount = segment_amount(
-                x.base_minor, x.rate_micro, day_count(x.start, p, x.day_count), x.basis
-            )
-        key = (x.item_id, x.component)
-        out[key] = out.get(key, 0) + amount
+        since, booked = x.start, 0
+        for p in dates[bisect_right(dates, x.start) :]:
+            cum = _segment_to(x, p)
+            if cum > booked:
+                to = min(p, x.end)
+                out[p].append(
+                    Part(
+                        item_id=x.item_id,
+                        component=x.component,
+                        kind=INTEREST,
+                        rule_id=x.rule_id,
+                        amount_minor=cum - booked,
+                        kept=x.kept,
+                        refs=x.refs,
+                        seg_from=x.start,
+                        seg_to=x.end if x.end <= p and x.end < r.through else None,
+                        posted_from=since,
+                        posted_to=to,
+                        base_minor=x.base_minor,
+                        rate_micro=x.rate_micro,
+                        rate_rows=x.rate_rows,
+                        day_count=x.day_count,
+                        basis=x.basis,
+                        days=day_count(since, to, x.day_count),
+                        cum_minor=cum,
+                    )
+                )
+                since, booked = to, cum
+            if x.end <= p:
+                break
     for pt in r.schedule_interest:
-        if pt.date <= p:
-            key = (pt.item_id, pt.component)
-            out[key] = out.get(key, 0) + pt.amount_minor
+        n = bisect_left(dates, pt.date)
+        if n < len(dates) and pt.amount_minor > 0:
+            out[dates[n]].append(
+                Part(
+                    item_id=pt.item_id,
+                    component=pt.component,
+                    kind=SCHEDULE,
+                    rule_id=pt.rule_id,
+                    amount_minor=pt.amount_minor,
+                    kept=pt.kept,
+                    refs=pt.refs,
+                    due_on=pt.date,
+                    seq=pt.seq,
+                )
+            )
     return out
 
 
-def target_entries(r: Replay) -> tuple[Entry, ...]:
-    out: list[Entry] = []
-    previous: dict[tuple[str, str], int] = {}
-    for p in r.posting_dates:
-        cum = _accrued(r, p)
-        lines = _lines((i, c, v - previous.get((i, c), 0)) for (i, c), v in cum.items())
-        if lines:
-            out.append(Entry("accrual", p, "accrual", lines))
-        previous = cum
+def accrual(day: date, parts: Iterable[Part]) -> Entry:
+    """The accrual that books `parts` on `day`, one line per receivable."""
+    booked = tuple(sorted(parts, key=part_order))
+    lines = _lines((x.item_id, x.component, x.amount_minor) for x in booked)
+    return Entry("accrual", day, "accrual", lines, parts=booked)
+
+
+def capitalisation(item_id: str, day: date, moves: Iterable[tuple[str, int]]) -> Entry:
+    """The entry that moves these amounts of an item's interest, by component, to its capitalised
+    interest."""
+    taken = list(moves)
+    total = sum(amount for _component, amount in taken)
+    lines = [(item_id, component, -amount) for component, amount in taken]
+    return Entry(
+        "capitalisation",
+        day,
+        f"capitalisation:{item_id}",
+        _lines([*lines, (item_id, "capitalised_interest", total)]),
+    )
+
+
+def part_order(x: Part) -> tuple[str, str, date, str, int, str]:
+    """Per receivable, the oldest day first."""
+    first = x.posted_from or x.due_on or date.min
+    return (x.item_id, x.component, first, x.kind, x.seq or 0, x.rule_id)
+
+
+def engine_entries(
+    r: Replay, dates: Sequence[date], *, before: date | None = None
+) -> tuple[Entry, ...]:
+    """The engine's own entries, no allocation: an accrual on each of `dates` that books something,
+    each charge not held and each capitalisation at its own date — those from the day `before` on
+    left out, when it is given."""
+    out = [accrual(p, parts) for p, parts in accruals(r, dates).items() if parts]
     for c in r.charges:
         charged = _lines([(c.item_id, c.component, c.amount_minor)])
         if not c.held and charged:  # never an entry without lines (M3b-4 review round 1, ENG-6)
             out.append(Entry("charge", c.date, f"charge:{c.rule_id}:{c.item_id}", charged))
-    for k in r.capitalisations:
-        moves = [(k.item_id, comp, -amount) for comp, amount in k.moves]
-        lines = _lines([*moves, (k.item_id, "capitalised_interest", k.amount_minor)])
-        out.append(Entry("capitalisation", k.date, f"capitalisation:{k.item_id}", lines))
+    out += [capitalisation(k.item_id, k.date, k.moves) for k in r.capitalisations]
+    kept = (e for e in out if before is None or e.kind == "accrual" or e.date < before)
+    return tuple(sorted(kept, key=entry_order))
+
+
+def target_entries(r: Replay) -> tuple[Entry, ...]:
+    out = list(engine_entries(r, r.posting_dates))
     for cash in r.cash:
         taken = _lines((x.item_id, x.component, -x.amount_minor) for x in cash.lines)
         if not taken:
@@ -122,10 +233,11 @@ def target_entries(r: Replay) -> tuple[Entry, ...]:
             out.append(
                 Entry("return", max(cash.returned_on, cash.date), f"return:{cash.cash_id}", back)
             )
-    return tuple(sorted(out, key=_order))
+    return tuple(sorted(out, key=entry_order))
 
 
-def _order(e: Entry) -> tuple[int, date, int, str]:
+def entry_order(e: Entry) -> tuple[int, date, int, str]:
+    """The engine's entries in date order, then the allocations (design §9.4 (d))."""
     cash = e.kind in ("allocation", "return")
     return (1 if cash else 0, e.date, _KIND_RANK[e.kind], e.key)
 
@@ -178,7 +290,9 @@ def plan(r: Replay, posted: Sequence[Entry]) -> Plan:
         key=lambda e: (e.date, _KIND_RANK[e.kind]),
         reverse=True,
     )
-    return Plan(tuple(cash_rev + engine_rev), tuple(sorted(postings, key=_order)), tuple(review))
+    return Plan(
+        tuple(cash_rev + engine_rev), tuple(sorted(postings, key=entry_order)), tuple(review)
+    )
 
 
 def apply(posted: Sequence[Entry], p: Plan, *, run_id: str) -> tuple[Entry, ...]:
@@ -187,4 +301,4 @@ def apply(posted: Sequence[Entry], p: Plan, *, run_id: str) -> tuple[Entry, ...]
     gone = {e.ident for e in p.reversals}
     kept = [e for e in posted if e.ident not in gone]
     new = [replace(e, id=f"{run_id}:{n}") for n, e in enumerate(p.postings, 1)]
-    return tuple(sorted([*kept, *new], key=_order))
+    return tuple(sorted([*kept, *new], key=entry_order))

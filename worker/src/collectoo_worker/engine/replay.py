@@ -149,6 +149,20 @@ class ChargeLine:
 
 
 @dataclass(frozen=True, slots=True)
+class SchedulePeriod:
+    """The days [`start`, `end`], both included, on which an instalment of the loan bears the
+    schedule's interest in this calculation, whatever its table says: from our start, until an
+    acceleration, a stop, a waiver or the day nothing more is computed of the loan. `kept`: an
+    opening keeps it (C. com. L622-28)."""
+
+    item_id: str
+    component: str
+    start: date
+    end: date
+    kept: bool
+
+
+@dataclass(frozen=True, slots=True)
 class CapitalisationLine:
     item_id: str
     date: date
@@ -170,6 +184,18 @@ class CashResult:
     cash_total_changed: bool
 
 
+#: An interest stream that starts at a mise en demeure bears nothing while none is recorded with its
+#: document (`notice_missing`), none recorded was received after the item was due and one recorded
+#: has no receipt date (`notice_without_receipt`), or every one recorded was received on or before
+#: the item's due date (`notice_before_due_date`) — rules.first_day reads every recorded notice,
+#: never the tape's (M3b-2 review round 1, ENG-1; review round 2 corrected this comment); C. civ.
+#: 1231-6 « […] à compter de la mise en demeure. »; OQ-102. That is the
+#: computation, not a gap in it (design §17 row M3b-2 « no notice or no receipt proof → 0 with the
+#: reason »): the summary writes the reason as a note of the item and component and shows the
+#: figures. Every other blocked status blocks.
+NOTICE_REASONS = frozenset({"notice_missing", "notice_without_receipt", "notice_before_due_date"})
+
+
 @dataclass(frozen=True, slots=True)
 class Status:
     state: str  # blocked | provisional | hors_calcul
@@ -178,6 +204,20 @@ class Status:
     component: str | None = None
     since: date | None = None
     detail: str = ""
+
+    @property
+    def bears_nothing(self) -> bool:
+        """An interest stream without its notice: 0, the computation itself (`NOTICE_REASONS`)."""
+        return (
+            self.state == "blocked"
+            and self.reason in NOTICE_REASONS
+            and COMPONENTS.get(self.component or "") == "interest"
+        )
+
+    @property
+    def blocks(self) -> bool:
+        """A point of the calculation blocked: no figure of the file is shown nor booked anew."""
+        return self.state == "blocked" and not self.bears_nothing
 
 
 @dataclass(frozen=True, slots=True)
@@ -194,11 +234,13 @@ class Replay:
     account_id: str
     through: date
     conventions: Conventions | None
-    pack_version_ids: tuple[str, ...]
+    pack_version_ids: tuple[str, ...]  # every version given
+    pack_version_id: str | None  # the one used (M3c-1); none for a file blocked as a whole
     computable: bool  # False: the file is blocked as a whole (no version, versions differ…)
     frozen_from: date | None  # hors calcul: nothing computed from this day
     lines: tuple[SegmentLine, ...]
     schedule_interest: tuple[PointLine, ...]
+    schedule_periods: tuple[SchedulePeriod, ...]  # when an instalment is counted (M3c-1)
     charges: tuple[ChargeLine, ...]
     capitalisations: tuple[CapitalisationLine, ...]
     cash: tuple[CashResult, ...]
@@ -804,6 +846,12 @@ class _Acquired:
     claim: date | None = None
 
 
+def _set_off(c: CashEvent) -> bool:
+    """Whether `c` is a netting that takes something of a debt: one taken back on its own day
+    changes nothing."""
+    return c.kind == "netting" and not (c.returned_on is not None and c.returned_on <= c.date)
+
+
 class _Run:
     def __init__(  # noqa: PLR0913, PLR0915, PLR0917 - the replay's inputs, from replay() only
         self,
@@ -866,6 +914,8 @@ class _Run:
         self.moves: dict[Key, dict[date, int]] = {}
         self.touched: set[str] = set()  # items moved on the day being processed
         self.future: dict[Key, list[tuple[date, int]]] = {}  # non-engine deltas, nettings, by date
+        #: what the nettings of the day being processed, not applied yet, take of each receivable
+        self.awaiting: dict[Key, int] = {}
         self.schedule_stops: dict[tuple[str, str], rules.Stops] = {}
         #: each loan whose recorded table was replaced by one not recorded, from that day (`_loans`)
         self.replaced: dict[str, date] = {}
@@ -954,8 +1004,11 @@ class _Run:
         return hc[0] if hc else None
 
     def _delay_day(self, day: date) -> bool:
-        working = (self.working_day or calendar.working_day)(day)
-        self.calendar_read[day] = working
+        return self._working(self.working_day or calendar.working_day, day)
+
+    def _working(self, working_day: Callable[[date], bool], day: date) -> bool:
+        """Whether `day` is a working day by `working_day`; the days read are in the hash."""
+        self.calendar_read[day] = working = working_day(day)
         return working
 
     def _loans(
@@ -2047,11 +2100,13 @@ class _Run:
         per[day] = per.get(day, 0) + amount
         self.touched.add(key[0])
 
-    def _future_low(self, deltas: Sequence[tuple[date, int]], day: date) -> int:
-        """The lowest running sum (≤ 0) of the non-engine deltas and nettings dated after `day`:
-        what a later credit note takes back (M2b's availability, min over t ≥ D of the running
-        balance)."""
-        running = low = 0
+    def _future_low(self, deltas: Sequence[tuple[date, int]], day: date, awaiting: int = 0) -> int:
+        """The lowest running sum (≤ 0) of the non-engine deltas and nettings not applied yet: what
+        a later credit note takes back (M2b's availability, min over t ≥ D of the running balance).
+        From `awaiting` — what the nettings of `day` itself still take (`_awaited`) —, then those
+        dated after `day`."""
+        running = awaiting
+        low = min(0, running)
         for d, amount in deltas:
             if d > day:
                 running += amount
@@ -2064,12 +2119,17 @@ class _Run:
         slots = []
         per_item: dict[str, int] = {}
         item_future: dict[str, list[tuple[date, int]]] = {}
+        item_waiting: dict[str, int] = {}
         for key, balance in sorted(self.cur.items()):
             item = self.item_by_id[key[0]]
             future = self.future.get(key, [])
+            waiting = self.awaiting.get(key, 0)
             item_future.setdefault(item.id, []).extend(future)
+            item_waiting[item.id] = item_waiting.get(item.id, 0) + waiting
             per_item[item.id] = per_item.get(item.id, 0) + balance
-            available = balance + self._future_low(future, day) if future else balance
+            available = balance
+            if future or waiting:
+                available += self._future_low(future, day, waiting)
             if key[1] == "principal":
                 available -= self._not_yet_due(item, day)
             if available > 0:
@@ -2078,7 +2138,7 @@ class _Run:
                     Slot(item.id, key[1], family, order, available, item.due_date, item.issue_date)
                 )
         nets = {
-            i: max(total + self._future_low(sorted(item_future[i]), day), 0)
+            i: max(total + self._future_low(sorted(item_future[i]), day, item_waiting[i]), 0)
             for i, total in per_item.items()
         }
         return slots, nets
@@ -2211,7 +2271,9 @@ class _Run:
             return
         if self.working_day is None:
             raise ValueError("an L313-3 step needs the working-day calendar (CPC 642)")
-        stream.step_from = l313_3.step_start(enforceable[0].date, self.working_day)
+        stream.step_from = l313_3.step_start(
+            enforceable[0].date, partial(self._working, self.working_day)
+        )
         stream.step_micro = l313_3.majoration_micro(
             rules.of_kind(self.events, "jex_decision", stream.item.id)
         )
@@ -2412,12 +2474,8 @@ class _Run:
         for rule, line in todo:
             item = self.item_by_id.get(line.item_id)
             component = rule["component"]
-            if item is None or self._until(item, day):
+            if item is None or (kept := self._falls_due(rule, item, day)) is None:
                 continue
-            stops = self._schedule_stops(rule, item)
-            if stops.stop is not None and day >= stops.stop:
-                continue
-            kept = stops.keep_from is not None and day >= stops.keep_from
             if not self.claimed(component, day):
                 self._note("not_claimed", item.id, component)
                 continue
@@ -2434,6 +2492,40 @@ class _Run:
                     kept,
                 )
             )
+
+    def _falls_due(self, rule: Mapping[str, Any], item: Item, day: date) -> bool | None:
+        """Whether an opening keeps the interest of an instalment of `item` due on `day`; None when
+        that instalment bears none: nothing is computed of the loan that day, or a stop took it."""
+        stops = self._schedule_stops(rule, item)
+        if self._until(item, day) or (stops.stop is not None and day >= stops.stop):
+            return None
+        return stops.keep_from is not None and day >= stops.keep_from
+
+    def _schedule_periods(self) -> Iterator[SchedulePeriod]:
+        """The days on which `_schedule` counts an instalment, read between the days its conditions
+        can change: a loan's table says when its instalments fall due, never whether they do."""
+        for rule in self.content["streams"]:
+            if rule.get("source") != "schedule":
+                continue
+            component = rule["component"]
+            for item in self.loans:
+                last = self._until_day(rule, item.id) or self.through
+                stops = self._schedule_stops(rule, item)
+                changes = {
+                    self.start,
+                    self.stop_day,
+                    self.replaced.get(item.id),
+                    stops.stop,
+                    stops.keep_from,
+                    *(p.effective_from for p in self.facts.claim_policies),
+                }
+                firsts = sorted(d for d in changes if d is not None and self.start <= d <= last)
+                for first, after in zip_longest(firsts, firsts[1:]):
+                    kept = self._falls_due(rule, item, first)
+                    if kept is None or not self.claimed(component, first):
+                        continue
+                    end = last if after is None else after - ONE_DAY
+                    yield SchedulePeriod(item.id, component, first, end, kept)
 
     def _schedule_stops(self, rule: Mapping[str, Any], item: Item) -> rules.Stops:
         key = (rule["id"], item.id)
@@ -2985,11 +3077,10 @@ class _Run:
         like a non-engine delta, at its date (one before our servicing start is never after a
         payment's day, which the replay clamps to it), its return giving them back; one taken back
         on its own day changes nothing. A netting dated on a payment's own day and applied after it
-        on that day is not reserved from it (`_future_low` counts later dates only): unreachable
-        while the ledger's allocations take principal only, a precondition of M3c-1 (review round
-        4's « not a finding »; docs/PROGRESS.md « M3c-1 »)."""
+        on that day is reserved from it too (`_awaited`; M3c-1: once the ledger's payments pay
+        interest, one counted earlier takes more principal than the ledger left the netting)."""
         for c in self.facts.cash:
-            if c.kind != "netting" or (c.returned_on is not None and c.returned_on <= c.date):
+            if not _set_off(c):
                 continue
             for item_id, component, amount in c.lines:
                 per = self.future.setdefault((item_id, component), [])
@@ -2998,6 +3089,16 @@ class _Run:
                     per.append((c.returned_on, amount))
         for per in self.future.values():
             per.sort()  # by date, then amount: the deltas' own order
+
+    def _awaited(self, later: Iterable[CashEvent]) -> dict[Key, int]:
+        """What the nettings among `later`, the day's cash events not applied yet, still take of
+        each receivable (their returns, dated later, are in `future`)."""
+        out: dict[Key, int] = {}
+        for c in later:
+            if _set_off(c):
+                for item_id, component, amount in c.lines:
+                    out[(item_id, component)] = out.get((item_id, component), 0) - amount
+        return out
 
     def run(self) -> None:  # noqa: PLR0912 - the day order of design §8.2, step by step
         for d in sorted(self.facts.deltas, key=lambda d: (d.date, d.amount_minor)):
@@ -3040,12 +3141,14 @@ class _Run:
                 self.watched = self.arrears_balances(self.watch[0], day)
             today = cash_by_day.get(day, [])
             back: list[CashResult] = []  # booked and returned that day
-            for cash, after in zip_longest(today, today[1:]):
+            nettings = not self.probe and any(c.kind == "netting" for c in today)
+            for n, (cash, after) in enumerate(zip_longest(today, today[1:]), 1):
                 if self.frozen is not None and day >= self.frozen:
                     # its own date, never the day it is counted from (M3b-4 review round 10)
                     detail = f"{self.frozen.isoformat()}:{day.isoformat()}:{cash.kind}:{cash.id}"
                     self._note("allocation_outside_engine", None, None, cash.days()[0], detail)
                     continue
+                self.awaiting = self._awaited(today[n:]) if nettings else {}
                 self._allocate(streams, cash, day)
                 if cash.returned_on is not None and cash.returned_on <= self.through:
                     if cash.returned_on <= day:
@@ -4142,10 +4245,12 @@ class _Run:
             through=self.through,
             conventions=self.conventions,
             pack_version_ids=version_ids,
+            pack_version_id=None if self.pack is None else str(self.pack.version_id),
             computable=not self.blocked,
             frozen_from=None if self.blocked else self.frozen,
             lines=tuple(sorted(self.lines, key=lambda x: (x.item_id, x.component, x.start))),
             schedule_interest=tuple(sorted(self.points, key=lambda x: (x.item_id, x.date, x.seq))),
+            schedule_periods=() if self.blocked else tuple(self._schedule_periods()),
             charges=tuple(sorted(self.charges, key=lambda x: (x.date, x.item_id, x.component))),
             capitalisations=tuple(sorted(self.caps, key=lambda x: (x.date, x.item_id))),
             cash=tuple(self.cash),
@@ -4205,6 +4310,7 @@ __all__ = [
     "Note",
     "PointLine",
     "Replay",
+    "SchedulePeriod",
     "SegmentLine",
     "Status",
     "replay",

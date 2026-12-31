@@ -4,7 +4,10 @@ new case needs no code."""
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from collections import defaultdict
+from datetime import UTC, date, datetime, timedelta
+from fractions import Fraction
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -12,8 +15,10 @@ import pytest
 import yaml
 
 from collectoo_worker import engine_db, golden
-from collectoo_worker.engine import harness, value_dates
+from collectoo_worker.engine import harness, posting, value_dates
+from collectoo_worker.engine.daycount import day_count
 from collectoo_worker.engine.facts import Facts
+from collectoo_worker.engine.plan import engine_entries
 from collectoo_worker.engine.replay import CashResult, Replay, replay
 
 CASES = golden.case_paths()
@@ -33,10 +38,106 @@ def test_the_cases_are_found() -> None:
     assert not any(p.name == "SIGNOFF.yaml" for p in CASES)
 
 
+@cache
+def _outcome(path: Path) -> golden.Outcome:
+    return golden.run_case(path)
+
+
 @pytest.mark.parametrize("path", CASES, ids=[f"{p.parent.name}/{p.stem}" for p in CASES])
 def test_golden_case(path: Path) -> None:
-    outcome = golden.run_case(path)
+    outcome = _outcome(path)
     assert outcome.diffs == [], "\n" + "\n".join(outcome.diffs)
+
+
+# -- the posting (plan docs/design/m3c-1-plan.md §7 « Golden ») ------------------------------------
+
+
+def _ends_of_months(after: date, until: date) -> tuple[date, ...]:
+    """The closes: the 1st of each month from the one after our start, and the calculation date."""
+    months = range(after.year * 12 + after.month, until.year * 12 + until.month)
+    return (*(d for m in months if (d := date(m // 12, m % 12 + 1, 1)) > after), until)
+
+
+def _money(result: Replay) -> list[posting.Move]:
+    """The payments as the calculation splits them, and their returns."""
+    out = []
+    for c in result.cash:
+        back = None if c.returned_on is None else max(c.returned_on, c.date)
+        for x in c.lines:
+            out.append(posting.Move(x.item_id, x.component, c.date, -x.amount_minor, c.cash_id))
+            if back is not None and back <= result.through:
+                taken = posting.Move(x.item_id, x.component, back, x.amount_minor, c.cash_id, True)
+                out.append(taken)
+    return out
+
+
+def _owed(result: Replay, moves: list[posting.Move], day: date) -> dict[tuple[str, str], int]:
+    """Every balance on `day` read from the calculation's own lists: each line summed day by day in
+    exact fractions and rounded once, the instalments due, the charges, the capitalisations, and
+    what is not the engine's."""
+    out: dict[tuple[str, str], int] = defaultdict(int)
+    for x in result.lines:
+        exact, d = Fraction(0), x.start
+        while x.day_count == "calendar" and d < min(x.end, day):
+            exact += Fraction(x.base_minor * x.rate_micro, 100 * 10**6 * x.basis)
+            d += timedelta(days=1)
+        if x.day_count != "calendar" and x.start < day:
+            days = day_count(x.start, min(x.end, day), x.day_count)
+            exact = Fraction(x.base_minor * x.rate_micro * days, 100 * 10**6 * x.basis)
+        out[(x.item_id, x.component)] += (2 * exact.numerator + exact.denominator) // (
+            2 * exact.denominator
+        )
+    for p in result.schedule_interest:
+        out[(p.item_id, p.component)] += p.amount_minor if p.date <= day else 0
+    for c in result.charges:
+        out[(c.item_id, c.component)] += c.amount_minor if c.date <= day and not c.held else 0
+    for k in result.capitalisations:
+        if k.date <= day:
+            out[(k.item_id, "capitalised_interest")] += k.amount_minor
+            for component, amount in k.moves:
+                out[(k.item_id, component)] -= amount
+    for m in moves:
+        out[m.key] += m.amount_minor if m.date <= day else 0
+    return {key: amount for key, amount in out.items() if amount}
+
+
+@pytest.mark.parametrize("path", CASES, ids=[f"{p.parent.name}/{p.stem}" for p in CASES])
+def test_a_golden_case_posted_month_by_month_is_its_calculation(path: Path) -> None:
+    """Every case that is computed, its months closed one after the other: what is not the engine's
+    and the engine's entries give the calculation's balances on every posting date and on the
+    calculation date; every accrual adds something. A file one point of which is blocked books
+    nothing new (plan §2.4 row 15)."""
+    outcome = _outcome(path)
+    result, facts = outcome.result, outcome.case.facts
+    if not result.computable:
+        return
+    moves = [posting.Move(x.item_id, x.component, x.date, x.amount_minor) for x in facts.deltas]
+    moves += _money(result)
+    state = posting.State(
+        start=facts.servicing_start,
+        through=result.through,
+        legal_regime=facts.legal_regime,
+        closes=_ends_of_months(facts.servicing_start, result.through),
+    )
+    days = posting.dates(result, moves, state)
+    entries = engine_entries(result, days)
+    assert days[-1] == result.through
+    assert all(x.amount_minor > 0 for e in entries if e.kind == "accrual" for x in e.lines)
+    for day in days:
+        booked: dict[tuple[str, str], int] = defaultdict(int)
+        for m in moves:
+            booked[m.key] += m.amount_minor if m.date <= day else 0
+        for e in entries:
+            for x in e.lines:
+                booked[(x.item_id, x.component)] += x.amount_minor if e.date <= day else 0
+        assert {k: a for k, a in booked.items() if a} == _owed(result, moves, day), day
+    assert _owed(result, moves, result.through) == dict(result.balances)
+    decision = posting.decide(result, posting.Ledger((), tuple(moves)), state, facts.events)
+    if any(s.blocks for s in result.statuses):
+        assert decision.plan is None
+    elif not any(e.kind == "interest_forfeiture" for e in facts.events):
+        assert decision.reasons == ()
+        assert [x.entry for x in (decision.plan.postings if decision.plan else ())] == list(entries)
 
 
 def test_both_conventions_of_each_example_differ_as_d1_says() -> None:
