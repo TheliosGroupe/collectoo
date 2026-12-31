@@ -5329,16 +5329,18 @@ no migration reads this yet, and no pack can be activated.
   fell or disappeared; only the calculation says until when an instalment is due. So the replay gives the days on which it counts
   one (`Replay.schedule_periods`), and a booked instalment due after an acceleration, a judgment, a waiver, a stop or the end of
   the mandate goes as with the old table (121,88 € of 255,80 € stayed claimed beside the late interest of the same days, for a
-  cent changed in the table), while one an opening keeps stays. Reading it from the new table, proposed first, misses a table
+  cent changed in the table), while one an opening keeps stays. Each is booked at the calculation's posting dates, or stays at its
+  entry's date while none has come since it fell due. Reading it from the new table, proposed first, misses a table
   that stops at the acceleration, or whose instalments fall on other days.
 - **While a hold has no legal date, the books only lose what need not be booked again** (review round 3): the ledger refuses every
   new entry then, so an entry goes only if those left still hold, every day, what is to book. Else interest inside a delay went
   before the lawful interest that takes its place could be booked, and a payment was left without the interest it had taken.
-- **The figure to book is stored where the books are not it** (`targets`, review round 1). What payments keep booked hides
+- **The figure to book is stored where payments keep the books from it** (`targets`, review round 1). What payments keep booked hides
   which days are lawful: read again from the parts, a file without a calculation lost a stop's days a second time, night
   after night. The ids of the events already read, proposed first, are not enough: a later stop also falls on lawful days that no
   live entry holds. So a decision gives the entries wanted on each such receivable, and the next one without a calculation
-  starts from them. An ordinary file stores nothing.
+  starts from them. An ordinary file stores nothing. What waits for a legal date alone is not stored either: it is read again
+  from the books and the stops, so a stop voided meanwhile takes no day (review round 4).
 - **A capitalisation dated after an admissibility stays** (review round 1), with a calculation or without: `LG010` refuses one
   after an opening only (C. com. L622-28), it claims nothing more and nothing runs on it (OQ-57). Without a calculation it goes
   otherwise only when a stop takes interest it moves (review round 2): what is there on its date, the seller's interest and ops'

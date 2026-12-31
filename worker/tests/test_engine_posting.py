@@ -18,7 +18,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import date
 from fractions import Fraction
 from typing import Any
@@ -486,8 +486,14 @@ def test_a_fact_dated_on_the_calculation_s_day_counts_that_day() -> None:
 
 
 def test_a_forfeiture_of_one_loan_leaves_the_other() -> None:
+    """Its interest of the days since the last close waits for the next posting date: the day of the
+    forfeiture is none, though the calculation has something else to say (a third loan, older than
+    the pack)."""
     facts, _pack, _book = case("pack-two-loans-indemnity")
     w = world("pack-two-loans-indemnity")
+    old = f.Item("OLD", "loan_principal", issue_date=date(2015, 1, 1))
+    owed = f.Delta("OLD", PRINCIPAL, facts.servicing_start, 100_000)
+    learn(w, items=(*facts.items, old), deltas=(*facts.deltas, owed))
     closes = tuple(date(2025, m, 1) for m in (9, 10, 11, 12))
     w.night(date(2025, 12, 1), closes=closes)
     first, second = (i.id for i in facts.items)
@@ -500,6 +506,8 @@ def test_a_forfeiture_of_one_loan_leaves_the_other() -> None:
     learn(w, f.Event("F", "interest_forfeiture", date(2025, 12, 5), item_id=first))
     w.night(date(2025, 12, 10), closes=closes)
     assert (on(first), on(second)) == (0, kept)
+    said = {(s.state, s.reason) for s in w.replayed(date(2025, 12, 10)).statuses}
+    assert said == {("hors_calcul", "interest_forfeiture"), ("hors_calcul", "outside_coverage")}
 
 
 @pytest.mark.parametrize("kind", ["payment", "direct_payment"])
@@ -562,6 +570,37 @@ def test_row_7_what_waits_is_set_off_as_interest_runs() -> None:
     decision = nights(w, "01/10")
     assert po.ALREADY_PAID not in reasons(decision)
     assert changes(decision) == ({}, {"2026-10-01 accrual": 29_131 - 26_681})
+
+
+def test_a_correction_below_what_was_paid_is_seen_though_another_figure_rises_more() -> None:
+    """Of another invoice: the penalties of the second, 3,75 for 29 days of 600,00 €, paid on 01/07,
+    a judge's delay learnt over all of them but the first, 0,13, and 10 000,00 € more owed on the
+    first invoice. Of the same loan: its contract interest, 78,50, paid on 01/03, then waived from
+    origin, and 10 000,00 € more of late capital. What was paid stays, and waits."""
+    w = _two_invoices()
+    nights(w, "16/04", "01/06", "01/07")
+    paid = [a for r in w.rows if r.kind == "accrual" for i, _c, a in r.lines if i == "F-2"]
+    assert paid == [375]
+    w._add(Row("P", "payment", d("01/07"), (("F-2", PENALTY, -375),)))
+    learn(w, _delay("03/06", "31/07", "F-2"))  # after its €40, which stay
+    w.correct(d("15/04"), ("F-2026-118", PRINCIPAL, 1_000_000))
+    decision = nights(w, "02/07")
+    assert po.Reason(po.REVIEW, po.ALREADY_PAID, 375 - 13, "F-2", PENALTY) in decision.reasons
+    w = world(LOAN)
+    item, [first] = w.facts.items[0].id, w.facts.claim_policies
+    first = replace(first, claimed=first.claimed - {INDEMNITY})
+    learn(w, claim_policies=(first,))
+    w.night(d("01/03"), closes=(d("01/03"),))
+    assert [(day, x[CONTRACT]) for day, _kind, x in w.booked()] == [("2026-03-01", 7_850)]
+    w._add(Row("P", "payment", d("01/03"), ((item, CONTRACT, -7_850),)))
+    less = first.claimed - {CONTRACT}
+    waiver = replace(first, claimed=less, waiver_scope="from_origin", version=2)
+    learn(w, claim_policies=(first, waiver))
+    late = w.balance(LATE)
+    w.correct(d("10/12/25"), (item, PRINCIPAL, 1_000_000))
+    decision = w.night(d("02/03"), closes=(d("01/03"),))
+    assert w.balance(LATE) > late + 7_850 and w.balance(CONTRACT) == 0
+    assert po.Reason(po.REVIEW, po.ALREADY_PAID, 7_850, item, CONTRACT) in decision.reasons
 
 
 def _paid_in_august(paid: int = 20_000) -> World:
@@ -680,6 +719,35 @@ def test_what_ops_took_off_is_not_said_returned() -> None:
     decision = nights(w, "12/06")
     assert w.series(FLAT) == {"2026-04-15": 4_000}
     assert po.Reason(po.REVIEW, po.ALREADY_PAID, 4_000, "F-2026-118", FLAT) in decision.reasons
+
+
+def test_a_payment_of_one_cent_returned_since_still_opens_the_period() -> None:
+    """0,01 paid on 01/06 and returned on 05/06, then 50,00 of the penalties taken off by ops on
+    20/06. An opening of 01/04 is learnt: nothing is due, and the 50,00 ops took off stay booked:
+    « already paid », since no returned payment explains them."""
+    w = world()
+    item = w.facts.items[0].id
+    nights(w, "16/04", "01/05", "01/06")
+    w._add(Row("P", "payment", d("01/06"), ((item, PENALTY, -1),)))
+    w.back("P", d("05/06"))
+    w.correct(d("20/06"), (item, PENALTY, -5_000))
+    learn(w, opening("01/04"))
+    decision = nights(w, "02/07")
+    assert sum(w.series(PENALTY).values()) == 5_000
+    assert reasons(decision) == {po.ALREADY_PAID: 5_000}
+    # the gesture undone on 22/06, a cent paid on 25/06: the 50,00 were off in between, whichever of
+    # the two payments is read first
+    w = world()
+    nights(w, "16/04", "01/05", "01/06")
+    w._add(Row("P", "payment", d("01/06"), ((item, PENALTY, -1),)))
+    w.back("P", d("05/06"))
+    w.correct(d("20/06"), (item, PENALTY, -5_000))
+    w.correct(d("22/06"), (item, PENALTY, 5_000))
+    w._add(Row("Q", "payment", d("25/06"), ((item, PENALTY, -1),)))
+    learn(w, opening("01/04"))
+    for ledger in (w.ledger(), _the_other_way_round(w)):
+        said = reasons(w.decide(d("02/07"), **STATE, ledger=ledger))
+        assert said == {po.ALREADY_PAID: 5_000, po.RESTATEMENT: 0}
 
 
 @pytest.mark.parametrize("kind", ["", "direct_payment"])
@@ -1013,6 +1081,36 @@ def test_a_hold_without_its_legal_date_one_that_goes_lets_another_go() -> None:
     assert w.series(CAP) == {} and w.series(CONTRACT) == {"2025-10-01": 6_846}
     assert w.series(LATE) == {"2025-11-01": october}
     assert w.night(d("06/11"), **closes, legal_date_missing=True).plan is None
+
+
+def test_a_hold_without_its_legal_date_what_went_is_taken_off_once() -> None:
+    """Two loans, the first one's year capitalised on 01/10/2026 and its interest suspended by a
+    judge from 10/10: the entry of 10/10 holds nine days of both, 37,35 and 1,78, that of 31/10
+    twenty-one days of the second alone, 4,14. An opening of 15/11/2025 is learnt with the hold.
+    That of 31/10 goes at once, that of 10/10 only after the capitalisation: the 4,14 already gone
+    are not looked at again, or they would seem to leave too little of the second loan's for it."""
+    w = world("pack-two-loans-indemnity")
+    first, second = [i.id for i in w.facts.items]
+    learn(w, _delay("10/10", "31/12", first))
+    for n, day in enumerate(("10/10", "31/10")):  # to the client, on the principal: posting dates
+        w._add(Row(f"P{n}", "direct_payment", d(day), ((second, PRINCIPAL, -100),)))
+    w.night(d("31/10"), **LONG_CLOSES)
+    last = {b.entry.date: b.entry.lines for b in w.live() if b.entry.date > d("01/10")}
+    assert last == {
+        d("10/10"): (pl.EntryLine(first, LATE, 3_735), pl.EntryLine(second, LATE, 178)),
+        d("31/10"): (pl.EntryLine(second, LATE, 414),),
+    }
+    learn(w, opening("15/11/25", "liquidation"))
+    decision = w.night(d("02/11"), **LONG_CLOSES, legal_date_missing=True)
+    assert decision.plan is not None and decision.plan.postings == ()
+    gone = [(b.entry.date, b.entry.kind) for b in decision.plan.reversals]
+    assert gone[:3] == [
+        (d("31/10"), "accrual"),
+        (d("10/10"), "accrual"),
+        (d("01/10"), "capitalisation"),
+    ]
+    # the entry of 01/12/2025 has fourteen lawful days: it waits
+    assert max(b.entry.date for b in w.live()) == d("01/12/25")
 
 
 def test_an_entry_goes_only_if_the_others_hold_what_is_to_book_every_day() -> None:
@@ -1776,6 +1874,16 @@ def test_row_16_instalments_booked_in_one_entry_stay_in_it() -> None:
     assert decision.plan is None and reasons(decision) == {po.SCHEDULE_REPLACED: 1}
 
 
+def test_row_16_an_instalment_in_two_parts_is_compared_as_one() -> None:
+    """60,00 and 8,46 of the same one, 68,45 in the new table: one cent is gone, not nothing."""
+    day = date(2025, 9, 10)
+    part = pl.Part("L", CONTRACT, pl.SCHEDULE, "s", 6_000, False, (), due_on=day, seq=39)
+    booked = {d("01/10/25"): (part,), d("01/11/25"): (replace(part, amount_minor=846),)}
+    assert po._gone(booked, {day: 6_845}) == 1
+    assert po._gone(booked, {day: 6_846}) == 0
+    assert po._gone(booked, {}) == 6_846
+
+
 def test_row_16_the_new_table_need_not_say_what_ended() -> None:
     """The acceleration of 15/10/2025 again. The new table stops there, as a lender's that knows of
     it, its first instalment a cent lower; or its instalments fall six days later, the old one of
@@ -1815,6 +1923,31 @@ def test_row_16_what_is_kept_is_booked_at_the_dates_the_calculation_gives() -> N
         "2025-12-01": 6_245,
         "2026-01-01": 5_943,
     }
+
+
+def test_row_16_an_instalment_stays_where_it_was_booked_until_a_posting_date_comes() -> None:
+    """A judgment of 15/10/2025 booked the instalment of 10/10, 65,46, on its own day. It is voided
+    and the table replaced, one cent less on 10/09: on 20/10 no posting date has come since the
+    10/10, and the 65,46, still due, stay at 15/10, where the table unchanged would let them go
+    until 01/11; the close of 01/11 then holds them, with one table or the other."""
+    closes, books = (date(2025, 9, 1), date(2025, 10, 1)), []
+    for replaced in (False, True):
+        w = world(SCHEDULED)
+        learn(w, f.Event("J", "judgment", date(2025, 10, 15)))
+        w.night(date(2025, 10, 16), closes=closes)
+        assert w.series(CONTRACT) == {"2025-10-01": 6_846, "2025-10-15": 6_546}
+        learn(w, f.Event("V", "judgment", date(2025, 10, 15), voids="J"))
+        state: dict[str, Any] = {}
+        if replaced:
+            new = _one_cent_less(w, date(2025, 9, 10))
+            learn(w, schedule=new)
+            state["tables"] = _table(new, w.facts.items[0].id)
+        first = w.night(date(2025, 10, 20), closes=closes, **state)
+        books.append(w.series(CONTRACT))
+        w.night(date(2025, 11, 2), closes=(*closes, date(2025, 11, 1)), **state)
+        assert w.series(CONTRACT) == {"2025-10-01": 6_846, "2025-11-01": 6_546}
+        assert reasons(first) == ({po.SCHEDULE_REPLACED: 1} if replaced else {})
+    assert books == [{"2025-10-01": 6_846}, {"2025-10-01": 6_846, "2025-10-15": 6_546}]
 
 
 def test_row_16_the_last_day_counts() -> None:
@@ -1935,7 +2068,8 @@ def test_row_16_two_tables_replaced_are_said_loan_by_loan() -> None:
 
 def test_row_16_a_table_that_keeps_every_booked_instalment_is_the_engine_s() -> None:
     """The new table keeps the instalments booked and raises them: the engine's figure is booked;
-    one that lowers a single one, though its total is higher, is not."""
+    one that lowers a single one, though its total is higher, is not. Nothing booked yet, there is
+    nothing to keep."""
     closes = (*(date(2025, m, 1) for m in range(9, 13)), d("01/01"))
     higher = _replaced(3, 38)
     lower = tuple(
@@ -1949,6 +2083,12 @@ def test_row_16_a_table_that_keeps_every_booked_instalment_is_the_engine_s() -> 
         decision = w.night(d("02/01"), closes=closes, tables=tables)
         assert sum(w.series(CONTRACT).values()) == total
         assert list(reasons(decision).values()) == list(waits.values())
+        w = world(SCHEDULED, schedule=lines)
+        assert w.night(d("02/01"), closes=closes, tables=tables).reasons == ()
+        due = {x.due_date: x.interest_minor for x in lines}
+        assert sum(w.series(CONTRACT).values()) == sum(
+            a for day, a in due.items() if w.facts.servicing_start <= day <= d("01/01")
+        )
 
 
 @pytest.mark.parametrize(("margin", "late"), [("3", 140_835), ("4", 160_396)])
@@ -2171,6 +2311,29 @@ def test_a_charge_kept_below_the_calculation_s_is_said(returned: bool) -> None:
             assert po.status(x.state for x in decision.reasons) == po.REVIEW
 
 
+def test_of_two_charges_alike_the_first_stays() -> None:
+    """Whatever the order they are read in. One cent short of the calculation's, it is said."""
+    key = ("L", CLAUSE)
+
+    def charge(day: str, amount: int) -> pl.Entry:
+        return pl.Entry("charge", d(day), "charge:clause:L", (pl.EntryLine(*key, amount),))
+
+    march, april = charge("01/03", 99), charge("01/04", 99)
+    paid = [po.Move(*key, d("01/05"), -50, "P")]
+    since = {key: d("01/05")}
+    for charges in ((march, april), (april, march)):
+        live = po._Books(charges={key: charges})
+        assert po._Floor(po._Books(), live, paid, since, po._no_one, new=True).out.charges == {
+            key: (march,)
+        }
+    # the calculation's 1,00 comes after the payment: the 0,99 stay
+    wanted, live = (po._Books(charges={key: (x,)}) for x in (charge("01/06", 100), march))
+    floor = po._Floor(wanted, live, paid, since, po._no_one, new=True)
+    assert floor.waiting([key], lambda _item: False) == [
+        po.Reason(po.REVIEW, po.CHARGE_TO_COMPLETE, 1, *key)
+    ]
+
+
 def test_a_charge_lowered_at_its_own_date_is_kept_by_what_was_paid_on_it() -> None:
     """981,45 of indemnity paid on 04/11/2025, the clause then corrected to 4 %, 785,16 that same
     30/09, and nothing else lower: the 981,45 stay, 196,29 of them wait."""
@@ -2209,6 +2372,21 @@ def test_what_waits_is_said_in_the_order_of_the_items() -> None:
     learn(w, claim_policies=(p, waiver))
     said = [(x.component, x.item_id) for x in nights(w, "03/07").reasons if x.component]
     assert said == [*((PENALTY, i) for i in ids), *((FLAT, i) for i in ids)]
+
+
+def test_the_capitalisations_that_wait_are_named_loan_by_loan() -> None:
+    """Eight loans whose capitalisation is not the wanted one: in the order of their ids, the same
+    every night (the reasons and the figures stored follow it), after the interest and the
+    charges."""
+    loans = [f"L{n}" for n in range(8)]
+    caps: dict[str, tuple[pl.Entry, ...]] = {
+        i: (pl.capitalisation(i, d("01/10"), [(LATE, 100)]),) for i in reversed(loans)
+    }
+    charge = pl.Entry("charge", d("01/06"), "charge:r:L1", (pl.EntryLine("L1", CLAUSE, 1),))
+    late = pl.Part("L2", LATE, pl.SCHEDULE, "s", 1, False, (), due_on=d("01/05"), seq=1)
+    booked = po._Books({("L2", LATE): {d("01/06"): (late,)}}, {("L1", CLAUSE): (charge,)}, caps)
+    named = [("L2", LATE), ("L1", CLAUSE), *((i, CAP) for i in loans)]
+    assert po._differ(booked, po._Books()) == po._differ(po._Books(), booked) == named
 
 
 def test_a_cent_left_of_a_payment_is_said() -> None:
@@ -2304,6 +2482,13 @@ def test_what_a_posting_leaves_is_named_by_its_keys() -> None:
     assert keys == ["eng:r1:A:1", "eng:r1:A:2", "eng:r1:A:3"]
     digest = hashlib.sha256(b"eng:r1:A:1\neng:r1:A:2\neng:r1:A:3").hexdigest()
     assert po.posted(reversed(w.live())) == po.Posted(3, 7_494 + 4_000, digest) == w.posted
+    # until the ledger gives its own, an entry goes by its key: a later plan names it so
+    plan = w.decide(d("01/06"), **STATE).plan
+    assert plan is not None
+    after = po.apply(w.live(), plan, run_id="r2", account_id="A")
+    assert (
+        [b.entry.id for b in after] == [*keys, "eng:r2:A:1"] == [b.idempotency_key for b in after]
+    )
 
 
 # -- the comparison, the parts (plan §2.2, §4.2) ---------------------------------------------------
@@ -2325,7 +2510,8 @@ def test_an_ordinary_plan_carries_the_calculation_s_own_version() -> None:
 
 
 def test_a_plan_is_posted_in_date_order() -> None:
-    """An invoice late in June, read before one late in April: the keys are numbered by date."""
+    """An invoice late in June, read before one late in April: the keys are numbered by date; two
+    charges of one day by what they are."""
     facts, pack, book = case("example-3.d1")
     start = facts.servicing_start
     facts = replace(
@@ -2340,6 +2526,30 @@ def test_a_plan_is_posted_in_date_order() -> None:
     assert decision.plan is not None
     dates_ = [x.entry.date for x in decision.plan.postings]
     assert dates_ == [d("01/05"), d("01/06"), d("01/07")]
+    flat = [
+        pl.Entry("charge", d("02/06"), f"charge:flat:{i}", (pl.EntryLine(i, FLAT, 4_000),))
+        for i in ("F-1", "F-2")
+    ]
+    for wanted in (flat, flat[::-1]):
+        plan = po.compare(wanted, (), calculated=True)
+        assert plan is not None and [x.entry for x in plan.postings] == flat
+
+
+def test_what_goes_is_reversed_the_latest_first_whatever_night_booked_it() -> None:
+    """Row 1's file, then a judge's delay of 05/05 to 10/05 learnt on 02/08: the entry of 01/06 is
+    booked again that night, under a later key than those of 01/07 and 01/08. An opening of 20/04
+    takes the four of them back, the latest first."""
+    w = world()
+    nights(w, "16/04", "01/05", "01/06", "01/07", "01/08")
+    learn(w, _delay("05/05", "10/05"))
+    nights(w, "02/08")
+    keys = {b.entry.date: b.idempotency_key for b in w.live() if b.entry.kind == "accrual"}
+    assert keys[d("01/06")] > keys[d("01/08")] > keys[d("01/07")]
+    learn(w, opening("20/04"))
+    decision = nights(w, "03/08")
+    assert decision.plan is not None
+    gone = [b.entry.date for b in decision.plan.reversals]
+    assert gone == [d(x) for x in ("01/08", "01/07", "01/06", "01/05")]
 
 
 def _the_other_way_round(w: World) -> po.Ledger:
@@ -2380,6 +2590,7 @@ def test_the_order_the_loader_gives_the_entries_in_changes_nothing() -> None:
         (short, "05/11/27", {"blocked": True, **LONG_CLOSES}),
         (moved, "05/11/27", LONG_CLOSES),
         (paid, "15/08", STATE),
+        (paid, "15/08", {"blocked": True, **STATE}),
     )
     for w, day, state in files:
         given = w.decide(d(day), **state)
@@ -2396,6 +2607,51 @@ def test_the_order_the_loader_gives_the_entries_in_changes_nothing() -> None:
     assert caps == [d("01/10/27")]
     said = paid.decide(d("15/08"), **STATE).reasons
     assert [x.cash_ids for x in said if x.cash_ids] == [("P1", "P2")]
+
+
+def test_of_two_live_entries_alike_one_alone_answers_the_wanted_one() -> None:
+    """The same interest booked twice: one goes, the one of the later key, in whatever order they
+    are read."""
+    entry = pl.accrual(d("01/07"), [_part()])
+    twice = [po.Booked(replace(entry, id=key), key) for key in ("K1", "K2")]
+    for live in (twice, twice[::-1]):
+        plan = po.compare([entry], live, calculated=True)
+        assert plan == po.Plan((twice[1],), ())
+
+
+def test_the_entries_of_one_day_are_ordered_by_what_they_are() -> None:
+    """The interest, the charges, the capitalisation that moves the interest; the payments after
+    every entry of the engine's, whatever the day."""
+    day, line = d("01/10"), (pl.EntryLine("L", CLAUSE, 1),)
+    entries = [
+        pl.accrual(day, [_part()]),
+        pl.Entry("charge", day, "charge:clause:L", line),
+        pl.capitalisation("L", day, [(LATE, 1)]),
+        pl.Entry("accrual", d("02/10"), "accrual", line),
+        pl.Entry("return", d("01/08"), "return:O", line),
+        pl.Entry("allocation", d("01/09"), "allocation:P", line),
+    ]
+    assert sorted(entries[::-1], key=pl.entry_order) == entries
+
+
+def test_the_parts_of_an_entry_are_ordered_by_receivable_then_day() -> None:
+    """Whatever the order they come in: the loan, the component, the first day booked, then the
+    kind, the instalment and the rule."""
+
+    def due(item: str, component: str, day: str, seq: int, rule: str = "r") -> pl.Part:
+        return pl.Part(item, component, pl.SCHEDULE, rule, 1, False, (), due_on=d(day), seq=seq)
+
+    run_ = replace(due("L1", LATE, "01/03", 1), kind=pl.INTEREST, due_on=None, seq=None)
+    parts = (
+        due("L1", CONTRACT, "01/09", 1),
+        due("L1", LATE, "01/02", 9),
+        replace(run_, posted_from=d("01/03")),
+        due("L1", LATE, "01/03", 1),
+        due("L1", LATE, "01/03", 2, "a"),
+        due("L1", LATE, "01/03", 2, "b"),
+        due("L2", CONTRACT, "01/01", 1),
+    )
+    assert pl.accrual(d("01/10"), parts[::-1]).parts == parts
 
 
 def test_an_entry_is_the_same_whatever_the_order_of_its_parts() -> None:
@@ -2527,6 +2783,66 @@ def test_another_rate_or_another_instalment_number_is_posted_again() -> None:
     assert min(p.seq or 0 for b in w.live() for p in b.entry.parts) == 139
 
 
+def test_each_field_a_part_is_compared_on_counts_alone() -> None:
+    """One line, 77,52 of June in one entry: the same part with one field changed is another one,
+    whichever of these it is; two parts for the line are not one. What says where the part stands
+    in its segment, or where its rate comes from, changes nothing."""
+    part = _part()
+    entry = pl.accrual(d("01/07"), [part])
+
+    def same(*parts: pl.Part, day: str = "01/07") -> bool:
+        booked = pl.accrual(d(day), parts)
+        return po.compare([entry], [po.Booked(booked, "K")], calculated=True) is None
+
+    assert same(part)
+    counted: dict[str, Any] = {
+        "kind": pl.SCHEDULE,
+        "rule_id": "another",
+        "kept": True,
+        "posted_from": d("02/06"),
+        "posted_to": d("30/06"),
+        "days": 29,
+        "day_count": "ACT/360",
+        "basis": 360,
+        "base_minor": 1_200_001,
+        "rate_micro": 7_860_001,
+        "due_on": d("01/07"),
+        "seq": 1,
+    }
+    for name, value in counted.items():
+        assert not same(replace(part, **{name: value})), name
+    apart: dict[str, Any] = {
+        "seg_from": d("03/04"),
+        "seg_to": d("01/07"),
+        "cum_minor": 23_258,
+        "rate_rows": ("R",),
+        "refs": ("r",),
+        "carried_from": "E",
+    }
+    for name, value in apart.items():
+        assert same(replace(part, **{name: value})), name
+    compared = {"item_id", "component", "amount_minor"}  # with the line, or on two parts below
+    assert {*counted, *apart, *compared} == {x.name for x in fields(pl.Part)}
+    halves = [replace(part, amount_minor=x, seq=n) for n, x in enumerate((3_876, 3_876))]
+    assert not same(*halves)
+    other = [
+        replace(x, amount_minor=x.amount_minor + n) for n, x in zip((1, -1), halves, strict=True)
+    ]
+    entry = pl.accrual(d("01/07"), halves)
+    assert same(*halves) and not same(*other)
+    two = [part, replace(part, component=LATE)]
+    entry = pl.accrual(d("01/07"), [replace(two[0], seq=1), replace(two[1], seq=2)])
+    assert not same(replace(two[0], seq=2), replace(two[1], seq=1))
+
+
+def test_a_cent_counts() -> None:
+    """Of a charge, or of the interest a capitalisation moves."""
+    cent = pl.Entry("charge", d("01/06"), "charge:r:I", (pl.EntryLine("I", FLAT, 1),))
+    moved = pl.capitalisation("I", d("01/06"), [(LATE, 1), (CONTRACT, 2)])
+    assert po._total([cent, moved]) == 1 + 3
+    assert po._takes(moved) == {LATE: 1, CONTRACT: 2}
+
+
 def test_a_part_worth_zero_waits_for_the_next() -> None:
     """1,00 € at 8,25 %: 0,70 cent in July, 1,40 to 01/09, 2,08 to 01/10. The first cent is rounded
     up on 01/08; nothing on 01/09; the part of 01/10 goes back to 01/08."""
@@ -2576,6 +2892,14 @@ def test_a_part_says_what_it_books() -> None:
     nights(w, "01/08")
     ends = {b.entry.date: p.seg_to for b in w.live() for p in b.entry.parts}
     assert (ends[d("01/06")], ends[d("15/06")]) == (None, d("15/06"))
+    # ended between two entries, by the rate of 01/07: the next one says its day, not its own
+    w = world()
+    w.night(d("16/07"), closes=(d("15/06"), d("15/07")))
+    [last] = [b.entry for b in w.live() if b.entry.date == d("15/07")]
+    assert [(p.posted_from, p.posted_to, p.seg_to) for p in last.parts] == [
+        (d("15/06"), d("01/07"), d("01/07")),
+        (d("01/07"), d("15/07"), None),
+    ]
 
 
 def test_schedule_interest_due_on_the_close_is_in_it() -> None:
@@ -2608,7 +2932,17 @@ def test_an_instalment_without_interest_books_nothing() -> None:
     facts, pack, book = case(SCHEDULED)
     lines = tuple(replace(x, interest_minor=0) for x in facts.schedule)
     w = World(replace(facts, schedule=lines), [pack], book)
-    assert w.night(d("01/01"), closes=(date(2025, 12, 1), d("01/01"))) == po.Decision(None)
+    closes = (date(2025, 12, 1), d("01/01"))
+    assert w.night(d("01/01"), closes=closes) == po.Decision(None)
+    # one of a cent books it
+    learn(
+        w,
+        schedule=tuple(
+            replace(x, interest_minor=int(x.due_date == date(2025, 9, 10))) for x in lines
+        ),
+    )
+    w.night(d("01/01"), closes=closes)
+    assert w.series(CONTRACT) == {"2025-12-01": 1}
 
 
 def test_a_correction_s_date_adds_no_accrual() -> None:
@@ -2795,6 +3129,7 @@ def test_the_floor_takes_the_oldest_days_first() -> None:
         "2026-03-01": [(d("01/02"), 30, 60)],  # the target's: no more is held above it than before
         "2026-04-01": [(d("01/03"), 20, 150), (d("10/03"), 50, 200)],  # 90 less the 70 held above
     }
+    assert {x.carried_from for x in kept[d("01/04")]} == {""}  # the calculation's, cut or not
     assert po.floor(target, live, ()) == target
     # what the target already holds is taken off the oldest days of the live part
     ahead = po.floor({d("01/02"): (part("01/01", "01/02", 120, 120),)}, live, [(180, 60)])
@@ -2808,6 +3143,12 @@ def test_the_floor_takes_the_oldest_days_first() -> None:
             p.isoformat(): [(x.posted_from, x.amount_minor) for x in v] for p, v in kept.items()
         }
 
+    # a cent of the next date is a cent; without it, that date holds nothing
+    assert said(po.floor({}, live, [(101, 101)])) == {
+        "2026-02-01": [(d("01/01"), 100)],
+        "2026-03-01": [(d("01/02"), 1)],
+    }
+    assert list(po.floor({}, live, [(100, 100)])) == [d("01/02")]
     # held for 5 more than was lawful: at no date do the books hold more than 5 above the target.
     # They are on the oldest entry, the target's own days after it, less them once it has caught up
     assert said(po.floor(target, live, [(65, 5)])) == {
@@ -2859,6 +3200,7 @@ def test_what_payments_ever_held() -> None:
         assert all(took == short for took, short in pairs) and len(pairs) <= 1
         return pairs[0][0] if pairs else 0
 
+    taken = move("10/05", -100)  # by ops
     assert held(()) == 0
     # a correction alone is no payment
     assert held([move("01/05", -500)]) == 0
@@ -2889,6 +3231,14 @@ def test_what_payments_ever_held() -> None:
     assert po.held(paid, target=target) == ((610, 10), (450, 50))
     paid = [move("01/05", -410, "P"), move("01/06", -300, "Q")]
     assert po.held(paid, target=target) == ((710, 110),)
+    paid = [move("01/05", -450, "P"), move("01/06", -200, "Q")]
+    assert po.held(paid, target=target) == ((650, 50),)  # what lacks as much and took less neither
+    paid = [move("01/05", -430, "P"), move("10/05", -20, "Q"), move("01/06", -160, "R")]
+    assert po.held(paid, target=target) == ((610, 10), (450, 50))  # nor the 430, lacking 30
+    # one cent opens the period; what a payment or its return adds does not
+    assert held([move("01/05", -1, "P"), move("02/05", 1, "P", back=True), taken]) == 100
+    assert held([move("01/05", 50, "N"), taken]) == 0
+    assert held([move("01/05", 50, "N"), move("02/05", -50, "N", back=True), taken]) == 0
 
 
 # -- the stops without a calculation (plan §2.4 row 8, §4.3) ---------------------------------------
@@ -2974,8 +3324,9 @@ def test_what_the_engine_kept_after_an_opening() -> None:
         assert whole == stays, (kind, regime)
     plain = replace(kept, kept=False)
     assert _cut(plain, opening("10/06"), regime="professional_credit") != _cut(plain)
-    admissible = f.Event("ADM", "surendettement_admissible", d("10/06"))
-    assert _cut(kept, admissible, regime="professional_credit") != _cut(kept)
+    for details in ({}, {"kind": "sauvegarde"}):  # an admissibility keeps none, whatever it says
+        admissible = f.Event("ADM", "surendettement_admissible", d("10/06"), details=details)
+        assert _cut(kept, admissible, regime="professional_credit") != _cut(kept)
 
 
 def test_an_instalment_due_in_a_stop() -> None:
@@ -3025,6 +3376,14 @@ def test_a_blocked_file_loses_a_charge_dated_in_a_stop() -> None:
     decision = nights(w, "16/06", blocked=True)
     assert changes(decision)[0]["2026-06-02 charge"] == 4_000
     assert w.series(FLAT) == {"2026-04-15": 4_000}
+    # a delay over one invoice alone takes the charge of that one
+    for item, left in (("F-2026-118", ["F-2"]), ("F-2", ["F-2026-118"])):
+        w = _two_invoices()
+        nights(w, "16/04", "01/05", "01/06", "15/06")
+        learn(w, _delay("10/04", "10/06", item))
+        nights(w, "16/06", blocked=True)
+        live = [b.entry for b in w.live() if b.entry.kind == "charge"]
+        assert [x.item_id for e in live for x in e.lines] == left
 
 
 # -- capitalisations (plan §2.2 step 2) ------------------------------------------------------------
@@ -3409,6 +3768,30 @@ def test_of_several_capitalisations_the_one_that_keeps_the_least_stays() -> None
     assert decision.reasons[0] == po.Reason(po.REVIEW, po.ALREADY_PAID, waits, item, LATE)
 
 
+def test_of_several_capitalisations_alike_the_first_stays() -> None:
+    """Eight years of 1,00 capitalised, none due any more, 0,50 paid on them since: one must stay,
+    whichever keeps as little. The first, the same every night."""
+    days_ = [date(2019 + n, 10, 1) for n in range(8)]
+    year = pl.Part("L", LATE, pl.SCHEDULE, "s", 100, False, ())
+    curve: dict[date, tuple[pl.Part, ...]] = {
+        day: (replace(year, due_on=day, seq=n),) for n, day in enumerate(days_)
+    }
+    caps = tuple(pl.capitalisation("L", day, [(LATE, 100)]) for day in days_)
+    live = po._Books(accruals={("L", LATE): curve}, caps={"L": caps})
+    paid = [po.Move("L", CAP, d("01/01/27"), -50, "P")]
+    since = {("L", LATE): days_[0], ("L", CAP): d("01/01/27")}
+    left = po._Floor(po._Books(), live, paid, since, po._no_one, new=True).out
+    assert left.caps == {"L": caps[:1]}
+    assert left.accruals == {("L", LATE): {days_[0]: curve[days_[0]]}}
+
+
+def test_a_capitalisation_corrected_holds_nothing_of_an_interest_the_old_one_did_not_move() -> None:
+    old = pl.capitalisation("L", d("01/10"), [(LATE, 80)])
+    new = pl.capitalisation("L", d("01/10"), [(LATE, 100), (CONTRACT, 30)])
+    floor = po._Floor(po._Books(), po._Books(caps={"L": (old,)}), (), {}, po._no_one, new=True)
+    assert floor._standing("L", [new]) == {LATE: [(d("01/10"), 80)], CONTRACT: [(d("01/10"), 0)]}
+
+
 def test_a_capitalisation_kept_is_still_said_without_a_calculation() -> None:
     """The contract has no capitalisation clause after all; 3 000,00 € took the 1 476,81. They wait
     the same once the file is blocked as a whole."""
@@ -3735,11 +4118,19 @@ def test_a_capitalisation_refused_does_not_keep_the_next_one_out() -> None:
 
 def test_a_capitalisation_dated_on_the_day_of_a_stop_goes_alone() -> None:
     """No calculation, a liquidation on the very day of the capitalisation: the year's interest is
-    of the days before it and stays, the capitalisation goes (C. com. L622-28)."""
+    of the days before it and stays, the capitalisation goes (C. com. L622-28). The same of an
+    earlier one, though it takes no interest: a judge's delay had left none since 15/08."""
     w = _capitalised("01/08", "02/10")
     learn(w, opening("01/10", "liquidation"))
     w.night(d("05/10"), **CAP_CLOSES, blocked=True)
     assert (w.balance(LATE), w.balance(CONTRACT), w.balance(CAP)) == (140_835, 6_846, 0)
+    w = world("example-2.d1", _delay("15/08", "30/09"))
+    w.night(d("02/10"), **CAP_CLOSES)
+    # 318 days of 19 560,47 at 7,20 %, 1 227,00
+    assert (w.balance(CAP), w.balance(CONTRACT), w.balance(LATE)) == (122_700 + 6_846, 0, 0)
+    learn(w, opening("20/09", "liquidation"))
+    w.night(d("05/10"), **CAP_CLOSES, blocked=True)
+    assert (w.balance(CAP), w.balance(CONTRACT), w.balance(LATE)) == (0, 6_846, 122_700)
 
 
 def test_a_forfeiture_takes_a_capitalisation_back() -> None:
@@ -3821,6 +4212,18 @@ def test_a_new_capitalisation_never_holds_booked_interest_back() -> None:
 
 
 # -- what is never in the plan, the statuses -------------------------------------------------------
+
+
+def test_what_an_entry_is_has_the_name_the_loader_must_write() -> None:
+    """Plan §13: the key of an entry read back from the ledger is written the same way."""
+    w = _capitalised("01/08", "31/10")
+    item = w.facts.items[0].id
+    charge = [c.rule_id for c in w.replayed(d("31/10")).charges]
+    assert {(b.entry.kind, b.entry.key) for b in w.live()} == {
+        ("accrual", "accrual"),
+        ("charge", f"charge:{charge[0]}:{item}"),
+        ("capitalisation", f"capitalisation:{item}"),
+    }
 
 
 def test_engine_entries_hold_no_allocation() -> None:
@@ -3943,14 +4346,18 @@ def test_the_ledger_refuses_an_engine_entry_out_of_shape() -> None:
         entry("charge", ("I", PENALTY, 4_000)),
         entry("capitalisation", ("I", LATE, -100), ("J", CAP, 100)),
         entry("capitalisation", ("I", LATE, -100), ("I", CAP, 90)),
+        entry("capitalisation", ("I", LATE, -9), ("I", CAP, 9), ("J", LATE, -9), ("J", CAP, 8)),
         entry("capitalisation", ("I", LATE, 100), ("I", CAP, -100)),
         entry("capitalisation", ("I", INDEMNITY, -100), ("I", CAP, 100)),
         entry("capitalisation", ("I", PRINCIPAL, -100), ("I", CAP, 100)),
     ):
         with pytest.raises(EngineGuardError):
             _draft(wrong).validate_set()
-    _draft(entry("charge", ("I", "enforcement_cost", 100))).validate_set()
-    _draft(entry("capitalisation", ("I", "accrued_interest", -5), ("I", CAP, 5))).validate_set()
+    _draft(entry("accrual", ("I", PENALTY, 1))).validate_set()
+    _draft(entry("charge", ("I", "enforcement_cost", 1))).validate_set()
+    _draft(entry("capitalisation", ("I", "accrued_interest", -1), ("I", CAP, 1))).validate_set()
+    with pytest.raises(InvalidRequestError, match="out of range: 0"):
+        _draft(entry("accrual", ("I", PENALTY, 100), ("J", PENALTY, 0))).validate_set()
 
 
 def test_the_ledger_s_components_are_the_engine_s() -> None:

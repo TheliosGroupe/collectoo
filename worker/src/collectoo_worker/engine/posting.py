@@ -16,8 +16,9 @@ and to post, or none. Allocations and returns are never touched (M3c-2).
    a reason. A charge and a capitalisation are single entries: kept whole when their correction
    would take a receivable below zero from its first credit on, else reversed; a capitalisation the
    ledger cannot hold as wanted still gives back the interest no longer due (`_lowest`). Where the
-   books are not the figure to book, that figure is given apart (`Target`): what is booked no longer
-   says it, and a later night may have no calculation.
+   books are kept from the figure to book, that figure is given apart (`Target`): what is booked no
+   longer says it, and a later night may have no calculation. What waits for a legal date alone is
+   not given: it is read again from the books and the stops.
 3. *The comparison*: a live entry whose lines and parts are the wanted ones stays; any other is
    reversed at its own date and the wanted one posted at its date (design §9.3).
 
@@ -234,7 +235,9 @@ class Plan:
 class Decision:
     """`plan`: None when there is nothing to change. `posted_through`: the last posting date the
     entries are brought to once it is posted; `targets`: the figure to book of each receivable whose
-    books are not it then. The next decision reads both, whether there was a plan or not."""
+    books are kept from it then. What waits for a legal date alone is not there: it is read again
+    from the books and the stops, as they are then. The next decision reads both, whether there was
+    a plan or not."""
 
     plan: Plan | None
     reasons: tuple[Reason, ...] = ()
@@ -277,11 +280,9 @@ def dates(r: Replay, moves: Iterable[Move], state: State) -> tuple[date, ...]:
 
 
 def _forfeited_from(r: Replay) -> bool:
-    """Whether the file is hors calcul from a forfeiture of the interest."""
-    return any(
-        s.state == HORS_CALCUL and s.reason == "interest_forfeiture" and s.since == r.frozen_from
-        for s in r.statuses
-    )
+    """Whether the file is hors calcul from a forfeiture of the interest: of its causes, the first
+    one alone is said (`Replay.frozen_from`)."""
+    return any(s.reason == "interest_forfeiture" for s in r.statuses)
 
 
 # -- the days inside a legal stop (plan §2.4 row 8, §4.3) ------------------------------------------
@@ -392,10 +393,6 @@ class _Steps:
     def on(self, day: date) -> int:
         n = bisect_right(self.days, day)
         return self.totals[n - 1] if n else 0
-
-    @property
-    def latest(self) -> int:
-        return self.totals[-1] if self.totals else 0
 
 
 def held(
@@ -674,9 +671,9 @@ def _takes(cap: Entry) -> dict[str, int]:
 
 
 def _moved(caps: Iterable[Entry]) -> dict[str, list[tuple[date, int]]]:
-    """What capitalisations take of each interest component, by date."""
+    """What capitalisations take of each interest component, each at its date."""
     out: dict[str, list[tuple[date, int]]] = {}
-    for e in sorted(caps, key=lambda e: e.date):
+    for e in caps:
         for component, amount in _takes(e).items():
             out.setdefault(component, []).append((e.date, amount))
     return out
@@ -705,8 +702,8 @@ def _instalments(
     """The instalments `booked` of a loan as the calculation would book them: those it counts on
     their due date (`Replay.schedule_periods`: not after an acceleration, a judgment or a waiver,
     nor in a stop, but where an opening keeps them), due by the day from which nothing runs
-    (`limit`), each on the first posting date from its due date on — its entry's while none
-    comes."""
+    (`limit`), each on the first posting date from its due date on — its entry's while none comes:
+    let go until then, as with the old table, nothing would say it any more."""
     periods = [x for x in r.schedule_periods if (x.item_id, x.component) == key]
     out: dict[date, tuple[Part, ...]] = {}
     for p, parts in booked.items() if days else ():
@@ -1167,9 +1164,9 @@ def _floored(  # noqa: PLR0913 - step 1's figure and what it says waits, what is
     waits: Sequence[Reason] = (),
     calculated: bool,
 ) -> Decision:
-    """Steps 2 and 3: the plan, what waits, and the figure to book where the books are not it. A
-    forfeiture of the interest first (plan §2.4 row 6): nothing of the engine's is due on the loans
-    it concerns."""
+    """Steps 2 and 3: the plan, what waits, and the figure to book where the floor keeps the books
+    from it. A forfeiture of the interest first (plan §2.4 row 6): nothing of the engine's is due on
+    the loans it concerns."""
     found = _forfeitures(events)
 
     def forfeited(item: str) -> bool:

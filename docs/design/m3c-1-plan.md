@@ -114,7 +114,7 @@ the next posting date books again what goes. With a point blocked nothing new wi
 | computed, a point blocked (rows 14, 15) | per receivable, compared on the day the books were brought to (`posted_through`, which no longer moves): the engine's figure to that day if it is lower than what is booked, else what is booked. Nothing new. A charge adds no posting date: one booked on a later day is compared on its own. A capitalisation is lowered interest by interest, each at the lower of the calculation's and the booked one, none raised, none added; it goes when nothing is left of it |
 | no calculation at all (row 8) | the last figure to book: what is booked, or, on a receivable where payments kept something else, what was to book there (`targets`, below). Less the days inside a legal stop, the charges dated in one and the capitalisations dated on or after an opening, or whose interest a stop takes (row 8). Nothing new |
 | interest forfeiture (row 6) | zero, for the loan concerned |
-| amortisation table replaced (row 16) | for this loan's contract interest: the instalments booked that the calculation still counts on their due date, at the dates it gives them; its capitalisations move no more of it than that. The rest as above |
+| amortisation table replaced (row 16) | for this loan's contract interest: the instalments booked that the calculation still counts on their due date, at the dates it gives them (its entry's, while none has come since it fell due); its capitalisations move no more of it than that. The rest as above |
 
 **Step 2, the floor.** A correction never goes below what payments took. Per receivable:
 
@@ -159,9 +159,11 @@ one never holds booked interest back either.
 parts no longer say which days are lawful: with 155,05 paid on 01/06 and a delay from 20/04 to 10/06 learnt since, the books keep
 the paid days, inside the delay, in the place of June's lawful ones. Read again from the parts, a file without a calculation
 would lose the delay a second time, and a later stop would not find the days it takes. So each decision gives, for each
-receivable whose books are not the figure to book, the entries wanted there; the next one starts from them when it has no
-calculation. A computed file reads them for row 16's instalments alone; one with a point blocked hands on those of the
-receivables it lowers nothing of.
+receivable whose books are kept from the figure to book, the entries wanted there; the next one starts from them when it has no
+calculation. What waits for a legal date alone (row 8) is not given: it is read again from the books and the stops, as they are
+then. Row 8's own example: 84,08 go, 77,52 stay on 01/07 where 23,25 are to book, no target; the next night, with its date, finds
+the 23,25, or the whole 77,52 if the stop was voided meanwhile, which a figure kept would have lost. A computed file reads the
+targets for row 16's instalments alone; one with a point blocked hands on those of the receivables it lowers nothing of.
 
 **Step 3, the comparison.** An accrual stays when its **lines and its parts** are the same. A part is compared on item,
 component, kind, rule, days booked (both ends, their number, the day count and its basis), base, rate, `kept` and amount
@@ -217,7 +219,7 @@ The file of the examples is golden `example-3.d1`: 12 000,00 € due 01/04/2026,
 | 13 | A netting dated the day a payment is counted, applied after it | reserved from that payment (golden `netting-on-the-value-date`). Before step 2 the principal ended at −25,84 (reproduced) | 5 000,00 counted on 05/06, netting of 7 231,22 the same day: the payment takes 165,38 / 40,00 / 4 768,78, and 25,84 stays unallocated |
 | 14 | An input goes missing after the posting | the engine gives zero for that component: the lowest claim. It is reversed. When the input is back, it is posted again at its old dates. Nothing new is posted meanwhile (row 15). The couplings reader proposed to keep it (K34); a file blocked as a whole (row 8) keeps it because there the engine gives no figure at all, not zero | the owner is no longer a known professional: its legal interest is reversed |
 | 15 | The file is blocked on one point (an acceleration undetermined, not justified or missing; an input missing) | the card shows « Bloqué » and no figure (`jobs/engine.py:211`). So the books only go down: corrections that lower the claim are posted, nothing new is (founder question 2). Compared on the day the books were brought to, though it is no posting date any more | golden `pack-two-loans-indemnity`, its second loan on its schedule. A judgment of 20/10/2025 booked that day, 73,31 of late interest on the first loan. It is voided and the second loan's acceleration becomes unreadable: the second loan's 2,50 go, the 73,31 stay |
-| 16 | An amortisation table replaced after its interest was booked | the replay reads the latest table only (ADR-0015:5300-5301), so it would erase interest that was due. Test per instalment: as soon as one booked instalment of an earlier table, that the calculation still counts, disappears or falls, this loan's contract interest is that of the instalments booked: `review_pending: posted_schedule_replaced`. Never tested on the total. **What the table does not say, the calculation does** (`Replay.schedule_periods`): an instalment due after an acceleration, a judgment, a waiver, the end of the mandate or inside a stop goes as with the old table, one an opening keeps stays, and each is booked at the calculation's posting dates. Its capitalisations move no more contract interest than is left on their day of what is booked, whatever the new table gives; the late interest they move is the calculation's | golden `payment-before-acceleration` without its payment. Booked at 01/01/2026: 68,46 + 65,46 + 62,45 + 59,43 = 255,80. New table from 10/12/2025, interest × 3: 178,29 on 01/01, 347,49 on 01/02. Above 255,80, yet 196,37 due before the change is gone. One instalment a cent lower and an acceleration of 15/10/2025 learnt: the 62,45 and 59,43 due since go, 133,92 stay, 0,01 is said |
+| 16 | An amortisation table replaced after its interest was booked | the replay reads the latest table only (ADR-0015:5300-5301), so it would erase interest that was due. Test per instalment: as soon as one booked instalment of an earlier table, that the calculation still counts, disappears or falls, this loan's contract interest is that of the instalments booked: `review_pending: posted_schedule_replaced`. Never tested on the total. **What the table does not say, the calculation does** (`Replay.schedule_periods`): an instalment due after an acceleration, a judgment, a waiver, the end of the mandate or inside a stop goes as with the old table, one an opening keeps stays, and each is booked at the calculation's posting dates, or stays at its entry's date while none has come since it fell due (let go until the next one, as with the old table, nothing would say it any more). Its capitalisations move no more contract interest than is left on their day of what is booked, whatever the new table gives; the late interest they move is the calculation's | golden `payment-before-acceleration` without its payment. Booked at 01/01/2026: 68,46 + 65,46 + 62,45 + 59,43 = 255,80. New table from 10/12/2025, interest × 3: 178,29 on 01/01, 347,49 on 01/02. Above 255,80, yet 196,37 due before the change is gone. One instalment a cent lower and an acceleration of 15/10/2025 learnt: the 62,45 and 59,43 due since go, 133,92 stay, 0,01 is said |
 | 17 | Provisional (a rate missing from X) | the days before X. Later dates are added when the rate is loaded | no 2027 rate: 01/01/2027 50,67; 01/02/2027 nothing. With a test rate of 8,25 %: 50,67 added at 01/02/2027, nothing reversed |
 | 18 | A dispute after the €40 was posted | the €40 is reversed at its date; lifted, posted again at the same date with new keys; already paid, row 7 (kept whole) | 40,00 of 15/04 reversed on 10/05, back on 20/06, dated 15/04 |
 | 19 | A closed file | no engine entry. The seed has 15 such B2B files | – |
@@ -335,7 +337,7 @@ grants, request hashes, messages and SQLSTATEs do not change; the one new refusa
   what they sum to on 1100, and the sha256 of their idempotency keys, sorted, one per line (0, 0 and the empty text without an
   entry; `posting.posted`). Keys are unique and entries never change, so the
   digest names exact lines at exact dates: an entry moved to another date with the same total is found. It gains `targets jsonb`
-  too: what was to book of each receivable whose books are not it (§2.2), empty for an ordinary file. M3c-1 writes
+  too: what was to book of each receivable whose books payments keep from it (§2.2), empty for an ordinary file. M3c-1 writes
   these, `posted_through`, `last_run_id` and `last_inputs_hash`, and never `status` nor `status_reasons`, which belong to the holds.
   `posted_through` and `targets` belong to the last **decision**: a posting writes them with its entries, and a computation that
   plans nothing writes them itself when they changed (`engine_summary_write`, the row locked in file order). A plan superseded
@@ -561,7 +563,7 @@ three types.
 | a file without a replay loses exactly the days inside a stop, on a file never paid and on one that lives several nights, paid, floored, computed then blocked; the same night twice changes neither the books nor what waits | the lawful days of the last calculation, each worth what it adds to its rounded cumulative, less those of the stops learnt since |
 | of its capitalisations, without a calculation, those go that an opening comes before or whose interest a stop takes, no other; what the books do not hold as wanted is said | the last calculation's, checked one by one on their day, with everything others wrote |
 | a hold without its legal date, on the same lives and on one written for it (a payment kept the days of a delay, then is taken back): nothing is posted, no interest goes below what is to book of it at any date, an accrual wholly inside a stop goes where nobody wrote on the interest | the lawful days of the last calculation, and their floor |
-| a table replaced, one booked instalment a cent lower: the contract interest is booked, entry by entry, as on the same night with the table unchanged, floors and points blocked included | that night |
+| a table replaced, one booked instalment a cent lower: the contract interest is booked, entry by entry, as on the same night with the table unchanged, floors and points blocked included; but an instalment due since the last posting date, which that table leaves for the next one, stays at its entry's date | that night; for the exception, the instalments still due summed date by date, and their floor |
 | `schedule_periods` holds a day if and only if an instalment due then is counted, and kept as it says | the calculation, an instalment of 0,00 added to the table on each side of every bound and on days drawn |
 | a point blocked, nobody having paid the item's interest: each interest is the lower of the two figures, each capitalisation too, interest by interest; nothing is said | the calculation's lines, day by day, on the day the books were brought to |
 | a reason `payment_returned` needs a returned payment; what a kept charge lacks or exceeds is said | the rows of the ledger; the calculation's charges |
@@ -855,13 +857,13 @@ test-only ledger), and the golden pass in `test_engine_golden.py`.
 ### 13.1 Runs and mutants (steps 2 and 3)
 
 Pure Python only, 2026-12-31, under `nice`; no database, so pgTAP, the integration suite, the scale runs and the E2E were not
-run: step 7's. On the code of review round 3 unless said otherwise.
+run: step 7's. On the code of review round 4 unless said otherwise.
 - `ruff check`, `ruff format --check`, `mypy` (strict): clean. `golden run`: 320 cases, 0 diffs. `golden check --base
   origin/main` and `rule_packs check`: clean. Every field of the replay but the new one, and every target entry, are the same on
-  the 320 cases before and after round 3.
-- The unit suite with `CI=true`: 4,452 passed, 7 xfailed, one failure, the VAT review tripwire, by design.
+  the 320 cases before and after round 3; round 4 does not touch `replay.py` nor `plan.py`.
+- The unit suite with `CI=true`: 4,470 passed, 7 xfailed, one failure, the VAT review tripwire, by design.
 - The nine properties of `test_engine_posting_properties.py` at 3,000 examples (`POSTING_EXAMPLES=3000
-  --hypothesis-seed=61803`): green. Those of `test_engine_value_date.py`, whose readings go through the same-day netting, at
+  --hypothesis-seed=904127`): green. Those of `test_engine_value_date.py`, whose readings go through the same-day netting, at
   3,000 (`VALUE_DATE_EXAMPLES=3000 --hypothesis-seed=73193`): green on the first version, whose netting is this one.
 - On the code of round 2, the property of a table replaced fails at 400 examples, that of a hold without its legal date once a
   payment kept the days of a delay at 600; the other new one of such a hold does not find it at 600.
@@ -869,20 +871,24 @@ run: step 7's. On the code of review round 3 unless said otherwise.
   day, the floor's formula, the capitalisations, each night twice and the day after, facts recorded then voided, against a file
   posted once from empty): 7,500 files, 2,500 of them capitalising, 67,064 nights, 18,546 of them without a calculation, no
   difference. What a replaced table keeps was written again there: the file replayed with an instalment of 0,00 on each booked
-  due date. Not in the repository.
+  due date. Not in the repository. That was on the code of round 3. On 8,500 random files of the campaign of round 4's reviewer
+  (37,486 nights, 3,949 of them without a calculation), its own oracle finds no difference and every decision is, word for word,
+  the one of round 3's code.
 - Found by the properties and fixed, at the first version: a capitalisation reversed since still opens I6's period on the
   interest it had moved (§2.2, `Ledger.capitalised`).
-- Mutants planted one at a time. Round 3: the reviewer's twenty-five survivors (thirty as planted again), all killed by a named
-  row; and every generic mutant of the functions the round wrote or changed, 112 in `posting.py`, 51 in `replay.py`: all killed
-  by a named row but two in `posting.py`, which change nothing (the long way taken when nothing goes down; the day a point
-  blocked is compared on, on a file never booked). Round 2: 196, of which 190 in `posting.py`: 183 killed by a named row, the
-  thirteen others change nothing. Round 1, in the engine's other files and `ledger/model.py`: 20 planted, 16 killed, the four
-  others change nothing.
+- Mutants planted one at a time, on the code of round 4. Every generic mutant of `posting.py` (a comparison, a sign, an operand, a
+  branch, a constant, a filter or a statement changed: 1,339) and 574 of other kinds (arguments swapped, a default, a key or a
+  sort dropped, one operand alone, a value not returned): all killed by a named row but 129, read one by one, which change
+  nothing: the long way taken when nothing goes down, a check of a type, an amount of 0,00 that no line has, the item read on
+  another line of the same entry, a sort of what is sorted again after, two arguments a comparison takes either way. The same on
+  what steps 2 and 3 wrote or changed in the engine's other files: 201 in `plan.py`, 213 in `replay.py`, 59 in
+  `ledger/model.py`; 25 of them change nothing, the others are killed. These counts replace those of rounds 1 to 3.
 - Cost, one core, a loaded machine: `decide` takes 0.5 ms beside a replay of 0.9 to 1.0 ms on a file of three invoices, 4.6 ms
   beside 5.3 on twenty invoices and five payments, 82 ms beside 126 on two hundred invoices and fifty payments. The nightly run
   grows by about half a replay per ordinary file, for the benchmark of step 7. Since the review round 1, a file where something
   goes down costs more: 20 ms where it took 10, an opening learnt on two hundred invoices and twenty-five payments. Rounds 2
-  and 3 change neither, measured side by side with the head before each (round 3 on three loans, one with a table replaced).
+  and 3 change neither, measured side by side with the head before each (round 3 on three loans, one with a table replaced);
+  round 4 changes no code on that way.
 
 ### 13.2 Review round 1 on steps 2 and 3 (2026-12-31)
 
@@ -923,3 +929,13 @@ Five findings on the head of round 2, all reproduced, all fixed; the sections ab
 | POST-REPLACES: a charge moved to an earlier date named no entry it replaces: no version nor hash for the job | §13 « What the job must do »: the first one after it when none is before. Beside: a charge named the last charge reversed, of another rule or another loan, though one of its own was |
 | TEST-MUTANTS-3 | the reviewer's eighteen rows, in the file; the twenty-five are killed (§13.1) |
 | TEXT-R3 | §2.2's table, rows 8 and 16 |
+
+### 13.5 Review round 4 on steps 2 and 3 (2026-12-31)
+
+Two findings on the head of round 3, both confirmed, both fixed. No amount and no date changes: `posting.py` loses what was used
+nowhere or said twice (a property, two conditions, a sort); the rest is rows, one property's oracle and texts.
+
+| Finding | Fix |
+|---|---|
+| TEST-MUTANTS-4: five mutants that change what is posted or said survived the named rows | their five rows. Beside: earlier rounds swept the functions they changed, never the whole module, and read some survivors as changing nothing. The whole of `posting.py` was swept, with more kinds of mutants (§13.1): forty more changed something, each killed by a row now. One the review itself read as harmless: an entry already gone counted twice while a hold has no legal date, which on two loans keeps an entry of a stop, 39,13 €, one night more (`test_a_hold_without_its_legal_date_what_went_is_taken_off_once`). Others made: a floor missed when another invoice's interest rises by more than the lowered one falls; a crash on a table replaced before anything was booked; a cent lost in a part, a charge or a capitalisation; an order that followed the loader's. Two rows for lines of the imputation step 2 touched (`replay._slots`): the last cent, a later credit read in the order of the days |
+| TEXT-R4: (a) `targets` said to hold every receivable whose books are not the figure to book: what waits for a legal date alone is not there; (b) a table replaced said to be booked at the calculation's posting dates, always | the texts, not the code: §2.2 (the table too), §4.2, row 16, §7, the module, the ADR, PROGRESS. Beside: the property of a table replaced said (b) too, and fails on it as soon as a judgment is recorded then voided (60 examples once its stories hold one). Its oracle now knows the exception, by sums: each instalment at its posting date, or in its entry, and their floor |

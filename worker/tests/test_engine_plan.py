@@ -41,7 +41,7 @@ def test_an_empty_ledger_gets_every_target_entry() -> None:
         "b2b_flat_indemnity": -4_000,
         "principal": -476_878,
     }
-    assert p.review == ()
+    assert p.review == () and not p.is_empty
 
 
 def test_unchanged_inputs_give_an_empty_plan() -> None:

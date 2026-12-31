@@ -14,6 +14,7 @@ from __future__ import annotations
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from fractions import Fraction
@@ -1020,11 +1021,16 @@ def test_a_table_replaced_leaves_what_was_booked_to_the_calculation(
     """Plan §2.4 row 16: a cent less on one booked instalment that the calculation still counts, and
     the loan's contract interest is, entry by entry, what the old table gives of the instalments
     booked: whatever was learnt since, floors included. The oracle is the same night on the table
-    unchanged."""
+    unchanged; but an instalment fallen due since the last posting date, which that table leaves for
+    the next one, stays where it was booked (`_stays_where_booked`): that date was one, before a
+    judgment was voided."""
     w = story.world
     for today in story.nights:
         _happen(data.draw, story, today)
-        closes, r = tuple(sorted(story.closes)), w.replayed(today)
+        closes = tuple(sorted(story.closes))
+        if not data.draw(st.integers(0, 3)):
+            _judged_by_mistake(data.draw, story, today, closes)
+        r = w.replayed(today)
         known = _posting_dates(w, r, closes)
         kept = {t.key: t.entries for t in w.targets}
         booked = [
@@ -1057,10 +1063,72 @@ def test_a_table_replaced_leaves_what_was_booked_to_the_calculation(
             alone = replace(r, schedule_interest=tuple([*theirs, *others]))
             wanted = w.decide(today, r=alone, closes=closes)
             decision = w.decide(today, r=r, closes=closes, tables=tables)
-            assert _as_posted(decision) == _as_posted(wanted)
             said = po.Reason(po.REVIEW, po.SCHEDULE_REPLACED, 1, one.item_id, one.component)
-            assert Counter(decision.reasons) == Counter([*wanted.reasons, said])
+            point = any(s.blocks for s in r.statuses)  # compared where the books are: no such date
+            if not point and any(x.date > known[-1] for x in theirs):
+                assert said in decision.reasons
+                _stays_where_booked(w, theirs, known, decision, wanted)
+            else:
+                assert _as_posted(decision) == _as_posted(wanted)
+                assert Counter(decision.reasons) == Counter([*wanted.reasons, said])
         w.night(today, closes=closes)
+
+
+def _judged_by_mistake(draw: Any, story: Story, today: date, closes: tuple[date, ...]) -> None:
+    """A judgment of the last weeks recorded, the interest booked to its day that night, and the
+    judgment voided: its day is no posting date any more."""
+    w = story.world
+    day = draw(days(max(w.facts.servicing_start, today - timedelta(days=20)), today))
+    event = f.Event(f"LATE{len(story.known)}", "judgment", day)
+    story.known.append(event)
+    w.facts = with_(w.facts, events=tuple(story.known))
+    w.night(today, closes=closes)
+    story.known.append(replace(event, id=f"V-{event.id}", voids=event.id))
+    w.facts = with_(w.facts, events=tuple(story.known))
+
+
+def _stays_where_booked(
+    w: World, theirs: list[Any], known: list[date], decision: po.Decision, wanted: po.Decision
+) -> None:
+    """The loan's instalments still to book (`theirs`): at the first posting date from the due date
+    on, else in the entry that holds it, or that was to hold it where payments kept something else;
+    their interest is that, or its floor, at every date, and what it holds more is said; everything
+    else as with the table unchanged (`wanted`)."""
+    [key] = {(x.item_id, x.component) for x in theirs}
+    kept = [t.entries for t in w.targets if t.key == key]
+    where = [(e.date, e.parts) for entries in kept for e in entries]
+    if not kept:
+        where = [(row.day, row.parts) for row in _live(w.rows)]
+    at = {
+        (x.due_on, x.seq): day
+        for day, parts in where
+        for x in parts
+        if (x.item_id, x.component) == key
+    }
+    due = [(min([p for p in known if p >= x.date], default=at[x.date, x.seq]), x) for x in theirs]
+
+    def due_on(day: date) -> int:
+        return sum(x.amount_minor for p, x in due if p <= day)
+
+    after, unchanged = deepcopy(w), deepcopy(w)
+    after.post(decision)
+    unchanged.post(wanted)
+    old, new = ([x for x in _live(y.rows) if x.kind == "accrual"] for y in (w, after))
+    when = sorted({*known, *(x.day for x in (*old, *new)), *(p for p, _x in due)})
+    held = _held_beyond(w.rows, key, [], due_on, when)
+    for p in when:
+        there, booked = (sum(a for d, a in _all(rows, key) if d <= p) for rows in (old, new))
+        assert booked == _to_be_booked(due_on(p), there, held), p
+    waits = [x.amount_minor for x in decision.reasons if (x.item_id, x.component) == key]
+    assert sum(waits) == 1 + booked - due_on(when[-1])  # the cent of the table, and the floor's
+    mine, theirs_ = (
+        Counter(x for x in y.reasons if (x.item_id, x.component) != key) for y in (decision, wanted)
+    )
+    assert mine == theirs_
+    others = [k for k in _receivables(unchanged.rows) if k != key]
+    for k in others:
+        assert _all(_live(after.rows), k) == _all(_live(unchanged.rows), k), k
+    assert decision.posted_through == wanted.posted_through
 
 
 def _as_posted(decision: po.Decision) -> tuple[object, ...]:
