@@ -247,27 +247,43 @@ Named tests:
 
 | File | PR | Content |
 |---|---|---|
-| `20261214090000_ledger_set_keyed_reads.sql` | 1 | §4.1: `ledger_entry_verify`, `ledger_post_set`, `ledger_posting_guard`, `ledger_entry_guard`, `remitted_cover_check`, the owner index |
+| `20261214090000_ledger_set_keyed_reads.sql` | 1 | §4.1: `ledger_entry_verify`, `ledger_post_set`, `ledger_account_guard`, `ledger_posting_guard`, `ledger_entry_guard`, `remitted_cover_check`, `check_allocation_lines`, the owner index |
 | `20261214090100_engine_posting.sql` | 1 | tables `engine_run`, `engine_plan`, `accrual_segment`; new columns of `engine_state` and `account_engine_summary`; the walls of §4.3; `rule_pack_versions_used`, `engine_plan_supersede`, `engine_plan_store`, `engine_post_plan`, `engine_post_split`; redefined: `engine_summary_write`, `account_calc_card`, `request_refund` |
 | `20261215090000_engine_close.sql` | 2 | `engine_close`, `engine_close_months`, `queue_engine_summary_nightly` redefined |
 | `20261215090100_engine_checks.sql` | 2 | `run_engine_checks`, its call in `run_payment_checks` |
 
 ### 4.1 `ledger_post_set` on a large set
 
-The reported « 10,500 entries in more than 2 minutes » has no trace in the repo and was not reproduced. The causes below are
-read from the code. So the reads test comes first, and it must fail on today's functions before any of them changes.
+The reported « 10,500 entries in more than 2 minutes » is reproduced (step 1, §13): 10,500 reversals on a ledger vacuumed when no
+row was live, its pages kept, were cancelled after 180 s with 6,888 of them verified; the same call takes 6,2 s now. The first
+version of this section was read from the code. The executed plans confirm its causes but for two points, marked **read
+wrong**, and add the rows marked **found**. « Zero density » = `relpages > 0, reltuples = 0`. The rows are those of a set of 400
+entries on a ledger of 4,200, read from the executed plans of the functions before this migration.
 
 | Function (latest body) | Today | Change |
 |---|---|---|
-| `private.ledger_entry_verify` (CF:1387), I6 at :1649 | the entry's postings are filtered and grouped in one step. With `relpages > 0, reltuples = 0` the balance index can be chosen for the grouping order and read whole, for each allocation, netting, correction, capitalisation and reversal. Accruals and charges skip I6 | the entry's lines come from `(select … from ledger_posting where entry_id = new.id offset 0)`; book and grouping outside |
-| same, the first credit at CF:1643-1645 | only `allocation`, `netting` and `capitalisation` count. A direct payment is an `adjustment` (`20261110120000_debits_refunds.sql:1484-1497`), so I6 lets a correction take its receivable below zero | an `adjustment` whose `source_type` is `direct_payment` counts too. The nightly's `receivable_negative` already counts it (`20261204090000_close_out_carried.sql:1481-1494`), so what is newly refused is what the nightly calls a violation. If a merged suite turns red, stop and report |
-| `private.ledger_post_set` (CF:2023), the servicing start at :2051 and the owner at :2054 | a semi-join on `_lps_entry`, unindexed and not analysed: once per ownership period; the owner is a plain join | both from one `left join lateral (select … from claim_ownership_period o where o.account_id = e.account_id offset 0)`, the date and the minimum outside |
+| `private.ledger_entry_verify` (CF:1387), I6 at :1649 | the entry's postings are filtered and grouped in one step. At zero density the balance index is chosen for the grouping order and read whole: 12,645 to 13,039 postings, all of them, for each allocation, capitalisation and reversal. Accruals and charges skip I6. **This is the report** | the entry's lines come from `(select … from ledger_posting where entry_id = new.id offset 0)`; book and grouping outside |
+| same, the two dates at CF:1643-1648. **Found** | each date is a subquery the planner copies wherever it is mentioned: a receivable's history is read five to seven times, as the plan goes. And the date of the first netting is asked of every entry: the reversal of an accrual looked up each accrual its receivables ever had. 50 reversals of 200 lines on receivables of 31 to 45 postings held the lock 3 to 6 s | the subquery that gives them is fenced (`offset 0`), and each date is asked only for the side the entry moves (a credit: the first payment; a debit: the first netting), which is all the check reads: twice, whatever the plan. The same 50: 0,9 to 1,3 s |
+| same, the first credit at CF:1643-1645 | only `allocation`, `netting` and `capitalisation` count. A direct payment is an `adjustment` (`20261110120000_debits_refunds.sql:1484-1497`), so I6 lets a correction take its receivable below zero | an `adjustment` whose `source_type` is `direct_payment` counts too. The nightly's `receivable_negative` already counts it (`20261204090000_close_out_carried.sql:1481-1494`), so what is newly refused is what the nightly calls a violation. No merged suite turned red |
+| `private.ledger_post_set` (CF:2023), the servicing start at :2051 and the owner at :2054 | at zero density a semi-join on `_lps_entry`, unindexed and not analysed: once per ownership period, 1,379,800 pairs compared for 400 entries. The owner is a plain join | both from one `left join lateral (select … from claim_ownership_period o where o.account_id = e.account_id offset 0)`, the date and the minimum outside |
+| same, its joins with `account`, `payment`, `claim_item`, `ledger_entry` (a key already used, the ids returned), `organization`. **Found** | whatever the statistics, hash joins that read each of these tables whole at every call: not the set squared, but a cost that grows with the database, 50 calls a close | each row by its key, once per entry or line; the ledger is read only for an entry this call did not create |
+| `private.ledger_account_guard` (`20261111090000_remittance_funds.sql:189`), not in the first version. **Found** | the same: every claim item, organization and portfolio read once a call that opens accounts (a first close: one per item and component) | as the two guards below |
 | index `claim_ownership_period_owner_idx (owner_organization_id, account_id)` (`20261209090000_engine_dirty_nestloop.sql:45`) | the only btree that holds the file, as its **second** column. At zero density the lateral above could take it and read every servicer's periods for each entry; the repo met this trap (`docs/benchmarks/payments.md:268-270`) | replaced by `(owner_organization_id) include (account_id)`: it cannot serve a condition on the file, so only the GiST index can |
-| `private.ledger_posting_guard` (CF:1929), `private.ledger_entry_guard` (`20261127090000_set_off_bars.sql:496`) | plain joins, no setting: a plan cached by a small post can serve a large set | each looked-up row by its key alone in a lateral (`offset 0`), other conditions outside, `enable_seqscan = off`. **Not** `enable_nestloop = off`: a one-entry post would read the whole ledger |
-| `private.remitted_cover_check` (`20261122090000_remitted_reversals_covered.sql:687`) | runs its nested reads for every reversal, always 0 for an engine entry | returns at once when the reversed entry is an accrual, a charge or a capitalisation (one keyed read) |
+| `private.ledger_entry_guard` (`20261127090000_set_off_bars.sql:496`) | the plan kept from a one-entry post on an empty ledger reads the whole ledger for each reversal, 4,217 entries, in two of its statements, one of them already a keyed lateral: without `enable_seqscan = off` a table of one page is read whole, and the plan stays. 10,500 reversals: 17.4 s of 26.6 s | each looked-up row by its key alone in a lateral (`offset 0`), other conditions outside, `enable_seqscan = off`. **Not** `enable_nestloop = off`: a one-entry post would read the whole ledger |
+| `private.ledger_posting_guard` (CF:1929). **Read wrong** | the plan a small post leaves is a hash join, not a nested loop: it reads the whole of `ledger_entry` and `ledger_account` once a call, as a fresh plan does. It grows with the ledger, never with the set squared | the same change |
+| `private.remitted_cover_check` (`20261122090000_remitted_reversals_covered.sql:687`) | runs its nested reads for every reversal, always 0 for an engine entry: 0.17 ms each | returns at once when the reversed entry is an accrual, a charge or a capitalisation (one keyed read) |
+| `private.check_allocation_lines` (CF:2445), not in the first version. **Found** | at zero density, every receivable account and every posting for each line, 6,802 and 10,200 rows: an allocation run of 10,000 payments would not end. Known since M3a-3, whose reads test analysed the tables first | the item's accounts, then their postings, by their keys alone in laterals |
 
-Every other key-only lateral of the slice is checked for a second index that holds its key in a later column. Signatures,
-grants, request hashes, messages and SQLSTATEs do not change; the one new refusal is I6's, for direct payments.
+**Read wrong, too:** « vacuumed empty » alone is no trap. When the vacuum gives the pages back (`relpages = 0`), the planner
+estimates from the row width, and only a plan kept from a small post hurts. The trap needs the pages kept.
+
+**Known and left.** PostgreSQL's own check of `ledger_account_claim_fk` (a new receivable account names its file by five columns)
+takes the portfolio's index when `account` is at zero density: half the portfolio read per new account. The query is
+PostgreSQL's, no function here writes it. The files are analysed minutes after a boarding, long before their first close.
+
+Every other key-only lateral of the slice is checked for a second index that holds its key in a later column (step 1: §13 lists
+the functions swept). Signatures, grants, request hashes, messages and SQLSTATEs do not change; the one new refusal is I6's,
+for direct payments.
 
 ### 4.2 Tables (schema `private`, RLS on, all rights revoked, `select` to `service_role`)
 
@@ -454,7 +470,18 @@ savepoint. On an error that repeats (`LG`, `22`, `23`: `deterministic`, `jobs/pa
 ends. Any other error is retried.
 
 **Size of a batch:** at most 1 000 entries **and** 10 000 lines, whichever comes first; one file larger than that goes alone. Both
-numbers are set by step 1 of §8 and written with their measure.
+numbers are confirmed by step 1 of §8 (`docs/benchmarks/engine.md`, « M3c-1 step 1 »; the lock held from the post to the end of
+the commit, draft parts and their checks included, load average 4,6 to 5,9 on 4 vCPU):
+
+| Batch | Lock held, best / median |
+|---|---|
+| 1 000 accruals of 3 lines | 0,38 / 0,39 s, on a ledger of 50 000 files 0,40 / 0,41 s |
+| 1 000 entries of a correction (reversals, then accruals) | 0,72 / 0,80 s, there 0,50 / 0,89 s |
+| 10 000 lines in 50 entries | 0,57 / 0,61 s; reversals, on receivables of 31 postings, 0,93 / 0,94 s |
+| 2 000 and 5 000 accruals | 0,68 / 0,76 s and 2,01 / 2,09 s |
+
+1 000 entries stay under the 1,5 s of §7 with room for a loaded machine (1,8 s once, at a load of 7 to 9); larger batches would
+gain nothing: 50 000 files close in 22,4 s by 1 000 and in 21,9 s by 5 000.
 
 ### 5.4 Retries and losses
 
@@ -556,16 +583,15 @@ late payments, returns, nettings, direct payments. After each step I-E1, I-E3, I
 
 | Run | Budget |
 |---|---|
-| Close of 50 000 B2B files, from the nightly's first statement to the last entry | 120 s (§17). Estimate with batches of 1 000: 105 to 130 s, before parts, plans and their checks. **So it may miss**: see the levers |
+| Close of 50 000 B2B files, from the nightly's first statement to the last entry | 120 s (§17). Step 1 measured the posting: 50 000 accruals of 3 lines in 50 calls of 1 000, draft parts and their checks included, **22,4 s**. With the calculation (the nightly's own 26 to 37 s, `docs/benchmarks/engine.md`): **about 50 to 60 s**, before the plans' storage and the summaries, which nothing times yet. The first estimate (105 to 130 s) counted 0,57 s of fixed cost a call and 1,1 to 1,6 ms an entry; it is 0,43 ms, all included. **On a loaded machine it would miss:** the same posting took 28 and 33 s in two other runs, and 96 s in a fourth, at a load of 7,4 to 8,2, when the calculation takes 37 to 49 s too |
 | The next nightly | nothing posted, 300 s |
-| Lock held by one batch, 14 files of 200 invoices and 50 payments included | 1,5 s; if not, a smaller batch |
-| Rate corrected two years back, 6 closes a file: 600 000 entries for 50 000 files | the design's 15 min (§15). Estimate 11 to 16 min for the entries, up to 6 min more for the calls of 1 000. 2 000 files are timed first; the figure is then confirmed or changed with its measure. 10 000 files in CI, at a fifth of it |
+| Lock held by one batch, 14 files of 200 invoices and 50 payments included | 1,5 s; if not, a smaller batch. Step 1: 0,61 s for 10 000 lines of accruals, 0,94 s for as many of reversals |
+| Rate corrected two years back, 6 closes a file: 600 000 entries for 50 000 files | the design's 15 min (§15). Step 1 timed 2 000 files (24 000 entries of 3 lines, reversals and new accruals in the same calls): 10,0 and 10,8 s for 12 000 entries in calls of 1 000, 8,4 and 8,7 s in calls of 5 000. So **8 to 9 min for 600 000 entries**, 7 to 7,5 min with lever 3, before the calculation. It keeps the 15 min on a machine that is not loaded; in the loaded run 12 000 entries took 33 s, which is 27 min: **missed there**. 10 000 files in CI, at a fifth of it |
 | 50 000 loans, close at nine readings | 300 s for the calculation, as the nightly; the posting measured and written, not promised |
 | 50k allocation, receipts and payouts (`ledger_post_set` changes) | their own budgets, unchanged |
 
-Where the estimate comes from: 25 s of computation, 1,1 to 1,6 ms an entry measured in calls of 10 000, and about 0,57 s of fixed
-cost a call (0,96 s for 2 000 entries, 2,54 s for 10 000: `docs/benchmarks/remittances.md:26`), so 28 s for 50 calls. No accrual set
-was ever timed.
+Where the estimates come from: `worker/tests/ledger_set_timing.py` (step 1), to be run again on a quiet machine; nothing in it
+replays a file or stores a plan, so step 7 still decides.
 Levers, each used only if the measure before it misses the budget:
 1. two workers, so computing and posting overlap (each is serial per servicer);
 2. the parts checked by one set-based statement in `engine_post_plan`, not entry by entry;
@@ -720,3 +746,55 @@ Each finding was checked in the export. « Reproduced » = computed again for th
 | CB-13 Ids that exist nowhere | §1 table and « Requirement ids » |
 | CB-14 Two screen texts | **deferred** to the go-live gate (§9): they describe a commission and an interest that no real file has before M3c-2. ARCHITECTURE:348 is in §9 |
 | CB-15 Over-building | `posted_as_of` dropped; questions 2 and 5 of the first version are notes (§11); one list of migrations (§4) |
+
+## 13. As built
+
+### Step 1 (2026-12-31): the ledger's sets read by key
+
+Branch `claude/m3c-1a-ledger-reads`, one commit on the plan's. ADR-0015 « M3c-1 step 1 »; measures in
+`docs/benchmarks/engine.md`, « M3c-1 step 1 ».
+
+**Built.** `20261214090000_ledger_set_keyed_reads.sql` (§4.1, seven functions and an index, each body copied whole from its latest);
+pgTAP `056a_ledger_set_keyed_reads` (45: the settings, the new refusal, and every clause of the three statement guards and of the
+owner's choice; the 34 assertions on unchanged behaviour pass on the functions as they were too);
+`worker/tests/test_ledger_post_set_reads_integration.py`; `worker/tests/ledger_set_timing.py`. `explain_helpers` now says which
+function ran each logged statement (`caller`), so the reads are bounded function by function.
+
+**Changed in this plan, and why.**
+- §4.1: the report is reproduced, its cause is I6's grouping. Two readings of the code were wrong: the plan a small post leaves
+  to `ledger_posting_guard` is linear in the ledger, not in the set squared; and a ledger « vacuumed empty » whose pages were given
+  back is no trap for a fresh plan. Five rows are added, from the executed plans: I6's two dates, read again at each mention and
+  for both sides, the joins of `ledger_post_set` with the files, items, payments, clients and entries, `ledger_account_guard`,
+  `check_allocation_lines`, and the foreign key left.
+- §5.3: the size of a batch keeps its two numbers, now with their measure.
+- §7 « Scale »: the close's estimate falls from 105–130 s to 50–60 s against 120 s, so no lever is expected; the correction's
+  from 11–22 min to 8–9 min against 15 min, before the calculation. Both budgets stand; both would be missed on a machine
+  loaded as in the worst of the four runs.
+
+**Swept for the same trap** (every function a set runs, found by the test's last case and the catalogue): `ledger_post_set_reversals`,
+`ledger_engine_faults`, `receivable_low`, `engine_summary_mark`, `engine_dirty_after_entries`, `engine_dirty_after_money_out`,
+`receipts_after_entry`, `ledger_posting_client_payable`, `client_payable_check`, `barred_settlement_check`, `remitted_cover_fact`,
+`remitted_cover_held`: keyed in the four states, or no stored table read. `check_allocation_lines` was not: fixed
+(§4.1). `ledger_post`, one entry a call, still reads the ledger accounts whole at zero density: left, no set runs it.
+**Indexes with a lateral's key in a later column**, read from the catalogue for every table a set reads: the owner index (replaced),
+and two whose tables only money going back or out reads, left as they are: `private.unplanned_paid_item`'s primary key (booking,
+entry), for `remitted_cover_fact`'s read by entry (the reversal of a payment; a row per item of an unplanned payout), and
+`account_party`'s (file, party), for `engine_mark_pending_files` (its own reads test bounds it).
+
+**What steps 4 to 7 must know.**
+- A lateral on the key alone is not enough in a function that keeps its plan: a table of one page is read whole, and the plan
+  stays. `enable_seqscan = off` goes with it (as §4.4 already asks of the posting functions).
+- In a batch of 1 000 accruals the parts take 0,02 s to write, their stop guard included, and 0,03 to 0,05 s to check entry by
+  entry with the ledger's own checks: lever 2 is worth about 0,03 s a call, 1,5 s a close.
+- An accrual costs 0,4 ms, a correction 0,7 to 0,9 ms an entry: a reversal runs I6, which reads the whole history of each
+  receivable twice. The history grows with every close and payment, so the correction of an old, large file is what holds the
+  lock longest: time it on the plan's 14 files (200 invoices, 50 payments, 36 closes) in step 7.
+- The first close opens the files' ledger accounts: 23,1 s for 50 000 files, 21,9 s once they exist.
+- **The first lever, if one is needed:** the format of the idempotency keys, `^[A-Za-z0-9:._#-]{8,200}$`, costs 0,05 ms a check
+  (0,15 on the loaded machine) for a key of 85 characters, as the engine's are (the timing script's have 55: 0,04), and an
+  entry's key is checked twice, by `ledger_post_set` and by the table. `length(key) between 8 and 200 and key !~
+  '[^A-Za-z0-9:._#-]'` says the same for 0,001 ms. Worth 0,1 ms of an entry's 0,4: 5 s of a close, 1 min of a correction. Not
+  taken here: no budget is missed unloaded, and it changes a constraint of the ledger.
+- `test_ledger_post_set_reads_integration.py` names every function a set may run: the trigger `ledger_entry_accrual_segments` and
+  the parts' guard of `20261214090100` must be added to its list, and `accrual_segment` to `ledger_set_helpers.STORED`.
+- I6 now protects the direct payments of §2.2's floor: the second wall asked by DB-3.

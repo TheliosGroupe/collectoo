@@ -4,6 +4,7 @@ buffers, no timing), and what each plan node handled. Deterministic — rows and
 cache. Needs `make up` (the local stack's superuser: auto_explain's settings are its own)."""
 
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -25,7 +26,8 @@ def explained(
 ) -> Iterator[list[dict[str, Any]]]:
     """Every statement `conn` runs meanwhile, nested ones included, longer than `min_duration_ms`:
     its plan under EXPLAIN ANALYZE without timing, with buffers — the list filled as each
-    statement ends ({"Query Text", "Plan"}). `conn` is a superuser's, entered and left with its
+    statement ends ({"Query Text", "Plan", "Context"}: the last says which function ran it, see
+    `caller`). `conn` is a superuser's, entered and left with its
     own role (the caller may `set role postgres` meanwhile: the worker's role, owner of the
     functions and of the temporary tables they write). Off again afterwards. `into`: the list to
     fill (a new one by default)."""
@@ -34,7 +36,7 @@ def explained(
     def collect(d: psycopg.errors.Diagnostic) -> None:
         msg = d.message_primary or ""
         if "plan:" in msg:
-            plans.append(json.loads(msg.split("plan:", 1)[1]))
+            plans.append({**json.loads(msg.split("plan:", 1)[1]), "Context": d.context or ""})
 
     conn.add_notice_handler(collect)
     for setting in (
@@ -152,6 +154,18 @@ def rows_read(plans: list[dict[str, Any]], tables: Iterable[str]) -> dict[str, i
             if scan.table in names:
                 read[scan.table] = read.get(scan.table, 0) + scan.entries
     return read
+
+
+_CALLER = re.compile(r"PL/pgSQL function (?:private|public)\.(\w+)\(")
+
+
+def caller(plan: dict[str, Any]) -> str:
+    """Who ran a logged statement: the PL/pgSQL function it is written in (its name, no schema),
+    « foreign key » for PostgreSQL's own check of one, or « » for a statement of the test's."""
+    if str(plan.get("Query Text", "")).startswith("SELECT 1 FROM ONLY"):
+        return "foreign key"
+    found = _CALLER.search(str(plan.get("Context", "")))
+    return found.group(1) if found else ""
 
 
 class Reads(dict[str, int]):

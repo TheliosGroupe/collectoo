@@ -5298,6 +5298,55 @@ hand.
   for 5,048 and 2,867 on M3b-3's head. The interest the run booked is read once a loan, no longer once a day read, and a
   loan without a correction looks for none: the same dates, notes and totals on 23,000 files with and without that.
 
+### M3c-1 step 1: the ledger's sets read by key, and I6 sees direct payments (2026-12-31)
+Plan `docs/design/m3c-1-plan.md` §4.1, §13; migration `20261214090000_ledger_set_keyed_reads.sql`; measures in
+`docs/benchmarks/engine.md`, « M3c-1 step 1 ». The functions are the ledger's (ADR-0012, ADR-0013); the block is here because
+M3a-3's redefinitions of them are, and the monthly close is why they change.
+- **The report, reproduced.** « 10,500 entries took more than 2 minutes a call on a ledger just vacuumed empty »: the ledger's
+  rows deleted, then vacuumed with their pages kept (`relpages > 0, reltuples = 0`), a call of 10,500 reversals was cancelled
+  after 180 s, 6,888 of them verified; 172.7 s were I6's read in `private.ledger_entry_verify`. It asked for the entry's lines
+  and grouped them by receivable in one step; `ledger_posting_balance_idx` gives that order, and for a table of one supposed
+  row the planner prices reading the whole index like one probe: every posting, for every entry (12,645 to 13,039 on the
+  test's ledger). Capitalisations and allocations the same; accruals and charges skip I6 (3.4 to 3.7 s). The same call of
+  10,500 reversals now: 6.2 s.
+- **Two traps, one rule.** The other trap is a plan kept for the session: a trigger's statement planned for a one-entry post on
+  an empty ledger read the whole ledger for each of the next 10,500 reversals (`private.ledger_entry_guard`, 17.4 s of
+  26.6 s), even through a lateral on the key alone, for want of `enable_seqscan = off`. Each row a set names is now read by
+  its key **alone**, in a lateral kept by `offset 0`, everything else compared outside, and the three statement guards run
+  with `enable_seqscan = off`. Not `enable_nestloop = off`: a one-entry post would hash the whole ledger.
+- **Beyond the plan's first list**, from the executed plans: `private.ledger_account_guard` and, in `private.ledger_post_set`,
+  the joins with the files, items, payments, clients and entries were hash joins whatever the statistics — no square, but
+  each call read those tables whole, and a close is 50 calls; `private.check_allocation_lines` read every receivable account
+  and every posting for each line on a ledger counted empty (known since M3a-3, whose reads test analysed the tables first:
+  it no longer does).
+- **What a set reads now** (`test_ledger_post_set_reads_integration.py`: executed plans, function by function, four states of
+  the statistics, 200 and 400 entries of five kinds): one row a line or an entry of each table, the same at both sizes; for
+  the verification, the entry's lines and its receivables' history twice. 28 of its 62 cases failed on the
+  functions as they were, each of the seven changed functions in cases of its own.
+- **I6 counts a direct payment** (the one new refusal, `LG007`). Money the debtor pays the client is booked as a correction
+  whose source is `direct_payment`; I6 counted allocations, nettings and capitalisations only, so a later reversal could take
+  a receivable below what was paid on it, and only the nightly's `receivable_negative` said so. Its credit now holds the
+  receivable at or above zero from its date on, and stays a credit once the payment is cancelled, as a returned allocation's
+  does. A correction of any other source credits nothing that must be kept, as before. No merged suite turned red.
+- **I6 asks only for the side the entry moves**: the first payment for a credit, the first netting for a debit — all its test
+  reads. It asked both of every entry, so the reversal of an accrual looked up the entry of each accrual its receivables ever
+  had: 50 reversals of 200 lines on receivables of 35 postings, 3.0 to 5.6 s; now 1.1 to 1.3 s.
+- **`private.remitted_cover_check`** returns at once for the reversal of an accrual, a charge or a capitalisation: its gap is
+  always 0 (0.17 to 0.6 ms each before).
+- **The owner index** `claim_ownership_period_owner_idx` keeps the file as an included column, no longer a key: it was the one
+  btree a read by file could have taken, and read whole, on a table counted empty.
+- **Speed otherwise.** Old and new bodies in turn on one ledger: sets of 10,000 take the same time (best of 6: accruals 3.1
+  and 3.2 s, allocations 5.5 s both), sets of 1,000, a posting batch, are faster (medians: accruals 1.41 → 1.07 s,
+  allocations 2.10 → 1.87 s, reversals 2.70 → 1.48 s), and one entry a call is not slower (median of 60: 23 to 25 ms
+  → 17 to 21 ms).
+- **Left as it is.** PostgreSQL's own check of `ledger_account_claim_fk`, by five columns, may read half a portfolio per new
+  receivable account when `public.account` itself is counted empty. `private.ledger_post` (one entry a call) reads the ledger
+  accounts whole on a ledger counted empty: 6,804 for one correction on the test's. The pooled accounts of a set are matched by
+  nested comparison (`is not distinct from` is no hash condition): lines × accounts, 50 million for a payout of 5,000
+  clients, a few thousand for a close. The format of the idempotency keys, `{8,200}`, costs 0.05 ms each time it is checked,
+  twice an entry (here and in the table), a quarter of an accrual's 0.4 ms: the first lever if a budget is missed (plan
+  §13).
+
 ## Left open
 - M3b-4 (OQ-112, OQ-113, OQ-115, OQ-118, OQ-119, OQ-120): a restart after the forclusion is acquired, on or after an
   acceleration (its very day, or one the run does not count), what makes a rescheduling « conclu entre les intéressés »

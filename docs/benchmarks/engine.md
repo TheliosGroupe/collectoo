@@ -997,3 +997,98 @@ which spare a loan without a correction a few calls. Function calls a replay, co
 of the professional world 7,527, for 7,580 on M3b-3's head and 7,527 on `5c8da88`; of the consumer world 14,737 for 14,746
 there; two sets of 250 random files, 4,891 and 2,823 (professional; 5,048 and 2,867 on M3b-3's head), 5,772 and 4,767
 (consumers; 5,773 and 4,613 on `5c8da88`: the second set is of files with corrections).
+
+## M3c-1 step 1: the ledger's sets read by key, and what a close will post (2026-12-31, the same VM, 4 vCPU x86_64, 15 GB, local Supabase stacks, a fresh `supabase db reset` before each run)
+
+Migration `20261214090000_ledger_set_keyed_reads.sql`; plan `docs/design/m3c-1-plan.md` §4.1, §7, §13. Other agents' suites and
+50,000-file runs shared the machine all day: every figure has its load average, and the same sets took from one to four times
+as long with it.
+
+### The report, on the functions as they were
+
+« 10,500 entries took more than 2 minutes a call on a ledger just vacuumed empty. » One set of 10,500 entries of 3 lines (4 for
+the allocations), one call of `private.ledger_post_set()`, the checks of a commit, the commit:
+
+| Set | Before: the ledger's pages kept by the vacuum (`relpages > 0, reltuples = 0`) | Before: pages given back, a small post first | Now, the same two |
+|---|---|---|---|
+| Accruals (two sets) | 3.4 and 3.7 s | 4.9 and 4.6 s | 5.4 and 4.6 s; 5.8 and 5.2 s |
+| Reversals | **cancelled after 180 s**, 6,888 verified: 172.7 s in I6's read, 443 million buffers | 26.6 s, of which 17.4 s in one statement of `private.ledger_entry_guard` | **6.2 s**; 7.5 s |
+| Capitalisations | cancelled after 180 s | 6.8 s | 7.7 s; 7.4 s |
+| Allocations | cancelled after 180 s | 8.6 s | 8.8 s; 14.3 s |
+
+Load average 4.8 to 5.9 before, 5.5 to 7.0 after: the lines that take longer are the machine's (next table).
+
+### Old and new bodies in turn, on one ledger
+
+20,000 files of two items, 80,000 entries, analysed. Each round posts the same sets with the old bodies, then the new ones (or
+the reverse), rolled back. Load average 5 to 8.
+
+| Set | 1,000 entries, median of 12 (best) | 10,000 entries, best of 6 |
+|---|---|---|
+| Accruals | 1.41 → 1.07 s (0.83 → 0.36) | 3.13 → 3.23 s |
+| Allocations | 2.10 → 1.87 s (1.13 → 0.97) | 5.46 → 5.47 s |
+| Reversals | 2.70 → 1.48 s (0.89 → 0.91) | 6.68 → 4.84 s |
+
+A set of 10,000 gains nothing on accruals and allocations: a probe a row costs what one read of tables of that size did. The
+gain is that the cost no longer grows with them. (I6's « only the side the entry moves » came after these rounds: 50
+reversals of 200 lines on receivables of 35 postings, 3.0 to 5.6 s without it, 1.1 to 1.3 s with it.) One entry a call,
+median of 60 at a load of 7: accrual 25 → 21 ms, allocation 23 → 18 ms, reversal 25 → 17 ms.
+
+### What a posting batch will hold (`worker/tests/ledger_set_timing.py`)
+
+The final functions, with the draft of `accrual_segment` (§4.2: its key, its checks, one part a receivable line, its stop guard
+reading the file's events) and its sum checked entry by entry at the end, planted by the script. Each line is a transaction;
+« lock » runs from the post to the end of the commit. Best and median of three runs (more where given); load average 4.7 to 5.9
+on the reset database (5,000 files), 4.6 to 5.5 on a ledger of 50,000 files and 200,000 entries.
+
+| Set | Lines | Lock, reset database | ms an entry | Lock, 50,000 files | ms an entry |
+|---|---|---|---|---|---|
+| 500 accruals of 3 lines | 1,500 | 0.20 / 0.21 s | 0.41 | 0.22 / 0.24 s | 0.48 |
+| 1,000 accruals of 3 lines | 3,000 | 0.38 / 0.39 s | 0.39 | 0.40 / 0.41 s | 0.41 |
+| 2,000 accruals of 3 lines | 6,000 | 0.68 / 0.76 s | 0.38 | 0.78 / 0.81 s | 0.40 |
+| 5,000 accruals of 3 lines | 15,000 | 2.01 / 2.09 s | 0.42 | 1.93 / 2.01 s | 0.40 |
+| the same four, parts summed by one statement | | 0.19, 0.38, 0.69, 1.86 s | 0.34–0.38 | 0.20, 0.47, 0.74, 1.88 s | 0.37–0.47 |
+| 50 accruals of 200 lines | 10,000 | 0.57 / 0.61 s | 12 | 0.64 / 0.65 s | 13 |
+| 500 accruals of 200 lines | **100,000** | 5.98 / 6.41 s | 13 | 6.57 / 7.25 s | 15 |
+| 50 reversals of 200 lines, 31 postings a receivable | 10,000 | 0.93 / 0.94 s | 19 | 0.91 / 0.95 s | 19 |
+| 1,000 reversals of 3 lines | 3,000 | 0.53 / 0.93 s | 0.93 | 0.58 / 1.06 s | 1.06 |
+| 2,000 reversals of 3 lines (**2,000 files**) | 6,000 | 1.19 / 1.66 s | 0.83 | 1.56 / 2.59 s | 1.30 |
+| 1,000 entries of a correction (83 files, 6 closes each: reversals, then accruals; 12 calls) | 3,000 | 0.72 / 0.80 s | 0.80 | 0.50 / 0.89 s | 0.89 |
+| 5,000 entries of a correction (416 files; 2 calls) | 15,000 | 3.49 / 3.59 s | 0.72 | 3.04 / 3.37 s | 0.68 |
+
+A close of the 50,000 files, one accrual each, every call of it (posting only: nothing is computed, no plan is stored):
+
+| Calls of | Run 1 (load 4.4–4.8) | Run 2 (7.4–8.2) | Run 3 (5.0–7.1) | Run 4, the final functions (4.9–5.0) |
+|---|---|---|---|---|
+| 5,000, opening the files' accounts | 25.5 s | 93.6 s | 25.4 s | 23.1 s |
+| **1,000** | 28.2 s | 95.9 s | 32.6 s | **22.4 s** |
+| 2,000 | 28.8 s | 93.4 s | 44.9 s | 21.1 s |
+| 5,000 | 21.0 s | 78.6 s | 37.5 s | 21.9 s |
+
+12,000 entries of a correction (1,000 files, six closes each):
+
+| Calls of about | Run 1, reset / 50,000 files | Run 2 | Run 3 | Run 4 |
+|---|---|---|---|---|
+| 1,000 entries | 10.5 / 13.1 s | 32.8 / 9.6 s | 7.8 / 9.5 s | 10.0 / 10.8 s |
+| 5,000 entries | 9.3 / 16.4 s | 27.7 / 8.9 s | 7.2 / 7.9 s | 8.7 / 8.4 s |
+
+- **The close against its 120 s:** 22.4 s of posting and the calculation, 26 to 37 s in the nightly's own runs above: 50 to
+  60 s, before the plans' storage and the summaries. On the machine of run 2 it would miss: 96 s of posting, and 37 to 49 s
+  of calculation at such a load.
+- **A rate corrected two years back against its 15 minutes** (600,000 entries for 50,000 files): 8 to 9 minutes in calls of
+  1,000, 7 to 7.5 in calls of 5,000, before the calculation. On the machine of run 2, 27 minutes: missed.
+- **The batch** stays at 1,000 entries and 10,000 lines (plan §5.3). At a load of 7 to 9 (run 2), 1,000 accruals held the
+  lock 1.8 s (median) and 1.4 s (best) on the large ledger, over the 1.5 s of §7.
+- Nothing here replays a file. Step 7 times the whole.
+
+To run it again on a quiet machine, on a stack of one's own (it commits, and plants a table no migration has: reset after):
+`supabase db reset && eval "$(scripts/local-env.sh)" && cd worker && uv run python tests/ledger_set_timing.py --world 50000`
+(without `--world`, the reset database).
+
+### The runs whose path changes (stack A)
+
+| Run | Before (`fa5679c`) | After | Budget |
+|---|---|---|---|
+| Allocation, 50,000 payments | 79.1 s (post 9.9 to 13.7 s a job; load 4.5 on average, 5.1 at most) | **72.7 s** (post 9.0 to 14.9 s; load 7.1, 8.0) | 240 s |
+| Receipts, 5,000 | 25 jobs in 72.6 s (load 6.7, 9.1) | **107.3 s** (load 8.9, 11.6), nearly all of it rendering, which no ledger function touches | 120 s |
+| Payouts, 5,000: one batch line / 5,000 debits | 12.1 s / 11.4 s (load 5.4, 7.4) | **12.2 s / 13.5 s** (load 9.5, 14.4) | 60 s / 120 s |

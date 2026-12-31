@@ -449,12 +449,10 @@ def test_reversal_rows_read_their_entries_by_key() -> None:
 
 
 def test_the_allocation_lines_check_reads_per_line() -> None:
-    """60 lines on a servicer of 600 files, the ledger's two tables analysed here: the reads do not depend on what
-    autovacuum last saw of them. It could have seen no row: with no page either, Postgres reads 60 files' few pages
-    whole, as it should (3,660 accounts and 7,200 postings for 60 lines); with the pages of rolled-back tests, it
-    expects one row by any index and reads one that does not start from the item: every receivable account, then every
-    posting, once per line, at any size (36,000 accounts and 72,000 postings with 600 files). A ledger in use is
-    neither."""
+    """60 lines on a servicer of 600 files, whatever autovacuum last saw of the ledger: since M3c-1 each item's accounts
+    and each account's postings are read by their keys alone (test_ledger_post_set_reads_integration.py plants the four
+    states). Before, a ledger with the pages of rolled-back tests and no row counted was read whole once per line, and
+    this test analysed its two tables first."""
     with _rolled_back() as conn:
         w = _world(conn, 600)
         _lines_for(conn, "late_penalty", 1000)
@@ -462,8 +460,6 @@ def test_the_allocation_lines_check_reads_per_line() -> None:
         for table in ("public.claim_item", "public.claim_ownership_period"):
             conn.execute(f"alter table {table} alter column account_id set (n_distinct = 2)")
             conn.execute(f"analyze {table}")
-        conn.execute("analyze public.ledger_account")
-        conn.execute("analyze public.ledger_posting")
         conn.execute(
             """create temp table _cal_line on commit drop as
                select a.id::text as ref, row_number() over (order by a.id) as ord, a.id as account_id,
