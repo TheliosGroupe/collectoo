@@ -3439,6 +3439,7 @@ class _Run:
         read: date | None = None,
         before: bool = False,
         beside: int = 0,
+        ahead: bool = False,
     ) -> int:
         """The instalments' sums unpaid at the end of `day`: the loan's balances (the opening
         standing in for a day before our start, the estimate), less every payment allocated by
@@ -3459,29 +3460,94 @@ class _Run:
         then never paid, and what is allocated by then, a step of a payment or what the bank left of
         one, pays from the day it was credited, what was unpaid then `beside` what a correction of
         `day` adds. `before`: what was unpaid before the payments of `day` itself, and what is
-        booked late."""
-        at, corrected = max(day, self.start), item.id in self.corrected
+        booked late. What a payment brought beyond what was due the day it was credited pays none
+        of the instalments fallen due since (OQ-108: the earlier start, claims less; `_paid_ahead`);
+        `ahead`: it does, what the run imputes on nothing included."""
+        corrected, paid_by = item.id in self.corrected, day - ONE_DAY if before else day
+        last = max(read or day, day, self.start)
+        sums = partial(self._sums_unpaid, item, lines, last=last, back=back, unpaid=unpaid)
         more = self._booked_late(item, day) if corrected and not before else {}
-        last = at if read is None else max(read, at)
-        paid_by = day - ONE_DAY if before else day
-        sums = {
+        owed, since, *_early = sums(day, paid_by=paid_by, more=more, late=late)
+        left = owed - min(since, max(owed - beside, 0))
+        if ahead:
+            return left - sum(r.remainder_minor for r in self._beyond_due(day))
+        return max(left, owed - since + self._paid_ahead(item, paid_by, sums, late=late))
+
+    def _beyond_due(self, day: date) -> list[CashResult]:
+        """The payments credited by `day` that the run imputes on nothing, whole or in part, but
+        those the bank took back."""
+        return [
+            r
+            for r in self.cash
+            if r.kind != "netting" and r.remainder_minor > 0 and r.date <= max(day, self.start)
+            if self._paid_on(r) <= day and not self._never_paid(r)
+        ]
+
+    def _paid_ahead(
+        self, item: Item, day: date, sums: Callable[..., tuple[int, int, int, int]], *, late: bool
+    ) -> int:
+        """What the payments credited by `day` paid beyond what was due the day they were, on any of
+        these days at the most: the ledger allocates on our start what was credited before it, and
+        on a later day a step of a payment or what the bank left of one, on what is due by then.
+        Before our start, an interest our opening owes may be of the instalments fallen due since,
+        and a late one have run since."""
+        most, opened = 0, self._opened(item)
+        credited = {self._paid_on(r) for r in self.cash}
+        if all(self._paid_on(r) == r.date for r in self.cash):
+            return 0
+        for on in sorted(d for d in credited if d <= day):
+            known = on >= self.start
+            owed, since, early, others = sums(on, paid_by=on, more={}, late=late and known)
+            if not known:
+                own = {x.due_date: x.interest_minor for x in self._due(item, on, self.start)}
+                own.pop(on, None)
+                booked = own.pop(self.start, 0)
+                owed -= booked + min(
+                    sum(own.values()), sum(max(opened.get(c, 0), 0) for c in INCIDENT_INTEREST)
+                )
+                owed -= others if late else 0
+            most = max(most, min(since - owed, early + (others if late else 0)))
+        return most
+
+    def _sums_unpaid(  # noqa: PLR0913 - the loan, its table, the days and what is read unpaid
+        self,
+        item: Item,
+        lines: Sequence[ScheduleLine],
+        day: date,
+        *,
+        last: date,
+        paid_by: date,
+        back: Collection[str] | None,
+        unpaid: Collection[str],
+        more: Mapping[str, int],
+        late: bool,
+    ) -> tuple[int, int, int, int]:
+        """`_incident_arrears`' sums: what the loan owes at the end of `day` less what the payments
+        allocated by then paid of it; what those allocated since, by `last`, paid of the
+        instalments; and what the ones allocated after `day` itself — on our start, for a day before
+        it — paid of the instalments, then of a late or legal interest."""
+        at = max(day, self.start)
+        balances = {
             c: self.balance_at((item.id, c), at) + more.get(c, 0)
             for c in ("principal", *INCIDENT_INTEREST)
         }
-        owed = sums["principal"] - sched.capital_after_last_due(lines, day)
-        owed += sum(max(sums[c], 0) for c in INCIDENT_INTEREST)
+        owed = balances["principal"] - sched.capital_after_last_due(lines, day)
+        owed += sum(max(balances[c], 0) for c in INCIDENT_INTEREST)
         others = [  # by day: what a correction adds, what it or a payment takes off, booked late
             (d.date, 0 if d.amount_minor > 0 else 1, d.component, d.amount_minor)
             for d in (self.facts.deltas if late else ())
             if d.item_id == item.id and d.component in OTHER_INTEREST and self.start < d.date <= at
         ]
         others += [(at, 2, c, more[c]) for c in OTHER_INTEREST if c in more]
-        since = 0
+        since = early = on_others = 0
         imputed = self._imputed(item, at, last, paid_by=paid_by, back=back, unpaid=unpaid)
         for on, c, amount, paid in imputed:
             if c in OTHER_INTEREST:
                 others.append((on, 1, c, -paid))
-            elif on > at:  # allocated since, by the day the reading ends on
+                on_others += paid if on > day else 0
+                continue
+            early += paid if on > day else 0
+            if on > at:  # allocated since, by the day the reading ends on
                 since += paid
             else:
                 owed += amount - paid
@@ -3490,7 +3556,7 @@ class _Run:
             for _day, _order, c, amount in sorted(others):  # each apart
                 left[c] = max(left[c] + amount, 0)
             owed += sum(left.values())
-        return owed - min(since, max(owed - beside, 0))
+        return owed, since, early, on_others
 
     def _imputed(  # noqa: PLR0913 - the loan, the days, and what is read unpaid
         self,
@@ -3657,6 +3723,7 @@ class _Run:
         unpaid: Collection[str] = (),
         beyond: date | None = None,
         known: date | None = None,
+        ahead: bool = False,
     ) -> date | None:
         """The first instalment unpaid at the end of `day`, the consumers' forclusion's first
         unregularised incident (C. conso R312-35) and the professional prescription's (OQ-107)
@@ -3680,7 +3747,13 @@ class _Run:
         instalment (none due: `beyond`, or None). `known`: `_Read`'s, `day` by default."""
         due = self._due(item, floor, known or day)
         arrears = partial(
-            self._incident_arrears, item, lines, back=back, unpaid=unpaid, read=known or day
+            self._incident_arrears,
+            item,
+            lines,
+            back=back,
+            unpaid=unpaid,
+            read=known or day,
+            ahead=ahead,
         )
         since = self._asked_since(item, due, day) if known else 0
         owed = partial(arrears, day, beside=-since)
@@ -4036,6 +4109,7 @@ class _Run:
             return None
         if read is not None and start == read.incident:
             self._returned_notes(item, read)
+            self._ahead_note(item, read)
         return start
 
     def _base_unread_note(self, item: Item, unread: _Unread) -> None:
@@ -4156,6 +4230,18 @@ class _Run:
             self._note(
                 "forclusion_returned_payment", item.id, None, first, detail + (how and f":{how}")
             )
+
+    def _ahead_note(self, item: Item, read: _Read) -> None:
+        """OQ-108 on the card: what the payments brought beyond what was due the day each was
+        credited pays no instalment fallen due since, here (`_paid_ahead`) nor in the figures; said
+        when it moves the start: on the instalment read as unpaid, the payments' own days."""
+        lines = self.schedule_of[item.id]
+        if self._walk(item, lines, read.floor, read.day, ahead=True) == read.incident:
+            return
+        early = [r for r in self.cash if self._paid_on(r) < r.date and self._paid_on(r) <= read.day]
+        made = {self.cash_by_id[r.cash_id].days()[0] for r in (*early, *self._beyond_due(read.day))}
+        days = ":".join(d.isoformat() for d in sorted(made))
+        self._note("forclusion_paid_ahead", item.id, None, read.incident, days)
 
     def _taken_back(self, r: CashResult, back: date) -> tuple[date, str]:
         """How the payment of `r`, returned on `back`, left our account by `through`, for the card:

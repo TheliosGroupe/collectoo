@@ -2606,19 +2606,22 @@ def test_what_is_left_before_and_after_a_file_is_hors_calcul_is_added(frozen: da
     assert _forclusion(result) == (date(2025, 9, 5), date(2027, 9, 5))
 
 
-def test_the_debt_a_part_left_pays_on_a_file_hors_calcul_is_not_read_among_several() -> None:
+@pytest.mark.parametrize("name", ["FEE", "Z-FEE"])
+def test_the_debt_a_part_left_pays_on_a_file_hors_calcul_is_not_read_among_several(
+    name: str,
+) -> None:
     """The same beside a fee of 100,00 €: the calculation imputes none of the 288,18 € allocated
     again from the day the file is hors calcul, so it does not say which debt they pay. The earlier
     date is kept (claims less) and the note says so (`unread`), never that they are no longer on the
     loan; still a part where none of it is allocated, or where the file is computed."""
-    fee = f.Item("FEE", "other", date(2025, 9, 1))
+    fee = f.Item(name, "other", date(2025, 9, 1))
 
     def read(cash: list[f.CashEvent], frozen: date) -> object:
         facts = _part_file(cash)
         facts = replace(
             facts,
             items=(*facts.items, fee),
-            deltas=(*facts.deltas, f.Delta("FEE", "other_balances", facts.servicing_start, 10_000)),
+            deltas=(*facts.deltas, f.Delta(name, "other_balances", facts.servicing_start, 10_000)),
         )
         result = _run(_frozen(facts, frozen), date(2026, 3, 10))
         start = {x.item_id: x.start for x in result.limitation}["L-1"]
@@ -4292,3 +4295,62 @@ def test_a_restart_of_a_loan_outside_the_span(day: date, code: str, detail: str)
     r = _run(facts, date(2026, 3, 10))
     assert [(n.date, n.detail) for n in r.notes if n.code == code] == [(day, detail)]
     assert {x.item_id for x in r.limitation} == {"L-1"}
+
+
+def test_a_late_interest_booked_before_the_step_that_paid_it_is_paid() -> None:
+    """0,01 € of #29's capital owed, #30 due. 100,00 € credited on 2025-09-10 are allocated on
+    2025-09-20: #30's 21,23 € of interest, the 50,00 € of late interest a correction booked on
+    2025-09-15, 28,77 € of capital. 184,86 € stay unpaid, #30's."""
+    acceleration = f.Event("DT", "acceleration", date(2025, 10, 4), source="tape")
+    paid = replace(_pay(1, date(2025, 9, 10), 10_000), date=date(2025, 9, 20))
+    facts = consumer(principal=424_667, events=(acceleration,), cash=(paid,))
+    result = _run(_booked(facts, date(2025, 9, 15), late_interest=5_000), date(2025, 11, 1))
+    assert _starts(result) == [date(2025, 9, 5)]
+
+
+def test_what_the_bank_left_of_a_payment_leaves_the_capital_last() -> None:
+    """50,00 € of #29's capital and 100,00 € of costs owed, #30 due: 384,85 € of 2025-09-10 paid
+    all, allocated at once or in two steps. The bank leaves 100,00 €: #30's 21,23 € of interest,
+    then 78,77 € of the costs, nothing of the capital. 263,62 € are unpaid, 28,77 € of them #29's,
+    as when 100,00 € are paid alone."""
+    acceleration = f.Event("DT", "acceleration", date(2025, 10, 4), source="tape")
+    back = date(2025, 10, 20)
+    paid = replace(_pay(1, date(2025, 9, 10), 38_485), payment_id="P-1")
+    alone = replace(paid, amount_minor=10_000)
+    part = replace(alone, id="VIR-1b", date=back, again=True)
+    one = replace(paid, amount_minor=12_123, returned_on=back)
+    two = replace(one, id="VIR-2", date=date(2025, 9, 20), amount_minor=26_362)
+    for cash in ((alone,), (replace(paid, returned_on=back), part), (one, two, part)):
+        facts = consumer(principal=429_666, events=(acceleration,), cash=cash)
+        result = _run(_booked(facts, date(2025, 9, 1), procedure_cost=10_000), date(2025, 11, 1))
+        assert _starts(result) == [date(2025, 8, 5)]
+
+
+def test_what_the_bank_left_of_a_payment_pays_the_contract_s_interest_before_the_late_one() -> None:
+    """#29's capital and 10,00 € of #28's owed with 100,00 € of late interest, #30 due: a payment of
+    2025-09-10 paid all. The 100,00 € the bank leaves pay #30's 21,23 € of interest first: more than
+    #28's 10,00 €, so #29 is the first unpaid."""
+    acceleration = f.Event("DT", "acceleration", date(2025, 10, 4), source="tape")
+    back, behind = date(2025, 10, 20), LINES[28].capital_minor + 1_000
+    paid = replace(_pay(1, date(2025, 9, 10), behind + 33_485), payment_id="P-1")
+    alone = replace(paid, amount_minor=10_000)
+    part = replace(alone, id="VIR-1b", date=back, again=True)
+    for cash in ((alone,), (replace(paid, returned_on=back), part)):
+        facts = consumer(principal=424_666 + behind, events=(acceleration,), cash=cash)
+        facts = _booked(facts, facts.servicing_start, late_interest=10_000)
+        assert _starts(_run(facts, date(2025, 11, 1))) == [date(2025, 8, 5)]
+
+
+def test_a_late_interest_taken_back_alone_moves_the_start_without_a_note() -> None:
+    """COMPLIANCE OQ-118's exception, as the card has it: 100,00 € of late interest owed at our
+    opening, #30 unpaid. 100,00 € of 2025-08-25 pay that interest, and no instalment; the bank takes
+    them back after the acceleration: read as never made, they leave 334,85 € unpaid, of #29 too."""
+    acceleration = f.Event("DT", "acceleration", date(2025, 10, 4), source="tape")
+    for back, start in ((None, date(2025, 9, 5)), (date(2025, 10, 20), date(2025, 8, 5))):
+        cash = (_pay(1, date(2025, 8, 25), 10_000, back),)
+        facts = consumer(events=(acceleration,), cash=cash)
+        facts = _booked(facts, facts.servicing_start, late_interest=10_000)
+        result = _run(facts, date(2025, 11, 1))
+        assert [x.component for x in result.cash[0].lines] == ["late_interest"]
+        assert _starts(result) == [start]
+        assert _detail(result, "forclusion_returned_payment") == []
