@@ -1,6 +1,6 @@
 # M3c-1 « Posting »: engine reader's notes
 
-Read on the export at commit 259a4d4 (`/tmp/claude-0/s/364092968982/scratchpad/m3c1/src`). Nothing was run against a
+Read on an export of commit 259a4d4. Nothing was run against a
 database. The probes were small pure-Python replays of the golden cases. No legal text was read: every legal statement
 below comes from the repo.
 

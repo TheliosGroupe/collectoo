@@ -1,0 +1,65 @@
+# A netting dated the very day a bank payment is counted from, applied after it (M3c-1 plan §2.4 row 13). Example 3's
+# invoice, 12 000,00 € due 2026-04-01, its clause « 3 × le taux légal » (7,86 % in 2026-H1), our start on 2026-04-15,
+# penalties from the first late day. P, 5 000,00 €, is booked on 2026-06-15 and valued on 2026-06-05; the ledger
+# allocates it, then ops apply the credit note AV-1, 7 231,22 €, dated 2026-06-05. Read at the earlier of its two dates
+# (brief B4), P is counted on the netting's own day and before it (the ledger's order). A netting's lines are facts
+# (OQ-68): P takes of the principal only what AV-1 leaves that day, as it already did for a netting of a later day.
+# In exact fractions (minor units, half-up per line):
+#   1200000 × 786/10000 × 64/365 = 1207296/73 = 16538,30… → 165,38 (2026-04-02 → 06-05);
+#   P pays 165,38 + 40,00 + 4 768,78 (12 000,00 less AV-1's 7 231,22) = 4 974,16: 25,84 left, to refund;
+#   AV-1 takes 7 231,22: nothing left owed, no line after 06-05.
+# Before this case P paid 4 794,62 of principal and AV-1 left it at -25,84 €.
+# Read at the booking date, after AV-1: 476878 × 786/10000 × 10/365 = 93706527/91250 = 1026,92… → 10,27 more on
+# 2026-06-15, and P pays 175,65 + 40,00 + 4 768,78: nothing left owed either. A tie: the earlier date is used
+# (`value_dates.choose`; the note « payment_value_date »).
+# TO VALIDATE; synthetic.
+schema: golden-case/1
+case: netting-on-the-value-date
+status: TO_VALIDATE
+source: "docs/design/m3c-1-plan.md §2.4 row 13, §5.1; synthetic"
+pack: {code: b2b_invoice.commercial_b2b, effective_from: 2019-04-26, revision: 1, from: rule_packs}
+conventions: {first_day_offset: 1, year: calendar, rounding: half_up_per_line}
+as_of: 2026-07-31
+inputs:
+  account: {id: M-0042, legal_regime: commercial_b2b, currency: EUR, servicing_start: 2026-04-15}
+  owners: [{from: 2026-01-01, category: other}]
+  items:
+    - {id: F-2026-118, kind: invoice, issue_date: 2026-03-02, due_date: 2026-04-01}
+    - {id: AV-1, kind: credit_note, issue_date: 2026-04-10}
+  openings:
+    - {item: F-2026-118, component: principal, date: 2026-04-15, amount: "12000.00"}
+    - {item: AV-1, component: principal, date: 2026-04-15, amount: "-7231.22"}
+  creditor_terms: {penalty_clause: legal_rate_multiple, legal_multiple: "3"}
+  claim_policy:
+    - {from: 2026-04-15, claimed: [late_penalty, b2b_flat_indemnity], pre_cutoff: from_legal_start}
+  cash:
+    - {id: P1, date: 2026-06-15, value_date: 2026-06-05, order: 1, amount: "5000.00"}
+    - id: N1
+      kind: netting
+      date: 2026-06-05
+      order: 2
+      amount: "0.00"
+      lines:
+        - {item: F-2026-118, component: principal, amount: "7231.22"}
+        - {item: AV-1, component: principal, amount: "-7231.22"}
+expected:
+  lines:
+    - {item: F-2026-118, component: late_penalty, from: 2026-04-02, to: 2026-06-05, days: 64, base: "12000.00", rate: "7.86", amount: "165.38"}
+  charges:
+    - {item: F-2026-118, component: b2b_flat_indemnity, date: 2026-04-15, amount: "40.00"}
+  allocations:
+    - cash: P1
+      lines:
+        - {item: F-2026-118, component: late_penalty, amount: "165.38"}
+        - {item: F-2026-118, component: b2b_flat_indemnity, amount: "40.00"}
+        - {item: F-2026-118, component: principal, amount: "4768.78"}
+      remainder: "25.84"
+    - cash: N1
+      lines:
+        - {item: F-2026-118, component: principal, amount: "7231.22"}
+        - {item: AV-1, component: principal, amount: "-7231.22"}
+      remainder: "0.00"
+  totals: {principal: "0.00", interest: "0.00", indemnity: "0.00", total: "0.00"}
+  statuses: []
+  notes:
+    - {code: payment_value_date, date: 2026-06-05, detail: "2026-06-15:2026-06-05:value"}

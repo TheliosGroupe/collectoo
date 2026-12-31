@@ -5298,7 +5298,66 @@ hand.
   for 5,048 and 2,867 on M3b-3's head. The interest the run booked is read once a loan, no longer once a day read, and a
   loan without a correction looks for none: the same dates, notes and totals on 23,000 files with and without that.
 
+## Decision — Posting (M3c-1), in progress
+
+Plan `docs/design/m3c-1-plan.md`. Built so far: steps 2 and 3 of its §8, pure Python. Nothing is posted: no job, no loader and
+no migration reads this yet, and no pack can be activated.
+
+- **One plan for the file, compared whole each time** (`engine.posting.decide`), at each posting date: our start, the ledger's
+  dates of the payments and of their returns, each capitalisation, each close, the day the file is hors calcul from (a
+  forfeiture's excepted), the end of the client's mandate, the first day a version not active would govern; nothing after the
+  last two. The €40 adds no date (it is a fixed amount), nor does a document. This departs from design §9.1.
+- **Lines and parts are compared, never hashes** (narrows « Compare » of M3a-4): a line can stay equal to the cent with other
+  days, and its part would then keep a day a stop removed.
+- **A correction never goes below what payments took**, by the bank or to the client directly, returned since or not:
+  `booked = T` where it covers them every day; else, for each day it does not, H being what they held and M what is missing,
+  `booked = max(T, min(L, H, T + M))` (review round 2: H alone, at every date, kept a stop's days no payment needed, and a fact
+  recorded then voided did not give the first books back). What stays above the calculation waits, named with its amount:
+  `already_paid`, `payment_returned` (only what the books of the night would give back had a payment returned since never come),
+  `interest_forfeited`. A charge and a capitalisation are kept whole or reversed. A capitalisation corrected, or moved with its
+  date, takes the place of the one booked and holds the interest it moves, up to what that one moved: else the old amount would
+  stay for a payment that took a few days of later interest. A charge kept below the calculation's is said too,
+  `charge_to_complete` (review round 1).
+- **A capitalisation is lowered interest by interest** (review round 2), when a point is blocked, without a calculation, or when
+  the ledger cannot hold the wanted one: it moves several interests, and compared on its total one no longer due stayed claimed
+  because another had risen. None is raised, none added.
+- **States that lower the figure**: a point of the calculation blocked (the books only go down, compared on the day they were
+  brought to), no calculation at all (the last figure to book, less the days inside a legal stop), an interest forfeiture
+  (nothing of the engine's is due on the loan), an amortisation table replaced after its interest was booked (each instalment
+  compared apart).
+- **A table replaced keeps the instalments booked that are still due** (review round 3). Today's table says which instalments
+  fell or disappeared; only the calculation says until when an instalment is due. So the replay gives the days on which it counts
+  one (`Replay.schedule_periods`), and a booked instalment due after an acceleration, a judgment, a waiver, a stop or the end of
+  the mandate goes as with the old table (121,88 € of 255,80 € stayed claimed beside the late interest of the same days, for a
+  cent changed in the table), while one an opening keeps stays. Each is booked at the calculation's posting dates, or stays at its
+  entry's date while none has come since it fell due. Reading it from the new table, proposed first, misses a table
+  that stops at the acceleration, or whose instalments fall on other days.
+- **While a hold has no legal date, the books only lose what need not be booked again** (review round 3): the ledger refuses every
+  new entry then, so an entry goes only if those left still hold, every day, what is to book. Else interest inside a delay went
+  before the lawful interest that takes its place could be booked, and a payment was left without the interest it had taken.
+- **The figure to book is stored where payments keep the books from it** (`targets`, review round 1). What payments keep booked hides
+  which days are lawful: read again from the parts, a file without a calculation lost a stop's days a second time, night
+  after night. The ids of the events already read, proposed first, are not enough: a later stop also falls on lawful days that no
+  live entry holds. So a decision gives the entries wanted on each such receivable, and the next one without a calculation
+  starts from them. An ordinary file stores nothing. What waits for a legal date alone is not stored either: it is read again
+  from the books and the stops, so a stop voided meanwhile takes no day (review round 4).
+- **A capitalisation dated after an admissibility stays** (review round 1), with a calculation or without: `LG010` refuses one
+  after an opening only (C. com. L622-28), it claims nothing more and nothing runs on it (OQ-57). Without a calculation it goes
+  otherwise only when a stop takes interest it moves (review round 2): what is there on its date, the seller's interest and ops'
+  corrections with the engine's, less what payments took by then, is short of it by more than before.
+- **A same-day netting is reserved from a payment counted that day** (the precondition of the M3b-1 follow-up's round 4):
+  golden `b2b_invoice/netting-on-the-value-date`. The 319 other cases keep every figure and their inputs hash. The history that
+  round 5 pinned for the property's filter (a netting on the payment's booking day, F-0 at -36,60 €) no longer goes below zero:
+  191,23 € for 191,17 €; the filter has another history (a credit taken back) and this one its own row.
+- **One reading per run** (booking or earlier dates), the card's, for every posting date: two readings in one plan could make a
+  cumulative figure fall. This replaces « reads it per posting date » of the M3b-1 follow-up's round 6.
+- The departures from the design are listed in the plan's §4.6; they are brought here with the steps that build them.
+
 ## Left open
+- M3c-1 (founder questions 1 to 4 of its plan, each default built or to be built with its step): when a pack can be switched
+  on, a file blocked on one point, the end of a client's mandate, a payment with two bank dates.
+- M3c-1 (steps 2 and 3): the files that wait, `already_paid`, `payment_returned`, `charge_to_complete`,
+  `posted_schedule_replaced`, `interest_forfeited`; what ends each is in the plan's §2.4 « Who frees the files that wait ».
 - M3b-4 (OQ-112, OQ-113, OQ-115, OQ-118, OQ-119, OQ-120): a restart after the forclusion is acquired, on or after an
   acceleration (its very day, or one the run does not count), what makes a rescheduling « conclu entre les intéressés »
   (and one known from the tape only; whether an instalment due on the agreement's very day is an incident after it,
@@ -5380,9 +5439,9 @@ hand.
   VALIDATED and with its bytes (`signed_cases_incomplete`).
 - ~~M3a-4 review round 1 (ENG-8): a case cannot state the notes it expects.~~ Built with M3b-1: optional
   `expected.notes` (first case: `cgv-below-floor`).
-- M3a-4 review round 1 (ENG-10): the inputs hash does not cover the CPC 642 working-day calendar the L313-3 step reads (a
-  caller's predicate). Default: with M3c-1, when the calendar becomes a table, its version (or the answers the step read)
-  enters the hash; no pack uses the step meanwhile.
+- ~~M3a-4 review round 1 (ENG-10): the inputs hash does not cover the CPC 642 working-day calendar the L313-3 step reads (a
+  caller's predicate).~~ Built with M3c-1: the days its expiry reads, and what each is, are in the hash; no pack uses the
+  step.
 - ~~M3a-4 review round 1 (MATH-LAW-2): the engine does not read a pack's `inputs:` block.~~ Built with M3b-1: a
   `required` input missing blocks the file, an `allowed` violation is hors calcul, each with its status.
 - M3a-4 review round 1 (MATH-LAW-9): design §12 and CALCULATION_RULES §6 keep example 1's and example 2's first-written

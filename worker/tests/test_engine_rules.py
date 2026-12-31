@@ -6,6 +6,7 @@ worked examples in the golden cases."""
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import date, timedelta
 
@@ -588,6 +589,33 @@ def test_a_waiver_from_origin_removes_the_component_from_every_earlier_version()
     assert charges(r, "b2b_flat_indemnity") == [("F-1", date(2026, 4, 2), 4_000, False)]
 
 
+def test_an_instalment_s_interest_not_claimed_is_said() -> None:
+    """The contract interest waived from 01/11/2025: the instalments due since bear none, and the
+    card says why; claimed on every one, it says nothing."""
+    facts, interest = pro(events=()), "contractual_interest"
+    [first] = facts.claim_policies
+
+    def given(*policies: f.ClaimPolicy) -> tuple[list[date], list[tuple[str | None, str | None]]]:
+        r = run(with_(facts, claim_policies=policies), PRO, date(2026, 1, 1))
+        said = [(n.item_id, n.component) for n in r.notes if n.code == "not_claimed"]
+        return [x.date for x in r.schedule_interest], said
+
+    due = [date(2025, m, 10) for m in range(9, 13)]
+    assert given(first) == (due, [])
+    waiver = replace(
+        first,
+        claimed=first.claimed - {interest},
+        waiver_scope="from_date",
+        effective_from=date(2025, 11, 1),
+        version=2,
+    )
+    assert given(first, waiver) == (due[:2], [("P-1", interest)])
+    # a line of no loan of the file is no instalment of it
+    other = tuple(replace(x, item_id="P-9") for x in facts.schedule)
+    facts = with_(facts, schedule=(*facts.schedule, *other))
+    assert given(first) == (due, [])
+
+
 # -- cash events (§8.2, §8.6) ---------------------------------------------------------------------
 
 
@@ -605,6 +633,43 @@ def test_a_payment_pays_interest_first_and_lowers_the_base_from_its_day() -> Non
         (date(2026, 6, 15), date(2026, 7, 1), 723_122),
         (date(2026, 7, 1), date(2026, 10, 31), 723_122),
     ]
+
+
+def test_a_payment_takes_the_last_cent_and_nothing_of_an_invoice_that_owes_nothing() -> None:
+    """An invoice of 0,01 €; one of 12 000,00 € with as much credited on it under another component:
+    as a whole it owes nothing."""
+
+    def taken(facts: f.Facts) -> tuple[list[int], int]:
+        [paid] = run(facts, B2B, date(2026, 10, 31)).cash
+        return [x.amount_minor for x in paid.lines], paid.remainder_minor
+
+    pay = f.CashEvent("P1", date(2026, 3, 15), 100)
+    assert taken(b2b(principal=1, cash=(pay,))) == ([1], 99)
+    facts = b2b(cash=(pay,))
+    credit = f.Delta("F-1", "other_balances", facts.servicing_start, -1_200_000)
+    assert taken(with_(facts, deltas=(*facts.deltas, credit))) == ([], 100)
+
+
+def test_what_a_later_credit_takes_back_is_read_in_the_order_of_the_days() -> None:
+    """1 000,00 € owed, 1,00 of the seller's interest and 1,00 of other balances; 300,00 credited on
+    the last on 05/06, 300,00 of interest added on 10/06. Between the two the invoice owes 702,00 as
+    a whole: a payment of 01/06 takes no more of it."""
+    pay = f.CashEvent("P1", date(2026, 6, 1), 200_000)
+    facts = b2b(principal=100_000, claimed=(), cash=(pay,))
+    interest, other = "accrued_interest", "other_balances"
+    deltas = (
+        *facts.deltas,
+        f.Delta("F-1", interest, facts.servicing_start, 100),
+        f.Delta("F-1", other, facts.servicing_start, 100),
+        f.Delta("F-1", interest, date(2026, 6, 10), 30_000, "adjustment"),
+        f.Delta("F-1", other, date(2026, 6, 5), -30_000, "adjustment"),
+    )
+    [paid] = run(with_(facts, deltas=deltas), B2B, date(2026, 10, 31)).cash
+    assert [(x.component, x.amount_minor) for x in paid.lines] == [
+        (interest, 100),
+        ("principal", 70_100),
+    ]
+    assert paid.remainder_minor == 129_800
 
 
 def test_a_return_raises_the_base_from_the_return_date() -> None:
@@ -725,6 +790,39 @@ def test_l313_3_on_a_legal_rate_stream_reduced_by_the_jex_and_suspended_in_a_del
     ]
     with pytest.raises(ValueError, match="working-day calendar"):
         run(facts, B2C, date(2026, 9, 30), pack=stepped)
+
+
+def test_the_working_days_of_the_l313_3_step_are_in_the_inputs_hash() -> None:
+    """M3c-1 (ADR-0015 « Left open »): the days the step's expiry reads change its first day, so a
+    calendar that says otherwise gives another hash, as a notice's delay does; a day it never reads
+    changes nothing, nor does any calendar for a pack without the step."""
+    stepped = edited_pack(
+        B2C,
+        (
+            "    rate: {index: legal_rate, category: creditor, per: semester}\n",
+            "    rate: {index: legal_rate, category: creditor, per: semester}\n"
+            "    steps: [{kind: l313_3, ref: l313_3}]\n",
+        ),
+    )
+    enforceable = f.Event(
+        "EX", "judgment_enforceable", date(2026, 3, 31), details={"basis": "signification"}
+    )
+    facts = b2c(events=(notice(date(2026, 3, 20)), enforceable))
+
+    def hash_of(working: Callable[[date], bool], pack: Pack | None = None) -> str:
+        return run(facts, B2C, date(2026, 9, 30), pack=pack, working_day=working).inputs_hash
+
+    # the expiry, Sunday 31 May, is extended to Monday 1 June: the two days read
+    weekdays = hash_of(_weekdays, stepped)
+    for day, read in (
+        (date(2026, 5, 31), True),
+        (date(2026, 6, 1), True),
+        (date(2026, 6, 2), False),
+        (date(2026, 5, 30), False),
+    ):
+        other = hash_of(lambda d, day=day: _weekdays(d) != (d == day), stepped)  # type: ignore[misc]
+        assert (other != weekdays) == read, day
+    assert hash_of(_weekdays) == hash_of(lambda _d: True)
 
 
 # -- limitation (M3-06; design §3.1, OQ-67) -------------------------------------------------------

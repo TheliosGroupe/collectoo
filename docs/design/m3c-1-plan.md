@@ -90,6 +90,9 @@ new `ENGINE_VERSION` ». Each only matters once a pack is active, and M3c-2 is w
 - the end of the client's mandate, if any (then nothing after it);
 - the date X from which a version not active would govern (§3), if any (then nothing after it).
 
+The last two are a limit: nothing runs from that day on, so a charge or a capitalisation dated that day or later is not
+posted. A limit on or before our start leaves no date at all, the days before our start included.
+
 A **charge** is posted at its own date and adds no accrual date. Documents, instalment dates and rate changes add none.
 
 An `accrual` dated p holds, per receivable, the engine's interest for the days before p, plus the schedule interest due on or
@@ -98,45 +101,86 @@ before p, less what the earlier dates hold: `round(exact[start, p))` − already
 
 ### 2.2 The plan, in three steps
 
-The whole file is compared each time, at every date of P: a notice of October can remove a charge of September (golden
-`pack-later-notice`). Allocations and returns are never in the plan.
+The whole file is compared each time, at every date of P and of every live entry: a notice of October can remove a charge
+of September (golden `pack-later-notice`). At a live entry's date that is no longer in P, T is the previous date's, and
+the next posting date books again what goes. With a point blocked nothing new will, so T is computed at the live accruals' dates and at
+`posted_through` too (row 15). Allocations and returns are never in the plan.
 
 **Step 1, the figure to book.** Per receivable and date, cumulated: `T(p)`.
 
 | State of the file | T(p) |
 |---|---|
 | computed, nothing blocked | the engine's figure |
-| computed, a point blocked (rows 14, 15) | compared at the last booked date: the engine's figure if it is lower than what is booked, else what is booked. Nothing new |
-| no calculation at all (row 8) | what is booked, less the days inside a legal stop |
+| computed, a point blocked (rows 14, 15) | per receivable, compared on the day the books were brought to (`posted_through`, which no longer moves): the engine's figure to that day if it is lower than what is booked, else what is booked. Nothing new. A charge adds no posting date: one booked on a later day is compared on its own. A capitalisation is lowered interest by interest, each at the lower of the calculation's and the booked one, none raised, none added; it goes when nothing is left of it |
+| no calculation at all (row 8) | the last figure to book: what is booked, or, on a receivable where payments kept something else, what was to book there (`targets`, below). Less the days inside a legal stop, the charges dated in one and the capitalisations dated on or after an opening, or whose interest a stop takes (row 8). Nothing new |
 | interest forfeiture (row 6) | zero, for the loan concerned |
-| amortisation table replaced (row 16) | for this loan's contract interest: what is booked, less the days inside a legal stop. The rest as above |
+| amortisation table replaced (row 16) | for this loan's contract interest: the instalments booked that the calculation still counts on their due date, at the dates it gives them (its entry's, while none has come since it fell due); its capitalisations move no more of it than that. The rest as above |
 
 **Step 2, the floor.** A correction never goes below what payments took. Per receivable:
 
-`booked(p) = max( T(p), min( L(p), H ) )`
+`booked(p) = max( T(p), min( L(p), H(q), T(p) + M(q) ) for each short day q )`
 
-`L(p)` is what is booked today. `H` is the most that payments ever held of it: from its first credit on, the highest value of
-(credits − debits that are not the engine's). Credits are allocations, nettings and **direct payments**, live **or
-reversed** (a returned payment counts between its date and its return). No credit: H = 0, so `booked = T`.
-The rule keeps nothing more than it must. At the end `booked = max(T, H)`, and `booked − T` is the amount that waits. It is
-shown, and it shrinks by itself as interest runs (row 7, second example). Checked for this plan on 200 000 random series:
-never decreasing, never below what payments took, never above the higher of T and L.
+`L(p)` is what is booked today. A day is **short** when, from the receivable's first credit on, `T` does not cover what payments
+held: `H(q)` is what they held that day (credits − debits that are not the engine's), `M(q) = H(q) − T(q)` what is missing. No
+short day: `booked = T`. So a payment that lawful interest covers needs no day of a stop, nor interest booked at another date; and
+at no date are the books above `T` by more than payments took too much. Row 1's file, 200,00 of its 327,50 paid on 05/08, a judge's
+delay from 20/05 to 31/05 learnt on 15/08: 296,49 are lawful on 05/08, so 31,01 go from the entry of 01/06; had 296,50 been paid,
+0,01 would stay on it, and wait. The first credit is an allocation, a netting or a **direct payment**, live
+**or reversed** (a returned payment counts between its date and its return). From it on, everything that is not the
+engine's counts, a correction by ops too: the ledger's I6 reads the balance, not its cause. No credit: `booked =
+T`. A capitalisation that stays booked is such a credit of the interest it moved. One that takes the place of a booked one,
+corrected at its date or moved with it, counts for what it moves, up to what that one moved: else its interest would seem
+free to go, the correction impossible, and the old one, too high, would stay. One reversed since holds nothing, yet it
+still opens the period, as I6 reads it (found by the property, on a file whose interest ops had lowered by hand).
+Example (golden `example-2.d1`): 1 476,81 capitalised on 01/10/2026; 1 000,00 paid on 02/11 take October's 128,64 and 871,36 of
+it; the late margin is then corrected from 3 to 2 points. 1 281,21 replace the 1 476,81; 15,35 of October wait.
+The rule keeps nothing more than it must. At the end `booked` is `T`, or the highest `H` when it is above; `booked − T` is the amount
+that waits. It is shown, and it shrinks by itself as interest runs (row 7, second example). What the books of the night would still keep had the
+payments returned since never come is `already_paid`: payments still there hold it, or ops took it off by hand. The rest is
+`payment_returned`: one receivable can have both, and without a returned payment nothing is said returned. The floor can
+also hold at an earlier date alone: a payment took one cent more than was lawful on its day, and later interest is higher.
+Nothing waits then and nothing is said, the total is the calculation's; that cent stays in a part until M3c-2 splits the
+payment again. Checked for this plan on 200 000 random series:
+never decreasing, never below what payments took, never above the higher of T and L, nor above T by more than what is missing.
 A **charge** and a **capitalisation** are single entries: kept whole if their correction would take a receivable below zero from
 its first credit on, else reversed. Order: capitalisations, then charges, then accruals; what is kept counts for the next. A
-new capitalisation the ledger cannot hold (`LG010` case 14, CF:1848) is not posted and the file says so (`already_paid`).
+charge kept is not added to: no other one is posted on its receivable. When what is kept is below the calculation's, the
+missing amount is said, `charge_to_complete`: 981,45 of 30/09/2025 paid on 05/10 and returned on 12/10, the indemnity now
+1 575,55 on 25/10, 594,10 to complete. Equal in total at another date, nothing is said. When the ledger cannot hold all the
+wanted capitalisations, it holds as many of them as it can and the others stay as booked, or lowered interest by interest to what
+is wanted, as with a point blocked; of several ways, the one that keeps the least interest: three years capitalised, none of them
+due any more and 100,00 paid on them, the first stays. Lowered: 1 408,35 of late and 68,46 of contract interest were capitalised,
+the contract interest is then waived from origin and the late interest raised, by more than the ledger can hold after a payment;
+the 68,46 go, nobody paid them. A new capitalisation the ledger cannot hold (`LG010` case 14, CF:1848) is not posted and the file says so (`already_paid`, or `payment_returned` when only a payment
+returned since keeps it out), with no amount: a capitalisation claims nothing more, it moves interest inside the item. A new
+one never holds booked interest back either.
+
+**What was to book is kept, where the books are not it** (`Decision.targets`, `State.targets`). Once a floor has held, the live
+parts no longer say which days are lawful: with 155,05 paid on 01/06 and a delay from 20/04 to 10/06 learnt since, the books keep
+the paid days, inside the delay, in the place of June's lawful ones. Read again from the parts, a file without a calculation
+would lose the delay a second time, and a later stop would not find the days it takes. So each decision gives, for each
+receivable whose books are kept from the figure to book, the entries wanted there; the next one starts from them when it has no
+calculation. What waits for a legal date alone (row 8) is not given: it is read again from the books and the stops, as they are
+then. Row 8's own example: 84,08 go, 77,52 stay on 01/07 where 23,25 are to book, no target; the next night, with its date, finds
+the 23,25, or the whole 77,52 if the stop was voided meanwhile, which a figure kept would have lost. A computed file reads the
+targets for row 16's instalments alone; one with a point blocked hands on those of the receivables it lowers nothing of.
 
 **Step 3, the comparison.** An accrual stays when its **lines and its parts** are the same. A part is compared on item,
-component, kind, rule, days booked, base, rate, `kept` and amount (or `due_on` and `seq`). Rate-row ids, references and hashes are
-not compared, so a superseded rate row with the same value plans nothing. Any other entry is reversed at its own date, and
+component, kind, rule, days booked (both ends, their number, the day count and its basis), base, rate, `kept` and amount
+(or `due_on` and `seq`). Rate-row ids, references and hashes are not compared, so a superseded rate row with the same value
+plans nothing; nor are the segment's own first day and cumulative, which say where the part stood when it was booked (a stop learnt later cuts
+it there: each cut can fall a cent apart from the segment of today). Any other entry is reversed at its own date, and
 the wanted one posted at its date. Lines alone are not enough: a principal of 10,00 € holds 0,07 € on 01/08 for 31 days, and
 still 0,07 € for 30 days after an opening of 31/07, so its part would keep a day of the stop (reproduced). This narrows
 ADR-0015:389-394.
 
 Nothing to change → no plan row, no message.
 
-**The parts of a line.** Where `booked` = T, the line is the slice of the engine's cumulative between the previous date and this
-one. Where the floor holds, it is the same slice of the live parts: each keeps its days, its amount may be cut, and
-`carried_from` names the reversed entry it comes from. An entry reversed for one item so carries another item's line on.
+**The parts of a line.** Where the books come to hold more above T than at the date before, the line is of the live parts of that
+date: each keeps its days, its amount may be cut (what need not stay comes off the latest days), and `carried_from` names the
+reversed entry it comes from. Everywhere else it is the slice of the engine's cumulative between the previous date and this
+one, less what an earlier date held above it and gives back, taken off the oldest days. An entry reversed for one item so carries another item's line
+on: a floored one as it was, any other from the calculation.
 
 ### 2.3 Files whose split or money waits (before M3c-2)
 
@@ -166,16 +210,16 @@ The file of the examples is golden `example-3.d1`: 12 000,00 € due 01/04/2026,
 | 4 | A late payment, or any late fact, in a closed month | same rule. A close is a date, never a lock. Reversal and new entry both carry the original date. If a later payment already took interest, row 7 applies | the 5 000,00 dated 20/06 arrives on 08/07. New 20/06: 49,09. 01/07: 77,52 reversed, 17,16 posted. Interest at 01/07: 232,57 as known on 05/07, 221,30 as known now |
 | 5 | A stop learnt late | the days from the stop are reversed | opening of 10/06 recorded on 15/08, no payment: 01/07 77,52 → 23,25; 01/08 84,08 reversed, nothing posted |
 | 6 | Hors calcul from F | interest up to F, posted at F. Nothing later. **An interest forfeiture is not that:** F is no posting date, nothing new is posted, every unpaid engine amount of the loan is reversed, and what was paid waits, reason `interest_forfeited` (the status stays `hors_calcul`; §10 point 2) | judgment of 10/07, with row 2's payment: 14,71 on 10/07; a payment on 20/07 finds it. Forfeiture on golden `consumer_instalment_loan/example-1.d1`, closes to 01/03/2026: 405,21 booked (78,50 + 55,85 + 270,86), all reversed; if 50,00 had been paid on the interest, 355,21 reversed and 50,00 waits |
-| 7 | A correction below what a payment took | the floor of §2.2. `review_pending: already_paid` with the amount that waits. If the payment was returned since, the reason is `payment_returned` | row 2, then an opening of 20/05 learnt on 15/08: booked 266,81, lawful 124,04, the payment took 155,05. 111,76 reversed (15/06, 01/07, 01/08), 31,01 waits. Same amounts if the 5 000,00 was paid to the client directly. Waiver « depuis l'origine »: 111,76 reversed, 155,05 waits. Late payment of 3 000,00 dated 20/06 after row 2 and a payment of 500,00 on 05/08: 30,77 waits, 7,69 on 01/09, nothing on 01/10 |
-| 8 | No calculation at all: file blocked as a whole, or a hold without its legal date | nothing new is posted. What is booked stays, less the days inside a live admissibility, opening or judge's delay that has its date. The amounts are read from the parts, no replay is needed. With `legal_date_missing`, `LG010` refuses any new accrual (CF:1795): only entries wholly inside the stop are reversed, the others wait for the date | row 1 posted to 01/08 (316,65), then `creditor_terms_differ`, then an opening of 10/06: 138,35 reversed, 178,30 stays |
+| 7 | A correction below what a payment took | the floor of §2.2. `review_pending: already_paid` with the amount that waits. If the payment was returned since, the reason is `payment_returned` | row 2, then an opening of 20/05 learnt on 15/08: booked 266,81, lawful 124,04, the payment took 155,05. 111,76 reversed (15/06, 01/07, 01/08), 31,01 waits. Same amounts if the 5 000,00 was paid to the client directly. Waiver « depuis l'origine »: 111,76 reversed, 155,05 waits. Late payment of 3 000,00 dated 20/06 after row 2 and a payment of 500,00 on 05/08 (which found 111,76 booked and took it): 24,23 waits, 1,15 on 01/09, nothing on 01/10 |
+| 8 | No calculation at all: file blocked as a whole, or a hold without its legal date | nothing new is posted. What is booked stays, less the days inside a live admissibility, opening or judge's delay that has its date. The amounts are read from the parts, and from `targets` where payments kept something else (§2.2); no replay is needed. A charge dated in a stop goes too. A capitalisation goes when it is dated on or after an opening, the one stop `LG010` refuses it after (CF fault 3), or when its interest goes with those days: on its date, what is there for it (the interest to book, the opening's and ops' corrections with it, less what payments took by then and the earlier capitalisations moved) is short of it, by more than before. So the seller's own interest, which no accrual holds, never makes it go; a payment that took part of the year does not keep it; a payment made after it changes nothing. After an admissibility or inside a judge's delay it stays, with a calculation or without: it produces no interest there and claims nothing more (OQ-57). With `legal_date_missing`, `LG010` refuses any new entry (CF:1795), so what is to be booked waits for the date, and an entry that goes waits with it when the ones left would hold less, on any day, than what is to book. An entry to be booked again at its date always waits; one that goes may let another go (a capitalisation, then the interest it moved) | row 1 posted to 01/08 (316,65), then `creditor_terms_differ`, then an opening of 10/06: 138,35 reversed, 178,30 stays. With a hold without its legal date, 84,08 go that night and 77,52 wait. The 155,05 of 01/06 paid, a delay to 31/05 learnt; the payment then désimputé, 150,00 paid on 01/08 and such a hold recorded: the 33,59 and 41,35 inside the delay wait too, for without them 84,58 would be left for the 150,00 |
 | 9 | Two readings (booking or value dates) | one reading per run, the one the card uses (`value_dates.choose` on T), for every p. A change of reading is a correction. PROGRESS:740 says « at each posting date »: two readings in one plan can make a cumulative figure fall, which an accrual refuses (engine §6.1) | golden `earlier-dates-claim-more-before-the-calculation-date`. Run of 01/07 (value dates): 3,88 · 1,92 · 0,64 · 0,28 · 0,88. Run of 01/08 (booking dates): the first two stay, 10/06 becomes 1,44, 15/06 1,08, 01/07 is reversed. 7,60 → 8,32 |
 | 10 | End of the client's mandate on E (`private.client_end_event`) | E is the last posting date | E = 10/07: 14,71 on 10/07, no close after it |
 | 11 | More than one ownership period, or an ended one | `blocked: ownership_boundary`, then row 8. The ledger would credit the new owner for the old owner's days, or refuse (CF:2054, CF:2159). No command creates one today | – |
 | 12 | Several loans or invoices | one accrual per date for the file, one line per receivable. Charges and capitalisations are per item | golden `pack-two-loans-indemnity`. 01/12/2025 holds 115,76 (loan 1) and 5,92 (loan 2). Loan 2's acceleration voided: 01/12 is reversed and re-posted with 115,76 alone, loan 2's 50,38 indemnity reversed. 01/10, 01/11 and loan 1's 981,45 stay |
-| 13 | A netting dated the day a payment is counted, applied after it | reserved from that payment. Today the principal ends at −25,84 (reproduced) | 5 000,00 counted on 05/06, netting of 7 231,22 the same day: the payment takes 165,38 / 40,00 / 4 768,78, and 25,84 stays unallocated |
+| 13 | A netting dated the day a payment is counted, applied after it | reserved from that payment (golden `netting-on-the-value-date`). Before step 2 the principal ended at −25,84 (reproduced) | 5 000,00 counted on 05/06, netting of 7 231,22 the same day: the payment takes 165,38 / 40,00 / 4 768,78, and 25,84 stays unallocated |
 | 14 | An input goes missing after the posting | the engine gives zero for that component: the lowest claim. It is reversed. When the input is back, it is posted again at its old dates. Nothing new is posted meanwhile (row 15). The couplings reader proposed to keep it (K34); a file blocked as a whole (row 8) keeps it because there the engine gives no figure at all, not zero | the owner is no longer a known professional: its legal interest is reversed |
-| 15 | The file is blocked on one point (an acceleration undetermined, not justified or missing; an input missing) | the card shows « Bloqué » and no figure (`jobs/engine.py:211`). So the books only go down: corrections that lower the claim are posted, nothing new is (founder question 2) | – |
-| 16 | An amortisation table replaced after its interest was booked | the replay reads the latest table only (ADR-0015:5300-5301), so it would erase interest that was due. Test per instalment: as soon as one booked instalment of an earlier table disappears or falls, this loan's contract interest stays as booked: `review_pending: posted_schedule_replaced`. Never tested on the total | golden `payment-before-acceleration` without its payment. Booked at 01/01/2026: 68,46 + 65,46 + 62,45 + 59,43 = 255,80. New table from 10/12/2025, interest × 3: 178,29 on 01/01, 347,49 on 01/02. Above 255,80, yet 196,37 due before the change is gone |
+| 15 | The file is blocked on one point (an acceleration undetermined, not justified or missing; an input missing) | the card shows « Bloqué » and no figure (`jobs/engine.py:211`). So the books only go down: corrections that lower the claim are posted, nothing new is (founder question 2). Compared on the day the books were brought to, though it is no posting date any more | golden `pack-two-loans-indemnity`, its second loan on its schedule. A judgment of 20/10/2025 booked that day, 73,31 of late interest on the first loan. It is voided and the second loan's acceleration becomes unreadable: the second loan's 2,50 go, the 73,31 stay |
+| 16 | An amortisation table replaced after its interest was booked | the replay reads the latest table only (ADR-0015:5300-5301), so it would erase interest that was due. Test per instalment: as soon as one booked instalment of an earlier table, that the calculation still counts, disappears or falls, this loan's contract interest is that of the instalments booked: `review_pending: posted_schedule_replaced`. Never tested on the total. **What the table does not say, the calculation does** (`Replay.schedule_periods`): an instalment due after an acceleration, a judgment, a waiver, the end of the mandate or inside a stop goes as with the old table, one an opening keeps stays, and each is booked at the calculation's posting dates, or stays at its entry's date while none has come since it fell due (let go until the next one, as with the old table, nothing would say it any more). Its capitalisations move no more contract interest than is left on their day of what is booked, whatever the new table gives; the late interest they move is the calculation's | golden `payment-before-acceleration` without its payment. Booked at 01/01/2026: 68,46 + 65,46 + 62,45 + 59,43 = 255,80. New table from 10/12/2025, interest × 3: 178,29 on 01/01, 347,49 on 01/02. Above 255,80, yet 196,37 due before the change is gone. One instalment a cent lower and an acceleration of 15/10/2025 learnt: the 62,45 and 59,43 due since go, 133,92 stay, 0,01 is said |
 | 17 | Provisional (a rate missing from X) | the days before X. Later dates are added when the rate is loaded | no 2027 rate: 01/01/2027 50,67; 01/02/2027 nothing. With a test rate of 8,25 %: 50,67 added at 01/02/2027, nothing reversed |
 | 18 | A dispute after the €40 was posted | the €40 is reversed at its date; lifted, posted again at the same date with new keys; already paid, row 7 (kept whole) | 40,00 of 15/04 reversed on 10/05, back on 20/06, dated 15/04 |
 | 19 | A closed file | no engine entry. The seed has 15 such B2B files | – |
@@ -184,7 +228,9 @@ The file of the examples is golden `example-3.d1`: 12 000,00 € due 01/04/2026,
 payment. `payment_returned` does not end there: an allocation already reversed is never re-split. The money went back, so the
 amount that waits (31,01 in the example) is owed again on the ledger and a next payment could take it. M3c-2 builds the
 design's way out (`closed_allocation_conflict`, §10.5). `posted_schedule_replaced` ends with the slice that reads each table over
-its own period. `interest_forfeited` ends with counsel's answer (§10). All four are in ADR « Left open » with these examples.
+its own period. `interest_forfeited` ends with counsel's answer (§10). `charge_to_complete` ends when
+M3c-2 splits again the payment that took the charge or, if it was returned, with that same way out. All five are in ADR
+« Left open » with these examples.
 
 ### 2.5 The monthly close
 
@@ -284,12 +330,18 @@ grants, request hashes, messages and SQLSTATEs do not change; the one new refusa
   seg_to, posted_from, posted_to, due_on, seq, base_minor, rate_micro, rate_rows text[], day_count, basis, days, amount_minor,
   cum_minor, kept, carried_from → ledger_entry, refs text[])`, key `(entry_id, seg_no)`. `kind` = `interest` (base, rate, days, both
   ranges) or `schedule` (`due_on`, `seq`, nothing else), by a check. `seg_to` is null while the segment still runs at the entry's
-  date: the replay cuts it at T, so its end would change every day. `amount_minor` > 0; a part worth 0,00 waits for the next
+  date, or ends on T: the replay cuts it there, so its end would change every day. `cum_minor` is what the segment holds once
+  the part is booked, rounded once from `seg_from` (a part cut covers a slice of it). `amount_minor` > 0; a part worth 0,00 waits for the next
   one, whose `posted_from` goes back to it. Append-only, `ALWAYS`.
 - `engine_state` gains `posted_entries integer`, `posted_minor bigint`, `posted_digest text`: the number of live engine entries,
-  what they sum to on 1100, and the sha256 of their idempotency keys in order. Keys are unique and entries never change, so the
-  digest names exact lines at exact dates: an entry moved to another date with the same total is found. M3c-1 writes
+  what they sum to on 1100, and the sha256 of their idempotency keys, sorted, one per line (0, 0 and the empty text without an
+  entry; `posting.posted`). Keys are unique and entries never change, so the
+  digest names exact lines at exact dates: an entry moved to another date with the same total is found. It gains `targets jsonb`
+  too: what was to book of each receivable whose books payments keep from it (§2.2), empty for an ordinary file. M3c-1 writes
   these, `posted_through`, `last_run_id` and `last_inputs_hash`, and never `status` nor `status_reasons`, which belong to the holds.
+  `posted_through` and `targets` belong to the last **decision**: a posting writes them with its entries, and a computation that
+  plans nothing writes them itself when they changed (`engine_summary_write`, the row locked in file order). A plan superseded
+  or refused writes neither.
 - `engine_close(organization_id, month, on_statements, closed_at)`, key `(organization_id, month)`, append-only (PR 2).
 - `public.account_engine_summary` gains `posted_through date` and the status `review_pending`. `posted_through` = the last posting date
   the engine entries were brought to by §2.2, whatever the split of the payments: null while a plan waits, or when nothing was
@@ -351,7 +403,7 @@ The posting:
      (`eng:<run>:<account>:<seq>`), each with engine version, inputs hash, pack version, `source_type 'engine'` and, for a charge,
      its rule as `source_id`. The 3100 lines are summed per component. In row 8 an entry posted again keeps the metadata of the
      one it replaces;
-  4. for the created entries only: the parts, `engine_state`, then the summary's `ledger_*`, `pending_minor` and `posted_through`
+  4. for the created entries only: the parts, `engine_state` (`targets` and `posted_through` included), then the summary's `ledger_*`, `pending_minor` and `posted_through`
      (rows locked in file order before the update), and the outcome;
   5. `private.ledger_check_now()`: every deferred check fires here, inside the caller's savepoint, never at the commit where
      nothing could catch it.
@@ -378,7 +430,7 @@ before the counts of `v_summary` (:1949), else the new codes miss the summary.
 |---|---|---|
 | `engine_ledger_drift` | anomalie | per file, the live engine entries (number, sum, digest) ≠ `engine_state`. **Every file** that has live engine entries or a digest, its pack active or not: an engine entry without an active version is always wrong. No row in `engine_state` = zero entries. One statement: a post committed between two reads would raise a false anomalie |
 | `engine_posting_refused` | anomalie | the reason `posting_refused` of the summary, with the ledger's message. Each computation rewrites it, so it ends with its cause |
-| `engine_correction_blocked` | alerte | `already_paid`, `payment_returned`, `interest_forfeited`, `posted_schedule_replaced`: files and amounts |
+| `engine_correction_blocked` | alerte | `already_paid`, `payment_returned`, `charge_to_complete`, `interest_forfeited`, `posted_schedule_replaced`: files and amounts |
 | `engine_allocation_to_recompute` | alerte | `allocation_restatement`, `payment_to_reallocate`: files and amounts |
 | `engine_blocked`, `engine_hors_calcul`, `engine_provisional` | alerte | count by reason (`rate_missing` is design §9.6's « missing_rate »; `pack_version_to_activate` too) |
 | `engine_backlog` | alerte | marks, or plans open on an open file, for more than an hour |
@@ -387,8 +439,8 @@ before the counts of `v_summary` (:1949), else the new codes miss the summary.
 Only files whose pack is active count for the codes after the first two. In production no pack is active and no engine entry
 exists, so « Contrôles » does not change.
 
-The loader makes the drift test too, on the entries and the state read in one statement. A drifted file posts nothing: a drift
-is never repaired in silence. The nightly replay does the rest of « engine = ledger » (R02): any other difference becomes a
+`decide` makes the drift test too, on the entries and the state the loader reads in one statement. A drifted file posts
+nothing (reason `engine_ledger_drift`, under review): a drift is never repaired in silence. The nightly replay does the rest of « engine = ledger » (R02): any other difference becomes a
 plan.
 
 ### 4.6 Where the design and the ADR give way (for the ADR)
@@ -419,13 +471,17 @@ plan.
 ### 5.1 Pure (`collectoo_worker.engine`)
 
 - `replay.py`: a day's nettings not applied yet are taken from each payment's availability that day (`_future_low` starts from
-  them); `Replay.pack_version_id`; the L313-3 days in `calendar_read`.
+  them); `Replay.pack_version_id`; `Replay.schedule_periods`, the days on which an instalment of a loan is counted (row 16); the
+  L313-3 days in `calendar_read`.
 - `plan.py`: `_accrued` returns its parts, so entries and parts come from one computation. `target_entries` and `plan` keep their
   behaviour for M3c-2 and call the same code.
-- `posting.py`, new: `dates(...)`; `engine_entries(replay, dates)`; `outside_stops(parts, events)` (row 8: a part cut at the days of a
-  stop, with §4.3's two exceptions, its amount from its own base and rate); `held(credits)` = H; `floor(target, live, held)`; `decide(replay | None, ledger, state,
-  events) → Decision(plan | None, reasons with amounts)`. `decide` is one ordered list: closed file; drift; no active version;
-  then step 1's table; the floor; the comparison. Then `split_differs` and `money_left` for §2.3.
+- `posting.py`, new: `dates(replay, moves, state)`; `engine_entries(replay, dates, before)` (in `plan.py`, where the parts
+  are made); `outside_stops(parts, events, regime)` (row 8: a part cut at the days of a stop, with §4.3's two exceptions, its
+  amount from its own base and rate); `held(moves, capitalised, since, target)` = the (H, M) of §2.2; `floor(target, live, held)`; `decide(replay | None,
+  ledger, state, events) → Decision(plan | None, reasons with amounts, posted_through, targets)`. `decide` is one ordered list: closed
+  file; drift; no active version; then step 1's table; the floor; the comparison. Then `split_differs` and `money_left` for
+  §2.3, both only for a file whose calculation shows a figure or is hors calcul. A payment the calculation does not impute
+  (dated once the file is hors calcul) is the ledger's own: its split is compared with nothing.
 
 ### 5.2 Database side (`engine_db.py`)
 
@@ -471,7 +527,7 @@ numbers are set by step 1 of §8 and written with their measure.
 | File, header (`dossiers/[id]/page.tsx:115`) and « À traiter » | « Solde du dossier » → « Solde comptabilisé » |
 | File, note (`page.tsx:124`) | no active pack: unchanged. Active: « Les intérêts et indemnités sont comptabilisés à chaque paiement et à chaque fin de mois. Les jours écoulés depuis figurent en « Couru depuis ». » |
 | « Solde et calcul » | column « Dont comptabilisé au JJ/MM/AAAA » (`posted_through`), shown for a blocked file too; « Comptabilisation en cours… » while a plan waits; « Couru depuis : X € »; below zero, « Comptabilisé en trop : X € (correction en attente) » |
-| its chip and reasons | « Imputation à recalculer : N paiement(s) » ; « X € versés par le débiteur attendent leur imputation : ne pas rembourser » ; « Correction en attente : X € d'intérêts déjà payés » ; « Correction en attente : X € réglés par un paiement repris par la banque » ; « Déchéance du droit aux intérêts : X € déjà payés, à restituer ou à imputer sur le capital » ; « Nouveau tableau d'amortissement : intérêts comptabilisés sur l'ancien à vérifier » ; « Barème applicable à partir du JJ/MM/AAAA, pas encore activé : rien n'est comptabilisé au-delà » ; « Calcul bloqué : rien de nouveau n'est comptabilisé » ; « Comptabilisation refusée : le support est prévenu » ; « Changement de titulaire : comptabilisation suspendue » ; « Mandat du client terminé le JJ/MM/AAAA : rien n'est comptabilisé depuis » |
+| its chip and reasons | « Imputation à recalculer : N paiement(s) » ; « X € versés par le débiteur attendent leur imputation : ne pas rembourser » ; « Correction en attente : X € d'intérêts ou d'indemnité déjà payés ou remis » ; « Correction en attente : X € réglés par un paiement repris par la banque » ; « Indemnité à compléter : X € de plus selon le calcul » ; « Déchéance du droit aux intérêts : X € déjà payés, à restituer ou à imputer sur le capital » ; « Nouveau tableau d'amortissement : intérêts comptabilisés sur l'ancien à vérifier » ; « Barème applicable à partir du JJ/MM/AAAA, pas encore activé : rien n'est comptabilisé au-delà » ; « Calcul bloqué : rien de nouveau n'est comptabilisé » ; « Comptabilisation refusée : le support est prévenu » ; « Changement de titulaire : comptabilisation suspendue » ; « Mandat du client terminé le JJ/MM/AAAA : rien n'est comptabilisé depuis » |
 | `packNotice`, active and not final | « Barème … activé, calcul à revoir : ces montants sont indicatifs et ne sont pas un solde dû. » |
 | « Conditions » | the version of `rule_pack_versions_used` in force today (§3) |
 | Payment page, « Rembourser » | the refusal of §4.3: « Le calcul montre des intérêts non encore imputés : ce reste ne peut pas être remboursé comme trop-perçu. » |
@@ -496,19 +552,25 @@ three types.
 
 | Property | Oracle |
 |---|---|
-| I-E1: after any runs at T1 < … < Tn, Σ live entries to each p = `booked(p)`; without a floor, the target | a test-only ledger as a plain list, and each segment's `Fraction` summed day by day, then rounded once |
+| I-E1: after any runs at T1 < … < Tn, Σ live entries to each p = `booked(p)`; the target when it covers what payments took | a test-only ledger as a plain list, and each segment's `Fraction` summed day by day, then rounded once |
 | run by run = from scratch, whatever facts, closes and readings came between, when no floor is left | the same facts posted once, from empty |
 | unchanged inputs, or a new hash with equal lines and parts → no plan, on a floored file too | – |
-| A→B→A: the first balances, no key used twice | the ledger after the first A |
+| A→B→A: the first balances, no key used twice, when no floor held at A | the ledger after the first A |
 | the parts of an entry sum to its lines; for a receivable without a floor, the parts of a segment follow each other and never overlap | a set of (segment, day) |
 | no part that is not carried in a stop, but the two exceptions | the event list read again, day by day |
 | no receivable goes below zero from its first payment on, **of any kind**: allocation, netting, direct payment, returned or not | running sums date by date, written naively over the whole list |
 | the floor is the lowest: one cent less at the last date breaks the line above | same |
-| a file without a replay loses exactly the days inside a stop | day by day, from base and rate |
+| a file without a replay loses exactly the days inside a stop, on a file never paid and on one that lives several nights, paid, floored, computed then blocked; the same night twice changes neither the books nor what waits | the lawful days of the last calculation, each worth what it adds to its rounded cumulative, less those of the stops learnt since |
+| of its capitalisations, without a calculation, those go that an opening comes before or whose interest a stop takes, no other; what the books do not hold as wanted is said | the last calculation's, checked one by one on their day, with everything others wrote |
+| a hold without its legal date, on the same lives and on one written for it (a payment kept the days of a delay, then is taken back): nothing is posted, no interest goes below what is to book of it at any date, an accrual wholly inside a stop goes where nobody wrote on the interest | the lawful days of the last calculation, and their floor |
+| a table replaced, one booked instalment a cent lower: the contract interest is booked, entry by entry, as on the same night with the table unchanged, floors and points blocked included; but an instalment due since the last posting date, which that table leaves for the next one, stays at its entry's date | that night; for the exception, the instalments still due summed date by date, and their floor |
+| `schedule_periods` holds a day if and only if an instalment due then is counted, and kept as it says | the calculation, an instalment of 0,00 added to the table on each side of every bound and on days drawn |
+| a point blocked, nobody having paid the item's interest: each interest is the lower of the two figures, each capitalisation too, interest by interest; nothing is said | the calculation's lines, day by day, on the day the books were brought to |
+| a reason `payment_returned` needs a returned payment; what a kept charge lacks or exceeds is said | the rows of the ledger; the calculation's charges |
 | a same-day netting never leaves an item below zero | running sums |
 
-**Golden**: every computable case (317 today) posted with a close each month: opening + corrections + cash + engine entries = the
-replay's balances, at every p and at T. No new expected value. (Probe for this plan: with §2.1's dates and a close each month, no
+**Golden**: every computable case (317, 318 with row 13's) posted with a close each month: opening + corrections + cash + engine
+entries = the replay's balances, at every p and at T. No new expected value. (Probe for this plan: with §2.1's dates and a close each month, no
 accrual line of the 317 is negative.)
 
 **pgTAP**: `057_engine_posting` (rights and RLS of each table; append-only; every trigger `ALWAYS`; part guard one day before, on and
@@ -581,10 +643,12 @@ correction, opens « Contrôles », removes the planted rows as §3 says, and ch
 
 **Mutants worth planting:** `<` → `<=` on the accrual's day; the close dated the last day of M; charge dates put back; F left out, then
 added for a forfeiture; T replaced by the last posting date; the reading chosen per p; `kept` ignored, then trusted on every regime;
-the delay's last day free; `min(L, H)` replaced by L, then by H alone; direct payments, then reversed allocations, left out of H; H
-read from today instead of the first credit; parts left out of the comparison; `carried_from` accepted without its checks; the
+the delay's last day free; each term of `min(L, H, T + M)` left out in turn; direct payments, then reversed allocations, left out of H; H
+read from today instead of the first credit, or on a day lawful interest covers; parts left out of the comparison; `carried_from` accepted without its checks; the
 `base_run_id` test removed, on each side; the mark test removed; the message filter removed; a skipped file not marked again; the
-last `ledger_check_now` removed; `created` ignored; the version test on any servicer; a gap version given to the replay; the
+last `ledger_check_now` removed; a capitalisation corrected that forgets the interest it moves, holds more than the old one, or is compared on its total;
+`targets` ignored, or lost when nothing is posted; a blocked point compared on the last entry's date; a charge short of the
+calculation's left unsaid; `created` ignored; the version test on any servicer; a gap version given to the replay; the
 reversal marking its file; the fifth day counted in calendar days; `offset 0` removed from each lateral.
 
 ## 8. Build order: two PRs
@@ -676,7 +740,7 @@ Each finding was checked in the export. « Reproduced » = computed again for th
 | Finding | Where |
 |---|---|
 | **Money and law** | |
-| ML-1 A file set aside kept all its interest | §2.2 step 2, row 7. Reproduced: 266,81 booked, 124,04 lawful, 111,76 reversed, 31,01 waits; waiver 155,05; late payment 30,77, gone on 01/10. The chip is now the whole excess. No allocation hold is needed: what stays booked is what was paid. Two exceptions, both said on the card: a charge kept whole, and a payment returned since (row 7) |
+| ML-1 A file set aside kept all its interest | §2.2 step 2, row 7. Reproduced: 266,81 booked, 124,04 lawful, 111,76 reversed, 31,01 waits; waiver 155,05; late payment 24,23, gone on 01/10. The chip is now the whole excess. No allocation hold is needed: what stays booked is what was paid. Two exceptions, both said on the card: a charge kept whole, and a payment returned since (row 7) |
 | ML-2 « Totals are right » was false | §2.3, row 3 (reproduced: 36,17, then 37,79), reason, refund refused in §4.3, founder question 1. The way out is M3c-2 |
 | ML-3 I6 does not see direct payments | §2.2 (H), §4.1 (I6 widened), property and pgTAP in §7 |
 | ML-4 Interest forfeiture | row 6, §2.1, §10 point 2 (texts read on 2026-12-31), example computed on a consumer loan |
@@ -720,3 +784,158 @@ Each finding was checked in the export. « Reproduced » = computed again for th
 | CB-13 Ids that exist nowhere | §1 table and « Requirement ids » |
 | CB-14 Two screen texts | **deferred** to the go-live gate (§9): they describe a commission and an interest that no real file has before M3c-2. ARCHITECTURE:348 is in §9 |
 | CB-15 Over-building | `posted_as_of` dropped; questions 2 and 5 of the first version are notes (§11); one list of migrations (§4) |
+
+## 13. As built
+
+### Steps 2 and 3 (2026-12-31): the engine's changes and `posting.py`
+
+No caller yet: no job, no loader, no migration, no screen. Where the text above changed while building, it was changed in
+place; what a next step must know is here.
+
+**The engine (§5.1).**
+- `replay.py`: a netting of the very day a payment is counted from is reserved from it, as one of a later day was
+  (`_awaited`). Golden `netting-on-the-value-date` is row 13; before the change its principal ended at −25,84. On the 319 other
+  cases every field of the replay, the inputs hash included, and every target entry are the same as before. One test of the
+  M3b-1 follow-up pinned the old behaviour, a netting on the payment's booking day taking an invoice to −36,60 € (a history the
+  ledger refuses): it now says the new figures (191,23 € for 191,17 €), and the property's filter it guarded has a history of
+  its own.
+- `Replay.pack_version_id`: the version used, none for a file blocked as a whole.
+- `Replay.schedule_periods` (review round 3): for each loan, the days on which an instalment bears the schedule's interest in this
+  calculation, whatever the table read today, and whether an opening keeps it. `_schedule` and these periods read one rule
+  (`_falls_due`). Row 16 needs it: today's table says nothing of an instalment it dropped.
+- The working days the L313-3 step's expiry reads are in the inputs hash. No pack has that step: the hash of no file
+  changes today; a pack that uses it would give another.
+- What makes a blocked status block (`NOTICE_REASONS`, the interest that waits for a mise en demeure) moved from the job to
+  `replay.Status.blocks` and `bears_nothing`: the card and the books read one rule.
+- `plan.py`: `accruals` gives the parts, `engine_entries` the engine's entries at given dates; `target_entries` calls it and
+  gives what it gave.
+
+**What the loader must give (`posting.Ledger`, `posting.State`).**
+- The live engine entries with their lines on the receivables (by item, then component: `plan.EntryLine` is compared in that order),
+  their parts, the entry's id, its idempotency key, and a `key` written as `engine_entries` does:
+  `accrual`, `charge:<rule>:<item>` (the rule is the entry's `source_id`), `capitalisation:<item>`.
+- Every other line of the receivables, at its ledger date, with the allocation, netting or direct payment it is a line of, or
+  whose reversal it is, under the id `Facts.cash` gives it (`split_differs` compares the two); openings and corrections
+  without one.
+- What is left of the file's payments (`overpayment`, `nothing_due`), summed.
+- `capitalised`: per receivable, the first day a capitalisation, live or reversed since, took interest from it.
+- `posted_through` and `targets` as the last decision gave them (`engine_state`), read in the statement of the entries.
+- `tables`: for each loan whose table was replaced since our start, the interest of each instalment of the table read today, by
+  due date. A flag alone cannot tell a booked instalment the new table dropped or lowered from one it keeps. What an acceleration
+  or a judgment ended is not read there: the replay says it (`schedule_periods`).
+- `gap` is our start when the file's own date falls in a gap; `through` is the calculation date (the name `today` is refused
+  by the engine's static test).
+
+**What the job must do.**
+- Give `decide` the reading the card uses, through the same day, and `None` for a file blocked in the loader.
+- Post `plan.postings` in their order under `eng:<run>:<account>:<n>`, `n` from 1: `posting.apply` gives the same keys, so
+  `posting.posted(apply(…))` is what `engine_state` gets. Without a calculation (`plan.calculated` false) each posting takes
+  the metadata (engine version, pack version, inputs hash) of the entry it `replaces`: the one reversed at its date; else, of
+  those of the same key (an accrual; the charge's rule and item) before any other of its kind, the last one reversed before it, or
+  the first one after. Such a posting always names one: without a calculation nothing is booked that takes no entry's place
+  (properties, and the campaign of §13.1).
+- Keep `decision.posted_through` and `decision.targets` for the next night **whether there is a plan or not** (§4.2): with a plan
+  once it is posted, without one in the computation's own transaction. `targets` are entries with their parts, as the plan's;
+  a file with none has an empty list.
+- Sum the 3100 lines per component; `ledger/model.py` now takes the three types (`validate_set`).
+- Reasons: one per receivable and cause (a receivable can have `already_paid` and `payment_returned` both); one
+  `allocation_restatement` for the file, whose `cash_ids` list its payments; one `payment_to_reallocate`, with the money left; one
+  `pack_version_to_activate`, `ownership_boundary` or `engine_ledger_drift`. The status is `posting.status`. The end of a
+  mandate has no code here (the state is not worse, only the date): the job adds its words.
+
+**What the migration must know.**
+- A part carried on keeps its days and may be cut: the guard's « at least this amount » is right. A part that row 8 cuts at a stop
+  has other days and carries nothing: it has no day in the stop.
+- An entry booked before a stop was known, that payments took, stays as it is with those days in it: the guard is on insertion.
+- `posted_through` is null when nothing was ever posted; for a file without a calculation, or with a point blocked, it stays what
+  it was.
+
+**Tests.** `test_engine_posting.py` (one test per row of §2.4, the parts, the stops, the capitalisations, the ledger model),
+`test_engine_posting_properties.py` (§7's properties on files that live several nights, `tests/posting_world.py` being the
+test-only ledger), and the golden pass in `test_engine_golden.py`.
+
+### 13.1 Runs and mutants (steps 2 and 3)
+
+Pure Python only, 2026-12-31, under `nice`; no database, so pgTAP, the integration suite, the scale runs and the E2E were not
+run: step 7's. On the code of review round 4 unless said otherwise.
+- `ruff check`, `ruff format --check`, `mypy` (strict): clean. `golden run`: 320 cases, 0 diffs. `golden check --base
+  origin/main` and `rule_packs check`: clean. Every field of the replay but the new one, and every target entry, are the same on
+  the 320 cases before and after round 3; round 4 does not touch `replay.py` nor `plan.py`.
+- The unit suite with `CI=true`: 4,471 passed, 7 xfailed, one failure, the VAT review tripwire, by design.
+- The nine properties of `test_engine_posting_properties.py` at 3,000 examples (`POSTING_EXAMPLES=3000
+  --hypothesis-seed=904127`): green. Those of `test_engine_value_date.py`, whose readings go through the same-day netting, at
+  3,000 (`VALUE_DATE_EXAMPLES=3000 --hypothesis-seed=73193`): green on the first version, whose netting is this one.
+- On the code of round 2, the property of a table replaced fails at 400 examples, that of a hold without its legal date once a
+  payment kept the days of a delay at 600; the other new one of such a hold does not find it at 600.
+- A campaign of random files on a ledger and an oracle of its own, the reviewer's of round 3 (each night's lawful figure day by
+  day, the floor's formula, the capitalisations, each night twice and the day after, facts recorded then voided, against a file
+  posted once from empty): 7,500 files, 2,500 of them capitalising, 67,064 nights, 18,546 of them without a calculation, no
+  difference. What a replaced table keeps was written again there: the file replayed with an instalment of 0,00 on each booked
+  due date. Not in the repository. That was on the code of round 3. On 8,500 random files of the campaign of round 4's reviewer
+  (37,486 nights, 3,949 of them without a calculation), its own oracle finds no difference and every decision is, word for word,
+  the one of round 3's code.
+- Found by the properties and fixed, at the first version: a capitalisation reversed since still opens I6's period on the
+  interest it had moved (§2.2, `Ledger.capitalised`).
+- Mutants planted one at a time, on the code of round 4. Every generic mutant of `posting.py` (a comparison, a sign, an operand, a
+  branch, a constant, a filter or a statement changed: 1,339) and 574 of other kinds (arguments swapped, a default, a key or a
+  sort dropped, one operand alone, a value not returned): all killed by a named row but 145, read one by one, which change
+  nothing: the long way taken when nothing goes down, a check of a type, an amount of 0,00 that no line has, the item read on
+  another line of the same entry, a sort of what is sorted again after, two arguments a comparison takes either way. The same on
+  what steps 2 and 3 wrote or changed in the engine's other files: 201 in `plan.py`, 225 in `replay.py`, 59 in
+  `ledger/model.py`; 35 of them change nothing, the others are killed. These counts replace those of rounds 1 to 3.
+- Cost, one core, a loaded machine: `decide` takes 0.5 ms beside a replay of 0.9 to 1.0 ms on a file of three invoices, 4.6 ms
+  beside 5.3 on twenty invoices and five payments, 82 ms beside 126 on two hundred invoices and fifty payments. The nightly run
+  grows by about half a replay per ordinary file, for the benchmark of step 7. Since the review round 1, a file where something
+  goes down costs more: 20 ms where it took 10, an opening learnt on two hundred invoices and twenty-five payments. Rounds 2
+  and 3 change neither, measured side by side with the head before each (round 3 on three loans, one with a table replaced);
+  round 4 changes no code on that way.
+
+### 13.2 Review round 1 on steps 2 and 3 (2026-12-31)
+
+Seven findings on the first version of these two steps, all reproduced, all fixed; the sections above say the rules as they are now.
+
+| Finding | Fix |
+|---|---|
+| POST-CAP: a capitalisation lowered was kept whole when a payment had taken a few days of later interest: 195,60 € too much on golden `example-2.d1`, said « returned » with no payment returned | §2.2 step 2: one that takes the place of a booked one holds the interest it moves, up to what that one moved. The same defect with a capitalisation moved with its date, and two more found beside it: of several that could stay, the last was kept, not the one that keeps the least; a correction was given up when it needed two changes at once. `payment_returned` is now what would not wait had the payments returned since never come |
+| POST-ROW8: a file without a calculation lost a stop's days a second time, then a third | `targets` (§2.2, §4.2). The ids of the events already read, tried by the reviewer, leave a later stop unapplied when it falls on days no live entry holds: 15,51 € in the example of `test_row_8_the_figure_to_book_is_not_read_from_what_payments_kept` |
+| POST-ROW15: a point blocked, compared at the wrong date | compared at `posted_through`, computed there and at the live accruals' dates. A charge booked on a later day keeps its own: compared at `posted_through` too, it would have been reversed |
+| POST-CHARGE: a charge kept below the calculation's, said nowhere | `charge_to_complete`, with the missing amount. No second charge is posted beside it: one of 594,10 is no charge of the pack |
+| POST-LDM | a file with `legal_date_missing` is one without a calculation, whatever is given: `posted_through` stays |
+| TEXT-STOPS | one rule: a capitalisation goes after an opening alone, with a calculation and without. OQ-57 asks |
+| TEST-MUTANTS | the fourteen are killed by named rows of `test_engine_posting.py` |
+
+### 13.3 Review round 2 on steps 2 and 3 (2026-12-31)
+
+Six findings on the head of round 1, all reproduced, all fixed; the sections above say the rules as they are now. « Beside » is what
+was found looking for the same defect elsewhere.
+
+| Finding | Fix |
+|---|---|
+| POST-CAP-SELLER: without a calculation, a capitalisation of the seller's own interest was reversed with no stop, posted again once computed, night after night | row 8: it goes only when a stop takes interest it moves, looked at on its day with everything others wrote. Beside: the same with an interest ops had raised; and the contrary, a capitalisation kept, with 115,75 € of a delay's days, because a payment had taken part of the year before it |
+| POST-BLOCKED-CAP: a point blocked, a capitalisation compared on its total: 68,46 € no longer due stayed claimed, « already paid » with no payment, because the late interest had risen | lowered interest by interest (§2.2 step 1), gone when nothing is left of it. Beside: the same on a computed night when the ledger cannot hold the wanted capitalisation, and without a calculation when the figure to book was kept from the last one |
+| POST-ABA: H applied at every date, also when lawful interest covers what payments took: a judgment recorded then voided did not give the first books back, and 31,01 € of a delay's days stayed from 01/06 to 30/06 | the formula of §2.2 step 2: only the days when `T` does not cover what payments held count, each for what is missing (M). The review proposed `T` when it covers every day, else the old floor: one cent paid too much would have brought the 31,01 € back, and one payment those of another. Totals and what waits are unchanged |
+| POST-REASON: the reason changed from one night to the next, or said « still paid » of a payment returned | `payment_returned` is read on the books the night leaves, a new capitalisation allowed there (§2.2 step 2). Beside (row 16): a table replaced, `already_paid` said of a capitalisation nobody had paid, because the new table's contract interest is not in the books; its capitalisations now move what is booked |
+| TEST-MUTANTS-2 | nine rows; the netting of several components on a payment's day is one of them |
+| TEXT-R2 | the three texts corrected: the commit's message, §13 « What the job must do », the ADR's and DOMAIN's posting dates |
+
+### 13.4 Review round 3 on steps 2 and 3 (2026-12-31)
+
+Five findings on the head of round 2, all reproduced, all fixed; the sections above say the rules as they are now.
+
+| Finding | Fix |
+|---|---|
+| POST-TABLE-ENDED: a table replaced, one booked instalment a cent lower, and every booked instalment stayed, those an acceleration, a judgment, a waiver from origin or the end of the mandate had ended too: 121,88 € of 255,80 €, beside the late interest of the same days | row 16: `Replay.schedule_periods`. The review read the end from the new table, its first instalment the calculation no longer counts: a table that stops at the acceleration has none, and one whose instalments fall later puts the end too late (`test_row_16_the_new_table_need_not_say_what_ended`). Beside: an opening that keeps a professional loan's interest (C. com. L622-28), learnt with the new table, took back the instalments booked before it was known (59,43 €); an instalment stayed at the date of its old entry, after the end of the mandate or the judgment, or after a payment learnt since: each is now booked at the calculation's dates |
+| POST-DATE-MISSING: a hold without its legal date, entries inside a delay reversed though what takes their place could not be booked: 84,58 € left for 150,00 € paid | row 8. The criterion is what is to book, not what payments took: the books are never below the first, and it covers the second. The order is the plan's, the latest first, taken again until nothing more goes |
+| POST-REPLACES: a charge moved to an earlier date named no entry it replaces: no version nor hash for the job | §13 « What the job must do »: the first one after it when none is before. Beside: a charge named the last charge reversed, of another rule or another loan, though one of its own was |
+| TEST-MUTANTS-3 | the reviewer's eighteen rows, in the file; the twenty-five are killed (§13.1) |
+| TEXT-R3 | §2.2's table, rows 8 and 16 |
+
+### 13.5 Review round 4 on steps 2 and 3 (2026-12-31)
+
+Two findings on the head of round 3, both confirmed, both fixed. No amount and no date changes: `posting.py` loses what was used
+nowhere or said twice (a property, two conditions, a sort); the rest is rows, one property's oracle and texts.
+
+| Finding | Fix |
+|---|---|
+| TEST-MUTANTS-4: five mutants that change what is posted or said survived the named rows | their five rows. Beside: earlier rounds swept the functions they changed, never the whole module, and read some survivors as changing nothing. The whole of `posting.py` was swept, with more kinds of mutants (§13.1): forty more changed something, each killed by a row now. One the review itself read as harmless: an entry already gone counted twice while a hold has no legal date, which on two loans keeps an entry of a stop, 39,13 €, one night more (`test_a_hold_without_its_legal_date_what_went_is_taken_off_once`). Others made: a floor missed when another invoice's interest rises by more than the lowered one falls; a crash on a table replaced before anything was booked; a cent lost in a part, a charge or a capitalisation; an order that followed the loader's. Rows too for the other files: a part's end said when it falls between two entries, the order of a day's entries and of a part's, the keys the loader must write; in the imputation step 2 touched (`replay._slots`), the last cent and a later credit read in the order of the days |
+| TEXT-R4: (a) `targets` said to hold every receivable whose books are not the figure to book: what waits for a legal date alone is not there; (b) a table replaced said to be booked at the calculation's posting dates, always | the texts, not the code: §2.2 (the table too), §4.2, row 16, §7, the module, the ADR, PROGRESS. Beside: the property of a table replaced said (b) too, and fails on it as soon as a judgment is recorded then voided (60 examples once its stories hold one). Its oracle now knows the exception, by sums: each instalment at its posting date, or in its entry, and their floor |

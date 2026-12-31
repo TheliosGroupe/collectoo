@@ -30,8 +30,8 @@ import yaml
 
 from collectoo_worker import golden, rule_packs
 from collectoo_worker.engine import packs
+from collectoo_worker.engine import replay as engine_replay
 from collectoo_worker.engine.packs import RulePackInvalid
-from collectoo_worker.jobs import engine as engine_job
 
 REPO = Path(__file__).resolve().parents[2]
 PLAN = REPO / "docs" / "design" / "m3b-2-plan.md"
@@ -457,7 +457,7 @@ def test_no_quote_of_the_slice_is_cut_with_an_ellipsis() -> None:
             ]
         ),
         "summary": _between(
-            Path(engine_job.__file__), "#: An interest stream that starts", "def _bears_nothing"
+            Path(engine_replay.__file__), "#: An interest stream that starts", "class Status"
         ),
         "this module": Path(__file__).read_text(encoding="utf-8"),
         **{name: (REPO / name).read_text(encoding="utf-8") for name in WEB_FILES},

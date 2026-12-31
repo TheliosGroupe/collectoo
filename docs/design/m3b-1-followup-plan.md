@@ -485,7 +485,9 @@ code; each fix's mutant re-planted and killed.
   back on its return). The finding's seed does not reproduce here (the same Hypothesis version draws other files at
   it); the shape is pinned by `test_the_ledger_refuses_a_netting_that_takes_an_item_below_zero_before_as_of` (N 36,60 €
   on P's booking day, posted after P, taken back 07-07: F-0 at -36,60 € from 06-15; round 4's property failed on it,
-  19 124 > 19 117 + 1). The properties pass at 3 000 examples with random seeds (§10 runs).
+  19 124 > 19 117 + 1). Since M3c-1 the replay reserves that netting from P, so F-0 stays at zero or above
+  (`test_a_netting_of_the_booking_day_is_reserved_from_the_payment`) and the filter's row is another history, a credit taken
+  back. The properties pass at 3 000 examples with random seeds (§10 runs).
 - **Survivors X2, X4, X5, X9, X14, X18** (low): the code they survived in is removed (above). X14 was the note's skip
   of a payment held at its booking date and returned that day; the note now names each payment the earlier-date
   reading moves, which a bank return (on or after the booking date) never empties.

@@ -1,6 +1,6 @@
 # M3c-1 « Posting » (ROADMAP M3-13): requirements read from the docs and the code
 
-Export read: `/tmp/claude-0/s/364092968982/scratchpad/m3c1/src` (commit 259a4d4). Paths below are relative to it.
+Read on an export of commit 259a4d4. Paths below are relative to its root.
 Short names: **DES** = `docs/design/m3-calculation.md`; **ADR** = `docs/adr/0015-calculation-engine-and-accrual-posting.md`;
 **PRO** = `docs/PROGRESS.md`; **COM** = `docs/COMPLIANCE.md`; **CAL** = `docs/CALCULATION_RULES.md`;
 **FACTS** = `supabase/migrations/20261207090000_calc_facts.sql`; **SUM** = `supabase/migrations/20261208090000_engine_summary.sql`;

@@ -307,9 +307,12 @@ def test_lg010_is_the_engine_guard() -> None:
 
 
 @given(drafts())
-def test_engine_entries_touch_the_claim_books_and_wait_for_m3c(draft: EntryDraft) -> None:
+def test_engine_entries_touch_the_claim_books_and_carry_the_engine_s_metadata(
+    draft: EntryDraft,
+) -> None:
     """M3a-3 (design §5.3): accrual, charge and capitalisation post on 1100 / 3100 only, never
-    through the API, and the payment path does not take them (their checks come with M3c-1)."""
+    through the API; a set takes them with the engine's metadata alone (M3c-1; their shapes:
+    test_engine_posting.py)."""
     assert {EntryType(t) for t in ("accrual", "charge", "capitalisation")} == ENGINE_ENTRY_TYPES
     assert all(ALLOWED_BOOKS[t] == CLAIM_BOOKS for t in ENGINE_ENTRY_TYPES)
     assert not ENGINE_ENTRY_TYPES & (PAYMENT_ENTRY_TYPES | FUND_ENTRY_TYPES)
@@ -317,8 +320,10 @@ def test_engine_entries_touch_the_claim_books_and_wait_for_m3c(draft: EntryDraft
         engine = replace(draft, entry_type=t)
         with pytest.raises(InvalidRequestError, match="not posted through the API"):
             engine.validate()
-        with pytest.raises(InvalidRequestError, match="not posted as payment entries"):
+        with pytest.raises(InvalidRequestError, match="engine version, inputs hash"):
             engine.validate_set()
+    with pytest.raises(InvalidRequestError, match="not posted by a set"):
+        draft.validate_set()
 
 
 # --- M2c: the funds (design m2c-remittances §5) -------------------------------------------------

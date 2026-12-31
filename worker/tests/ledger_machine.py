@@ -50,6 +50,7 @@ from collectoo_worker.ledger.model import (
     CLIENT_MONEY_BOOKS,
     MIRROR_BOOKS,
     NEVER_REVERSED,
+    SELLER_COMPONENTS,
     SERVICER_FUND_BOOKS,
 )
 
@@ -390,7 +391,7 @@ def drafts(draw: st.DrawFn, key: str | None = None) -> EntryDraft:
     """Balanced corrections on claims: receivable/owner-claim pairs (no client money since M2b)."""
     moves = draw(
         st.lists(
-            st.tuples(st.sampled_from(ITEMS), st.sampled_from(list(Component)), amounts),
+            st.tuples(st.sampled_from(ITEMS), st.sampled_from(sorted(SELLER_COMPONENTS)), amounts),
             min_size=1,
             max_size=4,
         )
