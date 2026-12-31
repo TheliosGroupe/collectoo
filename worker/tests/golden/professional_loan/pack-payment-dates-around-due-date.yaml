@@ -8,6 +8,8 @@
 # its value date, VIR's 925,35 € are left on the file and it claims 19 560,47 + #39's 68,46 = 19 628,93 €; from its
 # booking date it pays #39's 68,46 € of interest and 856,89 € of capital, 19 560,47 − 856,89 = 18 703,58 €: the booking
 # date. The notice's delay reads both dates whichever is counted. TO VALIDATE.
+# On the stack (fix round 11): counted from 2025-09-09, VIR's 925,35 € pay #39 as it falls due, or nothing: the card
+# names that too (`payment_ahead`).
 schema: golden-case/1
 case: pack-payment-dates-around-due-date
 status: TO_VALIDATE
@@ -52,8 +54,8 @@ expected:
         - {item: PRO-2022-7, component: principal, amount: "856.89"}
   totals: {principal: "18703.58", interest: "0.00", indemnity: "0.00", total: "18703.58"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_date:2025-09-10:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_date:2025-09-10:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_date:2025-09-10:2025-09-09,payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_date:2025-09-10:2025-09-09,payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"}
   notes:
     - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}
     - {code: payment_booking_date, date: 2025-12-31, detail: "1:1962893:1870358:EUR:0"}

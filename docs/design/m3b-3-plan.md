@@ -461,6 +461,10 @@ unsigned): every figure reads « Calcul indicatif — barème à valider », nev
 > - Fix round 10 on the stack (same ADR block): §5.2 3, of another loan, what fell due since a payment made before our start
 >   is counted in each division (`debts.Payment.newer`, `_Run._since`), the payments before it having paid the older first;
 >   what a payment naming both may leave of it is sought in all it owes. No golden case more.
+> - Fix round 11 on the stack (same ADR block): §5.2 3, what a payment brings beyond what was due on its day is read on the
+>   loan's next instalments as they fall due, and on none (`debts.AHEAD`, `debts.LOST`, `_Run._spend`), on the notice's loan
+>   and on any other, in a file of one debt too; token `payment_ahead`, question 41. §6, the card says how much of a payment
+>   is allocated to nothing (note `payment_remainder`). Four golden cases more, 259 in all.
 
 ## 1. The texts (read on LibreJustice on 2026-12-12, in the versions each line encodes)
 
@@ -881,6 +885,14 @@ dispatched before merge.
     Versailles 16 oct. 1998, 1996-6571, held so for a personal loan whose borrowers performed the agreement); (b) keep
     each table a loan had and read the notice on its own: the acceleration may count although the parties have since agreed
     another table (claims more; OQ-106's question of a waiver). Default a.
+41. (on the stack) **Money paid before an instalment falls due**, no early repayment asked in writing — the day before, for
+    example —, or beyond what the loan it names then owed: does it pay the next instalments as they fall due, or the
+    capital left? A notice received since then claims nothing unpaid, or is left without effect (OQ-108, OQ-21; CA Paris
+    20 nov. 2025, 24/16108, the first, for a consumer credit; TJ Le Havre 3 févr. 2025, 24/00730, the second, where the
+    repayment was asked). Read both ways: the acceleration is undetermined where they differ, « à vérifier », and the card
+    says how much of the payment is allocated to nothing (claims less); (b) it pays the next instalments: the notice found
+    nothing due, and the figures should book it on them too (another rule than design §2.2 #17: a later slice);
+    (c) it pays the capital left, none of them: the acceleration counts (claims more). Default a.
 
 New open questions for COMPLIANCE §9: **OQ-106** (a later notice and a waiver of the acceleration), **OQ-107** (the
 professional loan's prescription start), **OQ-108** (what regularises a notice: partial payments, instalments falling

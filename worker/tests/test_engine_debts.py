@@ -50,7 +50,8 @@ START = date(2025, 8, 20)
 class _Made(NamedTuple):
     """A payment of a model file: the debts it names; what each debt would owe at it, had no payment
     been made; the one before which the bank took it back; the debts not due yet, paid after the
-    others; of what the others owe, what fell due since it, made before our start."""
+    others; of what the others owe, what fell due since it, made before our start; and what each
+    loan owes after it, that it may pay ahead."""
 
     amount: int
     named: tuple[str, ...]
@@ -58,6 +59,7 @@ class _Made(NamedTuple):
     back: int | None = None
     later: tuple[str, ...] = ()
     newer: Mapping[str, int] = MappingProxyType({})
+    ahead: Mapping[str, int] = MappingProxyType({})
 
 
 class _Loan(NamedTuple):
@@ -84,53 +86,112 @@ class _Loan(NamedTuple):
         return sum(self.ranked(n))
 
 
-def _taken(loan: _Loan, file: Sequence[_Made], on_loan: Sequence[int]) -> dict[int, list[int]]:
-    """What the payments of `on_loan` pay of what the loan owes, by the pack's order: those there
-    after the last of them came."""
-    took: dict[int, list[int]] = {}
-    for n, left in enumerate(on_loan):
-        took = {m: x for m, x in took.items() if (file[m].back or 99) > n}
-        paid = [sum(x) for x in zip([0] * 4, *took.values(), strict=True)]
+class _Put(NamedTuple):
+    """What a payment puts on L: on what was due then, and for what falls due after."""
+
+    due: int
+    ahead: int = 0
+
+
+type _Entry = tuple[int, int, int]  # at which payment, of which, how much
+
+
+def _entries(loan: _Loan, file: Sequence[_Made], puts: Sequence[_Put]) -> Iterator[_Entry]:
+    """What pays L, in order: before each payment what is kept of those there, as far as L owes by
+    then; then its own."""
+    out: list[_Entry] = []
+    kept = [x.ahead for x in puts]
+    for n in range(len(puts) + 1):
+        there = [m for m in range(n) if (file[m].back or 99) > n]
+        for m in there:
+            paid = sum(x for _at, k, x in out if k in there)
+            if now := max(min(kept[m], loan.owed(n) - paid), 0):
+                out.append((n, m, now))
+                kept[m] -= now
+        if n < len(puts):
+            out.append((n, n, puts[n].due))
+    yield from out
+
+
+def _taken(loan: _Loan, file: Sequence[_Made], puts: Sequence[_Put]) -> list[list[int]]:
+    """What each entry pays of what the loan owes, by the pack's order, beside those there then."""
+    took: list[tuple[int, list[int]]] = []
+    for n, m, left in _entries(loan, file, puts):
+        there = [x for k, x in took if (file[k].back or 99) > n]
+        paid = [sum(x) for x in zip([0] * 4, *there, strict=True)]
         pays = []
         for owes, was in zip(loan.ranked(n), paid, strict=True):
             pays.append(min(left, max(owes - was, 0)))
             left -= pays[-1]  # noqa: PLW2901 - what the next sum gets
-        took[n] = pays
-    return took
+        took.append((m, pays))
+    return [x for _m, x in took]
 
 
 type _Paid = list[dict[str, int]]
 
 
-def _booked(
-    file: Sequence[_Made], orders: Mapping[str, debts.Order], loan: _Loan | None = None
+def _booked(  # noqa: PLR0912 - a replay, step by step
+    file: Sequence[_Made],
+    orders: Mapping[str, debts.Order],
+    loan: _Loan | None = None,
+    puts: list[_Put] | None = None,
 ) -> list[debts.Payment]:
-    """The payments as a replay books them in `orders` (`_Run._in_order`)."""
-    paid: Counter[str] = Counter()
+    """The payments as a replay books them in `orders` (`_Run._in_order`, `_Run._spend`); `puts`:
+    what each puts on L."""
+    count, there = len(file), Counter[str]()
+    puts = [] if puts is None else puts
+    paid: list[Counter[str]] = []
     out: list[debts.Payment] = []
+
+    def owes(n: int) -> int:
+        return loan.owed(n) if loan is not None else file[min(n, count - 1)].owed.get("L", 0)
+
     for n, p in enumerate(file):
         for m, q in enumerate(file[:n]):
             if q.back == n:
-                paid.subtract(out[m].paid)
-        owed = {d: max(x - paid[d], 0) for d, x in p.owed.items()}
+                there.subtract(paid[m])
+        # what is kept for L is spent once it owes more
+        for m, q in enumerate(file[:n]):
+            left = puts[m].ahead - (paid[m]["L"] - puts[m].due)
+            now = max(min(left, owes(n) - there["L"]), 0) if (q.back or 99) > n else 0
+            paid[m]["L"] += now
+            there["L"] += now
+        owed = {d: max(x - there[d], 0) for d, x in p.owed.items()}
         # what those before it paid went on the older first
         since = {d: min(x, owed[d]) for d, x in p.newer.items()}
         owed = {d: x - since.get(d, 0) for d, x in owed.items()}
         owed |= {debts.since(d): x for d, x in since.items()}
-        named = tuple(d for d in p.named)
-        due = tuple(d for d in p.owed if d not in (*named, *p.later))
-        later = tuple(d for d in p.later if d not in named)
         took: Counter[str] = Counter()
-        left = p.amount
-        rest: debts.Order = tuple(((d,), None) for d in later)
-        for group, most in (*orders.get(f"P{n}", ()), *rest):
+        left, ahead = p.amount, 0
+        for group, most in orders.get(f"P{n}", ()):
             now = left if most is None else min(left, most)
             for d in group:
                 gets = min(now, owed.get(d, 0) - took[d])
                 took[d] += gets
                 now, left = now - gets, left - gets
+            if group[-1] == debts.AHEAD:
+                stays = sum(x.ahead + x.due for m, x in enumerate(puts) if file[m].back is None)
+                ahead = max(min(now, owes(count) - stays - took["L"]), 0)
+                left -= ahead
+            elif group[-1] == debts.LOST:
+                left -= now
         for d in since:
             took[d] += took.pop(debts.since(d), 0)
+        puts.append(_Put(took["L"], ahead))
+        paid.append(took)
+        there.update(took)
+        named = tuple(d for d in p.named)
+        due = tuple(d for d in p.owed if d not in (*named, *p.later))
+        lost = False
+        if loan is not None and loan.behind:
+            before = [
+                x[:3]
+                for (_at, m, _x), x in zip(
+                    _entries(loan, file, puts), _taken(loan, file, puts), strict=True
+                )
+                if m < n and _at <= n and (file[m].back or 99) > n
+            ]
+            lost = p.amount > sum(loan.ranked(n)[:3]) - sum(map(sum, before))
         out.append(
             debts.Payment(
                 f"P{n}",
@@ -138,30 +199,39 @@ def _booked(
                 START + timedelta(days=n),
                 named,
                 due,
-                later,
+                tuple(d for d in p.later if d not in named),
                 claimed=loan is None or n >= loan.pivot,
                 returned_on=None if p.back is None else START + timedelta(days=p.back),
-                owed=owed,
+                owed=p.owed,
                 newer=p.newer,
-                paid=+took,
+                ahead=p.ahead,
+                lost=lost,
             )
         )
-        if loan is not None and loan.behind:
-            there = _taken(loan, file, [x.paid.get("L", 0) for x in out])
-            before = [x[:3] for m, x in there.items() if m < n and (file[m].back or 99) > n]
-            free = sum(loan.ranked(n)[:3]) - sum(map(sum, before))
-            out[-1] = dataclasses.replace(out[-1], lost=p.amount > free)
-        paid.update(took)
-    return out
+    for m, q in enumerate(file):
+        if q.back == count:
+            there.subtract(paid[m])
+    for m, (q, x) in enumerate(zip(file, puts, strict=True)):  # what L owes in the end
+        if (q.back or 99) > count:
+            now = max(min(x.ahead - (paid[m]["L"] - x.due), owes(count) - there["L"]), 0)
+            paid[m]["L"] += now
+            there["L"] += now
+    return [dataclasses.replace(p, paid=+x) for p, x in zip(out, paid, strict=True)]
 
 
 def _read(file: Sequence[_Made], loan: _Loan | None = None) -> list[_Paid] | None:
     """What each payment pays of each debt, in the first division replayed then in the others."""
-    first = debts.first("L", _booked(file, {}, loan))
-    others = debts.Debts("L", _booked(file, first, loan)).ends()
+    others = _divisions(file, loan).ends()
     if others is None:
         return None
+    first = debts.first("L", _booked(file, {}, loan))
     return [[dict(p.paid) for p in _booked(file, o, loan)] for o in (first, *others)]
+
+
+def _divisions(file: Sequence[_Made], loan: _Loan | None = None) -> debts.Debts:
+    end = file[-1].owed.get("L", 0) if loan is None else loan.owed(len(file))
+    first = debts.first("L", _booked(file, {}, loan))
+    return debts.Debts("L", _booked(file, first, loan), end)
 
 
 def test_one_payment_is_read_on_the_loan_first_then_last() -> None:
@@ -232,30 +302,59 @@ def test_a_payment_taken_back_the_day_the_next_came_held_nothing_of_it() -> None
 
 
 def test_what_fell_due_since_an_early_payment_is_a_debt_of_its_own() -> None:
+    """P, 10, names X, that owed 4 on its day and 9 since; L owes 8. The 6 left of X's 4 go on L, or
+    on X beyond its due: nothing says they paid what fell due of it since."""
     since = debts.since("X")
     assert since != "X" and debts.debt(since) == "X" == debts.debt("X")
-    owed = {"X": 4, since: 9, "L": 8}
-    early = debts.Payment("P", 10, START, ("X",), ("L",), owed=owed, newer={"X": 9})
-    assert debts.first("L", [early]) == {"P": ((("X",), None), (("L",), None), ((since,), None))}
+    early = debts.Payment(
+        "P", 10, START, ("X",), ("L",), owed={"X": 13, "L": 8}, newer={"X": 9}, ahead={"X": 9}
+    )
+    assert debts.first("L", [early]) == {
+        "P": (
+            (("X",), None),
+            (("L", debts.since("L")), None),
+            ((since,), None),
+            ((debts.AHEAD,), None),
+        )
+    }
     paid = dataclasses.replace(early, paid={"X": 4, "L": 6})
-    # the 6 left of X's 4 on L's 8, or on what fell due of X since
-    assert debts.Debts("L", [paid]).ends() == [
-        {"P": ((("X",), None), ((since,), None), (("L",), None))}
+    assert debts.Debts("L", [paid], 8).ends() == [
+        {"P": ((("X",), None), ((debts.LOST,), 6), (("L",), None))}
     ]
+    # X no loan with anything left to pay: on L alone
+    assert debts.Debts("L", [dataclasses.replace(paid, ahead={})], 8).ends() == []
+
+
+def test_what_a_payment_brings_beyond_what_is_due_is_kept_for_the_loan_or_lost() -> None:
+    """L owes 3, then 2 more; P, 5, comes before: the 2 beyond its due are kept for it, or pay
+    nothing. Naming none, P pays X's 1 first; naming X, a loan, nothing says it left it."""
+    first, then = {"L": 3, "X": 1}, {"L": 5, "X": 1}
+    q = _Made(1, ("X",), then)
+
+    def read(*named: str, x: int = 0) -> list[list[int]] | None:
+        file = [_Made(5, named, first, ahead={"L": 2, "X": x}), q]
+        paid = _read(file)
+        return None if paid is None else [[p.get("L", 0) for p in one] for one in paid]
+
+    assert read("L") == [[5, 0], [3, 0]]
+    assert read() == [[4, 1], [3, 1]]
+    assert read("X") == [[4, 1], [3, 1]]
+    assert read("X", x=9) == [[4, 1], [0, 1]]
 
 
 def test_a_debt_with_a_part_due_since_is_no_other_s_like() -> None:
-    """X owes 4, and 6 fallen due since; Y owes 5. P, 10, names none: all on X, it leaves Q, 8 for
-    the three, Y's 5 to pay before 3 on the loan. Taken as one debt with Y, X's 6 would wait for
-    Y's 5, and Q's 8 be on the loan."""
-    since = debts.since("X")
-    owed = {"L": 20, "X": 4, since: 6, "Y": 5}
+    """X owes 4, and 6 fallen due since; Y owes 5. P, 10, names none: 4 on X and the rest on what
+    fell due of it since, it leaves Q, 8 for the three, X's 6 and Y's 5 to pay before the loan's 3
+    — X's 6 as what is due of a debt, for a payment that names it now."""
+    owed = {"L": 20, "X": 10, "Y": 5}
     p = debts.Payment("P", 10, START, (), ("L", "X", "Y"), owed=owed, paid={"L": 10})
-    q = debts.Payment("Q", 8, START, ("L", "X", "Y"), (), owed={**owed, "L": 10}, paid={"L": 8})
+    q = debts.Payment("Q", 8, START, ("L", "X", "Y"), (), owed=owed, paid={"L": 8})
     made = [dataclasses.replace(x, newer={"X": 6}) for x in (p, q)]
-    assert debts.Debts("L", made).ends() == [
+    divided = debts.Debts("L", made, 20)
+    assert divided.pots == [("L",), ("X",), ("Y",)]
+    assert divided.ends() == [
         {
-            "P": ((("X",), None), ((since,), None), (("Y",), None), (("L",), None)),
+            "P": ((("X",), None), ((debts.LOST,), 6), (("Y",), None), (("L",), None)),
             "Q": ((("Y",), None), (("L",), None)),
         }
     ]
@@ -264,22 +363,21 @@ def test_a_debt_with_a_part_due_since_is_no_other_s_like() -> None:
 def test_a_share_of_a_debt_pays_what_fell_due_since_after_the_rest() -> None:
     """The finding's file, 405,00 € of X's 505,00 € fallen due since the first payment: X's share,
     252,50 €, is its 100,00 € of then and 152,50 € of those."""
-    since = debts.since("X")
-    owed = {"L": 92_535, "X": 10_000, since: 40_500, "Y": 50_500}
+    owed = {"L": 92_535, "X": 50_500, "Y": 50_500}
     made = [
         debts.Payment("P", 50_500, START, (), ("L", "X", "Y"), owed=owed, paid={"L": 50_500}),
-        debts.Payment("Q", 25_250, START, ("L", "X"), ("Y",), paid={"L": 25_250}),
-        debts.Payment("R", 25_250, START, ("L", "Y"), ("X",), paid={"L": 16_785, "Y": 8_465}),
-        debts.Payment("S", 67_285, START, ("L",), ("X", "Y"), paid={"X": 50_500, "Y": 16_785}),
-    ]
-    left = [{"L": 42_035, "Y": 50_500}, {"L": 16_785, "Y": 50_500}, {"Y": 42_035}]
-    made[1:] = [
-        dataclasses.replace(p, owed={"X": 50_500, **x}) for p, x in zip(made[1:], left, strict=True)
+        debts.Payment("Q", 25_250, START, ("L", "X"), ("Y",), owed=owed, paid={"L": 25_250}),
+        debts.Payment(
+            "R", 25_250, START, ("L", "Y"), ("X",), owed=owed, paid={"L": 16_785, "Y": 8_465}
+        ),
+        debts.Payment(
+            "S", 67_285, START, ("L",), ("X", "Y"), owed=owed, paid={"X": 50_500, "Y": 16_785}
+        ),
     ]
     made[0] = dataclasses.replace(made[0], newer={"X": 40_500})
-    ends = debts.Debts("L", made).ends()
+    ends = debts.Debts("L", made, 92_535).ends()
     assert ends is not None
-    assert ((("X",), 10_000), ((since,), 15_250), (("Y",), None), (("L",), None)) in [
+    assert ((("X",), 10_000), ((debts.LOST,), 15_250), (("Y",), None), (("L",), None)) in [
         x["P"] for x in ends
     ]
 
@@ -320,65 +418,114 @@ def test_a_payment_a_month_for_three_years_is_followed_or_given_up(
     assert (None if read is None else len(read)) == reads
 
 
-def _every(file: Sequence[_Made]) -> set[tuple[int, ...]]:
-    """What the loan gets of each payment in every division, to the cent: all of a payment among the
-    debts it names as far as they owe — on its day, for one made before our start —, then among the
-    others due, what fell due of those since too, then among those due later."""
+def _every(file: Sequence[_Made], end: int) -> set[tuple[_Put, ...]]:
+    """What L gets of each payment in every division, to the cent: all of a payment among the debts
+    it names as far as they owe — on its day, for one made before our start —, then among the
+    others due, what fell due of those since too, or beyond, on a loan it names, then among those
+    due later, then beyond, on any loan. What is put beyond pays what the loan owes later, no more
+    than it does in the `end` — L, what is due again once the bank took back what paid it, too —, or
+    nothing."""
 
     def shared(left: int, room: Sequence[int]) -> Iterator[tuple[int, ...]]:
-        if len(room) == 1:
-            yield (left,)
+        if len(room) <= 1:
+            yield (left,) if room else ()
             return
         for x in range(max(0, left - sum(room[1:])), min(room[0], left) + 1):
             for others in shared(left - x, room[1:]):
                 yield (x, *others)
 
     names = list(file[0].owed)
-    ways: dict[tuple[Any, ...], set[tuple[int, ...]]] = {((0,) * len(names), ()): {()}}
+    one = names.index("L")
+    most = [end if d == "L" else max(p.owed[d] for p in file) for d in names]
+    zero = (0,) * len(names)
+    # what each debt was paid, then what was put on what fell due of it since, paying nothing of it
+    ways: dict[tuple[Any, ...], set[tuple[_Put, ...]]] = {((*zero, *zero), ()): {()}}
     for n, p in enumerate(file):
-        after: dict[tuple[Any, ...], set[tuple[int, ...]]] = {}
+        after: dict[tuple[Any, ...], set[tuple[_Put, ...]]] = {}
+        named = [k for k, d in enumerate(names) if d in p.named]
+        waits = [k for k, d in enumerate(names) if d in p.later and k not in named]
+        others = [k for k in range(len(names)) if k not in (*named, *waits)]
         for (before, held), got in ways.items():
             gone = [x for m, x in held if file[m].back == n]
-            paid = [a - sum(x[k] for x in gone) for k, a in enumerate(before)]
             kept = tuple((m, x) for m, x in held if file[m].back != n)
-            room = [max(p.owed[d] - paid[k], 0) for k, d in enumerate(names)]
-            since = [min(p.newer.get(d, 0), room[k]) for k, d in enumerate(names)]
-            took = [([0] * len(names), p.amount)]
-            named = [(k, room[k] - since[k]) for k, d in enumerate(names) if d in p.named]
-            others = [(k, room[k]) for k, d in enumerate(names) if d not in p.named]
-            later = [(k, x) for k, x in others if names[k] in p.later]
-            due = [x for x in others if x not in later] + [(k, since[k]) for k, _x in named]
-            for block in (named, due, later):
-                now, took = took, []
-                for x, left in now:
-                    owed = [x for _k, x in block]
-                    for part in shared(min(left, sum(owed)), owed) if block else ((),):
-                        y = list(x)
-                        for (k, _x), v in zip(block, part, strict=True):
-                            y[k] += v
-                        took.append((y, left - sum(part)))
-            for x, _left in took:
-                held_now = (*kept, (n, tuple(x))) if p.back is not None else kept
-                key = (tuple(a + b for a, b in zip(paid, x, strict=True)), held_now)
-                after.setdefault(key, set()).update((*g, x[0]) for g in got)
+            paid = [a - sum(x[k] for x in gone) for k, a in enumerate(before)]
+            stay = [paid[k] - sum(x[k] for _m, x in kept) for k in range(len(names))]
+            ahead = [min(p.ahead.get(d, 0), p.amount) for d in names]
+            ahead[one] = min(p.ahead.get("L", 0) + paid[one] - stay[one], p.amount)
+            rest = [max(p.owed[d] - paid[k], 0) for k, d in enumerate(names)]
+            newer = [min(p.newer.get(d, 0), x) for d, x in zip(names, rest, strict=True)]
+            owed = [a - b for a, b in zip(rest, newer, strict=True)]
+            free = [max(x - paid[len(names) + k], 0) for k, x in enumerate(newer)]
+            blocks = [
+                [(k, 0, owed[k]) for k in named],
+                [
+                    *((k, 0, owed[k]) for k in others),
+                    *((k, 1, free[k]) for k in others if free[k]),
+                    *((k, 1, ahead[k]) for k in named if ahead[k]),
+                ],
+                [(k, 0, owed[k]) for k in waits],
+                [(k, 1, x) for k, x in enumerate(ahead)],
+            ]
+            took = {(zero, zero, zero, p.amount)}
+            for at, block in enumerate(blocks):
+                now, took = took, set()
+                room = [x for _k, _b, x in block]
+                due = sum(x for _k, beyond, x in block if not beyond)
+                for on, off, there, left in now:
+                    least = min(left, sum(room) if at == len(blocks) - 1 else due)
+                    for takes in range(least, min(left, sum(room)) + 1):
+                        for share in shared(takes, room):
+                            put = ([*on], [*off], [*there])
+                            for (k, beyond, _x), v in zip(block, share, strict=True):
+                                put[beyond][k] += v
+                                put[2][k] += v if beyond and at == 1 and k in others else 0
+                            cut = zip(block, share, strict=True)
+                            short = {k for (k, beyond, x), v in cut if not beyond and v < x}
+                            early = {k for k in short if put[1][k]}
+                            if not early and not (short and takes < left):
+                                took.add((*(tuple(x) for x in put), left - takes))
+            for on, off, there, _left in took:
+                # none of it lost for L where nothing is left of it to pay, but what none could take
+                lost = off[one] <= p.ahead.get("L", 0) or all(map(int.__ge__, on, owed))
+                for counts in (True, False)[: 1 + (any(off) and lost)]:
+                    more = tuple(
+                        min(x, max(most[k] - stay[k] - on[k], 0)) if counts else 0
+                        for k, x in enumerate(off)
+                    )
+                    all_of = (
+                        *(a + b for a, b in zip(on, more, strict=True)),
+                        *(zero if counts else there),
+                    )
+                    key = (
+                        tuple(a + b for a, b in zip(paid, all_of, strict=True)),
+                        (*kept, (n, all_of)) if p.back is not None else kept,
+                    )
+                    ours = _Put(on[one], more[one])
+                    after.setdefault(key, set()).update((*g, ours) for g in got)
         ways = after
     return set().union(*ways.values())
 
 
-def _decides(loan: _Loan, file: Sequence[_Made], on_loan: Sequence[int]) -> set[str]:
+def _decides(loan: _Loan, file: Sequence[_Made], puts: Sequence[_Put]) -> set[str]:
     """What a division says of the notice, by the pack's imputation (the older sums and the interest
     before the claims, `behind` after them) and by the notice's instalments first."""
+    entries, took = [*_entries(loan, file, puts)], _taken(loan, file, puts)
+
+    def there(at: int, m: int, until: int) -> bool:
+        """Whether what `m` paid at `at` is there when the payment `until` comes."""
+        return m < until and at <= until and (file[m].back or 99) > until
 
     def pack(until: int) -> int:
-        took = _taken(loan, file, on_loan[:until])
-        return sum(x[2] for m, x in took.items() if (file[m].back or 99) > until)
+        return sum(
+            x[2] for (at, m, _a), x in zip(entries, took, strict=True) if there(at, m, until)
+        )
 
     def oldest(until: int) -> int:
         paid = 0
-        for n in range(until):
-            if (file[n].back or 99) > until:
-                due = loan.first + (loan.last if n >= loan.pivot else 0)
-                paid += max(min(on_loan[n], due - paid), 0)
+        for at, m, x in entries:
+            if there(at, m, until):
+                due = loan.first + (loan.last if at >= loan.pivot else 0)
+                paid += max(min(x, due - paid), 0)
         return paid
 
     claims = loan.first + loan.last
@@ -430,7 +577,12 @@ def _model(rnd: random.Random, behind: int = 0) -> tuple[_Loan, list[_Made]]:
         gone = rnd.randint(n + 1, count) if rnd.random() < back else None
         later = tuple(d for d in sorted(due, key=lambda d: (due[d], d)) if n < due[d])
         file.append(_Made(rnd.randint(1, 5), named, owed, gone, later))
-    return loan, file
+    # L, and some of the others, may be paid ahead: what falls due of them, and a capital left
+    loans = {d: rnd.randint(0, 6) for d in names if d == "L" or (not due[d] and rnd.random() < 0.5)}
+    ends = {"L": loan.owed(count)} | {d: x[-1] for d, x in others.items()}
+    return loan, [
+        p._replace(ahead={d: ends[d] - p.owed[d] + x for d, x in loans.items()}) for p in file
+    ]
 
 
 def _early(rnd: random.Random, loan: _Loan, file: Sequence[_Made]) -> tuple[_Loan, list[_Made]]:
@@ -446,7 +598,8 @@ def _early(rnd: random.Random, loan: _Loan, file: Sequence[_Made]) -> tuple[_Loa
         now = p._replace(owed={"L": loan.owed(n)} | others)
         if n < early:
             gone = p.back is not None and p.back < early  # by our start: not read
-            now = now._replace(newer=since, later=(), back=None if gone else p.back)
+            later = {d: x + since.get(d, 0) for d, x in p.ahead.items()}
+            now = now._replace(newer=since, ahead=later, later=(), back=None if gone else p.back)
             since = {d: rnd.randint(0, x) if rnd.random() < 0.6 else x for d, x in since.items()}
         out.append(now)
     return loan, out
@@ -462,19 +615,32 @@ def _check(seed: int, behind: int = 0, *, early: bool = False) -> int | None:
 
 
 def _checked(loan: _Loan, file: Sequence[_Made]) -> int | None:
-    read = _read(file, loan)
-    if read is None:
+    divisions = _divisions(file, loan)
+    others = divisions.ends()
+    if others is None:
         return None
-    ends = {tuple(p.get("L", 0) for p in paid) for paid in read}
-    every = _every(file)
-    said, all_say = (set().union(*(_decides(loan, file, x) for x in xs)) for xs in (ends, every))
-    first = _booked(file, debts.first("L", _booked(file, {}, loan)), loan)
-    if debts.Debts("L", first).hold:
-        assert ends <= every
+    first, said = debts.first("L", _booked(file, {}, loan)), set[str]()
+    for order in (first, *others):
+        said |= _decides(loan, file, _puts(loan, file, order))
+    all_say = set().union(*(_decides(loan, file, x) for x in _every(file, loan.owed(len(file)))))
+    if divisions.bounds:
+        # said by the replay only where what is there may not pay the claims (`_Run._combined`)
+        claims, count = loan.first + loan.last, len(file)
+        stays = sum(p.amount for p in file if (p.back or 99) > count)
+        came = sum(p.amount for p in file[: loan.receipt] if (p.back or 99) > loan.receipt)
+        said |= {"paid"} if stays >= claims else set()
+        said |= {"nothing due"} if min(stays, came) >= claims else set()
+    assert len(said) > 1 or said == all_say, (said, all_say)
+    if divisions.hold and not divisions.bounds:
         assert (len(said) == 1) == (len(all_say) == 1), (said, all_say)
-    else:
-        assert len(said) > 1 or said == all_say, (said, all_say)
-    return len(read)
+    return len(others) + 1
+
+
+def _puts(loan: _Loan, file: Sequence[_Made], order: Mapping[str, debts.Order]) -> list[_Put]:
+    """What a replay in `order` puts on L of each payment."""
+    puts: list[_Put] = []
+    _booked(file, order, loan, puts)
+    return puts
 
 
 @settings(max_examples=400, deadline=None)
@@ -494,23 +660,21 @@ def test_the_ends_say_as_every_division_of_payments_made_before_our_start(seed: 
 def test_what_another_debt_owes_since_is_left_to_the_payments_that_name_it() -> None:
     """The loan owes 5, all claimed; X 7, 2 of them due since P, 3. P, Q, 6, and R, 6, name both, S,
     2, the loan alone; the bank takes P back before S, then Q. Only 1 of P on X, which leaves it the
-    6 Q pays, lets R put 3 on the loan, and S its last 2: « réglé ». P's end was sought in the 5 X
-    owed on its day, never in the 7: every end said unpaid."""
+    6 Q pays, lets R put 3 on the loan, and S its last 2: « réglé ». Between the bounds read of such
+    a file."""
     owed, both = {"L": 5, "X": 7}, ("L", "X")
     p, q = _Made(3, both, owed, back=3, newer={"X": 2}), _Made(6, both, owed, back=4)
     file = [p, q, _Made(6, both, owed), _Made(2, ("L",), owed)]
     loan = _Loan(0, 0, 5, receipt=3)
-    assert _decides(loan, file, (2, 0, 3, 2)) == {"paid"}
-    read = _read(file, loan)
-    assert read is not None
-    assert [2, 0, 3, 2] in [[x.get("L", 0) for x in paid] for paid in read]
-    assert _checked(loan, file) == len(read)
+    assert _decides(loan, file, [_Put(2), _Put(0), _Put(3), _Put(2)]) == {"paid"}
+    assert _divisions(file, loan).bounds
+    assert _checked(loan, file) == 2
     # 5 of the 7 due since P: of the 2 others it may pay 1, which leaves the next two, 4 and 2 that
     # name X, their 6
     next_two = [_Made(4, ("X",), owed), _Made(2, ("X",), owed)]
     booked = _booked([p._replace(back=None, newer={"X": 5}), *next_two], {})
     part = debts._Part(1, ("X",), 2, apart=5)
-    assert debts.Debts("L", booked)._levels(part, (0, 0), 0) == [0, 1, 2]
+    assert debts.Debts("L", booked, 5)._levels(part, (0, 0), 0) == [0, 1, 2]
 
 
 @settings(max_examples=400, deadline=None)
@@ -582,10 +746,7 @@ PAID, NOTHING, COUNTED = "acceleration_regularised", "acceleration_nothing_due",
 @pytest.mark.parametrize(
     ("unclassified", "read"),
     [
-        (
-            "last",
-            "several_debts_imputation:2025-09-23,imputation:2025-09-23",
-        ),
+        ("last", "several_debts_imputation:2025-09-23"),
         ("held", PAID),
     ],
 )
@@ -610,9 +771,7 @@ def test_the_interest_of_another_debt_keeps_no_payment_for_the_notice() -> None:
     facts, _pack, _book = _file("pack-two-loans-interest-only-claim-late-interest-older")
     amounts = zip(facts.cash, (500, 56_846), strict=True)
     cash = tuple(dataclasses.replace(c, amount_minor=x) for c, x in amounts)
-    assert _outcome(dataclasses.replace(facts, cash=cash)) == (
-        "several_debts_imputation:2025-09-23,imputation:2025-09-23"
-    )
+    assert _outcome(dataclasses.replace(facts, cash=cash)) == "several_debts_imputation:2025-09-23"
 
 
 @pytest.mark.parametrize("first", [170_780, 220_780])
@@ -642,13 +801,14 @@ def test_a_payment_with_nothing_to_pay_is_read_later_whatever_one_before_it_left
         (
             "pack-three-loans-unnamed-payment-then-named",
             {(Z, B): COUNTED, (B, A): NOTHING},
-            "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
+            "payment_ahead:2025-09-12,several_debts_imputation:2025-09-23,"
+            "nothing_due:2025-09-15:2025-09-15:unpaid",
         ),
         # VIR-1 in the delay: the arrears paid but if it paid PRO-2023-8, that VIR-2 does not name
         (
             "pack-three-loans-unnamed-payment-then-named-in-delay",
             {(B, Z): COUNTED, (Z, A): PAID},
-            "several_debts_imputation:2025-09-23",
+            "payment_ahead:2025-09-20,several_debts_imputation:2025-09-23",
         ),
     ],
 )
@@ -656,7 +816,9 @@ def test_which_other_debt_was_paid_first_decides_when_a_later_payment_names_one(
     case: str, named: Mapping[tuple[str, str], str], read: str
 ) -> None:
     """The finding's two files, as they are and as two orders of the debts pay them (the loans the
-    two payments then name): on 216aa1f the first counted and the second was said « réglé »."""
+    two payments then name): on 216aa1f the first counted and the second was said « réglé ». VIR-2
+    brings PRO-2023-8, that it names, more than was due of it: the rest may be its later
+    instalments'."""
     facts, _p, _b = _file(case)
     vir_1, vir_2 = facts.cash
     assert _outcome(facts) == read
@@ -1015,19 +1177,30 @@ def test_the_replays_made_before_the_later_dates_count_in_the_budget() -> None:
     assert _outcome(facts) == "readings_beyond_budget:10"
 
 
-def test_more_divisions_than_the_budget_are_not_counted() -> None:
-    """Payments of 200,00 € the bank took back one after the other, then 925,35 €: on which debt
+def test_more_divisions_than_the_budget_are_not_counted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Payments of 100,00 € the bank took back one after the other, then 925,35 €: on which debt
     each was when the next came changes what the last paid. Two are read in eight replays; three
-    take more than nine, and the first alone never decides; with five the divisions are too many to
-    list, ten at least."""
-    back = [
-        CashEvent(f"V{k}", date(2025, 9, 14 + k), 20_000, returned_on=date(2025, 9, 20 + min(k, 3)))
-        for k in range(5)
-    ]
+    take more than nine, five as many more. Of 200,00 €, three may have brought the last more than
+    was left due: read between bounds, whatever their number, never counted. And where there are
+    more divisions than are tried, ten replays at least."""
+
+    def back(amount: int, count: int) -> list[CashEvent]:
+        return [
+            CashEvent(
+                f"V{k}", date(2025, 9, 14 + k), amount, returned_on=date(2025, 9, 20 + min(k, 3))
+            )
+            for k in range(count)
+        ]
+
     last = CashEvent("W", date(2025, 9, 19), 92_535)
-    assert _outcome(_two_loans(*back[:2], last)) == "several_debts_imputation:2025-09-23"
-    assert _outcome(_two_loans(*back[:3], last)) == "readings_beyond_budget:63"
-    assert _outcome(_two_loans(*back, last)) == "readings_beyond_budget:10"
+    assert _outcome(_two_loans(*back(10_000, 2), last)) == "several_debts_imputation:2025-09-23"
+    assert _outcome(_two_loans(*back(10_000, 3), last)) == "readings_beyond_budget:16"
+    assert _outcome(_two_loans(*back(10_000, 5), last)) == "readings_beyond_budget:64"
+    for count in (2, 3, 5):
+        file = _two_loans(*back(20_000, count), last)
+        assert _outcome(file) == "several_debts_imputation:2025-09-23"
+    monkeypatch.setattr(debts, "TRIED", 1)
+    assert _outcome(_two_loans(*back(10_000, 2), last)) == "readings_beyond_budget:10"
 
 
 def test_the_replays_of_a_reading_beyond_the_budget_are_spent(
@@ -1124,6 +1297,8 @@ BEFORE_US = (
     "several_debts_imputation:2025-07-25,before_servicing_start:2025-07-25,"
     "nothing_due:2025-07-10:2025-07-10:paid_or_unpaid"
 )
+# more than PRO-2023-8 owed on V's day: the rest may be what fell due of it since
+BEYOND = f"payment_ahead:2025-07-15,{BEFORE_US}"
 
 
 @pytest.mark.parametrize(
@@ -1133,14 +1308,14 @@ BEFORE_US = (
         (50_500, {}, COUNTED),
         (51_499, {}, COUNTED),
         # the rest pays PRO-2022-7's 10,00 €, or PRO-2023-8's #38 before its day
-        (51_500, {}, BEFORE_US),
-        (60_000, {}, BEFORE_US),
+        (51_500, {}, BEYOND),
+        (60_000, {}, BEYOND),
         # 5,00 € of older interest too, beside #38's 71,45 €
         (51_500, {"interest": 7_145 + 500}, COUNTED),
-        (52_000, {"interest": 7_145 + 500}, BEFORE_US),
+        (52_000, {"interest": 7_145 + 500}, BEYOND),
         # accelerated since, all of it due at our start with its indemnity: not on 2025-07-15
         (51_499, {"b_accelerated": (4, START)}, COUNTED),
-        (51_500, {"b_accelerated": (4, START)}, BEFORE_US),
+        (51_500, {"b_accelerated": (4, START)}, BEYOND),
         # made on our start itself: that indemnity is due
         (
             2_092_937,
@@ -1233,7 +1408,7 @@ def test_what_an_early_payment_finds_due_since_is_what_those_before_it_left(
 ) -> None:
     """Made on 2025-07-15, before our start: of PRO-2023-8, #38's 71,45 € and 853,90 € fell due
     since. What was paid before went on the older first, whatever it was booked on; the 40,00 € no
-    payment pays count for nothing, nor does #38 of PRO-2022-7, the loan read."""
+    payment pays count for nothing. Of PRO-2022-7, the loan read, #38's 853,90 € too."""
     _facts, pack, book = _file("pack-example-2.d1")
     facts, watch = _early_file(1), (A, START)
     end = date(2025, 12, 31)
@@ -1252,34 +1427,38 @@ def test_what_an_early_payment_finds_due_since_is_what_those_before_it_left(
     def slots(item: str, amounts: _Parts) -> list[Slot]:
         return [slot(item, c, x) for c, x in zip(parts, amounts, strict=True) if x]
 
-    others = [slot(B, "other_balances", 4_000), slot(A, "principal", 86_390)]
-    held = Policy(unclassified="held")
-    found, fell = run._since([*others, *slots(B, owes)], held, date(2025, 7, 15))
-    read = [*others, *slots(B, older), *slots(debts.since(B), since)]
+    other, held = slot(B, "other_balances", 4_000), Policy(unclassified="held")
+    owed = [other, slot(A, "principal", 86_390), *slots(B, owes)]
+    found, fell, either = run._since(owed, held, date(2025, 7, 15))
+    read = [other, *slots(B, older), *slots(debts.since(B), since)]
+    read += [slot(A, "principal", 1_000), slot(debts.since(A), "principal", 85_390)]
     assert sorted(found, key=str) == sorted(read, key=str)
-    assert fell[B] == newer
+    assert fell == {A: 85_390, B: newer}
+    # less capital left than #38's: of #38, or older
+    left = owes[2] + sum(paid[2] for name, paid in before if name == "payment")
+    assert either == ({B} if left < 85_390 else set())
 
 
 def test_an_early_payment_made_the_day_before_an_instalment_does_not_owe_it() -> None:
     facts = _early_file(60_000, made=date(2025, 8, 9), receipt=("2025-08-01", 11))
-    assert _outcome(facts).startswith("several_debts_imputation:2025-08-12")
+    assert _outcome(facts).startswith("payment_ahead:2025-08-09,several_debts_imputation:2025-08-")
 
 
 def test_what_the_other_loan_owes_since_is_read_to_our_start_and_no_more_than_it_owes() -> None:
     """V, made on 2025-07-15, names PRO-2023-8. Its #38 due on our start, 71,45 € of interest are
     posted that day, owed since V: V's 576,45 € paid PRO-2023-8's 505,00 €, and the 71,45 € left
-    PRO-2022-7's 10,00 € or that interest. And 300,00 € left of PRO-2023-8's #38 when it opens:
-    400,00 € paid them at most, and PRO-2022-7's 10,00 € in every order."""
+    PRO-2022-7's 10,00 € or that interest. And 300,00 € left of PRO-2023-8's #38 when it opens, not
+    due on V's day: its 400,00 € paid them and its later instalments, or PRO-2022-7's 10,00 €."""
     facts = _early_file(57_645)
     on_start = [
         dataclasses.replace(x, due_date=START) if x.item_id == B and x.due_date < START else x
         for x in facts.schedule
         if x.item_id == A or x.due_date >= date(2025, 8, 10)
     ]
-    assert _outcome(dataclasses.replace(facts, schedule=tuple(on_start))) == BEFORE_US
+    assert _outcome(dataclasses.replace(facts, schedule=tuple(on_start))) == BEYOND
     facts = _early_file(40_000)
     deltas = (facts.deltas[0], Delta(B, "principal", START, 1_956_047 + 30_000, "opening"))
-    assert _outcome(dataclasses.replace(facts, deltas=deltas)) == BEFORE_US.partition(",")[2]
+    assert _outcome(dataclasses.replace(facts, deltas=deltas)) == BEYOND
 
 
 def test_an_early_payment_may_pay_the_loan_s_own_instalment_due_since() -> None:
@@ -1290,6 +1469,68 @@ def test_an_early_payment_may_pay_the_loan_s_own_instalment_due_since() -> None:
     assert _outcome(facts) == (
         "several_debts_imputation:2025-08-29,nothing_due:2025-08-14:2025-08-20:unpaid"
     )
+
+
+def _both_owe(owed: int, *cash: CashEvent) -> Facts:
+    """PRO-2022-7 owes `owed` of capital, PRO-2023-8 its #37 and #38, 925,35 € due 2025-07-10 and
+    925,35 € due 2025-08-10; PRO-2022-7's notice, received on 2025-08-21, gives eight days."""
+    facts = _early_file(1, receipt=("2025-08-21", 8))
+    days = (date(2025, 7, 10), date(2025, 8, 10))
+    due = [x for x in facts.schedule if x.item_id == B and x.due_date in days]
+    later = 1_956_047
+    deltas = (
+        Delta(A, "principal", START, later + owed, "opening"),
+        Delta(B, "principal", START, later + sum(x.capital_minor for x in due), "opening"),
+        Delta(B, "contractual_interest", START, sum(x.interest_minor for x in due), "opening"),
+    )
+    return dataclasses.replace(facts, deltas=deltas, cash=cash)
+
+
+@pytest.mark.parametrize(
+    ("first", "made", "ahead"),
+    [
+        # before #37 fell due: nothing was due of PRO-2023-8, that it names
+        (50_000, date(2025, 7, 5), [5]),
+        # more: the rest of #37 is less than what the second leaves of PRO-2022-7's 500,00 €
+        (92_535, date(2025, 7, 5), [5, 20]),
+        # on its day: 500,00 € of it paid, in every division
+        (50_000, date(2025, 7, 10), [20]),
+        (1, date(2025, 7, 5), [5]),
+    ],
+)
+def test_money_paid_ahead_of_another_loan_pays_its_next_instalments_or_none(
+    first: int, made: date, ahead: Sequence[int]
+) -> None:
+    """new:money-beyond-what-was-due-read-on-the-oldest-instalment-only: PRO-2022-7 owes 500,00 €,
+    PRO-2023-8 its #37 and #38. `first`, naming PRO-2023-8, then 925,35 € on 2025-07-20 naming both.
+    Kept for #37, 500,00 € of the first leave 425,35 € of it to the second, and PRO-2022-7's
+    500,00 €: nothing was due. Lost, or kept for the capital PRO-2023-8 owes later, #37 takes the
+    second whole: unpaid. On bbadaec it was read on #37 alone: « nothing was due », stated."""
+    facts = _both_owe(
+        50_000,
+        CashEvent("P1", made, first, designation=(B,)),
+        CashEvent("P2", date(2025, 7, 20), 92_535, designation=(A, B)),
+    )
+    beyond = "".join(f"payment_ahead:2025-07-{day:02}," for day in ahead)
+    assert _outcome(facts) == (
+        f"{beyond}several_debts_imputation:2025-08-29,nothing_due:2025-08-21:2025-08-21:unpaid"
+    )
+
+
+def test_what_a_loan_still_owes_may_be_older_than_what_fell_due_of_it_since() -> None:
+    """A loan that owes less than #38's 853,90 € of capital owes that much of #38, or of an older
+    instalment: the file does not say which was paid. PRO-2022-7's 500,00 € were due when
+    925,35 € came on 2025-07-20 naming both loans, and are paid; or were not, and PRO-2023-8's #37
+    takes them all. And PRO-2023-8's 300,00 € were due when 10,00 € came naming both, that take
+    what PRO-2022-7's older 10,00 € needed; or were not, and nothing was due on 2025-08-21."""
+    seen = "several_debts_imputation:2025-08-29,nothing_due:2025-08-21:2025-08-21:unpaid"
+    both = CashEvent("P1", date(2025, 7, 20), 92_535, designation=(A, B))
+    assert _outcome(_both_owe(50_000, both)) == seen
+    both = dataclasses.replace(both, amount_minor=1_000)
+    facts = _both_owe(86_390, both, CashEvent("P2", date(2025, 8, 12), 85_390, designation=(A,)))
+    for left, read in ((30_000, seen), (85_390, NOTHING)):
+        deltas = (facts.deltas[0], Delta(B, "principal", START, 1_956_047 + left, "opening"))
+        assert _outcome(dataclasses.replace(facts, deltas=deltas)) == read
 
 
 def test_payments_made_before_our_start_are_read_in_the_order_of_their_own_dates() -> None:
@@ -1310,12 +1551,15 @@ def test_payments_made_before_our_start_are_read_in_the_order_of_their_own_dates
 
 
 def _division(payment: debts.Payment, rnd: random.Random) -> debts.Order:
-    """One division of `payment`: what it names, then the others due, in groups paid one after the
-    other — in a group as the pack does, a proportional share included —, some up to a sum."""
+    """One division of `payment`: what it names, then the others due and what it brings beyond, kept
+    for the loan read or lost, in groups paid one after the other — in a group as the pack does, a
+    proportional share included —, some up to a sum."""
     out: list[tuple[tuple[str, ...], int | None]] = []
     named: list[tuple[str, ...]] = [(d,) for d in payment.named]
     due: list[tuple[str, ...]] = [(d, debts.since(d)) for d in payment.due]
-    for block in (named, [*due, *((debts.since(d),) for d in payment.named)]):
+    due += [(debts.since(d),) for d in payment.named]
+    beyond = [(x,) for x in (debts.AHEAD, debts.LOST) if rnd.random() < 0.5]
+    for block in (named, due, beyond):
         if not block:
             continue
         rnd.shuffle(block)
@@ -1323,28 +1567,90 @@ def _division(payment: debts.Payment, rnd: random.Random) -> debts.Order:
         for begin, end in itertools.pairwise((0, *cuts, len(block))):
             group = tuple(sorted(d for debt in block[begin:end] for d in debt))
             capped = end < len(block) and rnd.random() < 0.4
-            out.append((group, rnd.randint(0, payment.amount_minor) if capped else None))
+            most = rnd.randint(0, payment.amount_minor) if capped else None
+            if block is beyond:
+                if named and rnd.random() < 0.5:  # beyond on a loan it names, before the others due
+                    out.insert(len(out) - 1, (group[-1:], most))
+                else:
+                    out.append((group[-1:], most))
+            else:
+                out.append((group, most))
     return tuple(out)
 
 
-def _lawful(file: Sequence[debts.Payment], read: replay._Reading) -> bool:
-    """Whether each payment paid the debts it names as far as they owed, then the others due."""
-    for p in file:
-        if (got := read.shares.get(p.id)) is None:
-            continue
-        due = (*p.named, *p.due, *(debts.since(d) for d in (*p.named, *p.due)))
-        for block in (p.named, due):
-            owed = sum(got.owed.get(d, 0) for d in block)
-            paid = sum(min(got.paid.get(d, 0), got.owed.get(d, 0)) for d in block)
-            if block == due:
-                paid = sum(got.paid.get(d, 0) for d in due)
-            if paid < min(p.amount_minor, owed):
-                return False
-    return True
+class _Shared(NamedTuple):
+    """What a payment found due on its day, by debt, and paid of it; and by debt, what may take of
+    it before the others due: what fell due of it since by our start, what a loan it names may keep
+    beyond. `later`: what the debts due later, that it does not name, owe, and got. `counted`:
+    whether what another loan got beyond counts, that the replay does not book."""
+
+    amount: int
+    named: frozenset[str]
+    due: Counter[str]
+    paid: Counter[str]
+    keeps: Counter[str]
+    later: tuple[int, int]
+    counted: bool
+
+    @property
+    def lawful(self) -> bool:
+        """The debts it names as far as they owed, then the others due, then those due later, but
+        for what `keeps`: of a debt all of whose due sums are paid."""
+        first = sum(x for d, x in self.due.items() if d in self.named)
+        paid = sum(x for d, x in self.paid.items() if d in self.named)
+        kept = sum(x for d, x in self.keeps.items() if self.paid[d] == self.due[d])
+        left, (waits, got) = max(self.amount - kept, 0), self.later
+        return (
+            paid >= min(self.amount, first)
+            and self.paid.total() >= min(left, self.due.total())
+            and self.paid.total() + got >= min(left, self.due.total() + waits)
+        )
 
 
-def _drawn(rnd: random.Random, count: int) -> Any:
-    """In place of `_Run._probes`: `count` divisions drawn at random."""
+def _recorded(seen: list[_Shared]) -> Any:
+    """In place of `_Run._in_order`: the same, each payment's debts noted in `seen`."""
+    book = replay._Run._in_order
+
+    def in_order(  # noqa: PLR0913, PLR0917 - `_Run._in_order`
+        self: replay._Run,
+        cash: CashEvent,
+        slots: Sequence[Slot],
+        policy: Policy,
+        day: date,
+        order: debts.Order,
+    ) -> Any:
+        parts = self._since(slots, policy, cash.date)[0] if cash.date < self.start else slots
+        due, paid, keeps = Counter[str](), Counter[str](), Counter[str]()
+        for x in parts:
+            if policy.family_rank(x.family) is not None:
+                own = debts.debt(x.item_id) == x.item_id
+                (due if own else keeps)[debts.debt(x.item_id)] += x.available_minor
+        result = book(self, cash, slots, policy, day, order)
+        for line in result.lines:
+            paid[line.item_id] += line.amount_minor
+        assert self.watch is not None
+        paid[self.watch[0]] -= self.after.get(cash.id, 0)  # what of it paid what fell due since
+        named = frozenset(cash.designation)
+        for d in named & self.schedule_of.keys():
+            keeps[d] = max(keeps[d], self._owed_after(d, cash.date))
+        later = {
+            i.id
+            for i in self.items
+            if i.id not in self.schedule_of and i.due_date is not None and i.due_date > day
+        }
+        later -= named
+        waits = tuple(sum(x[d] for d in later) for x in (due, paid))
+        due = Counter({d: x for d, x in due.items() if d not in later})
+        paid = Counter({d: min(x, due[d]) for d, x in paid.items()})
+        counted = any(group[-1] == debts.LOST and len(group) > 1 for group, _most in order)
+        seen.append(_Shared(cash.amount_minor, named, due, paid, keeps, waits, counted))
+        return result
+
+    return in_order
+
+
+def _drawn(rnd: random.Random, count: int, seen: list[_Shared]) -> Any:
+    """In place of `_Run._probes`: `count` divisions drawn at random, those the law allows."""
 
     def probes(  # noqa: PLR0913, PLR0917 - `_Run._probes`
         self: replay._Run,
@@ -1361,8 +1667,13 @@ def _drawn(rnd: random.Random, count: int) -> Any:
             file = self._payments(cash, item, receipt, last)
             orders = [debts.first(item.id, file)]
             orders += [{p.id: _division(p, rnd) for p in file} for _ in range(count if file else 0)]
-            read = [self._probe(cash, item, receipt, last, decided, o) for o in orders]
-            out.append([r for r in read if _lawful(file, r)])
+            read = []
+            for order in orders:
+                seen.clear()
+                read.append(self._probe(cash, item, receipt, last, decided, order))
+                if not all(x.lawful for x in seen):
+                    read.pop()
+            out.append(read)
         return out, 1
 
     return probes
@@ -1459,27 +1770,21 @@ def test_what_is_decided_is_decided_on_every_date_and_in_every_division(seed: in
     is one the law allows, so an undetermined one differs from another."""
     rnd = random.Random(seed)
     facts = _random_file(rnd)
-    probe, unlawful = replay._Run._probe, []
-    plain, bounds = debts.Debts._plain, []
+    seen: list[_Shared] = []
+    ruled: list[debts.Debts] = []
+    plain = debts.Debts._plain
 
-    def ruled(self: debts.Debts, *args: Any) -> list[dict[str, debts.Order]]:
-        bounds.append(self)  # what no division goes past, not always one of them
+    def bounds(self: debts.Debts, *args: Any) -> list[dict[str, debts.Order]]:
+        ruled.append(self)  # what no division goes past, not always one of them
         return plain(self, *args)
 
-    def checked(self: replay._Run, cash: Sequence[CashEvent], *args: Any) -> replay._Reading:
-        read = probe(self, cash, *args)
-        if not _lawful(self._payments(cash, *args[:3]), read):
-            unlawful.append(args[-1])
-        return read
-
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(replay._Run, "_probe", checked)
-        patch.setattr(debts.Debts, "_plain", ruled)
+        patch.setattr(replay._Run, "_in_order", _recorded(seen))
+        patch.setattr(debts.Debts, "_plain", bounds)
         read = _outcome(facts)
-    assert bounds or not unlawful
-    if ":" in read:
-        return
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(replay._Run, "_probes", _drawn(rnd, 20))
+        assert ruled or any(x.counted for x in seen) or all(x.lawful for x in seen)
+        if ":" in read:
+            return
+        patch.setattr(replay._Run, "_probes", _drawn(rnd, 20, seen))
         for file in _on_one_date(facts):
             assert _outcome(file) == read

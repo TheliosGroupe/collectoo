@@ -317,8 +317,9 @@ def test_a_payment_s_two_dates_around_the_receipt_are_both_read(
         (date(2025, 9, 14), date(2025, 9, 1), "both"),
         (date(2025, 9, 10), date(2025, 9, 10), NOTHING),
         (date(2025, 9, 11), date(2025, 9, 10), NOTHING),
-        (date(2025, 9, 9), date(2025, 9, 9), COUNTED),
-        (date(2025, 9, 9), date(2025, 9, 8), COUNTED),
+        # made before it on both, it pays #39 when it falls due, or nothing: the file does not say
+        (date(2025, 9, 9), date(2025, 9, 9), "ahead"),
+        (date(2025, 9, 9), date(2025, 9, 8), "ahead"),
     ],
 )
 def test_a_payment_s_two_dates_around_an_instalment_s_due_day_are_both_read(
@@ -326,10 +327,14 @@ def test_a_payment_s_two_dates_around_an_instalment_s_due_day_are_both_read(
 ) -> None:
     """The finding of review round 11: on a7d9588 the earlier date alone was read once the payment
     was allocated, and the acceleration counted, 981,45 € of indemnity; both were while it
-    waited."""
+    waited. And new:instalment-paid-before-its-due-day-counted-unpaid: paid whole the day before it
+    fell due, #39 was read unpaid."""
     args = (("2025-09-15", 8), date(2025, 9, 30))
+    ahead = f"payment_ahead:{min(booking, value)},nothing_due:2025-09-15:2025-09-15:unpaid"
+    if read == "ahead":
+        read = ahead
     if read == "both":
-        read = f"payment_date:{booking}:{value},nothing_due:2025-09-15:2025-09-15:unpaid"
+        read = f"payment_date:{booking}:{value},{ahead}"
         waiting = (PendingMoney("P", "matched", 92_535, booking, value),)
         pending = _outcome(_replay(_facts([], *args, opening=1_956_047, pending=waiting)))
         assert pending.partition(",")[2] == read.partition(",")[2]
@@ -337,18 +342,19 @@ def test_a_payment_s_two_dates_around_an_instalment_s_due_day_are_both_read(
 
 
 def test_an_earlier_payment_dated_later_leaves_the_next_its_place() -> None:
-    """P, 853,90 €, pays #38 on 2025-09-09; Q, 925,35 € the same day, before #39 is due, pays
-    nothing. P booked on 2025-09-10 instead, Q pays #38, and P 853,90 of #39's 925,35 €: 71,45 €
-    unpaid, or paid by R's 71,45 € of 2025-09-20. The date of a payment decides though all of it
-    paid an instalment."""
+    """P, 853,90 €, pays #38 on 2025-09-09; Q, 925,35 € the same day, before #39 is due, pays it
+    when it falls due, or nothing. P booked on 2025-09-10 instead, Q pays #38, and P 853,90 of #39's
+    925,35 €: the 71,45 € left are Q's, or unpaid, or paid by R's 71,45 € of 2025-09-20. The date of
+    a payment decides though all of it paid an instalment."""
     p = _paid(date(2025, 9, 10), value=date(2025, 9, 9))
     q = _paid(date(2025, 9, 9), 92_535, payment="Q", rank=1)
     r = _paid(date(2025, 9, 20), 7_145, payment="R", rank=2)
     args = (("2025-09-15", 8), date(2025, 9, 30))
-    assert _read([p, q], *args) == COUNTED
-    assert _read([p, q, r], *args) == "payment_date:2025-09-10:2025-09-09"
+    ahead = "payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15"
+    assert _read([p, q], *args) == f"{ahead}:unpaid"
+    assert _read([p, q, r], *args) == f"payment_date:2025-09-10:2025-09-09,{ahead}:paid_or_unpaid"
     later = dataclasses.replace(p, booking=date(2025, 9, 10), value=None, date=date(2025, 9, 10))
-    assert _read([later, q, r], *args) == PAID
+    assert _read([later, q, r], *args) == f"{ahead}:paid"
 
 
 def test_what_paid_no_instalment_may_pay_one_due_since() -> None:
@@ -370,7 +376,7 @@ def test_a_payment_dated_later_takes_the_place_of_the_next() -> None:
     """P, 1 779,25 €, has #38's 853,90 € alone to pay on 2025-09-01; dated 2025-09-10 it pays #39
     too. #40 falls due on 2025-09-15: Q, 925,35 €, pays #39 on 2025-09-12 or 2025-09-15, but #40
     when P took #39 and it is dated 2025-09-15 — both later dates, neither alone, leave nothing
-    due."""
+    due, unless what each brings beyond what is due then is kept for what falls due next."""
     p = _paid(date(2025, 9, 1), C38 + 92_535, value=date(2025, 9, 10), payment="P")
     q = _paid(date(2025, 9, 12), 92_535, value=date(2025, 9, 15), payment="Q", rank=1)
     facts = _facts([p, q], ("2025-09-16", 8), date(2025, 9, 30))
@@ -380,17 +386,20 @@ def test_a_payment_dated_later_takes_the_place_of_the_next() -> None:
     ]
     facts = dataclasses.replace(facts, schedule=tuple(lines))
     dates = "payment_date:2025-09-01:2025-09-10,payment_date:2025-09-12:2025-09-15"
-    assert _outcome(_replay(facts)) == f"{dates},nothing_due:2025-09-16:2025-09-16:unpaid"
+    ahead = "payment_ahead:2025-09-01,payment_ahead:2025-09-12"
+    ahead += ",nothing_due:2025-09-16:2025-09-16:unpaid"
+    assert _outcome(_replay(facts)) == f"{dates},{ahead}"
     for one in ([p, dataclasses.replace(q, value=None)], [dataclasses.replace(p, value=None), q]):
         alone = dataclasses.replace(facts, cash=tuple(one))
-        assert _outcome(_replay(alone)) == COUNTED
+        assert _outcome(_replay(alone)) == ahead
 
 
 def test_a_payment_dated_after_a_return_frees_the_next() -> None:
     """V, 853,90 €, pays #38 on 2025-08-25 and is returned on 2025-09-03. P, the same sum, found
     nothing due on 2025-09-01; dated 2025-09-04, it pays #38 again. Then Q, 853,90 €, has nothing to
     pay on 2025-09-05, but #39 on 2025-09-10, and 71,45 € of 2025-09-20 pay the rest: only with both
-    later dates — or on the notice's instalments first, P's money being there when V's went."""
+    later dates — or once P's money, or Q's, that found nothing due, pays what is due after, or on
+    the notice's instalments first, P's money being there when V's went."""
     cash = [
         _paid(date(2025, 8, 25), returned=date(2025, 9, 3), payment="V"),
         _paid(date(2025, 9, 1), value=date(2025, 9, 4), payment="P", rank=1),
@@ -399,7 +408,7 @@ def test_a_payment_dated_after_a_return_frees_the_next() -> None:
     ]
     assert _read(cash, ("2025-09-15", 8), date(2025, 9, 30)) == (
         "payment_date:2025-09-01:2025-09-04,payment_date:2025-09-05:2025-09-10,"
-        "imputation:2025-09-23"
+        "payment_ahead:2025-09-01,payment_ahead:2025-09-05,imputation:2025-09-23"
     )
 
 
@@ -526,8 +535,8 @@ def test_the_dates_that_change_nothing_are_not_read(monkeypatch: pytest.MonkeyPa
 def test_what_many_payments_dated_twice_all_say_is_said(monkeypatch: pytest.MonkeyPatch) -> None:
     """Four payments of 200,00 € booked on #39's due day and valued the day before: sixteen ways,
     more than the budget. None of them pays its 925,35 €; with 930,00 € in the delay, each does.
-    Read all at the earlier date, then all at the later. A day of the legal interest may leave
-    « réglé » short between the two: not said then."""
+    Read all at the earlier date, kept for #39 or not, then all at the later. A day of the legal
+    interest may leave « réglé » short between the two: not said then."""
     cash = [
         _paid(date(2025, 9, 10), 20_000, value=date(2025, 9, 9), payment=f"P{k}", rank=k)
         for k in range(4)
@@ -541,7 +550,7 @@ def test_what_many_payments_dated_twice_all_say_is_said(monkeypatch: pytest.Monk
         calls = _counting(monkeypatch)
         assert _outcome(_replay(facts)) == COUNTED
         monkeypatch.undo()
-        assert len(calls) == 2
+        assert len(calls) == 3
     assert _outcome(_replay(paid)) == PAID
     # 300,00 € each: all at the later date, nothing was due; two or three of them there before the
     # receipt, 325,35 € in the delay pay the rest; all at the earlier date, they do not
@@ -550,7 +559,8 @@ def test_what_many_payments_dated_twice_all_say_is_said(monkeypatch: pytest.Monk
     named = ",".join(["payment_date:2025-09-10:2025-09-09"] * 4)
     for inside, then in (([some], "paid_or_unpaid"), ([], "unpaid")):
         read = _outcome(_replay(_facts([*more, *inside], *args, opening=1_956_047)))
-        assert read == f"{named},nothing_due:2025-09-15:2025-09-15:{then}"
+        ahead = f"payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:{then}"
+        assert read == f"{named},{ahead}"
     assert _outcome(_replay(_on_legal_interest(unpaid))) == COUNTED
     assert _outcome(_replay(_on_legal_interest(paid))) == "readings_beyond_budget:16"
 
@@ -558,29 +568,31 @@ def test_what_many_payments_dated_twice_all_say_is_said(monkeypatch: pytest.Monk
 def test_money_the_bank_took_back_is_read_at_each_date_with_what_came_between() -> None:
     """P, 925,35 € booked 2025-09-16 and valued 2025-09-19, returned on 2025-09-22; Q, 925,35 € of
     2025-09-17. P first, Q found nothing due as the pack books them, and #39 was unpaid once P was
-    gone; Q first, or the notice's instalments first, Q paid #39."""
+    gone, unless Q was kept for it; Q first, or the notice's instalments first, Q paid #39."""
     p = _paid(date(2025, 9, 16), 92_535, value=date(2025, 9, 19), returned=date(2025, 9, 22))
     q = _paid(date(2025, 9, 17), 92_535, payment="Q", rank=1)
     args = (("2025-09-15", 8), date(2025, 9, 30))
     assert _read([p, q], *args, opening=1_956_047) == (
-        "payment_date:2025-09-16:2025-09-19,imputation:2025-09-23"
+        "payment_date:2025-09-16:2025-09-19,payment_ahead:2025-09-17,imputation:2025-09-23"
     )
     waiting = PendingMoney("Q", "matched", 92_535, date(2025, 9, 17))
     pending = _outcome(_replay(_facts([p], *args, opening=1_956_047, pending=(waiting,))))
     assert pending == (
-        "payment_pending:2025-09-17:matched,payment_date:2025-09-16:2025-09-19,imputation:2025-09-23"
+        "payment_pending:2025-09-17:matched,payment_date:2025-09-16:2025-09-19,"
+        "payment_ahead:2025-09-17,imputation:2025-09-23"
     )
 
 
 def test_a_payment_taken_back_is_read_at_both_its_dates_when_allocated() -> None:
-    """925,35 € around #39's due day, taken back since: at the earlier date it paid nothing, at the
-    later #39 before the receipt."""
+    """925,35 € around #39's due day, taken back since: at the earlier date it paid nothing, or #39
+    when it fell due, at the later #39, before the receipt."""
     paid = _paid(
         date(2025, 9, 10), 92_535, value=date(2025, 9, 9), undone=date(2025, 10, 2), payment="P"
     )
     args = (("2025-09-15", 8), date(2025, 9, 30))
     assert _read([paid], *args, opening=1_956_047) == (
-        "payment_taken_back:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"
+        "payment_taken_back:2025-09-09,payment_ahead:2025-09-09,"
+        "nothing_due:2025-09-15:2025-09-15:unpaid"
     )
 
 
@@ -593,14 +605,16 @@ def test_a_payment_in_two_allocations_has_one_date() -> None:
     ]
     args = (("2025-09-15", 8), date(2025, 9, 30))
     assert _read(halves, *args, opening=1_956_047) == (
-        "payment_date:2025-09-10:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"
+        "payment_date:2025-09-10:2025-09-09,payment_ahead:2025-09-09,"
+        "nothing_due:2025-09-15:2025-09-15:unpaid"
     )
 
 
 @pytest.mark.parametrize(("day", "rank"), [(date(2025, 9, 1), 1), (date(2025, 9, 4), -1)])
 def test_money_of_the_day_of_one_of_the_two_dates_is_between_them(day: date, rank: int) -> None:
     """#38 claimed on 2025-09-08: P pays it on 2025-09-01, or finds it paid on 2025-09-04 by Q, that
-    is returned since — booked after P on the first day, or before it on the second."""
+    is returned since — booked after P on the first day, or before it on the second —, and pays it
+    once it is due again, or nothing."""
     cash = [
         _paid(date(2025, 9, 1), value=date(2025, 9, 4), payment="P"),
         dataclasses.replace(
@@ -608,27 +622,29 @@ def test_money_of_the_day_of_one_of_the_two_dates_is_between_them(day: date, ran
         ),
     ]
     assert _outcome(_replay(_facts(cash, ("2025-09-08", 8), date(2025, 9, 30)))) == (
-        "payment_date:2025-09-01:2025-09-04,imputation:2025-09-16,"
+        "payment_date:2025-09-01:2025-09-04,payment_ahead:2025-09-04,imputation:2025-09-16,"
         "nothing_due:2025-09-08:2025-09-08:unpaid"
     )
 
 
 def test_a_reading_of_each_date_alone_says_what_the_others_leave() -> None:
     """#39 paid on 2025-09-09 or on its due day, 2025-09-10: it is unpaid, 1,00 € of the delay not
-    paying it, or nothing was due — both read, neither « réglé ou non »."""
+    paying it, or nothing was due — both read, neither « réglé ou non »: made before it, it is kept
+    for it whole or not at all."""
     cash = [
         _paid(date(2025, 9, 10), 92_535, value=date(2025, 9, 9)),
         _paid(date(2025, 9, 17), 100, payment="S", rank=1),
     ]
     facts = _facts(cash, ("2025-09-15", 8), date(2025, 9, 30), opening=1_956_047)
     assert _outcome(_replay(facts)) == (
-        "payment_date:2025-09-10:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"
+        "payment_date:2025-09-10:2025-09-09,payment_ahead:2025-09-09,"
+        "nothing_due:2025-09-15:2025-09-15:unpaid"
     )
 
 
 def test_only_the_payments_whose_date_changes_a_reading_are_named() -> None:
     """1,00 € around #39's due day pays none of what decides: 925,35 € on the same two dates, or
-    still waiting."""
+    still waiting. Of what was made before it, the one day is named."""
     one = _paid(date(2025, 9, 10), 100, value=date(2025, 9, 9), payment="Q", rank=1)
     args = (("2025-09-15", 8), date(2025, 9, 30))
     nothing = "nothing_due:2025-09-15:2025-09-15:unpaid"
@@ -638,7 +654,7 @@ def test_only_the_payments_whose_date_changes_a_reading_are_named() -> None:
             *args,
             opening=(1_956_047),
         )
-        == f"payment_date:2025-09-09:2025-09-10,{nothing}"
+        == f"payment_date:2025-09-09:2025-09-10,payment_ahead:2025-09-09,{nothing}"
     )
     waiting = (PendingMoney("P", "matched", 92_535, date(2025, 9, 12)),)
     assert _outcome(_replay(_facts([one], *args, opening=1_956_047, pending=waiting))) == (
@@ -647,9 +663,9 @@ def test_only_the_payments_whose_date_changes_a_reading_are_named() -> None:
 
 
 def test_the_replays_of_the_later_dates_count_for_the_next_notice() -> None:
-    """Three payments of 1,00 € around #39's due day: eight replays, all of them unpaid. Another
-    notice, received the day after with a longer delay, would take two at the least: ten, not
-    read."""
+    """Three payments of 1,00 € around #39's due day, kept for it or not at the earlier date: beyond
+    the budget each on its own, read together, all of it unpaid. Another notice, received the day
+    after with a longer delay, would take more than is left: ten, not read."""
     cash = [
         _paid(date(2025, 9, 10), 100, value=date(2025, 9, 9), payment=f"P{k}", rank=k)
         for k in range(3)
@@ -658,7 +674,7 @@ def test_the_replays_of_the_later_dates_count_for_the_next_notice() -> None:
     assert _outcome(_replay(facts)) == COUNTED
     more = dataclasses.replace(facts, events=(*facts.events, _notice("M", "2025-09-16", 10)))
     assert _outcome(_replay(more)) == (
-        "readings_beyond_budget:16,other_notice:2025-09-16:2025-09-26"
+        "readings_beyond_budget:10,other_notice:2025-09-16:2025-09-26"
     )
 
 
@@ -675,7 +691,8 @@ def test_more_payments_around_due_days_than_the_budget_holds(
     args = (("2025-09-15", 8), date(2025, 9, 30))
     facts = _facts(cash, *args, opening=1_956_047)
     named = ",".join(["payment_date:2025-09-10:2025-09-09"] * 4)
-    assert _outcome(_replay(facts)) == f"{named},nothing_due:2025-09-15:2025-09-15:unpaid"
+    ahead = "payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid"
+    assert _outcome(_replay(facts)) == f"{named},{ahead}"
     facts = dataclasses.replace(
         facts,
         items=(*facts.items, Item("FEE", "other", date(2025, 9, 1))),
@@ -692,17 +709,51 @@ def _netting(day: date, component: str, amount: int) -> CashEvent:
     return CashEvent("N", day, amount, "netting", lines=((ITEM, component, amount),))
 
 
+def test_what_a_payment_brings_beyond_what_is_due_is_noted_while_instalments_are_to_come() -> None:
+    """new:instalment-paid-before-its-due-day-counted-unpaid: what is left of a payment pays none of
+    the figures (design §2.2 #17), and the card says how much, on its own day, beside the day the
+    calculation counts it from. Not of one the bank took back since, nor of a netting, nor once
+    nothing of the loan is to come: accelerated on 2025-09-30, it was all due."""
+    early = _paid(date(2025, 8, 13), 150_000)
+    cash = [
+        early,
+        _paid(date(2025, 9, 11), 100_000, payment="Q", rank=1),
+        _paid(date(2025, 9, 12), 5_000, returned=date(2025, 12, 31), payment="R", rank=2),
+        dataclasses.replace(_netting(date(2025, 9, 13), "principal", 0), amount_minor=700),
+    ]
+    delay = ("2025-09-15", 8), date(2025, 9, 30)
+
+    def noted(*cash: CashEvent) -> list[tuple[str | None, date | None, str]]:
+        notes = _replay(_facts(cash, *delay, opening=1_956_047)).notes
+        return [(n.item_id, n.date, n.detail) for n in notes if n.code == "payment_remainder"]
+
+    own = [
+        (None, date(2025, 8, 13), "150000:2025-08-20"),
+        (None, date(2025, 9, 11), "7465:2025-09-11"),
+    ]
+    assert noted(*cash) == own
+    # taken back after the day computed: still there on it
+    later = dataclasses.replace(cash[2], returned_on=date(2026, 1, 1))
+    assert noted(*cash[:2], later) == [*own, (None, date(2025, 9, 12), "5000:2025-09-12")]
+    paid = _paid(date(2025, 10, 15), 3_000_000)
+    result = _replay(_facts([paid], *delay, opening=1_956_047))
+    assert result.cash[0].remainder_minor > 0
+    assert _outcome(result) == COUNTED
+    assert "payment_remainder" not in {n.code for n in result.notes}
+
+
 def test_a_payment_dated_after_a_netting_leaves_it_its_place() -> None:
     """853,90 € valued on 2025-09-01, booked on 2025-09-04. The first day they pay #38, and the
     netting of 2025-09-02 853,90 € of #39's capital: the 71,45 € of 2025-09-20 pay the rest. The
-    second, the netting has paid #38, they find nothing to pay, and #39 is unpaid."""
+    second, the netting has paid #38, they find nothing to pay, and #39 is unpaid, unless they are
+    kept for it: either way as the first, by one imputation or the other."""
     cash = [
         _paid(date(2025, 9, 4), value=date(2025, 9, 1)),
         _netting(date(2025, 9, 2), "principal", C38),
         _paid(date(2025, 9, 20), 7_145, payment="R", rank=1),
     ]
     assert _outcome(_replay(_facts(cash, ("2025-09-15", 8), date(2025, 9, 30)))) == (
-        "payment_date:2025-09-04:2025-09-01,imputation:2025-09-23"
+        "payment_ahead:2025-09-04,imputation:2025-09-23"
     )
 
 
@@ -747,7 +798,8 @@ def test_payments_that_may_pay_the_more_the_later_they_came_are_not_read_with_th
         date(2025, 9, 30),
     )
     assert _outcome(_replay(facts)) == "readings_beyond_budget:16"
-    early = "imputation:2025-09-16,nothing_due:2025-09-08:2025-09-08:unpaid"
+    early = "payment_ahead:2025-09-02,imputation:2025-09-16"
+    early += ",nothing_due:2025-09-08:2025-09-08:unpaid"
     for late, read in ((False, early), (True, NOTHING)):
         one_day = [
             dataclasses.replace(c, date=day, booking=day, value=day)
@@ -784,8 +836,8 @@ def test_payments_that_pay_the_less_the_later_they_came_are_read_together(
 ) -> None:
     """Four payments of 10,00 € around one of #38 returned on 2025-09-06. Before it, they leave
     813,90 € of the 853,90 € claimed on 2025-09-08 to pay; after it, they found nothing to pay:
-    853,90 €. What came in the delay pays both, the former alone, or neither — then their later
-    date, that pays the less, is not read."""
+    853,90 €, unless kept for it. What came in the delay pays both, the former alone, or neither —
+    then their later date, that pays the less, is not read."""
     around = [
         _paid(date(2025, 9, 1), 1_000, value=date(2025, 9, 4), payment=f"P{k}", rank=k)
         for k in range(4)
@@ -793,9 +845,9 @@ def test_payments_that_pay_the_less_the_later_they_came_are_read_together(
     other = _paid(date(2025, 9, 2), returned=date(2025, 9, 6), payment="Q", rank=8)
     named = ",".join(["payment_date:2025-09-01:2025-09-04"] * 4)
     for amount, read, replays in (
-        (C38, PAID, 2),
-        (C38 - 1, f"{named},imputation:2025-09-16", 2),
-        (81_390, f"{named},imputation:2025-09-16", 2),
+        (C38, PAID, 3),
+        (C38 - 1, f"{named},payment_ahead:2025-09-04,imputation:2025-09-16", 3),
+        (81_390, f"{named},payment_ahead:2025-09-04,imputation:2025-09-16", 3),
         (81_389, COUNTED, 1),
     ):
         cash = [*around, other, _paid(date(2025, 9, 9), amount, payment="S", rank=9)]
@@ -824,7 +876,8 @@ def test_money_that_came_at_its_later_date_between_the_two_is_read_there() -> No
     ]
     assert _outcome(_replay(_facts(cash, ("2025-09-08", 8), date(2025, 9, 30)))) == (
         "payment_date:2025-08-25:2025-09-02,payment_date:2025-09-01:2025-09-04,"
-        "imputation:2025-09-16,nothing_due:2025-09-08:2025-09-08:paid_or_unpaid"
+        "payment_ahead:2025-08-28,payment_ahead:2025-09-04,imputation:2025-09-16,"
+        "nothing_due:2025-09-08:2025-09-08:paid_or_unpaid"
     )
 
 
@@ -950,14 +1003,15 @@ def test_money_taken_back_is_named_by_the_payment_s_own_date() -> None:
 
 def test_a_file_of_one_debt_never_says_the_arrears_may_have_been_paid_in_the_delay() -> None:
     """853,90 € of 2025-08-10, returned on 2025-08-21, and 853,90 € of 2025-08-18, returned after
-    the last day (2025-08-25): as the pack books them nothing was due at the receipt, on the oldest
-    instalment first #38 was unpaid on the last day; there is no other debt to have paid."""
+    the last day (2025-08-25): the second, that found nothing due, paid #38 once it was due again,
+    or nothing: nothing was due at the receipt, or #38 was unpaid on the last day; there is no other
+    debt to have paid."""
     cash = [
         _paid(date(2025, 8, 10), returned=date(2025, 8, 21), payment="V1", rank=0),
         _paid(date(2025, 8, 18), returned=date(2025, 9, 12), payment="V2", rank=1),
     ]
     assert _outcome(_replay(_facts(cash, ("2025-08-11", 13)))) == (
-        "imputation:2025-08-25,nothing_due:2025-08-11:2025-08-20:unpaid"
+        "payment_ahead:2025-08-18,imputation:2025-08-25,nothing_due:2025-08-11:2025-08-20:unpaid"
     )
 
 
@@ -994,15 +1048,19 @@ def test_a_payment_moved_is_named_by_the_earlier_of_its_two_dates() -> None:
 def test_the_receipt_s_two_dates_are_read_in_a_delay_ending_around_our_start(days: int) -> None:
     """853,90 €, #38's capital, valued on 2025-08-09 and booked on 2025-08-12, around the receipt of
     2025-08-11; the delay ends the day before our start (2025-08-19), on it or the day after. On it
-    as after it, the notice found #38 paid at one date, and it was paid in the delay at the other;
-    before it, the opening decides whether #38 was due."""
+    as after it, the notice found #38, due 2025-08-10, paid or not at one date, and it was paid in
+    the delay at the other; before it, the opening decides too whether #38 was due."""
     read = _read([_paid(date(2025, 8, 12), value=date(2025, 8, 9))], ("2025-08-11", days))
     if days == 8:
         assert read == (
+            "payment_date:2025-08-12:2025-08-09,payment_ahead:2025-08-09,"
             "before_servicing_start:2025-08-19,nothing_due:2025-08-11:2025-08-11:paid_or_unpaid"
         )
     else:
-        assert read == ("payment_date:2025-08-12:2025-08-09,nothing_due:2025-08-11:2025-08-20:paid")
+        assert read == (
+            "payment_date:2025-08-12:2025-08-09,payment_ahead:2025-08-09,"
+            "nothing_due:2025-08-11:2025-08-20:paid_or_unpaid"
+        )
 
 
 @pytest.mark.parametrize("days", [6, 7])

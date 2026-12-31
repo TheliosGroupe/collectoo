@@ -14,10 +14,11 @@ summary per file, every acceleration counted (100,00 € never pays #39), the pe
 left dirty.
 
 Review round 1 (PERF-1; the money of review round 12, whose two ends read any number of payments in two readings): with
-`LOAN_PENDING=3`, every file instead holds three payments of 100,00 € matched on 2025-09-10, the day #39 falls due, and
-valued one, two and three days earlier — none, then each at either of its dates: nine readings, every file's
-acceleration at the probe budget (`readings.PROBE_BUDGET`, the most an acceleration is read; review round 2: each
-acceleration's budget), every acceleration still counted.
+`LOAN_PENDING=3`, every file instead holds three payments of 100,00 € matched on 2025-09-08, two days before #39 falls
+due, and valued the day before, three and four days later — kept for #39 or not where made before it: nine readings
+(fix round 11 on the stack: the heaviest found of those counted), every file's acceleration at the probe budget
+(`readings.PROBE_BUDGET`, the most an acceleration is read; review round 2: each acceleration's budget), every
+acceleration still counted.
 """
 
 from __future__ import annotations
@@ -148,9 +149,9 @@ def _world(tenant: dict[str, Any]) -> None:
             conn.execute(
                 """insert into public.payment (organization_id, channel, method, amount_minor, currency, booking_date,
                      value_date, status, account_id, match_method, matched_at)
-                   select %s, 'psp', 'card', 10000, 'EUR', '2025-09-10', date '2025-09-10' - k, 'matched', w.account,
+                   select %s, 'psp', 'card', 10000, 'EUR', '2025-09-08', date '2025-09-08' + k, 'matched', w.account,
                           'manual', now()
-                   from w cross join generate_series(1, 3) k""",
+                   from w cross join unnest(array[-1, 3, 4]) k""",
                 (tenant["servicer"],),
             )
         else:
@@ -212,7 +213,7 @@ def test_the_nightly_summary_of_50k_professional_loans() -> None:
             conn,
             """select count(*) from public.account_engine_summary where portfolio_id = %s
                  and notes @> jsonb_build_array(jsonb_build_object('code', 'payment_pending', 'date', %s::text))""",
-            (tenant["portfolio"], "2025-09-09" if PENDING == 3 else "2025-09-20"),
+            (tenant["portfolio"], "2025-09-08" if PENDING == 3 else "2025-09-20"),
         )
         dirty = one(conn, "select count(*) from private.engine_summary_dirty")
     print(

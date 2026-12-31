@@ -5,6 +5,8 @@
 # € short. Undetermined; on 216aa1f the notice was said « réglé », the others being read together only (PRO-2024-9, the
 # older, first). By hand at 2025-12-31: the same sums, 20 213,58 €, of which 10,00 € of interest (PRO-2023-8's 5,00 +
 # 2,50 and PRO-2024-9's 2,50). TO VALIDATE.
+# On the stack (fix round 11): VIR-2 brings more than PRO-2023-8, that it names, then owed: the rest may stay there
+# (`payment_ahead`).
 schema: golden-case/1
 case: pack-three-loans-unnamed-payment-then-named-in-delay
 status: TO_VALIDATE
@@ -69,7 +71,7 @@ expected:
         - {item: PRO-2022-7, component: principal, amount: "420.35"}
   totals: {principal: "20203.58", interest: "10.00", indemnity: "0.00", total: "20213.58"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_ahead:2025-09-20,several_debts_imputation:2025-09-23"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_ahead:2025-09-20,several_debts_imputation:2025-09-23"}
   notes:
     - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1870358"}

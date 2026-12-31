@@ -1090,7 +1090,7 @@ _AROUND = date(2025, 9, 16), date(2025, 9, 8)
 )
 def test_what_was_taken_back_is_read_at_both_dates_around_the_receipt(since: str) -> None:
     """The notice received on 2025-09-12, between the payment's two dates, 8 days, to 2025-09-22. On
-    2025-09-08 the money pays #38 alone, #39 not due yet; on 2025-09-16 it pays both. Allocated,
+    2025-09-08 the money pays #38, and #39 when it falls due or not; on 2025-09-16 both. Allocated,
     it is read at both; taken back, wherever it is since, too: undetermined, 20 414,37 + 68,46 =
     20 482,83 €. On bfedb70, put on another file, wholly or for 1 800,00 €: counted, 21 873,42 €,
     1 024,14 € of indemnity claimed."""
@@ -1105,7 +1105,10 @@ def test_what_was_taken_back_is_read_at_both_dates_around_the_receipt(since: str
         p.refund(date(2025, 9, 23), 185_390)
     facts = _facts(p.loaded(), ("2025-09-12", 8), date(2025, 9, 30), opening=2_041_437)
     result = _replay(dataclasses.replace(facts, pending=p.pending()))
-    assert _outcome(result) == "payment_taken_back:2025-09-08"
+    assert _outcome(result) == (
+        "payment_taken_back:2025-09-08,payment_ahead:2025-09-08,"
+        "nothing_due:2025-09-12:2025-09-12:paid_or_unpaid"
+    )
     assert result.totals()["total"] == 2_048_283
     last, receipt = date(2025, 9, 22), date(2025, 9, 12)
     _named, most, least = _read(p.loaded(), p.pending(), last, receipt)
@@ -1172,13 +1175,13 @@ def test_what_the_bank_left_is_read_at_the_later_date_too() -> None:
     """1 853,90 € valued on 2025-09-08 and booked on 2025-09-16, on each side of the receipt, taken
     back, 1 000,00 € of them returned by the bank on 2025-09-18: 853,90 € were left on the last day,
     2025-09-22, at either date. They pay #38 alone, never #39 too: counted, 20 482,83 + 1 024,14 +
-    366,45 = 21 873,42 €. 74,65 € returned leave the 1 779,25 € of both: undetermined. Never for
-    want of anything due: of 2025-09-08 the 1 853,90 € pay #38 before #39 falls due (2025-09-10),
-    of 2025-09-16 they come after the notice (on 92b16be the card left it possible)."""
+    366,45 = 21 873,42 €. 74,65 € returned leave the 1 779,25 € of both: undetermined, for want of
+    anything due where the money of 2025-09-08 is kept for #39, that falls due on 2025-09-10."""
+    ahead = "payment_ahead:2025-09-08,nothing_due:2025-09-12:2025-09-12:paid_or_unpaid"
     for gone, says, total in (
         (100_000, "counted", 2_187_342),
         (7_466, "counted", 2_187_342),
-        (7_465, "payment_taken_back:2025-09-08", 2_048_283),
+        (7_465, f"payment_taken_back:2025-09-08,{ahead}", 2_048_283),
     ):
         p = _Payment(185_390, *_AROUND)
         p.allocate()
@@ -1466,23 +1469,24 @@ def test_a_payment_made_and_taken_back_after_the_delays_decides_nothing_in_two_l
 
 def test_a_rest_returned_from_another_file_is_read_the_day_it_would_be_allocated() -> None:
     """2 000,00 € of 2025-08-25 on another file, 150,00 € returned on 2025-09-18: 1 850,00 € pending
-    here. #38's 853,90 € and #39's 925,35 € due on 2025-09-15: on 2025-08-25 the money pays #38
-    alone; allocated here, the ledger dates it 2025-09-18, inside the delay, and it pays both. On
+    here. #38's 853,90 € and #39's 925,35 € due on 2025-09-15: on 2025-08-25 the money pays #38, and
+    #39 when it falls due or not; allocated here, the ledger dates it 2025-09-18, inside the delay,
+    and it pays both. On
     2b4e9a7 that day was not read: counted, 21 873,42 €, then regularised; on f62b6ec, undetermined
     while it waited, then regularised, 18 890,92 €: the outcome turned on the day ops allocated it.
-    Undetermined either way: 18 890,92 - 187,34 € of #40's interest, échu since the delay. Something
-    was due: when the notice came, the money, there from 2025-08-25, had not paid #39."""
+    Undetermined either way: 18 890,92 - 187,34 € of #40's interest, échu since the delay."""
+    ahead = "payment_ahead:2025-08-25,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"
     p = _Payment(200_000, date(2025, 8, 25))
     p.allocate(OTHER)
     p.bank_return(date(2025, 9, 18), 15_000)
     facts = _facts((), ("2025-09-15", 8), date(2025, 9, 30), opening=2_041_437)
     result = _replay(dataclasses.replace(facts, pending=p.pending()))
-    assert _outcome(result) == "payment_pending:2025-08-25:matched"
+    assert _outcome(result) == f"payment_pending:2025-08-25:matched,{ahead}"
     assert result.totals()["total"] == 2_048_283
     p.allocate()
     assert [c.date for c in p.loaded()] == [date(2025, 9, 18)]
     result = _replay(dataclasses.replace(facts, cash=p.loaded()))
-    assert _outcome(result) == "payment_date:2025-08-25:2025-08-25"
+    assert _outcome(result) == f"payment_date:2025-08-25:2025-08-25,{ahead}"
     assert result.totals()["total"] == 1_870_358
 
 
@@ -1515,7 +1519,8 @@ def test_money_returned_had_a_place_on_either_of_its_dates(again: bool) -> None:
     due on 2025-09-10, the first pays nothing of it and the second does: nothing due at the receipt.
     At its value date it pays #39, the second finds nothing to pay, and the money leaves: unpaid.
     That was read of a payment returned whole only: nothing due, 18 890,92 €. Undetermined, less
-    187,34 € of #40's interest, échu since the acceleration."""
+    187,34 € of #40's interest, échu since the acceleration: whole, whichever its date, by what the
+    two bring before #39 falls due; returned in part, the readings are one more than nine."""
     first = _Payment(100_000, date(2025, 9, 9), date(2025, 9, 12), name="A")
     second = _Payment(100_000, date(2025, 9, 13), name="B")
     first.allocate()
@@ -1526,7 +1531,9 @@ def test_money_returned_had_a_place_on_either_of_its_dates(again: bool) -> None:
     facts = _facts(cash, ("2025-09-15", 8), date(2025, 9, 30), opening=1_956_047)
     result = _replay(facts)
     assert _outcome(result) == (
-        f"payment_date:2025-09-09:2025-09-12{':part' * again},imputation:2025-09-23,"
+        "readings_beyond_budget:10"
+        if again
+        else "payment_ahead:2025-09-09,payment_ahead:2025-09-13,imputation:2025-09-23,"
         "nothing_due:2025-09-15:2025-09-15:unpaid"
     )
     assert result.totals()["total"] == 1_870_358
@@ -1638,8 +1645,8 @@ def test_what_a_return_in_the_delay_left_pending_may_pay_the_arrears_in_it() -> 
     owed = ("A", date(2025, 8, 25), 20_000), ("B", date(2025, 8, 1), 20_000)
     facts = _with_debts(dataclasses.replace(file, pending=p.pending()), *owed, names=(ITEM,))
     assert _outcome(_replay(facts)) == (
-        "payment_pending:2025-08-16:matched,several_debts_imputation:2025-09-05,"
-        "nothing_due:2025-08-28:2025-08-28:paid_or_unpaid"
+        "payment_pending:2025-08-16:matched,payment_ahead:2025-08-16,"
+        "several_debts_imputation:2025-09-05,nothing_due:2025-08-28:2025-08-28:paid_or_unpaid"
     )
 
 
@@ -1885,9 +1892,9 @@ def test_a_refund_away_while_another_payment_came_is_read_so(back: int | None) -
 def test_a_refund_come_back_may_pay_what_fell_due_while_it_was_away() -> None:
     """1 000,00 € of 2025-09-01, all refunded on 2025-09-05 and back on 2025-09-12, then on another
     file; the bank takes 100,00 € of them back on 2025-10-02, whence the ledger would date the rest.
-    #39 fell due on 2025-09-10: of 2025-09-01 they leave it, unpaid by the delay (2025-09-15 to 23);
-    come back on the 12th they paid it, and the notice found nothing due. Undetermined, 19 560,47 +
-    68,46 €."""
+    #39 fell due on 2025-09-10: of 2025-09-01 they leave it, unpaid by the delay (2025-09-15 to 23),
+    unless kept for it; come back on the 12th they paid it, and the notice found nothing due.
+    Undetermined, 19 560,47 + 68,46 €."""
     p = _Payment(100_000, date(2025, 9, 1))
     p.refund(date(2025, 9, 5), 100_000)
     p.sent_back(date(2025, 9, 12))
@@ -1896,7 +1903,8 @@ def test_a_refund_come_back_may_pay_what_fell_due_while_it_was_away() -> None:
     facts = _facts((), ("2025-09-15", 8), date(2025, 9, 30), opening=1_956_047)
     result = _replay(dataclasses.replace(facts, pending=p.pending()))
     assert _outcome(result) == (
-        "payment_pending:2025-09-01:matched,nothing_due:2025-09-15:2025-09-15:unpaid"
+        "payment_pending:2025-09-01:matched,payment_ahead:2025-09-01,"
+        "nothing_due:2025-09-15:2025-09-15:unpaid"
     )
     assert result.totals()["total"] == 1_962_893
 
@@ -1974,7 +1982,8 @@ def test_a_refund_come_back_before_our_start_is_read_the_day_it_did(
     (c,) = p.loaded()
     assert (c.date, c.made_on(START)) == (START, date(2025, 8, 14))
     result = _replay(_facts(p.loaded(), ("2025-08-11", days), last))
-    assert _outcome(result) == f"payment_date:2025-08-01:2025-08-01:sent_back,{read}"
+    sent_back = "payment_date:2025-08-01:2025-08-01:sent_back,payment_ahead:2025-08-01"
+    assert _outcome(result) == f"{sent_back},{read}"
     # allocated again since a bank return, it is of the return's day, not of the refund's
     r = _Payment(92_535, date(2025, 9, 5))
     r.refund(date(2025, 9, 8), 50_000)
@@ -2071,12 +2080,13 @@ def test_the_most_that_was_there_on_a_day_is_dated_as_late_as_it_may_have_come()
 
 def test_when_a_payment_was_booked_and_what_of_it_was_gone() -> None:
     """`readings.booked_by`: the first and the last day a payment made by a day may have been booked
-    by then, each with its place that day, and all of it once some was gone by the day read."""
+    by then, each with its place that day, and all of it once some was gone by the day read; and
+    how much was, of what the file held."""
 
     def booked(p: _Payment, day: int, by: int, *, waits: bool = True) -> tuple[int, int, int]:
         cash, pending = _own(p.loaded()), p.pending() if waits else ()
         found = readings.booked_by(cash, pending, date(2025, 9, day), date(2025, 9, by))
-        ((first, last, gone),) = found.values()
+        ((first, last, gone, _out),) = found.values()
         orders = sorted(c.order for c in cash) or ["~"]
         assert (first[1], last[1]) == (orders[0], orders[-1])
         return first[0].day, last[0].day, gone
@@ -2104,33 +2114,6 @@ def test_when_a_payment_was_booked_and_what_of_it_was_gone() -> None:
         (16, 18, 5_000),
         (16, 18, 5_000),
         (16, 21, 5_000),
-    ]
-
-
-def test_a_payment_is_made_on_one_of_its_dates_for_the_receipt_and_the_delay() -> None:
-    """`readings.on_one_day`, the receipt on 2025-09-15: a payment dated on each side of it, on one
-    day in turn; one wholly before or since, on both; what the bank's return dates, on its day."""
-
-    def paid(name: str, *days: int, on: int | None = None) -> CashEvent:
-        booking, value = (date(2025, 9, d) for d in days)
-        day = min(booking, value) if on is None else date(2025, 9, on)
-        return CashEvent(name, day, 1, payment_id=name[0], order=name, booking=booking, value=value)
-
-    cash = [paid("A", 16, 14), paid("B", 13, 15), paid("B2", 13, 15, on=17), paid("C", 11, 14)]
-    cash.append(paid("D", 15, 16))
-    waits = [PendingMoney("E", "matched", 1, date(2025, 9, 20), date(2025, 9, 12))]
-    found = [
-        [
-            *("/".join(str(d.day) for d in dict.fromkeys((c.date, *c.days()))) for c in some),
-            *("/".join(str(d.day) for d in p.days()) for p in pending),
-        ]
-        for some, pending in readings.on_one_day(cash, waits, date(2025, 9, 15))
-    ]
-    assert found == [
-        [a, b, f"17/{b}", "11/14", "15/16", e]
-        for a in ("14", "16")
-        for b in ("13", "15")
-        for e in ("12", "20")
     ]
 
 
@@ -2357,20 +2340,23 @@ def test_a_payment_short_of_the_debts_it_may_pay_is_asked_whole(shares: tuple[in
     assert (_outcome(result), result.totals()["total"]) == ("counted", 2_172_678)
 
 
+@pytest.mark.parametrize("day", [date(2025, 7, 11), date(2025, 8, 26)], ids=["before", "after"])
 @pytest.mark.parametrize("shares", [(1,), (1, 1), (3, 1)])
 def test_a_payment_returned_the_day_it_was_booked_on_is_booked_whole(
-    shares: tuple[int, ...],
+    shares: tuple[int, ...], day: date
 ) -> None:
     """600,00 € of 2025-07-11 naming A and B (200,00 € each), 450,00 € of them here; the bank took
     back 150,00 € at once, dated our start as they were; 337,50 € allocated here again. What was
     returned had paid A and B: its second allocation is booked beside the first, never on the debts
     the first left once returned. The notice received on our start found nothing due. In two
     allocations, on 2b4e9a7, each was short of A and B: `readings_beyond_budget:12`, 19 622,97 €. By
-    hand: 19 560,47 + 68,46 + 187,34 € of interest échu since + 62,50 € left of A and B."""
-    p = _Payment(60_000, date(2025, 7, 11), shares=shares)
+    hand: 19 560,47 + 68,46 + 187,34 € of interest échu since + 62,50 € left of A and B. The same of
+    a payment made and returned after our start (new:same-day-return-after-our-start-mutant-
+    survives): each allocation returned before the next was booked, the second paid A alone."""
+    p = _Payment(60_000, day, shares=shares)
     p.allocate(amount=45_000)
     p.allocate(OTHER)
-    p.bank_return(date(2025, 7, 11), 15_000)
+    p.bank_return(day, 15_000)
     p.allocate(amount=33_750)
     p.allocate(OTHER)
     p.take_back(OTHER)
@@ -2462,14 +2448,14 @@ def test_a_return_by_our_start_gives_money_pending_no_other_day(
 ) -> None:
     """1 000,00 € of 2025-08-05 on another file of the debtor's serviced from 2025-07-01, returned
     for 10,00 € on 2025-08-18, waiting: there before our start whichever day the ledger would date
-    it, so two readings, not three."""
+    it, so two readings, not three; and one more, nothing of it kept for #38, due 2025-08-10."""
     calls = _counting(monkeypatch)
     p = _Payment(100_000, date(2025, 8, 5), other=date(2025, 7, 1))
     p.allocate(OTHER)
     p.bank_return(date(2025, 8, 18), 1_000)
     file = _facts((), ("2025-09-17", 15), date(2025, 10, 5))
     result = _replay(dataclasses.replace(file, pending=p.pending()))
-    assert (_outcome(result), len(calls)) == ("counted", 2)
+    assert (_outcome(result), len(calls)) == ("counted", 3)
 
 
 def test_allocations_returned_later_are_booked_as_posted() -> None:

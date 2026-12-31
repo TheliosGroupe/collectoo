@@ -2751,7 +2751,7 @@
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "detail": "payment_ahead:2025-09-12,several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -2759,7 +2759,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "detail": "payment_ahead:2025-09-12,several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -2799,7 +2799,7 @@
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "several_debts_imputation:2025-09-23",
+    "detail": "payment_ahead:2025-09-20,several_debts_imputation:2025-09-23",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -2807,7 +2807,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "several_debts_imputation:2025-09-23",
+    "detail": "payment_ahead:2025-09-20,several_debts_imputation:2025-09-23",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -2986,7 +2986,7 @@
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "detail": "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -2994,7 +2994,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "detail": "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3031,7 +3031,7 @@
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "payment_date:2025-09-10:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "detail": "payment_date:2025-09-10:2025-09-09,payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3039,7 +3039,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "payment_date:2025-09-10:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "detail": "payment_date:2025-09-10:2025-09-09,payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3247,7 +3247,7 @@
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "several_debts_imputation:2025-09-23,imputation:2025-09-23",
+    "detail": "several_debts_imputation:2025-09-23",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3255,7 +3255,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "several_debts_imputation:2025-09-23,imputation:2025-09-23",
+    "detail": "several_debts_imputation:2025-09-23",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3302,12 +3302,17 @@
     "date": "2025-12-31",
     "detail": "1870358",
     "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_remainder",
+    "date": "2025-09-17",
+    "detail": "6846:2025-09-17"
    }
   ],
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "payment_date:2025-09-16:2025-09-24,several_debts_imputation:2025-09-23",
+    "detail": "payment_date:2025-09-16:2025-09-24,payment_ahead:2025-09-17,several_debts_imputation:2025-09-23",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3315,7 +3320,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "payment_date:2025-09-16:2025-09-24,several_debts_imputation:2025-09-23",
+    "detail": "payment_date:2025-09-16:2025-09-24,payment_ahead:2025-09-17,several_debts_imputation:2025-09-23",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3323,7 +3328,7 @@
    },
    {
     "component": "contractual_indemnity",
-    "detail": "payment_date:2025-09-16:2025-09-24,several_debts_imputation:2025-09-23",
+    "detail": "payment_date:2025-09-16:2025-09-24,payment_ahead:2025-09-17,several_debts_imputation:2025-09-23",
     "item_id": "PRO-2023-8",
     "reason": "acceleration_undetermined",
     "since": "2025-10-31",
@@ -3331,7 +3336,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "payment_date:2025-09-16:2025-09-24,several_debts_imputation:2025-09-23",
+    "detail": "payment_date:2025-09-16:2025-09-24,payment_ahead:2025-09-17,several_debts_imputation:2025-09-23",
     "item_id": "PRO-2023-8",
     "reason": "acceleration_undetermined",
     "since": "2025-10-31",
@@ -3358,12 +3363,22 @@
     "date": "2025-12-31",
     "detail": "1611487",
     "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_remainder",
+    "date": "2025-09-05",
+    "detail": "100000:2025-09-05"
+   },
+   {
+    "code": "payment_remainder",
+    "date": "2025-09-18",
+    "detail": "7465:2025-09-18"
    }
   ],
   "reasons": [
    {
     "component": "contractual_indemnity",
-    "detail": "payment_date:2025-09-05:2025-09-05:sent_back",
+    "detail": "payment_date:2025-09-05:2025-09-05:sent_back,payment_ahead:2025-09-05,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3371,7 +3386,7 @@
    },
    {
     "component": "late_interest",
-    "detail": "payment_date:2025-09-05:2025-09-05:sent_back",
+    "detail": "payment_date:2025-09-05:2025-09-05:sent_back,payment_ahead:2025-09-05,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid",
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2025-09-30",
@@ -3684,6 +3699,124 @@
     "item_id": "PRO-2022-7",
     "reason": "acceleration_undetermined",
     "since": "2026-01-05",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-instalment-paid-the-day-before",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "payment_remainder",
+    "date": "2025-09-09",
+    "detail": "92535:2025-09-09"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_ahead:2025-09-09,nothing_due:2025-09-15:2025-09-15:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-30",
+    "state": "blocked"
+   }
+  ],
+  "status": "blocked",
+  "total_minor": null
+ },
+ {
+  "case": "pack-instalment-paid-on-its-due-day",
+  "computable": true,
+  "interest_minor": 18734,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   }
+  ],
+  "notes": [
+   {
+    "code": "acceleration_nothing_due",
+    "date": "2025-09-23",
+    "detail": "2025-09-15:2025-09-15",
+    "item_id": "PRO-2022-7"
+   },
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1611487",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [],
+  "status": "ok",
+  "total_minor": 1889092
+ },
+ {
+  "case": "pack-two-loans-paid-ahead-then-named-both",
+  "computable": true,
+  "interest_minor": null,
+  "items": [
+   {
+    "id": "PRO-2022-7",
+    "ref": "N° PRO-2022-7"
+   },
+   {
+    "id": "PRO-2023-8",
+    "ref": "N° PRO-2023-8"
+   }
+  ],
+  "notes": [
+   {
+    "code": "not_yet_due_capital",
+    "component": "principal",
+    "date": "2025-12-31",
+    "detail": "1870358",
+    "item_id": "PRO-2022-7"
+   }
+  ],
+  "reasons": [
+   {
+    "component": "contractual_indemnity",
+    "detail": "payment_ahead:2025-07-05,several_debts_imputation:2025-08-29,nothing_due:2025-08-21:2025-08-21:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-01",
+    "state": "blocked"
+   },
+   {
+    "component": "late_interest",
+    "detail": "payment_ahead:2025-07-05,several_debts_imputation:2025-08-29,nothing_due:2025-08-21:2025-08-21:unpaid",
+    "item_id": "PRO-2022-7",
+    "reason": "acceleration_undetermined",
+    "since": "2025-09-01",
     "state": "blocked"
    }
   ],

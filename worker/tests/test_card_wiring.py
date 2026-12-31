@@ -314,6 +314,11 @@ CASES = (
     "professional_loan/pack-notice-before-rescheduling-table",
     "professional_loan/pack-acceleration-after-rescheduling-old-notice",
     "professional_loan/pack-other-notice-before-rescheduling-table",
+    # on the stack: an instalment paid the day before it falls due, then on its day; money paid
+    # ahead of another loan
+    "professional_loan/pack-instalment-paid-the-day-before",
+    "professional_loan/pack-instalment-paid-on-its-due-day",
+    "professional_loan/pack-two-loans-paid-ahead-then-named-both",
 )
 
 
@@ -857,6 +862,8 @@ def test_every_acceleration_cause_and_reading_token_is_worded_on_the_card() -> N
     replay_src = (SRC / "engine" / "replay.py").read_text("utf-8")
     tokens |= set(re.findall(r'detail=f?"([a-z_]+)', replay_src))
     tokens |= set(re.findall(r'"(several_loans_[a-z_]+)"', replay_src))
+    tokens |= set(re.findall(r'f"(payment_[a-z_]+):\{', replay_src))
+    assert "payment_ahead" in tokens  # on the stack: more than was due on its day
     assert {"several_loans_undetermined", "readings_beyond_budget"} <= tokens  # review round 1
     assert {"several_loans_pending", "several_loans_taken_back"} <= tokens
     assert "other_notice" in tokens  # review round 5: readings.other_notice's f-string

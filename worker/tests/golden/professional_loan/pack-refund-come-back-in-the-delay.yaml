@@ -5,6 +5,8 @@
 # read on 2025-09-05 alone: counted, 19 974,50 €, 935,18 € of indemnity in it. By hand: AL-1 finds nothing due, AL-2
 # pays #39's 925,35 €: 19 560,47 − 856,89 = 18 703,58 €, 1 074,65 € left on the file. The bank kept all of it but for the
 # refund's days: `sent_back` (on 92b16be the card said a part taken back by the bank or refunded). TO VALIDATE.
+# On the stack (fix round 11): what VIR brought before #39 fell due is kept for it, or lost: nothing due at the receipt
+# is one more outcome (`payment_ahead`).
 schema: golden-case/1
 status: TO_VALIDATE
 pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
@@ -49,5 +51,5 @@ expected:
         - {item: PRO-2022-7, component: principal, amount: "856.89"}
   totals: {principal: "18703.58", interest: "0.00", indemnity: "0.00", total: "18703.58"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_date:2025-09-05:2025-09-05:sent_back"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_date:2025-09-05:2025-09-05:sent_back"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "payment_date:2025-09-05:2025-09-05:sent_back,payment_ahead:2025-09-05,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "payment_date:2025-09-05:2025-09-05:sent_back,payment_ahead:2025-09-05,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"}

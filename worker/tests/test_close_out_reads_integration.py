@@ -2232,6 +2232,8 @@ def test_the_keyed_lookups_hold_with_the_transfers_priced_nearly_empty(
                         conn.execute(_body_before(function))
                     with counted(conn, FILE_WATCHED) as measured[f"{name}, {arm}"]:
                         _as(conn, user)
+                        # rows and results are compared, never the time: under load, the role's 8 s refused a call
+                        conn.execute("set local statement_timeout = 0")
                         values[f"{name}, {arm}"] = _outcome(conn, sql, params)
                         conn.execute("reset role")
     print(

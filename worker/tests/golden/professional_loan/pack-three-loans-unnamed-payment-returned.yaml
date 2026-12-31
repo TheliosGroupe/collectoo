@@ -7,6 +7,8 @@
 # acceleration counted, 22 022,59 € of which 960,43 € of indemnity, a payment taken back being read on the loan first or
 # last alone. By hand at 2025-12-31: 19 560,47 + 2 × 1 000,00 + 68,46 + 2 × (5,00 + 2,50) − 925,35 = 20 718,58 €, of which
 # 78,46 € of interest (68,46 + 5,00 + 2 × 2,50). TO VALIDATE.
+# On the stack (fix round 11): VIR-2 brings more than PRO-2023-8 owes, and may leave it there: with a payment the bank
+# took back, the divisions are read between their bounds, and the arrears may have been paid too.
 schema: golden-case/1
 case: pack-three-loans-unnamed-payment-returned
 status: TO_VALIDATE
@@ -71,7 +73,7 @@ expected:
         - {item: PRO-2022-7, component: principal, amount: "420.35"}
   totals: {principal: "20640.12", interest: "78.46", indemnity: "0.00", total: "20718.58"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"}
   notes:
     - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1870358"}

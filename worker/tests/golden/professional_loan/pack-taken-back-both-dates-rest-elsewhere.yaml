@@ -5,6 +5,8 @@
 # 1 853,90 € pay #38 alone, #39 not due yet: unpaid. On 2025-09-16 they pay both. Undetermined, as while they were
 # allocated (`payment_date`) or all pending. On bfedb70 they were read on 2025-09-08 alone: counted, 21 873,42 €, of which
 # 1 024,14 € of indemnity. By hand: 20 414,37 € of capital + #39's interest 68,46 € = 20 482,83 €. TO VALIDATE.
+# On the stack (fix round 11): made before #39 fell due, it is kept for it, or lost (`payment_ahead`): nothing due at the
+# receipt is one more outcome.
 schema: golden-case/1
 status: TO_VALIDATE
 pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
@@ -44,8 +46,8 @@ expected:
   lines: []
   totals: {principal: "20414.37", interest: "68.46", total: "20482.83"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, detail: "payment_taken_back:2025-09-08"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, detail: "payment_taken_back:2025-09-08"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, detail: "payment_taken_back:2025-09-08,payment_ahead:2025-09-08,nothing_due:2025-09-12:2025-09-12:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, detail: "payment_taken_back:2025-09-08,payment_ahead:2025-09-08,nothing_due:2025-09-12:2025-09-12:paid_or_unpaid"}
   notes:
     - {code: notice_delay_extended, item: PRO-2022-7, date: 2025-09-22, detail: "2025-09-12:2025-09-20"}
     - {code: payment_pending, item: PRO-2022-7, date: 2025-09-08, detail: "matched:PAY-T"}

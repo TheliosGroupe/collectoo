@@ -597,10 +597,10 @@ def test_the_file_is_read_once_for_the_readings_of_a_delay(monkeypatch: pytest.M
     read once for the file and once for a delay's readings, and a schedule's sums once a day: nine
     readings of the scale world's file (`LOAN_PENDING=3`), whose nightly holds its 300 s so."""
     facts, _p, _b = _base()
-    booked = date(2025, 9, 10)
+    booked = date(2025, 9, 8)
     money = [
-        PendingMoney(f"P{k}", "matched", 10000, booked, booked - timedelta(days=k))
-        for k in (1, 2, 3)
+        PendingMoney(f"P{k}", "matched", 10000, booked, booked + timedelta(days=k))
+        for k in (-1, 3, 4)
     ]
     calls = _counting(monkeypatch)
     coverage, coverages = replay_module._Run._coverage, list[date]()
@@ -2227,8 +2227,9 @@ def test_money_that_paid_another_sum_before_the_instalment_fell_due_never_pays_i
 
 def test_money_that_paid_the_notice_stays_on_it_after_a_correction() -> None:
     """Review round 9: P1 paid #39 (925,35 €), 10,00 € of its interest being credited the next day
-    and booked again on 2025-10-07. The pack left 10,00 € of P1 on nothing, unpaid since; on the
-    notice's instalments first they stay paid, whatever P2, one cent in between, was booked on."""
+    and booked again on 2025-10-07. The pack left 10,00 € of P1 on nothing, unpaid since, unless
+    kept; on the notice's instalments first they stay paid, whatever P2, one cent in between, was
+    booked on."""
     corrected = [
         Delta(ITEM, "contractual_interest", date(2025, 10, d), a, "adjustment")
         for d, a in ((3, -1000), (7, 1000))
@@ -2264,13 +2265,18 @@ def test_a_netting_pays_what_it_was_set_against_by_both_imputations(
     ("returned", "outcome"),
     [
         # P1 taken back by the last day never paid #39; P2, booked on nothing (P1 had paid #39),
-        # paid it on the notice's instalments first
-        (date(2025, 10, 9), "imputation:2025-10-16"),
+        # paid it once it was due again, or on the notice's instalments first
+        (date(2025, 10, 9), "payment_ahead:2025-10-06,imputation:2025-10-16"),
+        # #40, due on 2025-10-10, had it by then: on the notice's instalments first alone
         (date(2025, 10, 16), "imputation:2025-10-16"),
         # taken back after it, P1 had paid it by then
         (date(2025, 10, 17), "acceleration_regularised"),
         # taken back before the receipt: P2, 2025-09-29, had paid it before the notice
-        (None, "imputation:2025-10-16,nothing_due:2025-10-01:2025-10-01:unpaid"),
+        (
+            None,
+            "payment_ahead:2025-09-29,imputation:2025-10-16,"
+            "nothing_due:2025-10-01:2025-10-01:unpaid",
+        ),
     ],
 )
 def test_a_payment_returned_leaves_the_money_after_it_to_the_notice(
@@ -2300,7 +2306,8 @@ def test_one_payment_returned_on_the_last_day_never_paid() -> None:
 def test_early_money_returned_on_the_last_day_never_paid() -> None:
     """Review round 9 (Q04, money dated before our start): MED-0 received 2025-08-16, 20 days (last
     day Friday 2025-09-05), claims #38's 853,90 + 71,45; P1, dated 2025-08-02, was returned on
-    that last day, P2, dated 2025-08-15, one cent short of the rest."""
+    that last day, P2, dated 2025-08-15, one cent short of the rest. P1 stayed, both came before the
+    receipt: nothing was due where P1, made before #38 fell due on 2025-08-10, paid it then."""
     cash = (
         CashEvent("P1", date(2025, 8, 2), 2535, returned_on=date(2025, 9, 5)),
         CashEvent("P2", date(2025, 8, 15), 90000),
@@ -2311,7 +2318,7 @@ def test_early_money_returned_on_the_last_day_never_paid() -> None:
     assert _outcome(result) == "counted"
     kept = (dataclasses.replace(cash[0], returned_on=date(2025, 9, 6)), cash[1])
     result = _loan(interest, principal=1956047 + C38, events=events, cash=kept)
-    assert _outcome(result) == "acceleration_nothing_due"  # both dated before the receipt
+    assert _outcome(result) == ("payment_ahead:2025-08-02,nothing_due:2025-08-16:2025-08-20:unpaid")
 
 
 @pytest.mark.parametrize(
@@ -2419,9 +2426,9 @@ def test_early_money_pays_in_the_order_of_its_own_dates() -> None:
 
 def test_early_money_pays_no_more_than_the_loan_s_share_of_it() -> None:
     """Review round 9: P0 (50,00 €, 2025-08-06) names PRO-2023-8, whose 20,00 € due it pays first:
-    30,00 € of it went to PRO-2022-7, not the 50,00 € of older capital its notice claims. P1 (20,00
-    €, in the delay) paid the rest on the notice's instalments first; as the pack books it, #38's
-    interest, due before it."""
+    30,00 € of it went to PRO-2022-7, not the 50,00 € of older capital its notice claims, or stayed
+    on PRO-2023-8. P1 (20,00 €, in the delay) paid the rest on the notice's instalments first; as
+    the pack books it, #38's interest, due before it."""
     case = golden.read_case(CASES / "pack-two-loans-indemnity.yaml")
     events = (_notice("MED-0", "2025-08-07", 20), _acc("MED-0"))
     facts = dataclasses.replace(
@@ -2442,7 +2449,10 @@ def test_early_money_pays_no_more_than_the_loan_s_share_of_it() -> None:
         ("PRO-2023-8", 2000),
         (ITEM, 3000),
     ]
-    assert _outcome(result) == "imputation:2025-08-27,before_servicing_start:2025-08-27"
+    assert _outcome(result) == (
+        "payment_ahead:2025-08-06,several_debts_imputation:2025-08-27,imputation:2025-08-27,"
+        "before_servicing_start:2025-08-27"
+    )
 
 
 def test_a_correction_after_early_money_stays_the_notice_s() -> None:
@@ -2864,7 +2874,9 @@ def test_an_acceleration_is_decided_only_when_every_order_of_the_debts_agrees(
     amounts: list[int], offsets: list[int]
 ) -> None:
     """Review round 9: decided — counted, regularised, nothing due — only when it is so whichever
-    loan each payment pays first; undetermined, naming the debts, only when two orders differ."""
+    loan each payment pays first; undetermined, naming the debts, only when two orders differ, or
+    leave it so themselves: what a payment brings beyond the due of the loan it names may stay on
+    it."""
     cash = [
         CashEvent(f"P{k}", VIR_DAY + timedelta(days=offsets[k]), a) for k, a in enumerate(amounts)
     ]
@@ -2875,10 +2887,11 @@ def test_an_acceleration_is_decided_only_when_every_order_of_the_debts_agrees(
     ]
     for item in (ITEM, TWO):
         seen = {n[item] for n in named}
-        if read[item].startswith("several_debts_imputation"):
-            assert len(seen) > 1
+        left = {x for x in seen if "several_debts_imputation" in x}
+        if "several_debts_imputation" in read[item]:
+            assert left or len(seen) > 1
         else:
-            assert seen == {read[item]}
+            assert seen - left <= {read[item]}
 
 
 # -- review round 10: the round-9 verifier's surviving mutants ----------------------------------
@@ -2982,8 +2995,8 @@ def test_early_money_pays_in_the_rank_the_file_s_policy_gives(rank: str, outcome
 
 def test_what_may_have_paid_the_notice_s_instalments() -> None:
     """The bound on the words of an undetermined acceleration (`_Arrears.may_be_paid`): the most
-    money there, all of it on the instalments the notice claims, each as far as they were due on its
-    day; a netting, for what it was set against of them."""
+    money there, all of it on the instalments the notice claims, those fallen due since it came too;
+    a netting, for what it was set against of them."""
     facts, pack, book = _base()
 
     def arrears(received: str, days: int, *deltas: Delta) -> Any:
@@ -3002,7 +3015,7 @@ def test_what_may_have_paid_the_notice_s_instalments() -> None:
     one, on = arrears("2025-09-15", 8), date(2025, 9, 23)
     assert one.may_be_paid(on, paid((9, 10, 92_535)))
     assert not one.may_be_paid(on, paid((9, 10, 92_534)))
-    assert not one.may_be_paid(on, paid((9, 9, 92_535)))
+    assert one.may_be_paid(on, paid((9, 9, 92_535)))
     assert one.may_be_paid(on, paid((9, 10, 90_000), (9, 23, 2_535)))
     # #40, due after the receipt, is not claimed
     assert one.may_be_paid(date(2025, 10, 10), paid((9, 10, 92_535)))
@@ -3152,16 +3165,17 @@ def test_what_the_other_debts_got_of_the_payments_naming_them() -> None:
 
 
 def test_a_netting_pays_what_it_was_set_against_whatever_the_other_debts_got() -> None:
-    """`_Arrears.may_be_paid`: 40,00 € set off against the loan before #39 fell due, 40,00 € naming
-    the fee, 885,35 € on the loan: the 925,35 € of #39 are paid in no division, the fee having got
-    its 40,00 €. They are off the payments, never off the netting."""
+    """`_Arrears.may_be_paid`: 40,00 € set off against the loan's capital before #39 fell due,
+    40,00 € naming the fee, 885,35 € on the loan: they pay the 925,35 € of #39, and a cent less in
+    no division, the fee having got its 40,00 €. They are off the payments, never off the
+    netting."""
     on = date(2025, 9, 12)
     set_off = CashEvent(
         "N", date(2025, 9, 8), 4_000, "netting", lines=((ITEM, "principal", 4_000),)
     )
     fee = CashEvent("P", on, 4_000, designation=("FEE",), payment_id="P", order="5")
     paid = CashEvent("Q", on, 88_535, designation=(ITEM,), payment_id="Q", order="6")
-    for minor, enough in ((88_535, False), (92_534, False), (92_535, True)):
+    for minor, enough in ((88_534, False), (88_535, True)):
         cash = (set_off, fee, dataclasses.replace(paid, amount_minor=minor))
         one = _beside(_of("FEE", 10_000), cash=cash)
         booked = readings.booked_by(cash, (), date(2025, 9, 15), date(2025, 9, 14))
@@ -3172,8 +3186,8 @@ def test_a_payment_naming_a_loan_whose_instalment_fell_due_since_may_have_paid_t
     """new:nothing-due-left-out-when-another-loan-s-instalment-falls-due-on-our-start. #38's
     853,90 € unpaid by our opening; the notice received on our start itself; the interest of another
     loan's instalment, 50,00 €, due that day; 853,90 € of 2025-08-18 naming that loan, which owed
-    nothing yet. They may have paid all of #38: « rien n'était dû » is among what is said possible,
-    left out on 38dd832. 803,90 € may not have, whatever came since."""
+    nothing yet: kept by that loan, or on #38, all of it: « rien n'était dû » is among what is said
+    possible, left out on 38dd832. 803,90 € may not have paid it, whatever came since."""
     facts, _p, _b = _base()
     loan = dataclasses.replace(facts.items[0], id="PRO-2")
     lines = (
@@ -3191,10 +3205,10 @@ def test_a_payment_naming_a_loan_whose_instalment_fell_due_since_may_have_paid_t
         ),
         events=(_notice("N", START.isoformat(), 30), _acc("N", date(2025, 10, 15))),
     )
-    imputed = "several_debts_imputation:2025-09-19"
+    imputed = "payment_ahead:2025-08-18,several_debts_imputation:2025-09-19"
     for minor, later, said in (
         (85_390, (), f"{imputed},nothing_due:2025-08-20:2025-08-20:unpaid"),
-        (85_390, (since,), f"{imputed},nothing_due:2025-08-20:2025-08-20:paid"),
+        (85_390, (since,), f"{imputed},nothing_due:2025-08-20:2025-08-20:paid_or_unpaid"),
         (80_390, (since,), imputed),
     ):
         paid = CashEvent(
@@ -3207,7 +3221,11 @@ def test_a_payment_naming_a_loan_whose_instalment_fell_due_since_may_have_paid_t
             order="1",
         )
         result = _run(dataclasses.replace(owing, cash=(paid, *later)))
-        details = {s.detail for s in result.statuses if s.reason == "acceleration_undetermined"}
+        details = {
+            s.detail
+            for s in result.statuses
+            if s.reason == "acceleration_undetermined" and s.item_id == ITEM
+        }
         assert details == {said}, (minor, later)
 
 

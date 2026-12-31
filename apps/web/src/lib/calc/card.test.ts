@@ -2600,6 +2600,10 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
     });
   });
 
+  // fix round 11 on the stack: what a payment brings beyond what was due then
+  const ahead = (on: string) =>
+    `paiement du ${on}, dont une partie dépasse les sommes alors dues (du dossier, ou du prêt désigné) : imputée sur ce qui est devenu dû ensuite, ou sur rien`;
+
   it("names the other debt paid first and a payment's own dates, never « réglé » nor counted of them (review round 10)", () => {
     const undetermined = (on: string, outcome: string, by: string, oqs: string) =>
       `Bloqué : déchéance du terme du ${on} (N° PRO-2022-7) indéterminée : selon la lecture, ${outcome} (${by}) ; à trancher, rien n'est compté d'elle d'ici là (${oqs})`;
@@ -2610,12 +2614,17 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
     const both = "questions ouvertes OQ-106, OQ-108";
     // three loans, a payment naming none then one naming another loan: on 216aa1f counted, « Calcul à jour »
     expect(rendered("pack-three-loans-unnamed-payment-then-named").chip).toBe(
-      undetermined("30/09/2025", nothing("15/09/2025", "n'a pas été réglé"), debts, both),
+      undetermined("30/09/2025", nothing("15/09/2025", "n'a pas été réglé"), `${ahead("12/09/2025")} ; ${debts}`, both),
     );
     // both inside the delay: on 216aa1f « réglé au plus tard le 23/09/2025 »
     const inDelay = rendered("pack-three-loans-unnamed-payment-then-named-in-delay");
     expect(inDelay.chip).toBe(
-      undetermined("30/09/2025", "l'arriéré a été réglé ou non dans le délai de la mise en demeure", debts, "question ouverte OQ-108"),
+      undetermined(
+        "30/09/2025",
+        "l'arriéré a été réglé ou non dans le délai de la mise en demeure",
+        `${ahead("20/09/2025")} ; ${debts}`,
+        "question ouverte OQ-108",
+      ),
     );
     expect(JSON.stringify(inDelay)).not.toContain("a été réglé au plus tard");
     // paid inside a delay ended before our start, its allocation dated our start: on 216aa1f counted once allocated
@@ -2652,10 +2661,13 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
     );
     expect(JSON.stringify(shared)).not.toContain("a été réglé au plus tard");
     // a payment the bank took back, on the loan the next one names: on a7d9588 counted, « Calcul à jour »
-    expect(rendered("pack-three-loans-unnamed-payment-returned").chip).toBe(undetermined(nothing, debts, both));
+    // (its reading is between bounds since fix round 11 on the stack: the arrears may have been paid too)
+    expect(rendered("pack-three-loans-unnamed-payment-returned").chip).toBe(
+      undetermined(nothing.replace("n'a pas été réglé", "a été réglé ou non"), debts, both),
+    );
     // booked on #39's due day, valued the day before: on a7d9588 counted, « Calcul à jour »
     expect(rendered("pack-payment-dates-around-due-date").chip).toBe(
-      undetermined(nothing, "paiement comptabilisé le 10/09/2025, valeur le 09/09/2025", both),
+      undetermined(nothing, `paiement comptabilisé le 10/09/2025, valeur le 09/09/2025 ; ${ahead("09/09/2025")}`, both),
     );
   });
 
@@ -2680,7 +2692,7 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
     expect(readingToken("payment_date:2025-09-20:2025-09-21:pending")).toBe(`${dates}, en partie non imputé`);
     // on b753c14 « réglé au plus tard le 23/09/2025 »
     expect(rendered("pack-two-loans-valued-after-the-delay-and-returned").chip).toBe(
-      undetermined(paid, `paiement comptabilisé le 16/09/2025, valeur le 24/09/2025 ; ${debts}`),
+      undetermined(paid, `paiement comptabilisé le 16/09/2025, valeur le 24/09/2025 ; ${ahead("17/09/2025")} ; ${debts}`),
     );
     // on b753c14 « réglé » too; on 92b16be « aucune échéance n'était impayée […] » too, which no history gives: what had
     // come before the notice was short of what it claims
@@ -2699,7 +2711,15 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
       `Bloqué : déchéance du terme du ${on} (N° PRO-2022-7) indéterminée : selon la lecture, ${outcome} (${by}) ; à trancher, rien n'est compté d'elle d'ici là (${oqs})`;
     const paid = "l'arriéré a été réglé ou non dans le délai de la mise en demeure";
     const back = ", dont une partie, remboursée, est revenue impayée";
-    expect(rendered("pack-refund-come-back-in-the-delay").chip).toBe(undetermined("30/09/2025", paid, `paiement du 05/09/2025${back}`));
+    // made before #39 fell due (fix round 11 on the stack): kept for it, nothing was due at the receipt
+    expect(rendered("pack-refund-come-back-in-the-delay").chip).toBe(
+      undetermined(
+        "30/09/2025",
+        "aucune échéance n'était impayée à la réception de la mise en demeure, le 15/09/2025, ou l'arriéré a été réglé ou non dans son délai",
+        `paiement du 05/09/2025${back} ; ${ahead("05/09/2025")}`,
+        "questions ouvertes OQ-106, OQ-108",
+      ),
+    );
     expect(rendered("pack-refund-come-back-after-the-delay").chip).toBe(undetermined("30/09/2025", paid, `paiement du 20/09/2025${back}`));
     // on 92b16be « réglé au plus tard le 23/09/2025 », then « aucune échéance […] impayée »
     expect(rendered("pack-refund-away-on-the-last-day").chip).toBe(
@@ -2717,6 +2737,28 @@ describe("M3b-3: the professional loan on the card and the fact form (brief B2, 
     expect(readingToken("payment_date:2025-09-20:2025-09-21:sent_back")).toBe(
       `paiement comptabilisé le 20/09/2025, valeur le 21/09/2025${back}`,
     );
+  });
+
+  it("reads an instalment paid the day before it falls due on it, or on nothing, and says what is allocated to nothing (fix round 11 on the stack)", () => {
+    // on bbadaec « Calcul à jour », the acceleration counted: 981,45 € of indemnity, and nothing said of the 925,35 €
+    const before = rendered("pack-instalment-paid-the-day-before");
+    expect(before.chip).toBe(
+      `Bloqué : déchéance du terme du 30/09/2025 (N° PRO-2022-7) indéterminée : selon la lecture, aucune échéance n'était impayée à la réception de la mise en demeure, le 15/09/2025, ou l'arriéré n'a pas été réglé dans son délai (${ahead("09/09/2025")}) ; à trancher, rien n'est compté d'elle d'ici là (questions ouvertes OQ-106, OQ-108)`,
+    );
+    const left = (on: string, amount: string, counted = "") =>
+      `paiement du ${on}${counted} : ${money(amount, "EUR")} de plus que les sommes alors dues, imputés sur aucune des sommes ci-dessus ; à vérifier (question ouverte OQ-108) : s'ils règlent les échéances suivantes ou le capital restant dû, ces sommes sont moindres.`;
+    expect(before.notes).toContain(left("09/09/2025", "92535"));
+    // dated on its own day when the calculation counts it from our start
+    const early = { code: "payment_remainder", date: "2025-08-13", detail: "10000:2025-08-20" };
+    expect(noteText(early, new Map())).toBe(left("13/08/2025", "10000", ", que le calcul date du 20/08/2025"));
+    // on its due day it pays the instalment: nothing left of it, nothing undetermined
+    const on = rendered("pack-instalment-paid-on-its-due-day");
+    expect(on.chip).toBe("Calcul à jour");
+    expect(on.reasons).toEqual([]);
+    expect(on.notes.join(" ")).toContain("aucune échéance n'était impayée à la réception, le 15/09/2025");
+    expect(on.notes.join(" ")).not.toContain("de plus que les sommes alors dues");
+    // ahead of another loan: on bbadaec « aucune échéance n'était impayée », stated
+    expect(rendered("pack-two-loans-paid-ahead-then-named-both").chip).toContain(`(${ahead("05/07/2025")} ; paiements jusqu'au 29/08/2025, `);
   });
 
   it("names what decides an undetermined acceleration, each reading token in full with its dates (UI-13)", () => {

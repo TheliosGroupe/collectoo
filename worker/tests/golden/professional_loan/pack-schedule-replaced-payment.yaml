@@ -2,6 +2,7 @@
 # payment takes what was due on its eve, #39 and #40 (133,92 € of interest, 856,89 + 859,89 = 1 716,78 € of capital:
 # 1 850,70 €), never the capital the contract's table did not claim yet, held until the agreement's table is imported; the
 # rest, 2 000,00 − 1 850,70 = 149,30 €, is held. 19 694,39 − 1 850,70 = 17 843,69 €. TO VALIDATE.
+# On the stack (fix round 11): the card says how much of the payment is allocated to nothing (`payment_remainder`).
 schema: golden-case/1
 case: pack-schedule-replaced-payment
 status: TO_VALIDATE
@@ -47,3 +48,4 @@ expected:
     - {state: provisional, reason: schedule_replaced, item: PRO-2022-7, since: 2025-10-20, detail: rescheduling}
   notes:
     - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-10-20, detail: "1784369:rescheduling"}
+    - {code: payment_remainder, date: 2025-11-05, detail: "14930:2025-11-05"}

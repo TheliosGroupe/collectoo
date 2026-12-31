@@ -5,6 +5,8 @@
 # pay both. Undetermined, `payment_pending`. On 2b4e9a7 2025-09-18 was not read: counted, 1 024,14 € of indemnity and
 # 366,45 € of late interest claimed, 21 873,42 €. By hand: 20 414,37 € of capital + #39's interest 68,46 € = 20 482,83 €.
 # TO VALIDATE.
+# On the stack (fix round 11): made before #39 fell due, it is kept for it, or lost (`payment_ahead`): nothing due at the
+# receipt is one more outcome.
 schema: golden-case/1
 status: TO_VALIDATE
 pack: {code: professional_loan.professional_credit, effective_from: 2016-10-01, revision: 2, from: rule_packs}
@@ -43,8 +45,8 @@ expected:
   lines: []
   totals: {principal: "20414.37", interest: "68.46", total: "20482.83"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, detail: "payment_pending:2025-08-25:matched"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, detail: "payment_pending:2025-08-25:matched"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, detail: "payment_pending:2025-08-25:matched,payment_ahead:2025-08-25,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, detail: "payment_pending:2025-08-25:matched,payment_ahead:2025-08-25,nothing_due:2025-09-15:2025-09-15:paid_or_unpaid"}
   notes:
     - {code: payment_pending, item: PRO-2022-7, date: 2025-08-25, detail: "matched:PAY-T"}
     - {code: not_yet_due_capital, item: PRO-2022-7, component: principal, date: 2025-12-31, detail: "1611487"}

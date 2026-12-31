@@ -23,6 +23,7 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from functools import partial
 from itertools import zip_longest
+from types import MappingProxyType
 from typing import Any, NamedTuple
 
 from collectoo_worker.engine import calendar, debts, hashing, l313_3, limitation, readings, rules
@@ -64,6 +65,7 @@ from collectoo_worker.payments.allocation import (
 
 ENGINE_VERSION = "engine-1"
 ONE_DAY = timedelta(days=1)
+ALL = tuple(COMPONENTS)
 #: public.ledger_component.sort_order (migrations 20261108170000, 20261207090000).
 COMPONENT_ORDER: Mapping[str, int] = {
     "principal": 10,
@@ -398,12 +400,16 @@ type Steps = tuple[tuple[str, int], ...]
 
 
 class _Shares(NamedTuple):
-    """What one payment of a reading found owed by each debt, what of it fell due since the payment
-    had none been made (`newer`), what it paid of each, and whether it may be `lost` for the
-    notice's instalments: the loan read owes other sums, late interest or charges."""
+    """What each debt would owe at one payment of a reading had none been made, what of it fell due
+    since the payment (`newer`; `either`: or was older, of the loans that owe less than fell due),
+    what each loan owes after its day (`ahead`), what it paid of each,
+    in the end, and whether it may be `lost` for the notice's instalments: the loan read owes other
+    sums, late interest or charges."""
 
     owed: dict[str, int]
     newer: Mapping[str, int]
+    either: frozenset[str]
+    ahead: Mapping[str, int]
     paid: dict[str, int]
     lost: bool
 
@@ -412,14 +418,19 @@ class _Reading(NamedTuple):
     """What one probe replay gives: by each imputation of the payments and credits (`_Arrears`), its
     outcomes for each reading of the seller's declared interest, what each payment found owed and
     paid of the file's debts (`debts.Payment`, by payment), the day of the last one not wholly
-    paid on the instalments, by either imputation, whether interest ran by the last day, and the
-    arrears read."""
+    paid on the instalments, by either imputation, whether interest ran by the last day, the
+    arrears read, what the loan owes by the last day had no payment been made, whether only bounds
+    of the divisions are read beside it (`debts.Debts.bounds`), and the payments that brought more
+    than was due on their day, with that day (`_Run.ahead`)."""
 
     ways: tuple[tuple[Steps, ...], tuple[Steps, ...]]
     shares: Mapping[str, _Shares]
     spare: date
     ran: bool
     arrears: tuple[_Arrears, ...] = ()
+    end: int = 0
+    bounds: bool = False
+    ahead: Mapping[str, date | None] = MappingProxyType({})
 
 
 #: A delay's probe replays of the same money: those made, in the divisions of the payments among the
@@ -453,8 +464,9 @@ class _Arrears:
       loan, whatever the pack books it on — a later instalment's interest, or the legal interest run
       since the receipt, the seller's late interest or indemnity (review round 9,
       new:oldest-first-reading-ignores-legal-and-other-interest-booked: on d51f10e those stayed
-      paid, and an acceleration was counted for 0,39 € of legal interest) — but never an
-      instalment not yet due, nor what a payment returned since had paid.
+      paid, and an acceleration was counted for 0,39 € of legal interest) — but never what a payment
+      returned since had paid, nor an instalment not yet due, but as it falls due with what a
+      division keeps for it (`_Run._spend`).
 
     `x` below: the interest booked at our start may be, from none to all of it up to theirs, that of
     the instalments due after the receipt and before our start (review round 7: the seller's
@@ -484,7 +496,7 @@ class _Arrears:
         self.top = max(self._booked(self.read), self._booked(at))
         self.found = self._claimed(run.watched, self.read)
         self.left = self._claimed(run.arrears_balances(item.id, at), at)
-        self.claims: dict[date, int] = {}
+        self.claims: dict[date, tuple[int, int]] = {}
 
     def outcomes(self, *, known: bool) -> tuple[Steps, Steps]:
         """The outcomes as the pack books the money, then on the notice's instalments first;
@@ -519,7 +531,8 @@ class _Arrears:
         new:early-money-before-receipt-on-our-start-said-paid: on d51f10e the notice was said
         complied with, though nothing was left unpaid when it was received)."""
         capital, interest = self.found
-        earlier = [r for r in self._made_before() if r.date == self.read]
+        # what is kept for later is spent before that day is read
+        earlier = [r for r in self._made_before() if r.date == self.read == self.run.start]
         on_interest, on_capital = self._at_own_date(x, earlier)
         return capital + max(interest - x, 0) - on_interest - on_capital
 
@@ -552,7 +565,7 @@ class _Arrears:
                 if self.own[r.cash_id] < line.due_date < self.run.start
             )
             ahead, behind = self._others(Policy.from_json(r.policy))
-            rest = self._on(r, tuple(COMPONENTS))
+            rest = self._on(r, ALL)
             for n, owed in enumerate((ahead, self.found[1] - min(x, since), behind)):
                 now = max(min(rest, owed - paid[n]), 0)
                 paid[n] += now
@@ -576,7 +589,8 @@ class _Arrears:
     # -- on the notice's instalments first ---------------------------------------------------------
 
     def _oldest_found(self, x: int) -> int:
-        return self._oldest(x, self.read, self._made_before())[0]
+        money = [r for r in self._made_before() if r.date <= self.read]
+        return self._oldest(x, self.read, money)[0]
 
     def _oldest_left(self, x: int) -> int:
         return self._oldest(x, self.at, self._in_place(self.at))[0]
@@ -595,19 +609,21 @@ class _Arrears:
         booked: Mapping[str, readings.Booked] | None = None,
     ) -> bool:
         """Whether the notice's instalments may have been paid on `day`: not when `most`, the most
-        the file may have held of each payment, would not have paid them, all of it on them but what
-        the other debts got for sure (`_elsewhere`; `booked`: `readings.booked_by`)."""
-        ours, money = ("principal", *self.interest), []
-        others = self._elsewhere(most, booked) if booked else 0
+        the file may have held of each payment, would not have paid them, all of it on them, those
+        fallen due since it came too, but what the other debts got for sure (`_elsewhere`;
+        `booked`: `readings.booked_by`)."""
+        ours = ("principal", *self.interest)
+        paid = sum(c.amount_minor for c in most if c.kind != "netting")
+        paid -= min(self._elsewhere(most, booked) if booked else 0, paid)
         for c in most:
-            amount = c.amount_minor
             if c.kind == "netting":
-                amount = sum(a for i, k, a in c.lines if i == self.item.id and k in ours)
-            else:  # the oldest first: the later money came, the more had fallen due
-                amount -= (off := min(amount, others))
-                others -= off
-            money.append((max(c.date, self.run.start), amount))
-        return self._paid_first(self.top, day, money)[0] <= 0
+                paid += sum(a for i, k, a in c.lines if i == self.item.id and k in ours)
+        return self.claimed(day, least=True) <= paid
+
+    def claimed(self, day: date, *, least: bool = False) -> int:
+        """What the notice claims on `day`, whoever paid it; at the least, none of the interest that
+        may be an instalment's due after it."""
+        return self._unpaid(self.top if least else 0, day)
 
     def _elsewhere(self, most: Iterable[CashEvent], booked: Mapping[str, readings.Booked]) -> int:
         """What the other debts got of `most` in every division, at least (C. civ. 1342-10: a
@@ -660,41 +676,55 @@ class _Arrears:
         return min(owed + due, net + due) - taken
 
     def _oldest(self, x: int, day: date, money: Sequence[CashResult]) -> tuple[int, date]:
-        """What is unpaid on `day` of the notice's instalments, each payment of `money` paying what
-        of them was due and unpaid when it was booked; a netting, only what it was set against.
-        Then the last day one had more."""
-        return self._paid_first(
-            x,
-            day,
-            (
-                (
-                    r.date,
-                    self._on(r, ("principal", *self.interest))
-                    if r.kind == "netting"
-                    else r.amount_minor
-                    - sum(line.amount_minor for line in r.lines if line.item_id != self.item.id),
-                )
-                for r in money
-            ),
-        )
-
-    def _paid_first(self, x: int, day: date, money: Iterable[tuple[date, int]]) -> tuple[int, date]:
-        paid, spare = 0, date.min
-        for on, amount in money:
-            now = max(min(amount, self._unpaid(x, on) - paid), 0)
-            paid, spare = paid + now, spare if now == amount else on
+        """What is unpaid on `day` of the notice's instalments, what each payment of `money` paid of
+        the loan paying what of them was due and unpaid when it was made — before our start, what it
+        paid of what fell due since, then —; a netting, only what it was set against. Then the last
+        day one had more."""
+        paid, spare, start, alone = 0, date.min, self.run.start, len(self.run.items) == 1
+        for r in money:
+            netting, made = r.kind == "netting", r.date
+            if made == start:  # what is kept is spent later, on its own day
+                made = min(self.own[r.cash_id], made)
+            if netting:
+                amount = self._on(r, ("principal", *self.interest))
+            elif alone:
+                # the pack may leave some of it on nothing for a credit to come (`_future_low`)
+                amount = r.amount_minor
+            else:
+                amount = self._on(r, ALL)
+            if made < start and not netting:
+                after = min(self.run.after.get(r.cash_id, 0), amount)
+                now = max(min(amount - after, self._unpaid_on(x, made) - paid), 0)
+                now += max(min(after, self._unpaid(x, r.date) - paid - now), 0)
+            else:
+                now = max(min(amount, self._unpaid(x, r.date) - paid), 0)
+            paid += now
+            if now < amount or (r.remainder_minor and not netting):
+                spare = r.date
         return self._unpaid(x, day) - paid, spare
 
     def _unpaid(self, x: int, day: date) -> int:
         """The notice's instalments on `day` as if no payment or credit note had paid the loan."""
-        if day not in self.claims:
-            balances = self.run.arrears_balances(self.item.id, day)
-            for r in self._in_place(day):
-                for line in r.lines:
-                    if line.item_id == self.item.id and line.component in balances:
-                        balances[line.component] += line.amount_minor
-            self.claims[day] = sum(self._claimed(balances, day))
-        return self.claims[day] - min(x, self._booked(day))
+        whole = self.claims.get(day) or self._whole(day)
+        return whole[0] + whole[1] - min(x, self._booked(day))
+
+    def _whole(self, day: date) -> tuple[int, int]:
+        balances = self.run.arrears_balances(self.item.id, day)
+        for r in self._in_place(day):
+            for line in r.lines:
+                if line.item_id == self.item.id and line.component in balances:
+                    balances[line.component] += line.amount_minor
+        self.claims[day] = self._claimed(balances, day)
+        return self.claims[day]
+
+    def _unpaid_on(self, x: int, day: date) -> int:
+        """`_unpaid` on a day before our start: those of the instalments due then."""
+        start = self.run.start
+        capital, interest = self._whole(start)
+        since = [i for i in self.lines if day < i.due_date <= min(self.receipt, start)]
+        capital -= sum(i.capital_minor for i in since)
+        interest -= min(x, self._booked(start)) + sum(i.interest_minor for i in since)
+        return max(capital, 0) + max(interest, 0)
 
     # -- both --------------------------------------------------------------------------------------
 
@@ -781,6 +811,16 @@ class _Run:
         # each found owed and paid of them
         self.orders: Mapping[str, debts.Order] = orders or {}
         self.shares: dict[str, _Shares] = {}
+        # and what they paid of each that is still there; what of each payment waits for what the
+        # loan read owes next; those that brought more than was due on their day, where that may
+        # have paid what the notice claims, with that day (none: a correction made it due since)
+        self.placed: Counter[str] = Counter()
+        self.waiting: dict[str, tuple[CashEvent, int]] = {}
+        self.ahead: dict[str, date | None] = {}
+        #: the day the notice read was received, its instalments' (`_due_since`)
+        self.receipt = date.max
+        # of one made before our start, what it paid of what fell due of that loan since
+        self.after: dict[str, int] = {}
         self.ran = False  # whether interest ran
         # what the readings of one delay share, whatever the payments: the replay they are copied
         # from (`_probe`), and a schedule's sums (`capital_after`, `capital_due`)
@@ -808,6 +848,7 @@ class _Run:
         self.cur: dict[Key, int] = {}
         self.moves: dict[Key, dict[date, int]] = {}
         self.touched: set[str] = set()  # items moved on the day being processed
+        self.returns: dict[date, list[CashResult]] = {}  # what the bank takes back, by day
         self.future: dict[Key, list[tuple[date, int]]] = {}  # non-engine deltas, nettings, by date
         self.schedule_stops: dict[tuple[str, str], rules.Stops] = {}
         #: each loan whose recorded table was replaced by one not recorded, from that day (`_loans`)
@@ -860,14 +901,19 @@ class _Run:
 
     # -- helpers -----------------------------------------------------------------------------------
 
-    def reading(self, cash: Sequence[CashEvent], orders: Mapping[str, debts.Order]) -> _Run:
+    def reading(
+        self, cash: Sequence[CashEvent], orders: Mapping[str, debts.Order], receipt: date
+    ) -> _Run:
         """This replay, not run yet, of other payments: what `__init__` read of the file is read
         once for the readings of a delay, no payment changes it."""
         run = copy(self)
         run.facts, run.orders = replace(self.facts, cash=tuple(cash)), orders
+        run.receipt = receipt
         run.statuses, run.notes = [*self.statuses], [*self.notes]
         run.lines, run.points, run.charges, run.caps, run.cash = [], [], [], [], []
         run.cur, run.moves, run.future, run.shares = {}, {}, {}, {}
+        run.placed, run.waiting, run.ahead = Counter(), {}, {}
+        run.after, run.returns = {}, {}
         return run
 
     def _hors_calcul(self, faults: Sequence[rules.InputFault]) -> date | None:
@@ -1339,6 +1385,7 @@ class _Run:
             last,
             several_loans=len(self.loans) > 1,
             several_debts=len(self.items) > 1,
+            other_sums=self._other_sums(item) > 0,
             start=self.start,
             receipt=receipt if last >= self.start else None,
         )
@@ -1379,12 +1426,14 @@ class _Run:
             may=frozenset[str]().union(*(u.may for u in found)),
             # between two ends not all is read: other amounts, some payments at their later date
             together=any(not u.dated or u.may for u in found),
+            dated=any(payment not in dated for payment, _low, _high in both),
             early=any(
                 low < x.due_date <= high
                 for _payment, low, high in both
                 for x in self.schedule_of[item.id]
             ),
             cash=cash,
+            item=item,
             day=day,
             receipt=receipt,
             last=last,
@@ -1426,7 +1475,7 @@ class _Run:
                 if x in deciding and x[0] not in {u.payment for u in found}
             ]
             grouped = {x for g in groups if len(g) == 1 for x in g} != both.keys()
-            read = combined(again, [*tokens, *names], grouped=grouped)
+            read = combined(again, [*tokens, *names], grouped=grouped, dated=False)
             if read.state in states:
                 out = read
                 break
@@ -1446,23 +1495,33 @@ class _Run:
         *,
         may: frozenset[str],
         cash: Sequence[CashEvent],
+        item: Item,
         day: date,
         receipt: date,
         last: date,
         together: bool,
+        dated: bool,
         early: bool,
         grouped: bool = False,
     ) -> readings.Outcome:
         """The outcome every reading gives (`readings.combine`); `together`: payments were read at
-        their two ends together only; `grouped`: not each one dated twice was on its own; `early`:
-        the notice's instalment that one of these may have paid by its later date was not due at the
-        other."""
+        their two ends together only; `dated`: some of two dates are read on the first; `grouped`:
+        not each one dated twice was on its own; `early`: the notice's instalment that one of these
+        may have paid by its later date was not due at the other."""
         # the day a reading finding nothing due read the arrears: its receipt, or our start when
         # received before it — a delay ended before our start leaves the receipt (review round 7)
         seen = max(receipt, self.start) if last >= self.start else receipt
-        several = any(r.ways != orders[0].ways for orders in results for r in orders)
-        # only ends of the divisions, or of the payments, are read
-        divided = any(len(orders) > 1 for orders in results)
+        differ = any(r.ways != orders[0].ways for orders in results for r in orders)
+        # what a payment brought beyond what was due on its day pays what falls due next, or nothing
+        reads = [r for orders in results for r in orders[: None if len(self.items) == 1 else 1]]
+        beyond = {x: d for r in reads for x, d in r.ahead.items() if differ and d}
+        ahead = [f"payment_ahead:{d.isoformat()}" for d in sorted({*beyond.values()})]
+        named = [*named, *ahead]
+        # only ends of the divisions, or of the payments, are read; one payment alone, the others
+        # read on their one date, is kept for what fell due next or not
+        divided = any(len(orders) > 1 for orders in results) and (
+            len(self.items) > 1 or len(beyond) > 1 or dated
+        )
         came = {
             d
             for days in (
@@ -1483,9 +1542,20 @@ class _Run:
         if grouped and early:
             between.add(readings.NOTHING_DUE)
         found = [way for orders in results for read in orders for way in _by_way(read)]
+        bounds = any(orders[0].bounds for orders in results)
+        if bounds:
+            # what the bank took back may have paid what is not claimed in the others' place
+            may |= {readings.PAID, readings.NOTHING_DUE}
+        arrears = results[0][0].arrears
+        if may and not any(x.claimed(max(last, self.start)) for x in arrears):
+            may = frozenset()  # the notice claims nothing, whoever paid what
+        paid = {readings.PAID, readings.NOTHING_DUE}
+        if readings.PAID in may and not paid & frozenset().union(*found):
+            # said only where the money there was enough, with what the others of the loan's took
+            may = may if self._enough(arrears, cash, last, item) else may - paid
         # « nothing due »: said only where a reading may be right to find it
         owed = readings.NOTHING_DUE in {*may, *between}.union(*found) and not self._none_due(
-            results[0][0].arrears, cash, receipt, last, seen
+            arrears, cash, receipt, last, seen
         )
         may = may - {readings.NOTHING_DUE} if owed else may
         out = readings.combine(
@@ -1497,7 +1567,7 @@ class _Run:
             seen,
             may=may,
             imputation=any(r.ways[0] != r.ways[1] for orders in results for r in orders),
-            several_debts=several,
+            several_debts=(differ or bounds) and len(self.items) > 1,
             between=between,
             owed=owed,
         )
@@ -1506,6 +1576,32 @@ class _Run:
             shown = f":{max(receipt, self.start).isoformat()}" if out.nothing_due else ""
             out = replace(out, detail=receipt.isoformat() + shown)
         return out
+
+    def _enough(
+        self, arrears: Sequence[_Arrears], cash: Sequence[CashEvent], last: date, item: Item
+    ) -> bool:
+        """Whether the notice's instalments may have been paid on the delay's last day by money
+        there then, though no reading finds it: what left by then had paid the loan's other sums,
+        or other debts, in its place."""
+        there = readings.most_there(cash, self.facts.pending, last, last)
+        booked = readings.booked_by(cash, self.facts.pending, last, last)
+        if not any(x.may_be_paid(last, there, booked) for x in arrears):
+            return False
+        if len(self.items) > 1:
+            return True
+        most = Counter[str]()
+        for c in there:
+            most[readings.key(c)] += c.amount_minor
+        came = sum(most[x] + b.out for x, b in booked.items())
+        return any(came >= x.claimed(last, least=True) + self._other_sums(item) for x in arrears)
+
+    def _other_sums(self, item: Item) -> int:
+        """What the file's own figures book on the loan of no instalment."""
+        instalments, other = {"principal", *ARREARS_INTEREST, SELLER_INTEREST}, 0
+        for d in self.facts.deltas:
+            if d.component not in instalments and d.item_id == item.id:
+                other += d.amount_minor
+        return other
 
     def _none_due(
         self,
@@ -1516,24 +1612,22 @@ class _Run:
         seen: date,
     ) -> bool:
         """Whether the notice may have found nothing due, its instalments paid when it was received
-        and still on the delay's last day (else they were unpaid): the most money there on each day,
-        each payment of one date for both. A reading may put the whole of a payment on a day only
-        part of it came. A delay ended before our start is left to its receipt: the seller's undated
-        payments decide its last day (`readings.UNKNOWN`)."""
-        ends = ((receipt, receipt - ONE_DAY, seen), (last, last, last))
-        return any(
-            all(
-                any(
-                    x.may_be_paid(
-                        read,
-                        readings.most_there(paid, waits, on, by),
-                        readings.booked_by(paid, waits, on, by),
-                    )
-                    for x in arrears
+        and still on the delay's last day (else they were unpaid): the most money there on each day
+        — a payment of two dates on the earlier, when it may have paid what fell due since. A
+        reading may put the whole of a payment on a day only part of it came. A delay ended before
+        our start is left to its receipt: the seller's undated payments decide its last day
+        (`readings.UNKNOWN`)."""
+        waits = self.facts.pending
+        return all(
+            any(
+                x.may_be_paid(
+                    read,
+                    readings.most_there(cash, waits, on, by),
+                    readings.booked_by(cash, waits, on, by),
                 )
-                for on, by, read in ends
+                for x in arrears
             )
-            for paid, waits in readings.on_one_day(cash, self.facts.pending, receipt)
+            for on, by, read in ((receipt, receipt - ONE_DAY, seen), (last, last, last))
         )
 
     def _apart(  # noqa: PLR0913, PLR0917 - as `_combined`, the loan and the outcome so far
@@ -1702,7 +1796,7 @@ class _Run:
             found = [
                 replace(p, **r.shares[p.id]._asdict()) if p.id in r.shares else p for p in file
             ]
-            done[x] = [r], debts.Debts(item.id, found).ends()
+            done[x] = self._divided(item, found, r)
         for x in reads:
             made, orders = done[x]
             if orders is None:  # more than the budget, not counted
@@ -1717,6 +1811,24 @@ class _Run:
                 for order in (orders or ())[len(made) - 1 :]
             ]
         return [done[x][0] for x in names], n
+
+    def _divided(self, item: Item, found: Sequence[debts.Payment], first: _Reading) -> _Made:
+        """The `first` division and those to replay beside it (`debts.Debts.ends`): in a file of one
+        debt, where a payment brought more than was due on its day, that alone — of every one, then
+        of those the bank took back by the last day or of the others, whose place these took until
+        then."""
+        if len(self.items) == 1:
+            if not first.ahead:
+                return [first], []
+            run = first.arrears[0].run
+            ids = {r.cash_id: r.returned_on or date.max for r in run.cash}
+            back = {i for i, day in ids.items() if day <= run.through}
+            some = [back, ids.keys() - back] if back & first.ahead.keys() else []
+            some = some if first.ahead.keys() - back else []
+            return [first], [dict.fromkeys(x, debts.DUE) for x in (ids, *some)]
+        divisions = debts.Debts(item.id, found, first.end)
+        orders = divisions.ends()
+        return [first._replace(bounds=divisions.bounds)], orders
 
     def _booked_order(self, cash: Sequence[CashEvent], *, probe: bool = False) -> list[CashEvent]:
         """`cash` as the replay books it: by day, on our start what came before it, as posted — in a
@@ -1765,7 +1877,7 @@ class _Run:
                 for x in self.schedule_of[item.id]
                 if x.due_date <= receipt and x.capital_minor + x.interest_minor > 0
             ),
-            default=self.start,
+            default=date.min,
         )
         if last < self.start:  # as `_probe` reads them: the money there on that day alone
             cash = readings.in_time(cash, last)
@@ -1799,7 +1911,8 @@ class _Run:
                     named,
                     due,
                     tuple(i.id for i in by_day if i.id not in (*named, *due)),
-                    claimed=day >= claimed,
+                    readings.ANY in c.designation,
+                    claimed=c.date >= claimed,
                     returned_on=c.returned_on
                     if c.returned_on is not None and c.returned_on <= last
                     else None,
@@ -1852,7 +1965,7 @@ class _Run:
                 decided=decided,
                 watch=watch,
             )
-        run = self.replays[key].reading(cash, orders)
+        run = self.replays[key].reading(cash, orders, receipt)
         if run.blocked:
             blocked = (((readings.UNKNOWN, 0),),)
             return _Reading((blocked, blocked), {}, date.min, ran=False)
@@ -1873,7 +1986,17 @@ class _Run:
             ),
             date.min,
         )
-        return _Reading((packs, oldest), run.shares, spare, run.ran, tuple(arrears))
+        end = 0
+        if run.shares:
+            policy = run._policy(cash[0])
+            end = run.placed[item.id] + sum(
+                s.available_minor
+                for s in run._slots(at)[0]
+                if s.item_id == item.id and policy.family_rank(s.family) is not None
+            )
+        return _Reading(
+            (packs, oldest), run.shares, spare, run.ran, tuple(arrears), end, ahead=run.ahead
+        )
 
     def arrears_balances(self, item_id: str, day: date) -> dict[str, int]:
         """A loan's balances at the end of `day`, by component, a notice's arrears are read from
@@ -2706,6 +2829,21 @@ class _Run:
             self.capital[key] = sched.capital_after_last_due(self.schedule_of[item_id], day)
         return self.capital[key]
 
+    def _owed_after(self, item_id: str, day: date) -> int:
+        """What a loan owes after `day` by its schedule, summed once a day; nothing once
+        accelerated."""
+        acc = self.accelerated.get(item_id)
+        if acc is not None and acc <= day:
+            return 0
+        key = (item_id, day, date.max)
+        if key not in self.capital:
+            self.capital[key] = sum(
+                x.capital_minor + x.interest_minor
+                for x in self.schedule_of[item_id]
+                if x.due_date > day
+            )
+        return self.capital[key]
+
     def capital_due(self, item_id: str, after: date, day: date) -> int:
         """The capital of a loan's instalments due after `after`, by `day`, summed once."""
         key = (item_id, after, day)
@@ -2717,12 +2855,13 @@ class _Run:
 
     def _since(
         self, slots: Sequence[Slot], policy: Policy, made: date
-    ) -> tuple[list[Slot], Counter[str]]:
-        """What a reading's payment made on `made`, before our start, may pay: of the file's other
-        loans, what fell due since then is a debt of its own (`debts.since`). And by debt, what fell
-        due since had none of our payments been made: what those before it paid went first on what
-        was due then, whatever component the pack books them on, so what is left due since is as
-        much of it as the debt still owes — in every division, on amounts, as `debts` counts it."""
+    ) -> tuple[list[Slot], Counter[str], frozenset[str]]:
+        """What a reading's payment made on `made`, before our start, may pay: of the file's loans,
+        what fell due since then is a debt of its own (`debts.since`). And by debt, what fell due
+        since had none of our payments been made: what those before it paid went first on what was
+        due then, whatever component the pack books them on, so what is left due since is as much of
+        it as the debt still owes — in every division, on amounts, as `debts` counts it. Last, the
+        debts whose capital then owed is less than what fell due of it since: it may be older."""
         held = [s for s in slots if policy.family_rank(s.family) is None]
         payable = [s for s in slots if s not in held]
         owed = Counter({(s.item_id, s.component): s.available_minor for s in payable})
@@ -2733,7 +2872,9 @@ class _Run:
             if r.kind != "netting" and (r.returned_on or date.max) > self.start:
                 for line in r.lines:
                     owed[line.item_id, line.component] += line.amount_minor
-        since = {key: min(self._due_since(*key, made), x) for key, x in owed.items()}
+        fell = {key: self._due_since(*key, made) for key in owed}
+        since = {key: min(fell[key], x) for key, x in owed.items()}
+        either = frozenset(d for d, c in owed if c == "principal" and 0 < owed[d, c] < fell[d, c])
         newer: Counter[str] = Counter()
         for (debt, _component), x in since.items():
             newer[debt] += x
@@ -2745,20 +2886,22 @@ class _Run:
             older[s.item_id] -= first
             parts = ((s.item_id, first), (debts.since(s.item_id), s.available_minor - first))
             out += [replace(s, item_id=d, available_minor=x) for d, x in parts if x]
-        return out, newer
+        return out, newer, either
 
     def _due_since(self, debt: str, component: str, made: date) -> int:
-        """Of what a loan owes at our start, but the one read, its instalments due after `made`,
-        what an acceleration since then made due, and our own charges: none is booked before our
-        start."""
+        """Of what a loan owes at our start, its instalments due after `made`, what an acceleration
+        since then made due, and our own charges: none is booked before our start. The interest the
+        opening of the loan read may show of an instalment due after the notice is left to
+        `_Arrears`, that reads it both ways."""
         item = self.item_by_id[debt]
-        if self.watch is None or debt == self.watch[0]:
-            return 0
         if component == "principal":
             return self._not_yet_due(item, made) - self._not_yet_due(item, self.start)
         if component == "contractual_interest":
             lines = self.schedule_of.get(debt, [])
-            return sum(x.interest_minor for x in lines if made < x.due_date <= self.start)
+            by = self.start
+            if self.watch is not None and debt == self.watch[0]:
+                by = min(by, self.receipt)
+            return sum(x.interest_minor for x in lines if made < x.due_date <= by)
         return sum(
             c.amount_minor
             for c in self.charges
@@ -2775,13 +2918,22 @@ class _Run:
             slots, nets = self._slots(day)
             capped = cap_items(slots, nets, policy)
             order = self.orders.get(cash.id)
-            if order is None:
-                result = allocate(cash.amount_minor, capped, policy, cash.designation, as_of=day)
-            else:
+            if self.probe and len(self.items) == 1:
+                result = self._alone(cash, capped, policy, day, order)
+            elif order is not None:
                 result = self._in_order(cash, capped, policy, day, order)
+            else:
+                result = allocate(cash.amount_minor, capped, policy, cash.designation, as_of=day)
             lines, remainder = result.lines, result.remainder_minor
+        self._book(cash, lines, remainder, policy, day)
+
+    def _book(
+        self, cash: CashEvent, lines: Sequence[Line], remainder: int, policy: Policy, day: date
+    ) -> None:
         for x in lines:
             self._move((x.item_id, x.component), day, -x.amount_minor)
+            if self.probe and cash.kind != "netting":
+                self.placed[x.item_id] += x.amount_minor
         allocated = sum(x.amount_minor for x in lines)
         changed = cash.allocated_minor is not None and allocated != cash.allocated_minor
         self.cash.append(
@@ -2798,6 +2950,89 @@ class _Run:
             )
         )
 
+    def _alone(
+        self,
+        cash: CashEvent,
+        slots: Sequence[Slot],
+        policy: Policy,
+        day: date,
+        order: debts.Order | None,
+    ) -> Allocation:
+        """A reading's payment in a file of one debt: all that is due when it is booked, the rest
+        kept for what falls due next; or, by the other division (`debts.DUE`), what was due on its
+        own day alone, the rest paying nothing."""
+        amount, read = cash.amount_minor, [slots]
+        if cash.date < self.start:
+            # what was due on its day, then what fell due since
+            parts, _newer, _either = self._since(slots, policy, cash.date)
+            own = [s for s in parts if s.item_id in self.item_by_id]
+            then = [s for s in parts if s.item_id not in self.item_by_id]
+            read = [own, [replace(s, item_id=debts.debt(s.item_id)) for s in then]]
+        lines: list[Line] = []
+        for some in read if order is None else read[:1]:
+            now = allocate(amount, some, policy, as_of=day)
+            if now.lines and some is not read[0]:
+                self.ahead[cash.id] = cash.date
+                self.after[cash.id] = now.allocated_minor
+            lines += now.lines
+            amount = now.remainder_minor
+        if amount and order is None:
+            self.waiting[cash.id] = cash, amount
+        elif amount and (len(read) > 1 or self.returns or self._claims_after(day)):
+            self.ahead[cash.id] = cash.date  # though the first division found nothing left for it
+        return Allocation(tuple(lines), amount)
+
+    def _spend(self, streams: Sequence[_Stream], day: date, *, back: bool, corrected: bool) -> None:
+        """What was kept of a reading's payments, in the order they were booked, on what the loan
+        read owes on `day`: an instalment fallen due since, or due again once the bank took back
+        what had paid it (`back`, that day), or due since a correction (`corrected`)."""
+        assert self.watch is not None  # noqa: S101 - a reading's replay
+        kept = [*self.waiting.values()]
+        for cash, left in kept:
+            slots, nets = self._slots(day)
+            owed = [s for s in slots if s.item_id == self.watch[0]]
+            if not owed:
+                return
+            self._crystallise(streams, day)
+            policy = self._policy(cash)
+            now = allocate(left, cap_items(owed, nets, policy), policy, as_of=day)
+            if not now.allocated_minor:
+                return
+            if back or self.returns or day <= self.watch[1]:
+                # any of them, had the others paid nothing
+                self.ahead.update((c.id, c.date) for c, _left in kept)
+            elif corrected:
+                self.ahead.setdefault(cash.id, None)
+            spent = replace(cash, amount_minor=now.allocated_minor, allocated_minor=None)
+            self._book(spent, now.lines, 0, policy, day)
+            if cash.returned_on is not None and cash.returned_on <= self.through:
+                self.returns.setdefault(cash.returned_on, []).append(self.cash[-1])
+            if cash.id in self.shares:
+                paid = self.shares[cash.id].paid
+                paid[self.watch[0]] = paid.get(self.watch[0], 0) + now.allocated_minor
+            self.waiting[cash.id] = cash, now.remainder_minor
+            if not now.remainder_minor:
+                del self.waiting[cash.id]
+
+    def _claims_after(self, day: date) -> bool:
+        """Whether an instalment the notice claims falls due after `day`."""
+        assert self.watch is not None  # noqa: S101 - a reading's replay
+        item, read = self.watch
+        return any(day < x.due_date <= read for x in self.schedule_of.get(item, ()))
+
+    def _next(self, day: date) -> int:
+        """The most a payment of `day` may be kept for of what the loan read owes later: its
+        instalments to come, and what the bank takes back, by the end; less what is kept already."""
+        assert self.watch is not None  # noqa: S101 - a reading's replay
+        item, end = self.watch[0], self.through
+        lines = (x for x in self.schedule_of.get(item, ()) if day < x.due_date <= end)
+        to_come = sum(x.capital_minor + x.interest_minor for x in lines)
+        for r in self.cash:
+            if r.returned_on is not None and day < r.returned_on <= end:
+                to_come += sum(x.amount_minor for x in r.lines if x.item_id == item)
+        stays = (x for c, x in self.waiting.values() if (c.returned_on or date.max) > end)
+        return max(to_come - sum(stays), 0)
+
     def _in_order(
         self,
         cash: CashEvent,
@@ -2806,35 +3041,86 @@ class _Run:
         day: date,
         order: debts.Order,
     ) -> Allocation:
-        """The payment on the debts of `order`, one group after the other, then on the rest, in
-        each as the pack does; what it found owed, what of it is due since (`_since`) and what it
-        paid are its `shares`."""
-        newer: Mapping[str, int] = {}
+        """The payment on the debts of `order`, one group after the other, in each as the pack
+        does, what is kept for the loan read (`debts.AHEAD`) or pays nothing (`debts.LOST`)
+        included; what it found owed, what of it is due since (`_since`) and what it paid are its
+        `shares`."""
+        newer, either, whole = Counter[str](), frozenset[str](), slots
         if cash.date < self.start:
-            slots, newer = self._since(slots, policy, cash.date)
+            slots, newer, either = self._since(slots, policy, cash.date)
         by_debt: dict[str, list[Slot]] = {}
         for s in slots:
-            by_debt.setdefault(s.item_id, []).append(s)
-
-        def all_of(names: Iterable[str], most: int | None = None) -> Allocation:
-            owed = [s for d in names for s in by_debt.get(d, ())]
-            total = sum(s.available_minor for s in owed)
-            return allocate(total if most is None else most, owed, policy, as_of=day)
-
-        lines: list[Line] = []
-        left = cash.amount_minor
-        read = {d for group, _most in order for d in group}
-        for group, most in (*order, (tuple(sorted(by_debt.keys() - read)), None)):
-            now = all_of(group, left if most is None else min(left, most))
-            lines += [replace(x, item_id=debts.debt(x.item_id)) for x in now.lines]
-            left -= now.allocated_minor
-        paid: dict[str, int] = {}
+            if policy.family_rank(s.family) is not None:
+                by_debt.setdefault(s.item_id, []).append(s)
+        lines, left = self._grouped(cash, by_debt, policy, day, order)
+        paid, found = Counter[str](), Counter(self.placed)
         for x in lines:
-            paid[x.item_id] = paid.get(x.item_id, 0) + x.amount_minor
-        owed = {d: all_of([d]).allocated_minor for d in by_debt}
-        lost = self._lost(cash.amount_minor, slots, policy, day)
-        self.shares[cash.id] = _Shares(owed, newer, paid, lost)
+            paid[x.item_id] += x.amount_minor
+        for s in whole:
+            if policy.family_rank(s.family) is not None:
+                found[s.item_id] += s.available_minor
+        if self._beyond(cash, by_debt):
+            self.ahead[cash.id] = cash.date
+        lost = self._lost(cash.amount_minor, slots, policy, cash.date)
+        ahead = {i: self._owed_after(i, cash.date) for i in self.schedule_of}
+        self.shares[cash.id] = _Shares(found, newer, either, ahead, dict(paid), lost)
         return Allocation(tuple(lines), left)
+
+    def _grouped(
+        self,
+        cash: CashEvent,
+        by_debt: Mapping[str, Sequence[Slot]],
+        policy: Policy,
+        day: date,
+        order: debts.Order,
+    ) -> tuple[list[Line], int]:
+        """The lines of `_in_order`, and what they leave of the payment, kept or not."""
+        assert self.watch is not None  # noqa: S101 - a reading's replay
+        lines: list[Line] = []
+        left, kept, since = cash.amount_minor, 0, debts.since(self.watch[0])
+        for group, most in order:
+            now = left if most is None else min(left, most)
+            # of the loan read, what fell due since after the rest
+            for some in ((d,) for d in group) if since in group else (group,):
+                owed = [s for d in some for s in by_debt.get(d, ())]
+                if not now or not owed:
+                    continue
+                part = allocate(now, owed, policy, as_of=day)
+                lines += [replace(x, item_id=debts.debt(x.item_id)) for x in part.lines]
+                left -= part.allocated_minor
+                now -= part.allocated_minor
+                if some == (since,):
+                    self.after[cash.id] = part.allocated_minor
+            if now and group[-1] == debts.AHEAD:
+                kept = min(now, self._next(day))
+                left -= kept
+            elif now and group[-1] == debts.LOST:
+                left -= now
+        if kept:
+            self.waiting[cash.id] = cash, kept
+        return lines, cash.amount_minor - sum(x.amount_minor for x in lines)
+
+    def _beyond(self, cash: CashEvent, owed: Mapping[str, Sequence[Slot]]) -> bool:
+        """Whether a payment brought more than was due on its day — of the debts it names, a loan
+        among them that may keep the rest; else of all —, and something of them fell due since that
+        may change what the notice's instalments got, or was again once the bank took money back."""
+        assert self.watch is not None  # noqa: S101 - a reading's replay
+        loans = {d for d in self.schedule_of if self._owed_after(d, cash.date)}
+        named = {d for d in cash.designation if d in owed or d in loans}
+        debts_of = named if named & loans else owed.keys() | loans
+        due = sum(s.available_minor for d in debts_of for s in owed.get(d, ()))
+        if cash.amount_minor <= due:
+            return False
+        item, receipt = self.watch
+        if named & loans - {item}:
+            return True  # its rest may stay on the other loan it names
+        return any(
+            cash.date < x.due_date <= (receipt if x.item_id == item else self.through)
+            for x in self.facts.schedule
+        ) or any(
+            c.returned_on is not None and cash.date < c.returned_on <= self.through
+            for c in self.facts.cash
+        )
 
     def _lost(self, amount: int, slots: Sequence[Slot], policy: Policy, day: date) -> bool:
         """Whether a payment of `day` may pay, of the loan read, a sum that pays nothing of its
@@ -2853,8 +3139,18 @@ class _Run:
         return bool(paid) and amount > sum(s.available_minor for s in first)
 
     def _return(self, result: CashResult, day: date) -> None:
+        self.waiting.pop(result.cash_id, None)
         for x in result.lines:
             self._move((x.item_id, x.component), day, x.amount_minor)
+            if result.kind != "netting":
+                self.placed[x.item_id] -= x.amount_minor
+
+    def _returned(self, day: date) -> bool:
+        """What the bank takes back on `day`; whether it does any."""
+        gone = self.returns.pop(day, ())
+        for r in gone:
+            self._return(r, day)
+        return bool(gone)
 
     # -- the loop ----------------------------------------------------------------------------------
 
@@ -2936,19 +3232,19 @@ class _Run:
         days = self._breakpoints(streams, [*points, *charges, *anniversaries, *cash_by_day])
         everyone = self._global_days(streams)
         own = {id(s): self._own_days(s) for s in streams}
-        returns: dict[date, list[CashResult]] = {}
         groups: set[tuple[str, str]] = set()
         for day in days:
             self.touched = set()
             for d in deltas_by_day.get(day, ()):
                 self._move((d.item_id, d.component), day, d.amount_minor)
-            for r in returns.pop(day, ()):
-                self._return(r, day)
+            back_today = self._returned(day)
             self._schedule(day, points.get(day, ()))
             for rule, item, trigger in charges.get(day, ()):
                 self._charge(streams, day, rule, item, trigger, groups)
             for anchor in anniversaries.get(day, ()):
                 self._capitalise(streams, day, anchor)
+            if self.waiting and (day in points or self.touched):
+                self._spend(streams, day, back=back_today, corrected=day in deltas_by_day)
             if self.watch is not None and day == self.watch[1]:
                 self.watched = self.arrears_balances(self.watch[0], day)
             today = cash_by_day.get(day, [])
@@ -2964,7 +3260,7 @@ class _Run:
                     if cash.returned_on <= day:
                         back.append(self.cash[-1])
                     else:
-                        returns.setdefault(cash.returned_on, []).append(self.cash[-1])
+                        self.returns.setdefault(cash.returned_on, []).append(self.cash[-1])
                 lasts = after is None or (after.returned_on or date.max) > day
                 if lasts or not readings.held_together(cash, after):
                     # a payment's allocations held at once are returned at once, never each before
@@ -2984,6 +3280,21 @@ class _Run:
         self._stopped_notes(streams)
         if not self.probe:
             self._held_notes()
+
+    def _remainder_notes(self) -> None:
+        """A payment that brought more than was due while a loan's instalments were to come: what is
+        left of it pays none of the file's sums (design §2.2 #17), nor those that fell due since.
+        Whether it paid them is not said by the file (OQ-108, founder question 41): the card says
+        how much, `<amount>:<the day it is counted from>` dated on its own day."""
+        own = {c.id: c.days()[0] for c in self.facts.cash}
+        for r in self.cash:
+            if r.kind == "netting" or r.remainder_minor <= 0:
+                continue
+            if r.returned_on is not None and r.returned_on <= self.through:
+                continue
+            if any(self._owed_after(i.id, r.date) for i in self.loans):
+                detail = f"{r.remainder_minor}:{r.date.isoformat()}"
+                self._note("payment_remainder", None, None, own[r.cash_id], detail)
 
     def _held_notes(self) -> None:
         """A loan's capital not yet due at `through`, held out of the waterfall until an effective
@@ -3216,6 +3527,7 @@ class _Run:
     def result(self) -> Replay:
         if not self.blocked:
             self.run()
+            self._remainder_notes()
         posting = self._posting_dates()
         balances = {k: v for k, v in sorted(self.cur.items()) if v != 0}
         if self.blocked:

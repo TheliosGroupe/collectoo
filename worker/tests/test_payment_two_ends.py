@@ -130,16 +130,23 @@ def _since(day: date) -> int:
 type _Lived = Callable[[random.Random, _Payment, Sequence[int], int], None]
 
 
-def _drawn(rnd: random.Random, lived: _Lived | None = None, *, on_start: bool = False) -> _Small:
+def _drawn(
+    rnd: random.Random, lived: _Lived | None = None, *, on_start: bool = False, early: bool = False
+) -> _Small:
     """A loan, its notice and its acceleration, up to two other debts, one to three payments, some
     of whose histories are `lived` (`_lived` unless given); `on_start`: another loan has an
-    instalment due on our start itself, its interest too, no line of its opening."""
-    days, most = sorted(rnd.sample(range(1, 18), rnd.choice([1, 2, 2, 3]))), rnd.choice([3, 4, 6])
+    instalment due on our start itself, its interest too, no line of its opening; `early`: the
+    loan's instalments fall due from before our start on, no interest of the opening theirs."""
+    first_day, own = (-6 if early else 1), early
+    days = sorted(rnd.sample(range(first_day, 18), rnd.choice([1, 2, 2, 3])))
+    most = rnd.choice([3, 4, 6])
     lines = tuple(_Due(d, rnd.randint(0, most), rnd.choice([0, 0, 1, 2])) for d in days)
+    if own:
+        lines = tuple(x._replace(interest=0) if x.day < 0 else x for x in lines)
     older = _Older(*(rnd.choice([0, 0, 1, 2]) for _ in range(4)))
     receipt = rnd.randint(max(1, days[0] - 1), 18)
     last = receipt + rnd.choice([4, 5, 7])
-    early = on_start or rnd.random() < 0.3
+    early = own or on_start or rnd.random() < 0.3
     others: dict[str, _Debt] = {}
     for name in ("X", "Y")[: rnd.choice([1, 1, 2] if on_start else [0, 0, 1, 1, 2])]:
         first = on_start and not others
@@ -419,102 +426,188 @@ def _shared(left: int, room: Sequence[int]) -> Iterator[tuple[int, ...]]:
             yield (x, *others)
 
 
-def _divided(small: _Small, cash: Sequence[_Piece]) -> set[tuple[tuple[int, int], ...]] | None:
-    """What each piece puts on the loan, and what none of the debts could take of it, in every
-    division: on the debts it names as far as they owed on its day, then on the others due — what
-    fell due of those named since, too —, then on those due later. None: too many."""
+class _Put(NamedTuple):
+    """What a piece puts on the loan: on what was due on its day, and for what falls due after."""
+
+    due: int
+    ahead: int
+
+
+def _divided(  # noqa: PLR0912, PLR0915 - the brute force, block after block
+    small: _Small, cash: Sequence[_Piece]
+) -> set[tuple[_Put, ...]] | None:
+    """What each piece puts on the loan, in every division: on the debts it names as far as they
+    were due on its day, then on the others due — what fell due of them by our start, for a piece
+    made before it, too — or beyond, on a loan it names; then on the debts due later; then, all of
+    these paid, beyond on any loan. What a piece puts beyond pays the loan's next instalments, or
+    none: the file does not say. None: too many."""
     names, count = [LOAN, *small.others], 0
     none = (0,) * len(names)
 
-    def owes(name: str, day: int) -> tuple[int, int]:
-        """On `day`, at our start for one before it; and what of it fell due since."""
-        if name == LOAN:
-            return sum(small.older) + sum(
-                x.capital + x.interest for x in small.lines if x.day <= day
-            ), 0
-        debt = small.others[name]
-        due = [x for x in debt.lines or () if x.day <= max(day, 0)]
-        since = sum(x.capital + x.interest for x in due if x.day > day)
-        return debt.owed + sum(x.capital + x.interest for x in due), since
+    def owes(name: str, day: int) -> tuple[int, int, int]:
+        """What is due by `day`; of a loan, what falls due since by our start, then by the delay's
+        last day."""
+        lines: Sequence[_Due] = small.lines
+        owed = sum(small.older)
+        if name != LOAN:
+            owed, lines = small.others[name].owed, small.others[name].lines or ()
+        now, start, last = (
+            sum(x.capital + x.interest for x in lines if x.day <= d)
+            for d in (day, max(day, 0), small.last)
+        )
+        return owed + now, start - now, last - start
+
+    def after_it(name: str, day: int) -> int:
+        """What a loan owes after `day`, that may be paid ahead."""
+        lines = small.lines if name == LOAN else small.others[name].lines or ()
+        return sum(x.capital + x.interest for x in lines if x.day > day)
 
     def later(name: str, day: int) -> bool:
         due = None if name == LOAN else small.others[name].due
         return due is not None and due > max(day, 0)
 
+    # what each debt was paid, then what was put on what fell due of it since, paying nothing of it
     type Held = tuple[tuple[int, tuple[int, ...]], ...]
-    ways: dict[tuple[tuple[int, ...], Held], set[tuple[tuple[int, int], ...]]] = {(none, ()): {()}}
+    type Ways = dict[tuple[tuple[int, ...], Held], set[tuple[_Put, ...]]]
+    ways: Ways = {((*none, *none), ()): {()}}
     for k, p in enumerate(cash):
-        after: dict[tuple[tuple[int, ...], Held], set[tuple[tuple[int, int], ...]]] = {}
+        after: Ways = {}
+        told = [owes(d, p.day) for d in names]
+        more = [min(after_it(d, p.day), p.amount) for d in names]
+        named = [n for n, d in enumerate(names) if d in p.named]
+        waits = [n for n, d in enumerate(names) if n not in named and later(d, p.day)]
+        others = [n for n in range(len(names)) if n not in (*named, *waits)]
         for (paid, held), got in ways.items():
             gone = [x for m, x in held if cash[m].left <= p.day]
             kept = tuple((m, x) for m, x in held if cash[m].left > p.day)
             now = tuple(a - sum(x[n] for x in gone) for n, a in enumerate(paid))
-            room = [max(owes(d, p.day)[0] - now[n], 0) for n, d in enumerate(names)]
-            newer = [min(owes(d, p.day)[1], room[n]) for n, d in enumerate(names)]
-            named = [n for n, d in enumerate(names) if d in p.named]
-            others = [n for n in range(len(names)) if n not in named]
-            waits = [n for n in others if later(names[n], p.day)]
-            blocks = [
-                [(n, room[n] - newer[n]) for n in named],
-                [(n, room[n]) for n in others if n not in waits]
-                + [(n, newer[n]) for n in named if newer[n]],
-                [(n, room[n]) for n in waits],
+            stay = [now[n] - sum(x[n] for _m, x in kept) for n in range(len(names))]
+            # the loan read may owe again what the bank takes back
+            more[0] = min(after_it(LOAN, p.day) + now[0] - stay[0], p.amount)
+            due = [max(owed - now[n], 0) for n, (owed, _s, _l) in enumerate(told)]
+            since = [
+                max(min(s, max(o + s - now[n], 0)) - now[len(names) + n], 0)
+                for n, (o, s, _l) in enumerate(told)
             ]
-            parts = [(none, p.amount)]
-            for block in blocks:
-                some, parts = parts, []
-                for put, left in some:
-                    takes = min(left, sum(x for _n, x in block))
-                    for share in _shared(takes, [x for _n, x in block]):
-                        on = [*put]
-                        for (n, _x), v in zip(block, share, strict=True):
-                            on[n] += v
-                        parts.append((tuple(on), left - takes))
-            count += len(parts)
-            if count > DIVISIONS:
-                return None
-            for put, left in parts:
-                here = (*kept, (k, put)) if p.left < NEVER else kept
-                key = (tuple(a + b for a, b in zip(now, put, strict=True)), here)
-                after.setdefault(key, set()).update((*g, (put[0], left)) for g in got)
+            # each block: (the debt, beyond what was due or not, the most)
+            blocks = [
+                [(n, False, due[n]) for n in named],
+                [(n, False, due[n]) for n in others]
+                + [(n, True, since[n]) for n in others if since[n]]
+                + [(n, True, more[n]) for n in named],
+                [(n, False, due[n]) for n in waits],
+                [(n, True, x) for n, x in enumerate(more)],
+            ]
+            parts: set[tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...], int]] = {
+                (none, none, none, p.amount)
+            }
+            for at, block in enumerate(blocks):
+                some, parts = parts, set()
+                room = [x for _n, _b, x in block]
+                compulsory = sum(x for _n, beyond, x in block if not beyond)
+                for on, off, there, left in some:
+                    # what is beyond may be left out: all that is due paid, the rest goes on, all of
+                    # it on a loan in the end
+                    least = min(left, sum(room) if at == len(blocks) - 1 else compulsory)
+                    for takes in range(least, min(left, sum(room)) + 1):
+                        for share in _shared(takes, room):
+                            put = [[*on], [*off], [*there]]
+                            short, early = set[int](), set[int]()
+                            for (n, beyond, x), v in zip(block, share, strict=True):
+                                put[beyond][n] += v
+                                if not beyond:
+                                    short |= {n} if v < x else set()
+                                elif v:
+                                    early.add(n)
+                                    put[2][n] += v if at == 1 and n in others else 0
+                            # what a loan owes since, once what it owed that day is paid
+                            if (takes < left and short) or early & short:
+                                continue
+                            parts.add((*(tuple(x) for x in put), left - takes))
+                            count += 1
+                    if count > DIVISIONS:
+                        return None
+            for on, off, there, _left in parts:
+                # none of it lost for the loan where nothing is left of it to pay, but what no debt
+                # could take
+                lost = off[0] <= after_it(LOAN, p.day) or all(map(int.__ge__, on, due))
+                for counts in (True, False)[: 1 + (any(off) and lost)]:
+                    # no more than what the pieces that stay leave of what is due by the last day
+                    ahead = tuple(
+                        min(x, max(sum(told[n]) - stay[n] - on[n], 0)) if counts else 0
+                        for n, x in enumerate(off)
+                    )
+                    put_all = (
+                        *(a + b for a, b in zip(on, ahead, strict=True)),
+                        *(none if counts else there),
+                    )
+                    here = (*kept, (k, put_all)) if p.left < NEVER else kept
+                    key = (tuple(a + b for a, b in zip(now, put_all, strict=True)), here)
+                    ours = _Put(on[0], ahead[0])
+                    after.setdefault(key, set()).update((*g, ours) for g in got)
         ways = after
     return set().union(*ways.values())
 
 
-def _decides(small: _Small, cash: Sequence[_Piece], on: Sequence[tuple[int, int]]) -> set[str]:
+def _paid_on(
+    small: _Small, cash: Sequence[_Piece], on: Sequence[_Put]
+) -> list[tuple[int, int, int]]:
+    """When the pieces pay the loan: (the day, the piece, how much), in order: what each puts on
+    what was due when it came, and what it keeps for later as soon as something is due — an
+    instalment fallen due, or due again once the bank took back what had paid it."""
+    out: list[tuple[int, int, int]] = []
+
+    def owed(day: int) -> int:
+        due = sum(small.older) + sum(x.capital + x.interest for x in small.lines if x.day <= day)
+        return due - sum(x for _d, k, x in out if cash[k].left > day)
+
+    kept = [x.ahead for x in on]
+    days = {p.day for p in cash} | {p.left for p in cash} | {x.day for x in small.lines}
+    for day in sorted(d for d in days if d <= small.last):
+        for k, p in enumerate(cash):
+            if p.day < day < p.left and (now := min(kept[k], max(owed(day), 0))):
+                out.append((day, k, now))
+                kept[k] -= now
+        for k, p in enumerate(cash):
+            if p.day == day and on[k].due:
+                out.append((day, k, on[k].due))
+    return out
+
+
+def _decides(small: _Small, cash: Sequence[_Piece], on: Sequence[_Put]) -> set[str]:
     """What a division says of the notice, by the pack's order and by its instalments first: the
     arrears are the instalments due by its receipt."""
+    paid = _paid_on(small, cash, on)
 
     def due(day: int) -> list[tuple[int, str, int]]:
-        older = [(-1, c, x) for c, x in zip("ilbc", small.older, strict=True)]
-        lines = [x for x in small.lines if x.day <= max(day, 0)]
+        older = [(-NEVER, c, x) for c, x in zip("ilbc", small.older, strict=True)]
+        lines = [x for x in small.lines if x.day <= day]
         return older + [
             y for x in lines for y in ((x.day, "i", x.interest), (x.day, "c", x.capital))
         ]
 
-    def there(k: int, day: int, *, before: bool) -> bool:
-        p = cash[k]
-        came = p.day < day if before else p.day <= day
-        return came and p.left > day
+    def there(n: int, day: int, *, before: bool) -> bool:
+        """Whether the payment `n` was there on `day`, before those that came that day or after."""
+        on_day, k, _x = paid[n]
+        came = cash[k].day < day if before else on_day <= day
+        return came and on_day <= day and cash[k].left > day
 
     def pack(day: int, *, before: bool) -> int:
         took: list[Counter[str]] = []
-        for k, p in enumerate(cash):
-            if p.day > day or (before and p.day == day):
-                break
+        for on_day, _k, rest in paid:
             live: Counter[str] = Counter()
             for m, before_it in enumerate(took):
-                if cash[m].left > p.day:
+                if cash[paid[m][1]].left > on_day:
                     live.update(before_it)
-            rest, pays = on[k][0], Counter[str]()
+            pays = Counter[str]()
             for sort in "ilbc":
-                owes = sum(x for _d, o, x in due(p.day) if o == sort) - live[sort]
+                owes = sum(x for _d, o, x in due(on_day) if o == sort) - live[sort]
                 pays[sort] = max(0, min(rest, owes))
-                rest -= pays[sort]
+                rest -= pays[sort]  # noqa: PLW2901 - what the next sort gets
             took.append(pays)
         unpaid = 0
         for c in "ic":
-            pool = sum(x[c] for k, x in enumerate(took) if there(k, day, before=before))
+            pool = sum(x[c] for n, x in enumerate(took) if there(n, day, before=before))
             for since, o, x in due(day):
                 if o == c:
                     unpaid += max(x - pool, 0) if since <= small.receipt else 0
@@ -525,11 +618,11 @@ def _decides(small: _Small, cash: Sequence[_Piece], on: Sequence[tuple[int, int]
         def claimed(day: int) -> int:
             return sum(x for d, c, x in due(day) if c in "ic" and d <= small.receipt)
 
-        paid = 0
-        for k, p in enumerate(cash):
-            if there(k, day, before=before):
-                paid += max(0, min(sum(on[k]), claimed(p.day) - paid))
-        return claimed(day) - paid
+        got = 0
+        for n, (on_day, _k, x) in enumerate(paid):
+            if there(n, day, before=before):
+                got += max(0, min(x, claimed(on_day) - got))
+        return claimed(day) - got
 
     out = set()
     for read in (pack, first):
@@ -559,7 +652,10 @@ def _every(small: _Small, rnd: random.Random, stated: str | None) -> set[str]:
         for p, way in zip(small.pays, file, strict=True):
             # what the file held was posted in its order, what waits would come after the others
             posted_on = Counter[int]()
-            for k, (a, b, x) in enumerate(sorted(way, key=lambda x: (-x[1], x[0]))):
+            whole = Counter[tuple[int, int]]()  # one payment, whatever its allocations
+            for a, b, x in sorted(way, key=lambda x: (-x[1], x[0])):
+                whole[a, b] += x
+            for k, ((a, b), x) in enumerate(whole.items()):
                 posted = min(x, p.held - posted_on[a]) if p.waits else x
                 posted_on[a] += posted
                 cash += [
@@ -575,13 +671,20 @@ def _every(small: _Small, rnd: random.Random, stated: str | None) -> set[str]:
     return out
 
 
-def _check(seed: int, lived: _Lived | None = None, *, on_start: bool = False) -> str:
+def _check(
+    seed: int, lived: _Lived | None = None, *, on_start: bool = False, early: bool = False
+) -> str:
+    """How the file of the `seed` was read (`_read_as_every`)."""
+    rnd = random.Random(seed)
+    small = _drawn(rnd, lived, on_start=on_start, early=early)
+    return _read_as_every(small, rnd, seed, words=lived is None)
+
+
+def _read_as_every(small: _Small, rnd: random.Random, seed: int, *, words: bool = False) -> str:
     """What the engine states, every history says; what it leaves undetermined, it says it may be
     all they say — and that nothing was due, in a file of one debt, only where one of them says so
-    (its words « réglé ou non » may be wider; in one of several debts, nearly so:
+    (`words`; its words « réglé ou non » may be wider; in one of several debts, nearly so:
     `test_nothing_due_is_not_said_where_the_money_there_was_not_enough`). How the file was read."""
-    rnd = random.Random(seed)
-    small = _drawn(rnd, lived, on_start=on_start)
     stated, detail = _stated(_facts(small), small)
     every = _every(small, rnd, stated)
     if not every:
@@ -598,13 +701,17 @@ def _check(seed: int, lived: _Lived | None = None, *, on_start: bool = False) ->
         *_, last = detail.partition("nothing_due:")[2].split(",")[0].split(":")
         said = {"nothing due", *last.split("_or_")}
     assert every <= said, (seed, detail, small)
-    if not small.others and lived is None and _count(small) <= HISTORIES:
+    if not small.others and words and _count(small) <= HISTORIES:
         assert "nothing due" not in said - every, (seed, detail, small)
     return "undetermined"
 
 
 @settings(max_examples=400, deadline=None)
 @given(seed=st.integers(0, 2**32 - 1))
+# money that waits may name the loan or not, and what comes later is the more for it
+@example(seed=3756280071)
+# two payments kept, the first alone spent: the other pays where the first is lost
+@example(seed=3862279307)
 def test_what_is_stated_is_what_every_history_of_the_payments_says(seed: int) -> None:
     assume(_check(seed) != "too many divisions")
 
@@ -626,6 +733,113 @@ def test_an_instalment_due_on_our_start_is_no_debt_of_the_day_before(seed: int) 
     assume(_check(seed, on_start=True) != "too many divisions")
 
 
+def _whole(_rnd: random.Random, paid: _Payment, _marks: Sequence[int], _after: int) -> None:
+    paid.allocate(FILE)
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    seed=st.integers(0, 2**32 - 1),
+    lived=st.sampled_from([None, _whole, _sent_back]),
+    on_start=st.booleans(),
+)
+# the later payments leave another loan's instalment that was not due on their day
+@example(seed=886891769, lived=_whole, on_start=True)
+# one that fills the loan leaves the next nothing to pay but what it loses
+@example(seed=387552568, lived=None, on_start=False)
+def test_money_paid_ahead_is_read_on_what_falls_due_next_and_on_nothing(
+    seed: int, lived: _Lived | None, on_start: bool
+) -> None:
+    """The loan's own instalments fall due from six days before our start on, whole, so that
+    payments come before them: what one brings beyond what was due on its day pays them as they
+    fall due or none of them, the bank having taken another back or not (fix round 11,
+    new:instalment-paid-before-its-due-day-counted-unpaid)."""
+    assume(_check(seed, lived, on_start=on_start, early=True) != "too many divisions")
+
+
+@settings(max_examples=300, deadline=None)
+@given(
+    seed=st.integers(0, 2**32 - 1), lived=st.sampled_from([None, _sent_back]), early=st.booleans()
+)
+# kept for an instalment the notice does not claim, then freed for it by a bank return
+@example(seed=1703421976, lived=None, early=False)
+# what left had paid the loan's other sums, and came back
+@example(seed=2625793520, lived=_sent_back, early=True)
+@example(seed=3279268827, lived=_sent_back, early=True)
+# the last payment has more than was due only where the one before is lost
+@example(seed=1298824658, lived=_sent_back, early=True)
+def test_the_payments_of_a_file_of_one_debt_are_kept_or_lost_one_by_one(
+    seed: int, lived: _Lived | None, early: bool
+) -> None:
+    rnd = random.Random(seed)
+    while (small := _drawn(rnd, lived, early=early)).others or len(small.pays) < 2:
+        pass
+    assume(_read_as_every(small, rnd, seed) != "too many divisions")
+
+
+def test_a_payment_the_bank_took_back_kept_the_place_of_the_next() -> None:
+    """An instalment of 1, due two days before our start. 5 four days before it, that the bank took
+    back on day 17; 1 on its due day, naming the loan. Kept, the 5 paid the instalment: the 1 found
+    nothing due, and pays it on day 17, or nothing — unpaid; lost, they left it to the 1: nothing
+    was due when the notice came. All kept and all lost both said the last."""
+    small = _by_hand(
+        _Older(0, 0, 0, 0),
+        [(-2, 1)],
+        (18, 25, 26),
+        (5, (-4, -4), (5, (17, 5))),
+        (1, (-2, -2), (1,)),
+    )
+    assert _read_as_every(small, random.Random(0), 0) == "undetermined"
+    state, detail = _stated(_facts(small), small)
+    assert (state, detail.partition(",")[0]) == (None, "payment_ahead:2025-08-16")
+
+
+def _before_our_start(rnd: random.Random) -> _Small:
+    """A file of several loans, two or three payments, three in four of them made before our start,
+    naming none, one or several of its debts."""
+    while True:
+        small = _drawn(rnd, _whole, on_start=True)
+        if small.others:
+            break
+    names = (LOAN, *small.others)
+    pays = []
+    for k in range(rnd.choice([2, 2, 3])):
+        day = -rnd.randint(1, 8) if rnd.random() < 0.75 else rnd.randint(1, small.last)
+        paid = _Payment(rnd.randint(1, 8), _on(day), _on(day), name=f"P{k}")
+        paid.allocate(FILE)
+        named = rnd.choice([(), (names[1],), names[:2], names, (LOAN,)])
+        pays.append(_Known(paid, named, f"{k} ", shown=True))
+    return small._replace(pays=tuple(pays))
+
+
+@settings(max_examples=400, deadline=None)
+@given(seed=st.integers(0, 2**32 - 1))
+@example(seed=2210485253)
+@example(seed=336939916)
+def test_what_payments_made_before_our_start_bring_beyond_is_read_both_ways(seed: int) -> None:
+    """new:money-beyond-what-was-due-read-on-the-oldest-instalment-only: what an earlier payment put
+    on another loan beyond what was due on its day was read on that loan's oldest instalment."""
+    rnd = random.Random(seed)
+    assume(_read_as_every(_before_our_start(rnd), rnd, seed) != "too many divisions")
+
+
+def test_what_another_loan_keeps_of_a_payment_leaves_the_next_to_the_loan() -> None:
+    """By hand, days counted from our start: the loan owes 1, the notice received on day 11; X 6 due
+    on day -6, 5 more on day 0. 5 come on day -7, naming X; 4 on day -5, naming both. Kept for X's
+    6, the 5 leave it 1 of the 4, and the loan its 1: nothing was due. Kept for its later capital,
+    they leave it the 4: the loan's 1 stays unpaid. On bbadaec, « nothing due » was stated."""
+    rnd = random.Random(87433897)
+    small = _before_our_start(rnd)
+    assert (small.older, small.receipt) == (_Older(0, 0, 0, 1), 11)
+    assert small.others["X"].lines == (_Due(-6, 6), _Due(0, 2, 3))
+    assert _stated(_facts(small), small) == (
+        None,
+        "payment_ahead:2025-08-13,payment_ahead:2025-08-15,several_debts_imputation:2025-09-05,"
+        "nothing_due:2025-08-31:2025-08-31:unpaid",
+    )
+    assert _every(small, rnd, None) == {"nothing due", "unpaid"}
+
+
 @pytest.mark.parametrize("seed", [899, 1629, 2187, 2562, 2731, 3916])
 def test_nothing_due_is_said_where_a_payment_named_what_fell_due_since(seed: int) -> None:
     """new:nothing-due-left-out-when-another-loan-s-instalment-falls-due-on-our-start: on 38dd832
@@ -636,7 +850,10 @@ def test_nothing_due_is_said_where_a_payment_named_what_fell_due_since(seed: int
 @pytest.mark.parametrize(
     ("seed", "stated"),
     [
-        (73971, "several_debts_imputation:2025-09-06,nothing_due:2025-09-01:2025-09-01:paid"),
+        (
+            73971,
+            "several_debts_imputation:2025-09-06,nothing_due:2025-09-01:2025-09-01:paid_or_unpaid",
+        ),
         (
             109769,
             "several_debts_imputation:2025-09-07,imputation:2025-09-07,"
@@ -652,6 +869,7 @@ def test_what_a_debt_owes_since_is_counted_in_each_division(seed: int, stated: s
     the 5 come: all on it, the loan owes nothing on day 12. The 4 on X, it owes 4: 4 of the 5 are
     its own, 1 the loan's, a cent of which is unpaid on day 12, then paid. On 3ef4f12 these 5 were
     read as 3 on X — what the pack, the 4 on the loan, had left of its day 0 — and 2 on the loan.
+    Or the 5 stay beyond X's due, and of the 6 none is left for the loan (fix round 11).
 
     109769: the loan owes 5, 6 more on day 6; X 6 on day -1, 3 of interest on day 0. 5 come on day
     -5, 6 naming X on day -1, 8 naming X on day 9. The 5 on the loan: 6 on X, then its 3, and 5 on
@@ -666,24 +884,26 @@ def test_what_never_left_did_not_come_back_with_a_refund() -> None:
     """7 booked the day before our start and valued on day 4, the receipt's; 4 of them refunded on
     day 2, back on day 3; the notice claims 7, due by then. On day 3 the 4 alone came, the 3 on one
     of their two dates: the notice may have been paid since, never found nothing due (the brute
-    force read all 7 on day 3)."""
+    force read all 7 on day 3). Beyond the nine readings."""
     small = _drawn(random.Random(1651934424), _sent_back, on_start=True)
     ways = _histories(small.pays[0], small.last)
     assert ((3, NEVER, 4), (4, NEVER, 3)) in ways
     assert ((3, NEVER, 7),) not in ways
-    assert _check(1651934424, _sent_back, on_start=True) == "undetermined"
-
-
-def _whole(_rnd: random.Random, paid: _Payment, _marks: Sequence[int], _after: int) -> None:
-    paid.allocate(FILE)
+    assert _check(1651934424, _sent_back, on_start=True) == "not read"
 
 
 @settings(max_examples=300, deadline=None)
-@given(seed=st.integers(0, 2**32 - 1), lived=st.sampled_from([_whole, _lived, _sent_back]))
-@example(seed=1510188562, lived=_whole)  # what fell due since, counted by component
-@example(seed=2528916312, lived=_whole)  # or as the first replay left it
-@example(seed=753510491, lived=_sent_back)  # one that outlives another held with it
-def test_each_division_is_replayed_as_it_was_followed(seed: int, lived: _Lived) -> None:
+@given(
+    seed=st.integers(0, 2**32 - 1),
+    lived=st.sampled_from([_whole, _lived, _sent_back]),
+    early=st.booleans(),
+)
+@example(seed=1510188562, lived=_whole, early=False)  # what fell due since, counted by component
+@example(seed=2528916312, lived=_whole, early=False)  # or as the first replay left it
+@example(seed=753510491, lived=_sent_back, early=False)  # one that outlives another held with it
+def test_each_division_is_replayed_as_it_was_followed(
+    seed: int, lived: _Lived, early: bool
+) -> None:
     """The divisions are followed on amounts, what each debt owes counted from the first replay
     (`debts.Debts`): each payment of those then replayed pays the loan what was read there, but one
     gone by our start, that pays nothing in the end."""
@@ -714,7 +934,7 @@ def test_each_division_is_replayed_as_it_was_followed(seed: int, lived: _Lived) 
                 assert {p: out.shares[p].paid.get(LOAN, 0) for p in on_loan} == on_loan
         return out
 
-    small = _drawn(random.Random(seed), lived, on_start=True)
+    small = _drawn(random.Random(seed), lived, on_start=True, early=early)
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(debts.Debts, "_ends", last)
         patch.setattr(debts.Debts, "ends", divided)
@@ -754,7 +974,14 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             ),
         ),
         # one that stayed, but for the day it was made on, is named by its dates
-        (677, (None, "payment_date:2025-08-29:2025-09-03,payment_pending:2025-08-29:matched")),
+        (
+            677,
+            (
+                None,
+                "payment_date:2025-08-29:2025-09-03,payment_pending:2025-08-29:matched,"
+                "nothing_due:2025-08-24:2025-08-24:paid_or_unpaid",
+            ),
+        ),
         # money allocated here after the last day is no money of the delay at its earlier date
         (10118, (None, "payment_pending:2025-08-29:matched")),
         # payments of two dates not all read apart: another way of them may leave the arrears unpaid
@@ -779,7 +1006,8 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             3348691854,
             (
                 None,
-                "payment_date:2025-09-03:2025-09-11:part,"
+                "payment_date:2025-09-03:2025-09-11:part,payment_ahead:2025-08-28,"
+                "payment_ahead:2025-09-05,several_debts_imputation:2025-09-08,"
                 "nothing_due:2025-09-04:2025-09-04:paid_or_unpaid",
             ),
         ),
@@ -803,10 +1031,17 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             ),
         ),
         # of one date, read as it was at the least though it left: what was returned of it, that no
-        # allocation here says, may have been here too
-        (1675, (None, "payment_date:2025-08-21:2025-08-21")),
-        # in a file of one debt, it leaves nothing for another one to pay
-        (1327, (None, "payment_taken_back:2025-08-28,payment_date:2025-08-30:2025-09-04:part")),
+        # allocation here says, may have been here too, never enough
+        (1675, ("unpaid", "")),
+        # in a file of one debt, what it leaves may be paid by what another brought beyond its day
+        (
+            1327,
+            (
+                None,
+                "payment_taken_back:2025-08-28,payment_date:2025-08-30:2025-09-04:part,"
+                "payment_ahead:2025-08-30,nothing_due:2025-09-04:2025-09-04:paid_or_unpaid",
+            ),
+        ),
         # another came on the day of the receipt: the notice did not find it
         (
             2566,
@@ -824,20 +1059,22 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             (
                 None,
                 "payment_pending:2025-08-21:matched,payment_date:2025-08-27:2025-09-01,"
-                "several_debts_imputation:2025-09-08,imputation:2025-09-08,"
-                "nothing_due:2025-09-01:2025-09-01:paid_or_unpaid",
+                "payment_ahead:2025-08-21,several_debts_imputation:2025-09-08,"
+                "imputation:2025-09-08,nothing_due:2025-09-01:2025-09-01:paid_or_unpaid",
             ),
         ),
         # another's due day past the last day falls between no dates of the delay
-        (383, (None, "payment_pending:2025-08-27:matched,payment_date:2025-09-05:2025-09-10")),
-        # one that left between its two dates: the arrears it leaves unpaid, another may have paid
         (
-            1187853560,
+            383,
             (
                 None,
-                "payment_taken_back:2025-08-13,nothing_due:2025-09-04:2025-09-04:paid_or_unpaid",
+                "payment_pending:2025-08-27:matched,payment_date:2025-09-05:2025-09-10,"
+                "payment_ahead:2025-08-27,several_debts_imputation:2025-09-07,"
+                "nothing_due:2025-09-02:2025-09-02:paid_or_unpaid",
             ),
         ),
+        # one that left between its two dates, where the notice claims nothing
+        (1187853560, ("nothing due", "")),
         # one read on both its dates at its two ends is turned alone, never with the plain ones
         (1154149521, (None, "readings_beyond_budget:10")),
         # nor turned a second time on its own
@@ -850,30 +1087,55 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             ),
         ),
         # nothing of it may have been there at the most: no payment, no other division
-        (23391, (None, "payment_date:2025-08-29:2025-08-27:part")),
+        (23391, ("unpaid", "")),
         # an instalment due on the day of the receipt is one the notice claims
-        (1521, (None, "payment_pending:2025-08-30:matched")),
+        (
+            1521,
+            (
+                None,
+                "payment_pending:2025-08-30:matched,payment_ahead:2025-08-30,"
+                "nothing_due:2025-09-01:2025-09-01:paid_or_unpaid",
+            ),
+        ),
         # an allocation taken back since is none of the days the payment may have been there from
         (
             11140,
             (
                 None,
                 "payment_taken_back:2025-08-24,payment_pending:2025-08-29:matched,"
-                "imputation:2025-08-31,nothing_due:2025-08-27:2025-08-27:paid_or_unpaid",
+                "payment_ahead:2025-08-25,payment_ahead:2025-08-29,"
+                "several_debts_imputation:2025-08-31,imputation:2025-08-31,"
+                "nothing_due:2025-08-27:2025-08-27:paid_or_unpaid",
             ),
         ),
-        # money the bank took back after another came: the plain rule reads none
-        (11195, (None, "readings_beyond_budget:10")),
+        # money the bank took back after another came: between the bounds, it may have paid the
+        # arrears in the others' place
+        (
+            11195,
+            (
+                None,
+                "payment_date:2025-08-13:2025-08-13,payment_ahead:2025-08-21,"
+                "several_debts_imputation:2025-09-09,"
+                "nothing_due:2025-09-05:2025-09-05:paid_or_unpaid",
+            ),
+        ),
         # there: all the loan could take, not only what the other debts could not
         (6931, (None, "several_debts_imputation:2025-08-31")),
-        # nor less of a payment naming this loan alone
-        (1242, ("nothing due", "")),
+        # what a payment naming this loan alone had returned may have paid its late interest in the
+        # place of what stayed
+        (
+            1242,
+            (
+                None,
+                "payment_date:2025-09-03:2025-09-03,nothing_due:2025-09-07:2025-09-07:paid",
+            ),
+        ),
         # held from its first day at the least too: read on its other day in both ends
         (
             1774,
             (
                 None,
-                "payment_taken_back:2025-08-24,imputation:2025-09-09,"
+                "payment_taken_back:2025-08-24,payment_ahead:2025-08-24,imputation:2025-09-09,"
                 "nothing_due:2025-09-02:2025-09-02:paid_or_unpaid",
             ),
         ),
@@ -883,13 +1145,20 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             (
                 None,
                 "payment_date:2025-08-27:2025-09-04,payment_date:2025-09-05:2025-09-03,"
-                "several_debts_imputation:2025-09-08",
+                "payment_ahead:2025-08-27,several_debts_imputation:2025-09-08",
             ),
         ),
-        # one due on the day of the receipt is claimed: money made before it may be lost for it
-        (2750, (None, "readings_beyond_budget:10")),
-        # the plain rule replays no division the first one is
-        (49, ("unpaid", "")),
+        # one due on the day of the receipt is claimed, paid in every reading
+        (2750, ("paid", "")),
+        # brought before the loan's instalment fell due: kept for it, or lost
+        (
+            49,
+            (
+                None,
+                "payment_ahead:2025-08-14,payment_ahead:2025-08-21,"
+                "several_debts_imputation:2025-09-14,nothing_due:2025-09-07:2025-09-07:unpaid",
+            ),
+        ),
         # the day the ledger would date one waiting is a day it may have come, beside another
         (4058, (None, "readings_beyond_budget:11")),
         # what came past the last day is beside neither
@@ -907,7 +1176,8 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
             (
                 None,
                 "payment_date:2025-08-22:2025-08-27,payment_pending:2025-08-31:matched,"
-                "imputation:2025-09-03",
+                "payment_ahead:2025-08-22,several_debts_imputation:2025-09-03,"
+                "imputation:2025-09-03,nothing_due:2025-08-27:2025-08-27:paid_or_unpaid",
             ),
         ),
         # one that pays no more than the interest ranking before what is claimed is not lost for it
@@ -930,7 +1200,14 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
         ),
         # 5 paid another debt due first, 3 of them returned since: one taken back, that names that
         # debt, may have found it paid and paid the loan
-        (725945839, (None, "payment_taken_back:2025-08-15,payment_taken_back:2025-09-06")),
+        (
+            725945839,
+            (
+                None,
+                "payment_taken_back:2025-08-15,payment_taken_back:2025-09-06,"
+                "nothing_due:2025-09-05:2025-09-05:paid_or_unpaid",
+            ),
+        ),
         # 6, 5 of them returned and the rest off the file with them: that rest, returned on the
         # last day, may have been there when another came
         (
@@ -955,7 +1232,14 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
         (5988, ("unpaid", "")),
         # 1 of 7 was never allocated here, and may have paid in another's place until all of it was
         # returned
-        (1355, (None, "payment_date:2025-08-19:2025-08-19")),
+        (
+            1355,
+            (
+                None,
+                "payment_date:2025-08-19:2025-08-19,"
+                "nothing_due:2025-09-07:2025-09-07:paid_or_unpaid",
+            ),
+        ),
         # an instalment due on the first of the days it may have come is paid on each of them
         (8004, (None, "payment_pending:2025-09-05:matched")),
         # the money waiting counts for what the notice may have found: with it, nothing was due
@@ -974,7 +1258,13 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
         # at the ends: nothing due is said where one finds it, never of what lies between
         (193, (None, "several_debts_imputation:2025-09-09,imputation:2025-09-09")),
         (316, (None, "payment_date:2025-09-10:2025-09-10")),
-        (60210, (None, "payment_date:2025-08-26:2025-08-24,imputation:2025-09-02")),
+        (
+            60210,
+            (
+                None,
+                "payment_date:2025-08-26:2025-08-24,imputation:2025-09-02",
+            ),
+        ),
         # due on the later of its two dates, before the receipt, it is paid on that one alone
         (27039, (None, "payment_date:2025-09-06:2025-09-09,imputation:2025-09-08")),
         # of two dates, taken back and allocated here again in part: both facts are said
@@ -986,11 +1276,25 @@ def test_the_date_the_payments_are_counted_from_changes_no_outcome(seed: int) ->
                 "nothing_due:2025-09-03:2025-09-03:paid",
             ),
         ),
-        # gone on the last day itself, what the file held of it that day found no less to pay
-        (8001597, ("unpaid", "")),
+        # returned by our start in part, one more reading than nine with what it brought beyond
+        (
+            8001597,
+            (
+                None,
+                "readings_beyond_budget:10",
+            ),
+        ),
         # an instalment due on the day of the receipt waits for what a payment made before it puts
         # on older capital: none of it is lost for the notice
-        (1180258226, (None, "payment_date:2025-08-24:2025-08-26")),
+        (
+            1180258226,
+            (
+                None,
+                "payment_date:2025-08-24:2025-08-26,payment_ahead:2025-08-23,"
+                "payment_ahead:2025-08-24,several_debts_imputation:2025-09-02,"
+                "nothing_due:2025-08-26:2025-08-26:paid_or_unpaid",
+            ),
+        ),
     ],
 )
 def test_what_is_stated_of_a_few_of_these_files(seed: int, stated: tuple[str | None, str]) -> None:
@@ -1008,13 +1312,9 @@ def test_what_is_stated_of_a_few_of_these_files(seed: int, stated: tuple[str | N
         # on that said it; then of those with refunds come back
         *((_lived, x) for x in (102820, 104017, 104059, 107290, 110316, 112801, 114599)),
         *((_lived, x) for x in (116568, 117355, 120914, 126803, 129534, 337218)),
-        *((_sent_back, x) for x in (200334, 200695, 203063, 204112, 205137, 205370)),
+        *((_sent_back, x) for x in (200334, 200695, 203063, 204112, 205137)),
         *((_sent_back, x) for x in (207302, 207630, 207813, 210570, 210664, 213389, 213509)),
         (_sent_back, 213818),
-        # of one debt: a payment there by the receipt on one of its two dates, on the last
-        # day on the other
-        (_lived, 1026909),
-        (_lived, 3226131),
     ],
 )
 def test_nothing_due_is_not_said_where_the_money_there_was_not_enough(
@@ -1022,8 +1322,8 @@ def test_nothing_due_is_not_said_where_the_money_there_was_not_enough(
 ) -> None:
     """new:card-leaves-a-cause-possible-that-no-history-gives: files left undetermined on f0e8b38
     with « nothing due » among what it says possible, though no history gives it: what other debts
-    got for sure, what was gone by the last day or a payment's one date leave some of the arrears
-    unpaid then or at the receipt (`replay._Run._none_due`). The engine is not told which debts the
+    got for sure, or what was gone by the last day, leave some of the arrears unpaid then or at the
+    receipt (`replay._Run._none_due`). The engine is not told which debts the
     debtor named for money that waits: any may be."""
     small = _drawn(random.Random(seed), lived)
     stated, detail = _stated(_facts(small), small)
@@ -1088,7 +1388,7 @@ def _by_hand(
 _LATE, _NOTICE = (_Older(0, 1, 0, 1), [(17, 3)]), (8, 15, 20)
 #: 1 paid on day 2, returned on day 10; 5 paid.
 _GONE, _STAYS = (1, (2, 2), (1, (10, 1))), (5, (3, 3), (5,))
-_NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
+_NOTHING = "nothing_due:2025-08-28:2025-08-28"
 
 
 @pytest.mark.parametrize(
@@ -1098,7 +1398,7 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
         # the capital, and the 5 nothing; none of it, or all, leaves nothing unpaid
         (
             _by_hand(*_LATE, _NOTICE, (8, (1, 1), ()), _GONE, _STAYS),
-            f"payment_date:2025-08-22:2025-08-22,payment_pending:2025-08-21:matched,{_NOTHING}",
+            f"payment_date:2025-08-22:2025-08-22,payment_pending:2025-08-21:matched,{_NOTHING}:paid_or_unpaid",
             {"unpaid", "nothing due"},
         ),
         # waiting since a day between the two dates of the one returned
@@ -1106,13 +1406,13 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
             _by_hand(
                 *_LATE, _NOTICE, (8, (4, 4), ()), (1, (2, 5), (1, (10, 1))), (5, (6, 6), (5,))
             ),
-            f"payment_date:2025-08-22:2025-08-25:part,payment_pending:2025-08-24:matched,{_NOTHING}",
+            f"payment_date:2025-08-22:2025-08-25:part,payment_pending:2025-08-24:matched,{_NOTHING}:paid_or_unpaid",
             {"unpaid", "nothing due"},
         ),
         # made the same day: which came first the file does not say
         (
             _by_hand(*_LATE, _NOTICE, (8, (2, 2), (8, "back")), _GONE, _STAYS),
-            f"payment_taken_back:2025-08-22,payment_date:2025-08-22:2025-08-22,{_NOTHING}",
+            f"payment_taken_back:2025-08-22,payment_date:2025-08-22:2025-08-22,{_NOTHING}:paid_or_unpaid",
             {"nothing due"},
         ),
         # made after it, sent it nowhere else; nor does what is sure to have been there
@@ -1154,7 +1454,8 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
                 (6, (10, 12), (6, (11, 3), 3)),
                 (1, (17, 17), ()),
             ),
-            "payment_date:2025-08-30:2025-09-01:part,payment_pending:2025-09-06:matched",
+            "payment_date:2025-08-30:2025-09-01:part,payment_pending:2025-09-06:matched,"
+            "payment_ahead:2025-08-30,payment_ahead:2025-08-31",
             {"paid", "unpaid"},
         ),
         # there at the receipt on one of its two dates only, and gone; another came in its place
@@ -1168,6 +1469,7 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
                 (2, (19, 19), (2,)),
             ),
             "payment_date:2025-08-23:2025-08-23,payment_date:2025-09-02:2025-09-07,"
+            "payment_ahead:2025-08-23,payment_ahead:2025-09-08,"
             "imputation:2025-09-09,nothing_due:2025-09-05:2025-09-05:paid_or_unpaid",
             {"paid", "unpaid", "nothing due"},
         ),
@@ -1180,7 +1482,7 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
                 (6, (-7, -7), (1, (-3, 1), (10, 5))),
                 (5, (2, 2), (5,)),
             ),
-            f"payment_date:2025-08-13:2025-08-13,{_NOTHING}",
+            f"payment_date:2025-08-13:2025-08-13,{_NOTHING}:unpaid",
             {"unpaid", "nothing due"},
         ),
         # one of another file until day 13, here since: the ledger dates it that day, with the one
@@ -1197,8 +1499,22 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
             "nothing_due:2025-09-03:2025-09-03:unpaid",
             {"unpaid", "nothing due"},
         ),
-        # the 7 leave on the last day the older sums they paid; dated that day the last 4 pay those,
+        # the 3 leave on the last day the older sums they paid; dated that day the last 4 pay those,
         # though the ledger dates past it what was allocated again of the payment
+        (
+            _by_hand(
+                _Older(1, 0, 0, 2),
+                [(1, 3, 1), (10, 3, 2)],
+                (7, 12, 13),
+                (3, (-7, -7), (3, (12, 3))),
+                (4, (10, 10), (4,)),
+                (6, (11, 12), (4, (15, 1), 5)),
+            ),
+            "payment_date:2025-08-31:2025-09-01:part,imputation:2025-09-01",
+            {"paid", "unpaid"},
+        ),
+        # 7 of them, 4 beyond what was due then: kept or lost, and the others' own, are more than
+        # the budget reads
         (
             _by_hand(
                 _Older(1, 0, 0, 2),
@@ -1208,8 +1524,8 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
                 (4, (10, 10), (4,)),
                 (6, (11, 12), (4, (15, 1), 5)),
             ),
-            "payment_date:2025-08-31:2025-09-01:part,imputation:2025-09-01",
-            {"paid", "unpaid"},
+            "readings_beyond_budget:10",
+            {"paid", "unpaid", "nothing due"},
         ),
         # one of three dates: on the second alone, the day the instalment falls due, it pays it
         # before the receipt; each is read, whatever the order (« paid » was said, or not)
@@ -1222,7 +1538,7 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
                 (4, (-4, 4), (4,)),
                 (3, (2, 4), ("elsewhere", (3, 2), 1)),
             ),
-            "readings_beyond_budget:10",
+            "readings_beyond_budget:11",
             {"paid", "nothing due"},
         ),
         # whole here on the last day, on either of its dates: the day the ledger gives what was
@@ -1252,8 +1568,9 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
             _by_hand(
                 _Older(0, 0, 0, 0), [(5, 1)], (6, 8, 10), (3, (4, 7), (3, (8, 3))), (3, (8, 8), ())
             ),
-            "payment_date:2025-08-24:2025-08-27,payment_pending:2025-08-28:matched",
-            {"paid", "unpaid"},
+            "payment_date:2025-08-24:2025-08-27,payment_pending:2025-08-28:matched,"
+            "payment_ahead:2025-08-24,nothing_due:2025-08-26:2025-08-26:paid_or_unpaid",
+            {"paid", "unpaid", "nothing due"},
         ),
         # there by the receipt on one of its two dates, gone by the last day, beside one all there:
         # both dates are read, so nothing is left possible beside what they find
@@ -1265,7 +1582,7 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
                 (2, (11, 7), (2, (12, 2))),
                 (4, (8, 8), (4, (19, 2))),
             ),
-            "payment_date:2025-08-31:2025-08-27,imputation:2025-09-05,"
+            "payment_date:2025-08-31:2025-08-27,payment_ahead:2025-08-28,imputation:2025-09-05,"
             "nothing_due:2025-08-31:2025-08-31:unpaid",
             {"unpaid", "nothing due"},
         ),
@@ -1283,6 +1600,7 @@ _NOTHING = "nothing_due:2025-08-28:2025-08-28:unpaid"
             ),
             "payment_date:2025-08-29:2025-08-26:pending,"
             + "payment_date:2025-08-25:2025-08-23," * 3
+            + "payment_ahead:2025-08-23,"
             + "nothing_due:2025-08-28:2025-08-28:paid_or_unpaid",
             {"paid", "unpaid", "nothing due"},
         ),
@@ -1312,8 +1630,16 @@ def test_a_payment_that_left_beside_one_not_all_there(
             ),
         ),
         # 4 of 8 cents allocated on the first day, the others back on the seventh: on the seventh,
-        # all of it would have paid the 7 cents the notice claims, but only 4 of them came then
-        (105988, (None, "payment_date:2025-08-31:2025-08-31:sent_back")),
+        # all of it would have paid the 7 cents the notice claims, but only 4 of them came then; and
+        # those of the first day were kept for what fell due since, or not
+        (
+            105988,
+            (
+                None,
+                "payment_date:2025-08-31:2025-08-31:sent_back,payment_ahead:2025-08-31,"
+                "nothing_due:2025-09-07:2025-09-07:unpaid",
+            ),
+        ),
         # allocated once it came back, returned by the bank on the last day: nothing of it left
         (164839, ("unpaid", "")),
         # an instalment due on the receipt's day is claimed: a payment made on it has nothing to

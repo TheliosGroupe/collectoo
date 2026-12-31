@@ -10,6 +10,8 @@
 # 59,43 = 187,34; principal 19 560,47 − 856,89 + 1 000,00 − 200,00 = 19 503,58. Total 19 690,92 €. TO VALIDATE.
 # Review round 9: each payment names the loan it pays first (C. civ. 1342-10 al. 1), so only what this case tests
 # decides.
+# On the stack (fix round 11): P2 names both loans, so that it pays all that is due of the two; naming PRO-B alone, what
+# it brings beyond PRO-B's 100,00 € may stay there: pack-two-loans-named-payment-rest-may-stay.
 schema: golden-case/1
 case: pack-two-loans-other-not-justified-after-regularised
 status: TO_VALIDATE
@@ -28,7 +30,7 @@ inputs:
     - {item: PRO-B, component: principal, date: 2025-08-20, amount: "1000.00"}
   cash:
     - {id: P1, date: 2025-09-12, amount: "105.00", designation: [PRO-B]}
-    - {id: P2, date: 2025-10-08, amount: "1030.34", designation: [PRO-B]}
+    - {id: P2, date: 2025-10-08, amount: "1030.34", designation: [PRO-A, PRO-B]}
   contract_terms:
     contract_rate_percent: "4.2"
     rate_type: fixed
@@ -80,3 +82,4 @@ expected:
     - {code: acceleration_regularised, item: PRO-B, date: 2025-09-18, detail: "2025-09-10"}
     - {code: not_yet_due_capital, item: PRO-A, component: principal, date: 2025-12-31, detail: "1611487"}
     - {code: not_yet_due_capital, item: PRO-B, component: principal, date: 2025-12-31, detail: "60000"}
+    - {code: payment_remainder, date: 2025-10-08, detail: "499:2025-10-08"}

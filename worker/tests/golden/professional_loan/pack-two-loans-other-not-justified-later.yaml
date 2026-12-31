@@ -9,6 +9,7 @@
 # file's own allocation. By hand: P1 (105,00 on 2025-09-12) pays PRO-B's #1; PRO-A runs on its schedule: #40 65,46 + #41
 # 62,45 + #42 59,43 = 187,34; principal 19 560,47 − 856,89 + 1 000,00 − 200,00 = 19 503,58. Total 19 690,92 €.
 # TO VALIDATE.
+# On the stack (fix round 11): the card says how much of the payment is allocated to nothing (`payment_remainder`).
 schema: golden-case/1
 case: pack-two-loans-other-not-justified-later
 status: TO_VALIDATE
@@ -80,3 +81,4 @@ expected:
     - {code: acceleration_regularised, item: PRO-A, date: 2025-10-14, detail: "2025-09-12"}
     - {code: not_yet_due_capital, item: PRO-A, component: principal, date: 2025-12-31, detail: "1611487"}
     - {code: not_yet_due_capital, item: PRO-B, component: principal, date: 2025-12-31, detail: "60000"}
+    - {code: payment_remainder, date: 2025-10-08, detail: "499:2025-10-08"}

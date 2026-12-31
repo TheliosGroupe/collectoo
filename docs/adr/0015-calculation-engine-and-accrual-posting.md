@@ -4177,8 +4177,11 @@ same functions held).
   notice's loan 1 of its 2: a cent was unpaid at the receipt, paid since, « réglé »; they were replayed as 3 and 2, nothing
   unpaid either. One rule now, in the replay (`_Run._since`) as on amounts (`debts.Payment.newer`): what was paid before went
   on what was due first (C. civ. 1342-10 al. 2 « […] A égalité d'intérêt, l'imputation se fait sur la plus ancienne […] »),
-  whatever the pack books it on, so what is left of the part due since is as much of it as the debt still owes. No order of
-  the components leaves less of the older sums to pay first, so no division is left out
+  whatever the pack books it on, so what is left of the part due since is as much of it as the debt still owes. ~~No order
+  of the components leaves less of the older sums to pay first, so no division is left out~~ — corrected at fix round 11:
+  that is true of what a payment pays of sums due, which is all 1342-10 orders (« […] d'abord sur les dettes échues […] »);
+  it says nothing of money brought beyond what was due on the payment's day, which may pay what falls due next, or none of
+  it: that division was left out
   (`test_what_a_debt_owes_since_is_counted_in_each_division`,
   `test_what_an_early_payment_finds_due_since_is_what_those_before_it_left`). Naming both parts in every full payment, tried
   before, stays wrong (109769, in the same test).
@@ -4216,6 +4219,57 @@ same functions held).
 - **Mutants**: 25 on the changed lines, all killed. **Cost**: on files of one or two debts, 0.1 % more function
   calls a replay than `3ef4f12`, none more on the golden cases nor on the nightly benchmark's file (14,779 for 14,805); 0.6 to
   1.1 % more on files of several debts paid before our start.
+
+**Fix round 11 on the stack** (2026-12-31, on `bbadaec`: four findings, 2 medium, 2 low; the third and fourth are tests).
+
+Texts read on LibreJustice on 2026-12-31 for the first two. No article read says what money brought before a loan's
+instalment falls due pays: [C. civ. 1342-10](https://librejustice.fr/norm/fr/code-civil/1342-10) orders « […] d'abord sur les
+dettes échues […] », and [1305-2](https://librejustice.fr/norm/fr/code-civil/1305-2) « Ce qui n'est dû qu'à terme ne peut
+être exigé avant l'échéance ; mais ce qui a été payé d'avance ne peut être répété. » Two decisions go two ways, both on
+consumer credits. [CA Paris, pôle 4 ch. 9-A, 20 nov. 2025, 24/16108](https://librejustice.fr/decision/V9lZqUsbkOkl): 8 000 €
+paid on 21 July 2022 once the vehicle was sold, no formal request for an early repayment; « Il n'est pas prévu ni par des
+dispositions légales, ni par des dispositions contractuelles, qu'un tel remboursement anticipé ne soit pas imputable sur les
+échéances non échues. », « […] il n'existe donc aucune raison justifiant que cette somme ne soit pas imputée, après avoir
+soldé les échéances impayées, sur les échéances à venir […] », so that « Les mises en demeure n'ayant pu produire leur effet,
+aucun constat de déchéance du terme ne pouvait être réalisé. » [TJ Le Havre (JCP), 3 févr. 2025,
+24/00730](https://librejustice.fr/decision/pOcXv2lezgMX): the borrower had asked in writing for an early repayment, within
+the ten days her contract set; « Le premier chèque de Madame [J] ne devait donc pas être imputé en priorité au paiement de
+l'échéance du 20 janvier 2022 mais sur le capital restant dû. » Which one a professional loan's follows is counsel's
+(OQ-108, OQ-21, founder question 41); until then both are read, and what they do not both give is not stated.
+
+- **new:money-beyond-what-was-due-read-on-the-oldest-instalment-only** (medium; regression of fix round 10; a reason said,
+  no figure): what an earlier payment put on another loan beyond what was due on its day was read as paying that loan's
+  oldest instalment alone. PRO-2022-7 owes 500,00 €, PRO-2023-8 its #37 and #38 (925,35 € each, due 10/07 and 10/08); 500,00 €
+  come on 05/07 naming PRO-2023-8, 925,35 € on 20/07 naming both; PRO-2022-7's notice is received on 21/08. Kept for #37, the
+  500,00 € leave it 425,35 € of the second and PRO-2022-7 its 500,00 €: « rien n'était dû ». Kept for the capital PRO-2023-8 owes
+  later, they leave #37 whole, which takes the second: unpaid. Undetermined now (`pack-two-loans-paid-ahead-then-named-both`,
+  `test_money_paid_ahead_of_another_loan_pays_its_next_instalments_or_none`; in cents, 87433897, 2210485253, 336939916).
+  What each payment puts beyond is kept in each division (`debts.AHEAD`, `debts.LOST`, `debts._Way.kept`), on the notice's
+  loan and on any other, and the ends are sought with it: where the loan read gets the most, what it keeps pays its next
+  instalments and what another keeps counts for its own; where it gets the least, neither. A loan that owes less than fell
+  due of it since a payment owes that, or an older instalment as much: read both ways too (`debts.Payment.either`).
+- **new:instalment-paid-before-its-due-day-counted-unpaid** (medium; 22 143,22 € at 31/10/2026 on example 2, of which
+  981,45 € of indemnity): #39 paid on 09/09/2025, the day before it falls due, was read as unpaid by its notice, the
+  acceleration counted, the 925,35 € on nothing and nothing said of them. The same rule on the notice's own loan, and in a
+  file of one debt: the payments are read keeping what they bring beyond for what falls due next — or is due again once the
+  bank took back what had paid it —, then on what was due on their day alone; where the bank took one back, that one and the
+  others apart too (`_Run._divided`, `_Run._spend`). Undetermined, `payment_ahead:<day>` naming the payment
+  (`pack-instalment-paid-the-day-before`: 19 628,93 €); on its due day, « aucune échéance n'était impayée »
+  (`pack-instalment-paid-on-its-due-day`: 18 890,92 €). The figures keep their rule (design §2.2 #17): such money pays none of
+  them, and the card now says how much, « […] imputés sur aucune des sommes ci-dessus ; à vérifier […] » (note
+  `payment_remainder`).
+- **new:same-day-return-after-our-start-mutant-survives** (low, a row): a payment booked and returned the same day after our
+  start, in several allocations, is booked whole (`test_a_payment_returned_the_day_it_was_booked_on_is_booked_whole`).
+- **new:transfer-overview-reads-test-hits-the-8s-timeout-under-load** (low, a test): the call whose rows and result are
+  compared is measured without the role's 8 s. @@EXPLAIN@@
+- Found with them, in the same functions. (1) Of a payment that waits, which may name the loan or not, the division where it
+  does not was not followed where the loan gets the most. (2) What a payment naming a debt finds due of it on its own day was
+  no level a former payment could leave (`Debts._levels`). (3) With a payment the bank took back after another came, the
+  divisions were given up as soon as early money could be lost: read between bounds now, what it paid in the others' place
+  said (`Debts.bounds`, `_plain`); the bounds name fewer files « au-delà des 9 ». (4) `imputation` was said of a division no
+  payment makes (`pack-two-loans-interest-only-claim-late-interest-older`). (5) `readings.on_one_day` had no effect any more
+  — an earlier date never pays less since money ahead is read —, and is gone.
+@@CAMPAIGN@@
 
 ## Left open
 - M3b-2 (OQ-104, counsel): L218-2's start is « la date de la connaissance des faits qui permet au professionnel

@@ -7,6 +7,8 @@
 # before the notice, is short of either claim: something was due (on 92b16be the card left the contrary possible). By hand, as
 # booked at 2025-12-31: 19 560,47 + 1 000,00 of capital, 68,46 + 5,00 + 2,50 of interest and 40,00 of late interest, less
 # 573,46: V1 pays 5,00 + 35,00, V2 68,46 + 5,00 + 460,00 of capital. Total 20 102,97 €. TO VALIDATE.
+# On the stack (fix round 11): `imputation` was said for a division no payment makes, V2 leaving some of itself beside
+# what the debts still owe; every lawful one reads both imputations alike.
 schema: golden-case/1
 case: pack-two-loans-interest-only-claim-late-interest-older
 status: TO_VALIDATE
@@ -54,7 +56,7 @@ expected:
   lines: []
   totals: {principal: "20100.47", interest: "2.50", indemnity: "0.00", total: "20102.97"}
   statuses:
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23,imputation:2025-09-23"}
-    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23,imputation:2025-09-23"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: late_interest, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23"}
+    - {state: blocked, reason: acceleration_undetermined, item: PRO-2022-7, component: contractual_indemnity, since: 2025-09-30, detail: "several_debts_imputation:2025-09-23"}
     - {state: blocked, reason: acceleration_undetermined, item: PRO-2023-8, component: late_interest, since: 2025-10-31, detail: "several_debts_imputation:2025-09-23"}
     - {state: blocked, reason: acceleration_undetermined, item: PRO-2023-8, component: contractual_indemnity, since: 2025-10-31, detail: "several_debts_imputation:2025-09-23"}

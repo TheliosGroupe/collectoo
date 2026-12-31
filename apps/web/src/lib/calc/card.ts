@@ -316,7 +316,15 @@ export const SCHEDULE_MISSING: Record<string, string> = {
 
 /** The tokens of an undetermined acceleration that are readings of the delay (« selon la lecture »); the others say
  * why no reading is made (review round 1, CARD-1, UI-5). */
-const READ_TOKENS = ["payment_date", "payment_pending", "payment_taken_back", "before_servicing_start", "imputation", "several_debts_imputation"];
+const READ_TOKENS = [
+  "payment_date",
+  "payment_pending",
+  "payment_taken_back",
+  "payment_ahead",
+  "before_servicing_start",
+  "imputation",
+  "several_debts_imputation",
+];
 
 /** What the readings of a notice's delay find (`readings.combine`'s outcomes): « réglé ou non » when they find the arrears
  * paid in some and unpaid in others; review round 7 (new:undetermined-nothing-due-reading-worded-paid-or-not): a
@@ -466,6 +474,7 @@ export const READING_TOKENS = [
   "payment_date",
   "payment_pending",
   "payment_taken_back",
+  "payment_ahead",
   "before_servicing_start",
   "several_loans_pending",
   "several_loans_taken_back",
@@ -501,6 +510,11 @@ export function readingToken(token: string): string {
       return `paiement non imputé du ${frDate(a ?? "")} (${PENDING_STATE[b ?? ""] ?? b})`;
     case "payment_taken_back":
       return `paiement du ${frDate(a ?? "")} désimputé`;
+    case "payment_ahead":
+      // on the stack (new:instalment-paid-before-its-due-day-counted-unpaid): more than was due on its day — the next
+      // instalments (« […] sur les échéances à venir […] », CA Paris, 20 nov. 2025, 24/16108) or none (founder question 41)
+      // and naming another loan, whose later instalments or capital may keep it
+      return `paiement du ${frDate(a ?? "")}, dont une partie dépasse les sommes alors dues (du dossier, ou du prêt désigné) : imputée sur ce qui est devenu dû ensuite, ou sur rien`;
     case "before_servicing_start":
       // the seller's figures: its undated payments, the instalments its interest is of — the interest échu it declares
       // (EU 3.10) too since review round 9
@@ -614,6 +628,7 @@ export const NOTE_CODES = [
   "acceleration_nothing_due",
   "other_notice_nothing_due",
   "acceleration_before_table",
+  "payment_remainder",
 ] as const;
 
 /** A note the page shows without blocking, led by its item's reference. */
@@ -735,6 +750,13 @@ function noteSentence(n: Note, currency = "EUR"): string {
     case "margin_not_counted":
       // review round 1 (LAW-2): the conservative default, never L622-28's rule (Cass. com. 16 juin 2021; OQ-58)
       return `majoration de retard non comptée après l'ouverture de la procédure collective le ${frDate(n.date ?? "")} : seul le taux du contrat court sur le capital ; à vérifier (question ouverte OQ-58).`;
+    case "payment_remainder": {
+      // on the stack: `<amount>:<the day the calculation counts it from>`, dated on its own day — what a payment brought
+      // beyond what was due pays nothing of the figures until counsel says (OQ-108, founder question 41)
+      const [amount, counted] = detail.split(":");
+      const dated = !counted || counted === n.date ? "" : `, que le calcul date du ${frDate(counted)}`;
+      return `paiement du ${frDate(n.date ?? "")}${dated} : ${money(amount ?? "", currency)} de plus que les sommes alors dues, imputés sur aucune des sommes ci-dessus ; à vérifier (question ouverte OQ-108) : s'ils règlent les échéances suivantes ou le capital restant dû, ces sommes sont moindres.`;
+    }
     case "not_yet_due_capital": {
       // on the stack: `<amount>:<kind>` dated on a rescheduling whose table is not imported — the capital not yet due on its
       // eve, held until that table is; `<amount>:<kind>:same_day` on one of the recorded table's first due date, held while

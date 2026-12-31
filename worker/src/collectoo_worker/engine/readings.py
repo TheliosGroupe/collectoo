@@ -29,10 +29,12 @@ differ.
 Two readings are enough: more money there, or the same earlier, never leaves more of the notice's
 instalments unpaid at its receipt nor at the delay's end: it pays what is due, and leaves the rest
 to the others. Two rules break that, and widen an end, whatever the history:
-* money made before a claimed instalment fell due pays nothing of it, the pack leaves it
-  unallocated: each end is read at the payment's other day too (`turned`);
+* money made before a claimed instalment fell due pays it when it does, or none of it (founder
+  question 41): each end is read both ways (`replay._Run._divided`), and at the payment's other day
+  too (`turned`);
 * money the bank took back by `L` had the place of what came while it was there (`_Money.crossed`):
-  either end may also be unpaid or, among several debts, paid, or not due at `r` (`Uncertain.may`).
+  either end may also be unpaid or, where there are other debts or other sums of the loan's, paid,
+  or not due at `r` (`Uncertain.may`).
   A refund the debtor's bank sent back unpaid is such money until it came back, away from our
   account; and it never left, the debtor never credited (the same decision): both are read.
 
@@ -42,10 +44,10 @@ never on the file, none of which waits any more, is rejected (brief B3)."""
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from itertools import groupby, product
+from itertools import groupby, pairwise
 from typing import NamedTuple
 
 from collectoo_worker.engine.facts import CashEvent, Day, PendingMoney
@@ -247,6 +249,19 @@ class _Money:
         since = self._left(day) - self._left(date.max)
         return least, max(least, min(self._left(day), self.held + self.open + since))
 
+    def out(self, by: date) -> int:
+        """The most of it that left the file by `by`: on each day some left, no more than that, nor
+        than the file may have held but what stayed."""
+        left = [(day, x - y) for (_day, x), (day, y) in pairwise(self.left)]
+        left += [(day, x) for day, _back, x in self.away]
+        gone = 0
+        for day, amount in left:
+            if day <= by:
+                before = day - ONE_DAY
+                stays = _total(_there(self.entries, day, before))
+                gone += max(min(amount, self.ends(before, before)[1] - stays), 0)
+        return gone
+
     def crossed(self, others: Sequence[_Money], last: date) -> list[date]:
         """The days `others` came while the file may have held some of this money that was gone by
         the last day — or gone a while, a refund come back since — and is read at neither end: there
@@ -274,11 +289,13 @@ def uncertain(  # noqa: PLR0913 - the file's money, the delay and what the notic
     *,
     several_loans: bool = False,
     several_debts: bool = False,
+    other_sums: bool = False,
     start: date = date.min,
     receipt: date | None = None,
 ) -> list[Uncertain]:
     """The payments a delay ending on `last` reads at two ends and, with several loans, those taken
-    back. `cash` on its `own_dates`; `receipt`, when what the notice found is read."""
+    back. `cash` on its `own_dates`; `receipt`, when what the notice found is read; `other_sums`,
+    when the loan owes more than instalments."""
     waiting = {p.id: p for p in sorted(pending, key=lambda p: (p.days(), p.id))}
     paid = by_payment(cash)
     order = sorted(paid, key=lambda x: min((c.date, c.order, c.id) for c in paid[x]))
@@ -290,11 +307,16 @@ def uncertain(  # noqa: PLR0913 - the file's money, the delay and what the notic
         taken = any(c.undone_on and c.date <= last for c in entries) and any(map(any, one.read))
         # the arrears unpaid once it left; or, in a file of several debts, paid by the others
         crossed = one.crossed([x for x in money.values() if x is not one], last)
-        may = {UNPAID, *([PAID] if several_debts else [])} if crossed else set[str]()
+        may = {UNPAID} if crossed else set[str]()
+        # what left had paid the loan's other sums: what stayed of it, or came meanwhile, was kept
+        # for the instalments
+        beside = any(day <= last for day in one.steps) and one.read[0][1] > 0
+        if (crossed and (several_debts or other_sums)) or (beside and other_sums):
+            may.add(PAID)
         # or there at the receipt, and no more on the last day; said only where it may have been
         # enough (`combine`'s `owed`)
         gone = differ and one.read[-1][1] > one.read[0][1]
-        if gone or (receipt and crossed):
+        if gone or (receipt and may):
             may.add(NOTHING_DUE)
         if not (differ or two or may or (several_loans and taken)):
             continue
@@ -343,41 +365,16 @@ def most_there(
     return sorted(out, key=lambda c: (c.date, c.id))
 
 
-def on_one_day(
-    cash: Sequence[CashEvent], pending: Sequence[PendingMoney], receipt: date
-) -> Iterator[tuple[list[CashEvent], list[PendingMoney]]]:
-    """`cash` and `pending`, each payment whose two bank dates fall on each side of the receipt made
-    on one of them, in every way: there when the notice came, it was not made in its delay. Of more
-    than four, the others keep both."""
-    days = {key(c): c.days() for c in cash if not c.undone_on} | {p.id: p.days() for p in pending}
-    both = [(x, on) for x, on in sorted(days.items()) if on[0] < receipt <= on[-1]][:4]
-    for some in product(*(on for _x, on in both)):
-        made = {x: day for (x, _on), day in zip(both, some, strict=True)}
-        yield (
-            [
-                replace(
-                    c,
-                    date=made[key(c)] if c.date in c.days() else c.date,
-                    booking=made[key(c)],
-                    value=None,
-                )
-                if key(c) in made
-                else c
-                for c in cash
-            ],
-            [replace(p, booking=made[p.id], value=None) if p.id in made else p for p in pending],
-        )
-
-
 class Booked(NamedTuple):
     """When a payment made by a day may have been booked, first and last by then: its day and its
     place among those of the same day; and, when some of it was gone by the day read, or away a
     while, or was taken back from the file, all it ever was (`gone`): what it may have paid until
-    then."""
+    then. `out`: the most of it that left the file by the day read."""
 
     first: tuple[date, str]
     last: tuple[date, str]
     gone: int
+    out: int = 0
 
 
 def booked_by(
@@ -392,7 +389,7 @@ def booked_by(
         orders = [c.order for c in one.entries] or ["~"]
         since = max([one.made, *(d for d in (*one.came, *left) if d <= by)])
         gone = one.left[0][1] if left else 0
-        out[name] = Booked((one.made, min(orders)), (since, max(orders)), gone)
+        out[name] = Booked((one.made, min(orders)), (since, max(orders)), gone, one.out(day))
     return out
 
 
